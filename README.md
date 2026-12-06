@@ -21,13 +21,18 @@ https://volpe28v.github.io/drift-echo/
 
 最新版のChromeまたはSafariでの利用を推奨します。動画形式やブラウザによっては、MP4書き出しや元動画の音声保持に対応しない場合があります。
 
+音声トラックがAACのMOV・MP4では、加工映像の書き出し後に元の音声を端末内で合成します。
+
 ## 開発
 
 `src/` を編集した後、次のコマンドで単一HTML版とGitHub Pages用ファイルを生成します。
 
 ```bash
-node scripts/build.mjs
+npm ci
+npm run build
 ```
+
+音声合成には [Mediabunny 1.66.5（MPL-2.0）](https://www.npmjs.com/package/mediabunny/v/1.66.5) を同梱しています。
 
 生成先：
 

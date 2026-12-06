@@ -1,0 +1,11 @@
+{
+  "name": "drift-echo",
+  "private": true,
+  "scripts": {
+    "build": "node scripts/build.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "mediabunny": "1.66.5"
+  }
+}

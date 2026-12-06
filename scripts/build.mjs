@@ -1,4 +1,6 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
 
 const sourceDir = new URL('../src/', import.meta.url);
 const outputDir = new URL('../outputs/', import.meta.url);
@@ -10,9 +12,23 @@ const [html, css, js] = await Promise.all([
   readFile(new URL('drift-dna.js', sourceDir), 'utf8'),
 ]);
 
+const { outputFiles } = await build({
+  entryPoints: [fileURLToPath(new URL('audio-mux.mjs', sourceDir))],
+  bundle: true,
+  write: false,
+  format: 'iife',
+  globalName: 'DriftAudio',
+  minify: true,
+  legalComments: 'inline',
+  target: 'es2021',
+  banner: { js: '/*! Includes Mediabunny 1.66.5 (MPL-2.0); source and license: https://www.npmjs.com/package/mediabunny/v/1.66.5 */' },
+});
+
+const audioMux = outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
+
 const standalone = html
   .replace('<link rel="stylesheet" href="style.css">', `<style>\n${css}</style>`)
-  .replace('<script src="drift-dna.js"></script>', `<script>\n${js}</script>`);
+  .replace('<script src="drift-dna.js"></script>', () => `<script>\n${audioMux}\n${js}</script>`);
 
 await mkdir(outputDir, { recursive: true });
 await mkdir(pagesDir, { recursive: true });
