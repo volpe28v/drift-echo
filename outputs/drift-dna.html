@@ -4,13 +4,237 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>DRIFT ECHO — ローカル動画解析</title>
 <style>
-:root{--bg:#0b0e12;--panel:#131923;--line:#273141;--text:#f5f7fb;--muted:#9aa7b8;--lime:#b7ff3c;--orange:#ff7b29;--cyan:#3ce7ff;--red:#ff5067}*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 80% -20%,#1c3049 0,#0b0e12 45%);color:var(--text);font:15px/1.5 ui-sans-serif,system-ui,-apple-system,"Hiragino Sans",sans-serif}header{padding:28px max(5vw,22px) 20px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:18px;align-items:end}h1{margin:0;font-size:clamp(25px,4vw,42px);letter-spacing:.04em}h1 b{color:var(--lime)}header p{margin:4px 0 0;color:var(--muted)}.local{font-size:12px;color:var(--lime);border:1px solid #638e28;padding:5px 9px;border-radius:999px;white-space:nowrap}.app{display:grid;grid-template-columns:minmax(0,1050px);justify-content:center;padding:18px max(4vw,18px);max-width:1150px;margin:auto}.panel{background:color-mix(in srgb,var(--panel) 92%,transparent);border:1px solid var(--line);border-radius:14px;padding:16px;box-shadow:0 16px 45px #0004}.controls{align-self:start}.step{padding:13px 0;border-bottom:1px solid var(--line)}.step:last-child{border:0}.step h2{font-size:13px;letter-spacing:.08em;margin:0 0 10px;color:var(--lime);text-transform:uppercase}.step p{color:var(--muted);font-size:13px;margin:7px 0}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}button,.fileLabel,select,input{font:inherit}button,.fileLabel{border:1px solid #3b4a5d;background:#192231;color:var(--text);border-radius:8px;padding:9px 11px;cursor:pointer}button:hover,.fileLabel:hover{border-color:var(--lime)}button.primary{background:var(--lime);color:#0d1308;border-color:var(--lime);font-weight:700}button:disabled{opacity:.42;cursor:not-allowed}input[type=file]{display:none}input[type=range]{accent-color:var(--lime);max-width:140px}.value{font:ui-monospace,SFMono-Regular,monospace;color:var(--cyan);font-size:12px}.videoBox{position:relative;background:#06080b;border:1px solid var(--line);border-radius:14px;overflow:hidden;min-height:300px;display:grid;place-items:center}video{max-width:100%;max-height:68vh;display:block}#overlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}.videoBox.calibrate #overlay{pointer-events:auto;cursor:crosshair}.empty{padding:70px 20px;text-align:center;color:var(--muted)}.status{min-height:20px;font-size:12px;color:var(--cyan);margin:8px 0 0}.active{outline:2px solid var(--orange);outline-offset:2px}.hidden{display:none}@media(max-width:850px){header{align-items:flex-start;flex-direction:column}.videoBox{min-height:220px}}
-</style><style>.modeTabs{display:flex;margin:12px 0 4px}.modeTab{border-radius:0;flex:1;padding:9px 7px;color:var(--muted)}.modeTab:first-child{border-radius:8px 0 0 8px}.modeTab:last-child{border-radius:0 8px 8px 0}.modeTab.active{background:var(--lime);border-color:var(--lime);color:#0d1308;font-weight:700;outline:0}.localNote{margin:14px 0 0;color:var(--muted);font-size:12px;text-align:center}.brandTitle{font-family:"Bradley Hand","Comic Sans MS",cursive;font-style:italic;transform:rotate(-1.5deg);transform-origin:left center;letter-spacing:.02em}@media(max-width:600px){body{font-size:16px;padding-bottom:env(safe-area-inset-bottom)}header{padding:20px 18px 15px;gap:3px}header p{font-size:14px}.app{display:block;padding:10px 10px 24px;max-width:none}.panel{padding:0 13px;border-radius:12px}.step{padding:18px 0}.step h2{font-size:14px;margin-bottom:11px}.step p{font-size:14px;line-height:1.55;margin:9px 0}.fileLabel,button{min-height:48px;padding:11px 13px;display:inline-flex;align-items:center;justify-content:center}.fileLabel{width:100%}.videoBox{min-height:0;aspect-ratio:4/3;border-radius:10px}.videoBox video{width:100%;height:auto;max-height:62vh;object-fit:contain}.empty{padding:20px;font-size:14px}.modeTabs{margin:14px 0 8px}.modeTab{min-height:48px;padding:10px 6px;font-size:14px;line-height:1.2}.step input[type=range]{width:min(52vw,240px);max-width:none;min-height:28px;vertical-align:middle}.value{display:inline-block;min-width:7.5em;margin-left:3px}.row{display:block}.row button{width:100%;min-height:54px;margin-top:5px;font-weight:700}.localNote{margin:12px 0 0;padding:0 8px;font-size:12px;line-height:1.6}.status{font-size:13px;line-height:1.5}}</style></head>
-<body><header><div><h1 class="brandTitle">DRIFT <b>ECHO</b></h1><p>あなたのドリフトが、残響になる。</p><small style="display:block;margin-top:4px;color:var(--muted);font-size:11px;letter-spacing:.08em">v0.0.4</small></div></header>
+:root {
+  color-scheme: light;
+  --paper: #f4efe3;
+  --sheet: #fbf8ef;
+  --ink: #262925;
+  --soft-ink: #565a52;
+  --line: #ccc4b3;
+  --stamp: #893e30;
+  --frame: #242722;
+  --page-pad: clamp(14px, 4vw, 36px);
+  --serif: "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif CJK JP", Georgia, serif;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background:
+    radial-gradient(ellipse at 10% 9%, #fffaf0 0, transparent 46%),
+    radial-gradient(ellipse at 94% 80%, #ded6c45c 0, transparent 54%),
+    var(--paper);
+  color: var(--ink);
+  font: 15px/1.6 system-ui, -apple-system, "Hiragino Sans", sans-serif;
+}
+
+.masthead {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  width: min(100%, 1080px);
+  margin: 0 auto;
+  padding: clamp(30px, 7vw, 78px) var(--page-pad) clamp(24px, 5vw, 48px);
+}
+
+.masthead::before,
+.masthead::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  transform: rotate(-17deg);
+}
+
+.masthead::before {
+  inset: 0 -10% -35% 38%;
+  background:
+    radial-gradient(ellipse 46% 18% at 62% 42%, #34392f29, #484b3e17 54%, transparent 98%),
+    radial-gradient(ellipse 41% 20% at 73% 55%, #575a4920, transparent 98%),
+    radial-gradient(ellipse 53% 22% at 52% 45%, #7d7e621c, transparent 98%);
+}
+
+.masthead::after {
+  inset: 8% -14% -60% 50%;
+  background:
+    radial-gradient(ellipse 32% 7% at 57% 39%, #28282024, transparent 100%),
+    radial-gradient(ellipse 51% 10% at 42% 44%, #7d745e1c, transparent 100%);
+}
+
+.brandTitle {
+  margin: 0;
+  font: italic 700 clamp(37px, 8vw, 70px)/1.08 "Bradley Hand", "Snell Roundhand", "Segoe Print", Georgia, cursive;
+  letter-spacing: -.035em;
+  transform: rotate(-1.5deg);
+  transform-origin: left center;
+}
+
+.brandTitle b { font-weight: inherit; }
+.masthead p { margin: 8px 0 0; font: 600 clamp(13px, 2.5vw, 18px)/1.55 var(--serif); }
+.version { display: block; margin-top: 6px; color: var(--soft-ink); font-size: 11px; letter-spacing: .08em; }
+
+.app { width: min(100%, 1080px); margin: auto; padding: 0 var(--page-pad) 24px; }
+
+.panel {
+  padding: 0 clamp(15px, 4vw, 42px);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background:
+    radial-gradient(ellipse at 4% 0%, #fffdf6 0, transparent 70%),
+    var(--sheet);
+  box-shadow: 0 3px 5px #4f473b0c, 0 18px 44px #4f473b10;
+}
+
+.step { padding: clamp(17px, 3vw, 26px) 0; border-bottom: 1px solid var(--line); }
+.step:last-child { border: 0; }
+.step h2 { margin: 0 0 10px; font: 700 17px/1.4 var(--serif); letter-spacing: .06em; }
+.step p { margin: 7px 0; color: var(--soft-ink); font-size: 13px; }
+#fileName { overflow-wrap: anywhere; }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+
+button, .fileLabel, select, input { font: inherit; }
+
+button, .fileLabel {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 17px;
+  border: 1px solid #8a8273;
+  border-radius: 4px;
+  background: #fffaf0;
+  color: var(--ink);
+  font-weight: 650;
+  cursor: pointer;
+}
+
+button:not(:disabled):hover, .fileLabel:hover { border-color: var(--ink); background-color: #eee7d7; }
+button.primary { background: var(--ink); border-color: var(--ink); color: #fffaf0; }
+button.primary:not(:disabled):hover { background: #42453d; }
+button:disabled { background: #e8e2d6; border-color: #ccc3b3; color: #6c685e; cursor: not-allowed; }
+button:focus-visible, input[type=range]:focus-visible, .fileLabel:focus-within {
+  outline: 2px solid var(--stamp);
+  outline-offset: 3px;
+}
+
+.fileLabel { position: relative; }
+input[type=file] { position: absolute; width: 1px; height: 1px; inset: 0; overflow: hidden; clip-path: inset(50%); }
+input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--ink); }
+
+.modeTabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px;
+  max-width: 420px;
+  padding: 3px;
+  margin: 12px 0;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: #eee7d9;
+}
+
+.modeTab {
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: 3px;
+  font: 700 17px/1.2 var(--serif);
+  letter-spacing: .12em;
+}
+
+.modeTab[aria-selected="true"], .modeTab[aria-selected="true"]:hover {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: #fffaf0;
+}
+
+.modeSettings { max-width: 580px; margin: 10px 0 16px; }
+
+.setting {
+  display: grid;
+  grid-template-columns: 7em minmax(0, 1fr) 8em;
+  align-items: center;
+  gap: 12px;
+  min-height: 42px;
+  font-size: 14px;
+}
+
+.value { color: var(--stamp); font-size: 12px; font-variant-numeric: tabular-nums; text-align: right; }
+
+.videoBox {
+  position: relative;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  min-height: 150px;
+  border-radius: 4px;
+  background: var(--frame);
+}
+
+.videoBox:has(.empty:not(.hidden)) {
+  background: radial-gradient(ellipse at 75% 85%, #d5cdb957, transparent 68%), #eee8db;
+  box-shadow: inset 0 0 0 1px #d7cebe;
+}
+
+video { display: block; max-width: 100%; max-height: 68vh; width: auto; height: auto; }
+#overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.videoBox.calibrate #overlay { pointer-events: auto; cursor: crosshair; }
+.empty { padding: 32px 16px; color: var(--soft-ink); text-align: center; font-size: 14px; }
+.empty:not(.hidden) + video { display: none; }
+.status, .step p.status { margin: 8px 0 0; color: #625138; font-size: 13px; }
+.status:empty { margin: 0; }
+.localNote { margin: 14px 0 0; color: var(--soft-ink); font-size: 12px; text-align: center; }
+.active { outline: 2px solid var(--stamp); outline-offset: 2px; }
+.hidden, [hidden] { display: none !important; }
+
+@media (max-width: 600px) {
+  body { padding-bottom: env(safe-area-inset-bottom); }
+  .masthead::before { inset-inline-start: 25%; }
+  .masthead::after { inset-inline-start: 36%; }
+  .fileLabel, .row button, .modeTab { min-height: 48px; }
+  .fileLabel, .row button { width: 100%; }
+  .videoBox:has(.empty:not(.hidden)) { min-height: clamp(132px, 37vw, 200px); }
+  video { max-height: 62vh; }
+  .step p, .status, .step p.status { font-size: 14px; }
+  .setting {
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 8px;
+    row-gap: 0;
+    padding: 3px 0;
+  }
+  .setting input[type=range] { grid-area: 2 / 1 / 3 / -1; }
+  .setting .value { grid-area: 1 / 2; }
+}
+</style>
+</head>
+<body>
+<header class="masthead">
+  <h1 class="brandTitle">DRIFT <b>ECHO</b></h1>
+  <p>走った軌跡を、あなただけの作品に。</p>
+  <small class="version">v0.0.5</small>
+</header>
 <main class="app"><aside class="panel controls">
 <div class="step"><h2>01 / 動画</h2><label class="fileLabel">動画ファイルを選択<input id="file" type="file" accept="video/mp4,video/quicktime,video/*"></label><p id="fileName">動画はまだ読み込まれていません。</p></div>
 <div class="step videoStep"><h2>02 / 車体を指定</h2><div hidden><button id="boxBtn" disabled>車体を囲む</button><button id="autoBtn" disabled>矩形内を自動認識</button><button id="colorBtn" disabled>車体色を採取</button><button id="frontBtn" disabled>前端を指定</button><button id="rearBtn" disabled>後端を指定</button><input id="carLen" type="hidden" value="155"><input id="tol" type="hidden" value="72"><span id="tolVal">72</span></div><p class="status" id="setupStatus">動画を選ぶと、車体をタップできます。</p><div id="box" class="videoBox"><div id="empty" class="empty">動画を読み込むと、ここに走りの軌跡が現れます。</div><video id="video" playsinline preload="auto"></video><canvas id="overlay"></canvas></div></div>
-<div class="step"><h2>03 / 解析</h2><input id="rate" type="hidden" value="30"><div class="modeTabs" role="tablist" aria-label="表示モード"><button id="trailTab" class="modeTab active" type="button" role="tab" aria-selected="true">残像モード</button><button id="chaseTab" class="modeTab" type="button" role="tab" aria-selected="false">擬似追走モード</button><select id="visualMode" hidden><option value="trail">残像モード</option><option value="chase">擬似追走モード</option></select></div><div id="trailSettings"><p>残像の長さ <input id="trailLen" type="range" min="1" max="8" value="6" step="1"> <span id="trailLenVal" class="value">車体 6 台分</span></p><p>残像の密度 <input id="trailDensity" type="range" min="0" max="5" value="0" step="1"> <span id="trailDensityVal" class="value">極薄</span></p></div><div id="chaseSettings" class="hidden"><p>追走遅延 <input id="chaseDist" type="range" min="1" max="8" value="4" step="1"> <span id="chaseDistVal" class="value">0.4 秒前の走り</span></p><p>擬似追走は指定時間前の自分の走りを、後ろの1台として表示します。</p></div><div class="row"><button id="analyze" class="primary" disabled>残響を描く</button></div><div id="progress" class="status"></div></div>
+<div class="step">
+<h2>03 / 演出</h2>
+<input id="rate" type="hidden" value="30">
+<div class="modeTabs" role="tablist" aria-label="表示モード">
+  <button id="trailTab" class="modeTab" type="button" role="tab" aria-controls="trailSettings" aria-selected="true">余韻</button>
+  <button id="chaseTab" class="modeTab" type="button" role="tab" aria-controls="chaseSettings" aria-selected="false" tabindex="-1">追走</button>
+</div>
+<select id="visualMode" hidden><option value="trail" selected>余韻</option><option value="chase">追走</option></select>
+<div id="trailSettings" class="modeSettings" role="tabpanel" aria-labelledby="trailTab">
+  <div class="setting"><label for="trailLen">残像の長さ</label><input id="trailLen" type="range" min="1" max="8" value="6" step="1"><span id="trailLenVal" class="value">車体 6 台分</span></div>
+  <div class="setting"><label for="trailDensity">残像の密度</label><input id="trailDensity" type="range" min="0" max="5" value="0" step="1"><span id="trailDensityVal" class="value">極薄</span></div>
+</div>
+<div id="chaseSettings" class="modeSettings hidden" role="tabpanel" aria-labelledby="chaseTab">
+  <div class="setting"><label for="chaseDist">追走遅延</label><input id="chaseDist" type="range" min="1" max="8" value="4" step="1"><span id="chaseDistVal" class="value">0.4 秒前の走り</span></div>
+</div>
+<div class="row"><button id="analyze" class="primary" disabled>残響を描く</button></div>
+<div id="progress" class="status" role="status"></div>
+</div>
 <div class="step"><h2>04 / 出力</h2><div class="row"><button id="webm" disabled>動画を保存</button><span hidden><button id="csv" disabled>CSV</button><button id="png" disabled>PNG</button></span></div><div id="saveStatus" class="status" role="status"></div><p>動画の最後に、残響画像を挿入します。</p></div>
 </aside><p class="localNote">● 端末内で処理・外部送信なし</p></main>
 <script>
@@ -373,7 +597,51 @@ async function saveVideo(blob, name) {
 }
 function paintAfterimages(ctx,time,fadeTail=true,opacity=1,extent=1){let endFade=opacity,idx=data.reduce((best,d,i)=>Math.abs(d.t-time)<Math.abs(data[best].t-time)?i:best,0);if($('visualMode').value==='chase'){let d=followerAt(time);if(d?.sprite){ctx.save();ctx.globalAlpha=.92*endFade;ctx.drawImage(d.sprite.canvas,d.sprite.x-d.sprite.w/2,d.sprite.y-d.sprite.h/2,d.sprite.w,d.sprite.h);ctx.restore()}return}let limit=trailLimit()*extent;if(limit<=0)return;let covered=0,seen=0,step=6-+$('trailDensity').value;for(let i=idx-1;i>=0;i--){covered+=Math.hypot(data[i+1].x-data[i].x,data[i+1].y-data[i].y);if(covered>limit)break;let d=data[i];if(!d.sprite||++seen%step)continue;ctx.save();ctx.globalAlpha=.72*(1-covered/limit)*endFade;ctx.drawImage(d.sprite.canvas,d.sprite.x-d.sprite.w/2,d.sprite.y-d.sprite.h/2,d.sprite.w,d.sprite.h);ctx.restore()}}
 let paintAfterimagesBase=paintAfterimages;paintAfterimages=(ctx,time,fadeTail=true,opacity=1,extent=1)=>{paintAfterimagesBase(ctx,time,fadeTail,opacity,extent);if(!introOverlay)return;let alpha=Math.max(0,1-(performance.now()-introOverlay.start)/introOverlay.duration);if(!alpha){releaseCanvas(introOverlay.card);introOverlay=null;return}ctx.save();ctx.globalAlpha=alpha;ctx.drawImage(introOverlay.card,0,0);ctx.restore()};
-$('trailLen').oninput=e=>{$('trailLenVal').textContent=`車体 ${e.target.value} 台分`;draw()};$('trailDensity').oninput=e=>{let labels=['極薄','かなり薄い','薄い','標準','濃い','連続写真'];$('trailDensityVal').textContent=labels[e.target.value];draw()};$('chaseDist').oninput=e=>{$('chaseDistVal').textContent=`${(+e.target.value/10).toFixed(1)} 秒前の走り`;draw()};function selectVisualMode(mode){$('visualMode').value=mode;['trail','chase'].forEach(x=>{$(x+'Tab').classList.toggle('active',x===mode);$(x+'Tab').setAttribute('aria-selected',x===mode)});$('trailSettings').classList.toggle('hidden',mode!=='trail');$('chaseSettings').classList.toggle('hidden',mode!=='chase');draw()}$('trailTab').onclick=()=>selectVisualMode('trail');$('chaseTab').onclick=()=>selectVisualMode('chase');$('visualMode').onchange=e=>selectVisualMode(e.target.value);
+$('trailLen').oninput = event => {
+  $('trailLenVal').textContent = `車体 ${event.target.value} 台分`;
+  draw();
+};
+$('trailDensity').oninput = event => {
+  const labels = ['極薄', 'かなり薄い', '薄い', '標準', '濃い', '連続写真'];
+  $('trailDensityVal').textContent = labels[event.target.value];
+  draw();
+};
+$('chaseDist').oninput = event => {
+  $('chaseDistVal').textContent = `${(Number(event.target.value) / 10).toFixed(1)} 秒前の走り`;
+  draw();
+};
+
+const visualModes = ['trail', 'chase'];
+function selectVisualMode(mode) {
+  $('visualMode').value = mode;
+  for (const key of visualModes) {
+    const selected = key === mode;
+    const tab = $(key + 'Tab');
+    tab.setAttribute('aria-selected', String(selected));
+    tab.tabIndex = selected ? 0 : -1;
+    $(key + 'Settings').classList.toggle('hidden', !selected);
+  }
+  draw();
+}
+
+for (const [index, key] of visualModes.entries()) {
+  const tab = $(key + 'Tab');
+  tab.onclick = () => selectVisualMode(key);
+  tab.onkeydown = event => {
+    let target;
+    if (event.key === 'Home') target = visualModes[0];
+    else if (event.key === 'End') target = visualModes[visualModes.length - 1];
+    else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      const direction = event.key === 'ArrowRight' ? 1 : -1;
+      target = visualModes[(index + direction + visualModes.length) % visualModes.length];
+    } else return;
+    event.preventDefault();
+    selectVisualMode(target);
+    $(target + 'Tab').focus();
+  };
+}
+$('visualMode').onchange = event => selectVisualMode(event.target.value);
+selectVisualMode('trail');
 $('png').onclick=()=>{let c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;let z=c.getContext('2d');z.drawImage(v,0,0);paintAfterimages(z,v.currentTime,false);download(new Promise(r=>c.toBlob(r,'image/png')),'drift-afterimage.png')};
 $('webm').onclick=async()=>{let mp4Types=['video/mp4;codecs=avc1.42E01E','video/mp4'],type=mp4Types.find(t=>window.MediaRecorder&&MediaRecorder.isTypeSupported(t));if(!type){state('このブラウザはMP4書き出しに未対応です。Safariまたは最新版Chromeで開いてください。');return}let rate=+$('rate').value,c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;let z=c.getContext('2d'),stream=c.captureStream(rate),rec=new MediaRecorder(stream,{mimeType:type,videoBitsPerSecond:16000000}),chunks=[],oldRate=v.playbackRate;rec.ondataavailable=e=>e.data.size&&chunks.push(e.data);let done=new Promise(r=>rec.onstop=r),frame=(_,meta)=>{z.drawImage(v,0,0);paintAfterimages(z,meta?.mediaTime??v.currentTime);if(!v.paused&&!v.ended)v.requestVideoFrameCallback? v.requestVideoFrameCallback(frame):requestAnimationFrame(frame)};rec.start();$('webm').disabled=true;state(`${rate}fps・等速MP4を書き出し中…`);v.currentTime=0;v.playbackRate=1;await new Promise(r=>v.onseeked=r);v.onended=()=>{z.drawImage(v,0,0);paintAfterimages(z,v.duration);rec.stop()};await v.play();if(v.requestVideoFrameCallback)v.requestVideoFrameCallback(frame);else frame();await done;v.playbackRate=oldRate;download(new Blob(chunks,{type}),'drift-afterimage.mp4');$('webm').disabled=false;state('残像MP4を保存しました。')};
 let preparedMp4 = null;
