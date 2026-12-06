@@ -9,7 +9,7 @@
 <header class="masthead">
   <h1 class="brandTitle">DRIFT <b>ECHO</b></h1>
   <p>走った軌跡を、あなただけの作品に。</p>
-  <small class="version">v0.0.5</small>
+  <small class="version">v0.0.6</small>
 </header>
 <main class="app"><aside class="panel controls">
 <div class="step"><h2>01 / 動画</h2><label class="fileLabel">動画ファイルを選択<input id="file" type="file" accept="video/mp4,video/quicktime,video/*"></label><p id="fileName">動画はまだ読み込まれていません。</p></div>
@@ -18,13 +18,18 @@
 <h2>03 / 演出</h2>
 <input id="rate" type="hidden" value="30">
 <div class="modeTabs" role="tablist" aria-label="表示モード">
-  <button id="trailTab" class="modeTab" type="button" role="tab" aria-controls="trailSettings" aria-selected="true">余韻</button>
+  <button id="trailTab" class="modeTab" type="button" role="tab" aria-controls="trailSettings" aria-selected="true">残像</button>
+  <button id="strobeTab" class="modeTab" type="button" role="tab" aria-controls="strobeSettings" aria-selected="false" tabindex="-1">ストロボ</button>
   <button id="chaseTab" class="modeTab" type="button" role="tab" aria-controls="chaseSettings" aria-selected="false" tabindex="-1">追走</button>
 </div>
-<select id="visualMode" hidden><option value="trail" selected>余韻</option><option value="chase">追走</option></select>
+<select id="visualMode" hidden><option value="trail" selected>残像</option><option value="strobe">ストロボ</option><option value="chase">追走</option></select>
 <div id="trailSettings" class="modeSettings" role="tabpanel" aria-labelledby="trailTab">
   <div class="setting"><label for="trailLen">残像の長さ</label><input id="trailLen" type="range" min="1" max="8" value="6" step="1"><span id="trailLenVal" class="value">車体 6 台分</span></div>
   <div class="setting"><label for="trailDensity">残像の密度</label><input id="trailDensity" type="range" min="0" max="5" value="0" step="1"><span id="trailDensityVal" class="value">極薄</span></div>
+</div>
+<div id="strobeSettings" class="modeSettings hidden" role="tabpanel" aria-labelledby="strobeTab">
+  <div class="setting"><label for="strobeLen">残像の長さ</label><input id="strobeLen" type="range" min="2" max="20" value="8" step="1"><span id="strobeLenVal" class="value">車体 8 台分</span></div>
+  <div class="setting"><label for="strobeTime">残る時間</label><input id="strobeTime" type="range" min="2" max="30" value="5" step="1"><span id="strobeTimeVal" class="value">5 秒</span></div>
 </div>
 <div id="chaseSettings" class="modeSettings hidden" role="tabpanel" aria-labelledby="chaseTab">
   <div class="setting"><label for="chaseDist">追走遅延</label><input id="chaseDist" type="range" min="1" max="8" value="4" step="1"><span id="chaseDistVal" class="value">0.4 秒前の走り</span></div>

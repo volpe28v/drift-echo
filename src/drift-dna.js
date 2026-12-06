@@ -5,8 +5,86 @@ function pt(e){let r=ov.getBoundingClientRect();return{x:(e.clientX-r.left)/r.wi
 function screen(p){let r=ov.getBoundingClientRect();return{x:p.x/v.videoWidth*r.width,y:p.y/v.videoHeight*r.height}}
 function followerAt(time){let target=time-(+$('chaseDist').value/10),best=null;for(let d of data)if(d.sprite&&d.t<=time&&(!best||Math.abs(d.t-target)<Math.abs(best.t-target)))best=d;return target>0?best:null}
 function trailLimit(){return Math.hypot(front.x-rear.x,front.y-rear.y)*+$('trailLen').value*.5}
-function draw(){if(!v.videoWidth)return;o.clearRect(0,0,ov.width,ov.height);if(!data.length){if(roi&&!isAnalyzing){let a=screen(roi),b=screen({x:roi.x+roi.w,y:roi.y+roi.h});o.strokeStyle='#b7ff3c';o.lineWidth=2;o.setLineDash([7,5]);o.strokeRect(a.x,a.y,b.x-a.x,b.y-a.y);o.setLineDash([])}return}let idx=data.reduce((best,d,i)=>Math.abs(d.t-v.currentTime)<Math.abs(data[best].t-v.currentTime)?i:best,0);if($('visualMode').value==='chase'){let d=followerAt(v.currentTime);if(d)ghost(d,.92,true);return}let limit=trailLimit(),covered=0,seen=0,step=6-+$('trailDensity').value;for(let i=idx-1;i>=0;i--){covered+=Math.hypot(data[i+1].x-data[i].x,data[i+1].y-data[i].y);if(covered>limit)break;if(data[i].sprite&&++seen%step===0)ghost(data[i],.72*(1-covered/limit),false)}}
-function ghost(d,a,last){if(d.sprite){let p=screen({x:d.sprite.x,y:d.sprite.y}),r=ov.getBoundingClientRect(),w=d.sprite.w/v.videoWidth*r.width,h=d.sprite.h/v.videoHeight*r.height;o.save();o.globalAlpha=last?.92:Math.min(.74,a);o.drawImage(d.sprite.canvas,p.x-w/2,p.y-h/2,w,h);o.restore();return}let p=screen(d),s=Math.max(10,Math.min(22,ov.clientWidth*.035));o.save();o.translate(p.x,p.y);o.rotate(d.heading);o.globalAlpha=last?1:.2;o.strokeStyle=last?'#fff':'#ff5067';o.lineWidth=2;o.strokeRect(-s,-s*.48,s*2,s*.96);o.restore()}
+function sampleIndexAtOrBefore(samples, time) {
+  let low = 0;
+  let high = samples.length;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (samples[mid].t <= time) low = mid + 1;
+    else high = mid;
+  }
+  return low - 1;
+}
+
+const strobeInterval = .25;
+const strobeTrack = { stamps: [], nextSlot: 1 };
+
+function collectStrobeStamps(track, samples, time, carLength) {
+  const minMovement = Math.max(2, carLength * .025);
+  const minSpacing = Math.max(2, carLength * .22);
+  while (track.nextSlot * strobeInterval <= time) {
+    const stampTime = track.nextSlot++ * strobeInterval;
+    const index = sampleIndexAtOrBefore(samples, stampTime);
+    const sample = samples[index];
+    if (!sample?.sprite || stampTime - sample.t > .085 || index < 1) continue;
+
+    const earlierIndex = sampleIndexAtOrBefore(samples, sample.t - .1);
+    const earlier = samples[earlierIndex < 0 ? index - 1 : earlierIndex];
+    if (sample.t - earlier.t > .19 || Math.hypot(sample.x - earlier.x, sample.y - earlier.y) < minMovement) continue;
+
+    // Keep the frame cadence, skipping positions too close to the last actual stamp.
+    const previous = track.stamps[track.stamps.length - 1]?.sample;
+    if (previous && Math.hypot(sample.x - previous.x, sample.y - previous.y) < minSpacing) continue;
+    track.stamps.push({ t: stampTime, sample });
+  }
+}
+
+function forEachStrobeStamp(stamps, samples, time, sourceEnd, options, drawStamp) {
+  const { lifetime, maxDistance } = options;
+  const end = Math.min(time, sourceEnd);
+  const current = samples[sampleIndexAtOrBefore(samples, end)];
+  if (!current || maxDistance <= 0) return;
+
+  const first = sampleIndexAtOrBefore(stamps, time - lifetime) + 1;
+  for (let i = first; i < stamps.length && stamps[i].t <= end; i++) {
+    const { t: stampTime, sample } = stamps[i];
+    const distance = current.pathDistance - sample.pathDistance;
+    if (distance >= maxDistance) continue;
+    const edge = Math.min(1, (maxDistance - distance) / (maxDistance * .2));
+    const distanceFade = edge * edge * (3 - 2 * edge);
+    drawStamp(sample, .9 * (1 - (time - stampTime) / lifetime) * distanceFade, stampTime);
+  }
+}
+
+function isStrobeSelected() {
+  return $('visualMode').value === 'strobe';
+}
+
+function drawStrobe(time, drawStamp) {
+  const carLength = Math.hypot(front.x - rear.x, front.y - rear.y);
+  forEachStrobeStamp(strobeTrack.stamps, data, time, v.duration, {
+    lifetime: strobeLifetime(),
+    maxDistance: carLength * Number($('strobeLen').value),
+  }, drawStamp);
+}
+
+function strobeLifetime() { return Number($('strobeTime').value); }
+
+const strobeEndFadeMs = 400;
+
+function strobeFinishDuration() {
+  let hasStamps = false;
+  drawStrobe(v.duration, () => { hasStamps = true; });
+  return hasStamps ? strobeEndFadeMs : 0;
+}
+
+function strobeFinishOpacity(elapsed) {
+  const progress = Math.min(1, elapsed / strobeEndFadeMs);
+  return 1 - progress * progress * (3 - 2 * progress);
+}
+
+function draw(strobeTime, opacity=1){if(!v.videoWidth)return;o.clearRect(0,0,ov.width,ov.height);if(!data.length||!front||!rear){if(roi&&!isAnalyzing){let a=screen(roi),b=screen({x:roi.x+roi.w,y:roi.y+roi.h});o.strokeStyle='#b7ff3c';o.lineWidth=2;o.setLineDash([7,5]);o.strokeRect(a.x,a.y,b.x-a.x,b.y-a.y);o.setLineDash([])}return}if(isStrobeSelected()){drawStrobe(typeof strobeTime==='number'?strobeTime:v.currentTime,(sample,alpha)=>ghost(sample,alpha*opacity,false));return}let idx=data.reduce((best,d,i)=>Math.abs(d.t-v.currentTime)<Math.abs(data[best].t-v.currentTime)?i:best,0);if($('visualMode').value==='chase'){let d=followerAt(v.currentTime);if(d)ghost(d,.92,true);return}let limit=trailLimit(),covered=0,seen=0,step=6-+$('trailDensity').value;for(let i=idx-1;i>=0;i--){covered+=Math.hypot(data[i+1].x-data[i].x,data[i+1].y-data[i].y);if(covered>limit)break;if(data[i].sprite&&++seen%step===0)ghost(data[i],.72*(1-covered/limit),false)}}
+function ghost(d,a,last){if(d.sprite){let p=screen({x:d.sprite.x,y:d.sprite.y}),r=ov.getBoundingClientRect(),w=d.sprite.w/v.videoWidth*r.width,h=d.sprite.h/v.videoHeight*r.height;o.save();o.globalAlpha=last?.92:a;o.drawImage(d.sprite.canvas,p.x-w/2,p.y-h/2,w,h);o.restore();return}let p=screen(d),s=Math.max(10,Math.min(22,ov.clientWidth*.035));o.save();o.translate(p.x,p.y);o.rotate(d.heading);o.globalAlpha=last?1:.2;o.strokeStyle=last?'#fff':'#ff5067';o.lineWidth=2;o.strokeRect(-s,-s*.48,s*2,s*.96);o.restore()}
 function angleColor(a){let n=Math.min(1,Math.abs(a||0)/65);return `hsl(${190-n*185} 95% 60%)`}
 let videoSelection;
 function waitForMedia(events, ready, begin, signal) {
@@ -153,7 +231,7 @@ async function saveVideo(blob, name) {
   download(blob, name);
   return 'downloaded';
 }
-function paintAfterimages(ctx,time,fadeTail=true,opacity=1,extent=1){let endFade=opacity,idx=data.reduce((best,d,i)=>Math.abs(d.t-time)<Math.abs(data[best].t-time)?i:best,0);if($('visualMode').value==='chase'){let d=followerAt(time);if(d?.sprite){ctx.save();ctx.globalAlpha=.92*endFade;ctx.drawImage(d.sprite.canvas,d.sprite.x-d.sprite.w/2,d.sprite.y-d.sprite.h/2,d.sprite.w,d.sprite.h);ctx.restore()}return}let limit=trailLimit()*extent;if(limit<=0)return;let covered=0,seen=0,step=6-+$('trailDensity').value;for(let i=idx-1;i>=0;i--){covered+=Math.hypot(data[i+1].x-data[i].x,data[i+1].y-data[i].y);if(covered>limit)break;let d=data[i];if(!d.sprite||++seen%step)continue;ctx.save();ctx.globalAlpha=.72*(1-covered/limit)*endFade;ctx.drawImage(d.sprite.canvas,d.sprite.x-d.sprite.w/2,d.sprite.y-d.sprite.h/2,d.sprite.w,d.sprite.h);ctx.restore()}}
+function paintAfterimages(ctx,time,fadeTail=true,opacity=1,extent=1){if(isStrobeSelected()){drawStrobe(time,(sample,alpha)=>{const sprite=sample.sprite;ctx.save();ctx.globalAlpha=alpha*opacity;ctx.drawImage(sprite.canvas,sprite.x-sprite.w/2,sprite.y-sprite.h/2,sprite.w,sprite.h);ctx.restore()});return}let endFade=opacity,idx=data.reduce((best,d,i)=>Math.abs(d.t-time)<Math.abs(data[best].t-time)?i:best,0);if($('visualMode').value==='chase'){let d=followerAt(time);if(d?.sprite){ctx.save();ctx.globalAlpha=.92*endFade;ctx.drawImage(d.sprite.canvas,d.sprite.x-d.sprite.w/2,d.sprite.y-d.sprite.h/2,d.sprite.w,d.sprite.h);ctx.restore()}return}let limit=trailLimit()*extent;if(limit<=0)return;let covered=0,seen=0,step=6-+$('trailDensity').value;for(let i=idx-1;i>=0;i--){covered+=Math.hypot(data[i+1].x-data[i].x,data[i+1].y-data[i].y);if(covered>limit)break;let d=data[i];if(!d.sprite||++seen%step)continue;ctx.save();ctx.globalAlpha=.72*(1-covered/limit)*endFade;ctx.drawImage(d.sprite.canvas,d.sprite.x-d.sprite.w/2,d.sprite.y-d.sprite.h/2,d.sprite.w,d.sprite.h);ctx.restore()}}
 let paintAfterimagesBase=paintAfterimages;paintAfterimages=(ctx,time,fadeTail=true,opacity=1,extent=1)=>{paintAfterimagesBase(ctx,time,fadeTail,opacity,extent);if(!introOverlay)return;let alpha=Math.max(0,1-(performance.now()-introOverlay.start)/introOverlay.duration);if(!alpha){releaseCanvas(introOverlay.card);introOverlay=null;return}ctx.save();ctx.globalAlpha=alpha;ctx.drawImage(introOverlay.card,0,0);ctx.restore()};
 $('trailLen').oninput = event => {
   $('trailLenVal').textContent = `車体 ${event.target.value} 台分`;
@@ -169,7 +247,7 @@ $('chaseDist').oninput = event => {
   draw();
 };
 
-const visualModes = ['trail', 'chase'];
+const visualModes = ['trail', 'strobe', 'chase'];
 function selectVisualMode(mode) {
   $('visualMode').value = mode;
   for (const key of visualModes) {
@@ -199,6 +277,14 @@ for (const [index, key] of visualModes.entries()) {
   };
 }
 $('visualMode').onchange = event => selectVisualMode(event.target.value);
+$('strobeLen').oninput = event => {
+  $('strobeLenVal').textContent = `車体 ${event.target.value} 台分`;
+  draw();
+};
+$('strobeTime').oninput = event => {
+  $('strobeTimeVal').textContent = `${Number(event.target.value)} 秒`;
+  draw();
+};
 selectVisualMode('trail');
 $('png').onclick=()=>{let c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;let z=c.getContext('2d');z.drawImage(v,0,0);paintAfterimages(z,v.currentTime,false);download(new Promise(r=>c.toBlob(r,'image/png')),'drift-afterimage.png')};
 $('webm').onclick=async()=>{let mp4Types=['video/mp4;codecs=avc1.42E01E','video/mp4'],type=mp4Types.find(t=>window.MediaRecorder&&MediaRecorder.isTypeSupported(t));if(!type){state('このブラウザはMP4書き出しに未対応です。Safariまたは最新版Chromeで開いてください。');return}let rate=+$('rate').value,c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;let z=c.getContext('2d'),stream=c.captureStream(rate),rec=new MediaRecorder(stream,{mimeType:type,videoBitsPerSecond:16000000}),chunks=[],oldRate=v.playbackRate;rec.ondataavailable=e=>e.data.size&&chunks.push(e.data);let done=new Promise(r=>rec.onstop=r),frame=(_,meta)=>{z.drawImage(v,0,0);paintAfterimages(z,meta?.mediaTime??v.currentTime);if(!v.paused&&!v.ended)v.requestVideoFrameCallback? v.requestVideoFrameCallback(frame):requestAnimationFrame(frame)};rec.start();$('webm').disabled=true;state(`${rate}fps・等速MP4を書き出し中…`);v.currentTime=0;v.playbackRate=1;await new Promise(r=>v.onseeked=r);v.onended=()=>{z.drawImage(v,0,0);paintAfterimages(z,v.duration);rec.stop()};await v.play();if(v.requestVideoFrameCallback)v.requestVideoFrameCallback(frame);else frame();await done;v.playbackRate=oldRate;download(new Blob(chunks,{type}),'drift-afterimage.mp4');$('webm').disabled=false;state('残像MP4を保存しました。')};
@@ -227,6 +313,7 @@ $('webm').onclick = async () => {
 async function analyzeAndExport(originalFile) {
   const rate = Number($('rate').value);
   const interval = 1 / rate;
+  const carLength = Math.hypot(front.x - rear.x, front.y - rear.y);
   const origin = { ...roi };
   const initialHeading = Math.atan2(front.y - (roi.y + roi.h / 2), front.x - (roi.x + roi.w / 2));
   const type = ['video/mp4;codecs=avc1.42E01E', 'video/mp4'].find(
@@ -321,7 +408,10 @@ async function analyzeAndExport(originalFile) {
               let drift = previous ? norm(heading - travel) : 0;
               if (drift > Math.PI / 2) drift -= Math.PI;
               if (drift < -Math.PI / 2) drift += Math.PI;
-              previous = { t: time, x: car.x, y: car.y, heading, travel, speed, drift: drift * 180 / Math.PI,
+              const pathDistance = previous
+                ? previous.pathDistance + Math.hypot(car.x - previous.x, car.y - previous.y)
+                : 0;
+              previous = { t: time, x: car.x, y: car.y, heading, travel, speed, pathDistance, drift: drift * 180 / Math.PI,
                 quality: car.n, vx, vy, sprite: captureSprite(frame, car) };
               data.push(previous);
               roi = { ...roi, x: car.x - roi.w / 2, y: car.y - roi.h / 2 };
@@ -329,6 +419,9 @@ async function analyzeAndExport(originalFile) {
             lastFrame = frame;
             lastSample = time;
             $('progress').textContent = `等速解析中… ${Math.round(time / v.duration * 100)}% / ${data.length} フレーム`;
+          }
+          if (time >= strobeTrack.nextSlot * strobeInterval) {
+            collectStrobeStamps(strobeTrack, data, time, carLength);
           }
           if (exporter) {
             const now = performance.now();
@@ -340,7 +433,7 @@ async function analyzeAndExport(originalFile) {
             exporter.ctx.drawImage(v, 0, 0);
             paintAfterimages(exporter.ctx, time);
           }
-          if (shouldTrack) draw();
+          if (shouldTrack || isStrobeSelected()) draw(time);
           nextFrame();
         } catch (error) {
           reject(error);
@@ -387,6 +480,9 @@ async function analyzeAndExport(originalFile) {
         message = '元動画の音声を合成できませんでした。無音の動画を保存できます。';
       }
     }
+    if (!exporter && isStrobeSelected()) {
+      await animateFrames(strobeFinishDuration(), rate, elapsed => draw(v.duration, strobeFinishOpacity(elapsed)));
+    }
     $('progress').textContent = message;
     $('csv').disabled = $('png').disabled = !data.length;
     render();
@@ -417,6 +513,8 @@ function releaseSprite(sprite) {
 }
 
 function releaseAnalysisImages() {
+  strobeTrack.stamps.length = 0;
+  strobeTrack.nextSlot = 1;
   for (const row of data) {
     releaseSprite(row.sprite);
     row.sprite = null;
@@ -449,9 +547,16 @@ async function fadeTrailOut(canvas, rate) {
   try {
     lead.getContext('2d').drawImage(v, 0, 0);
     const ctx = canvas.getContext('2d');
-    await animateFrames(1320, rate, elapsed => {
+    const duration = isStrobeSelected() ? strobeFinishDuration() : 1320;
+    await animateFrames(duration, rate, elapsed => {
       ctx.drawImage(lead, 0, 0);
-      paintAfterimages(ctx, v.duration, false, 1, 1 - Math.min(1, elapsed / 900));
+      if (isStrobeSelected()) {
+        const opacity = strobeFinishOpacity(elapsed);
+        paintAfterimages(ctx, v.duration, false, opacity);
+        draw(v.duration, opacity);
+      } else {
+        paintAfterimages(ctx, v.duration, false, 1, 1 - Math.min(1, elapsed / 900));
+      }
     });
   } finally { releaseCanvas(lead); }
 }
