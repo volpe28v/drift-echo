@@ -6,12 +6,12 @@
 <style>
 :root{--bg:#0b0e12;--panel:#131923;--line:#273141;--text:#f5f7fb;--muted:#9aa7b8;--lime:#b7ff3c;--orange:#ff7b29;--cyan:#3ce7ff;--red:#ff5067}*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 80% -20%,#1c3049 0,#0b0e12 45%);color:var(--text);font:15px/1.5 ui-sans-serif,system-ui,-apple-system,"Hiragino Sans",sans-serif}header{padding:28px max(5vw,22px) 20px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:18px;align-items:end}h1{margin:0;font-size:clamp(25px,4vw,42px);letter-spacing:.04em}h1 b{color:var(--lime)}header p{margin:4px 0 0;color:var(--muted)}.local{font-size:12px;color:var(--lime);border:1px solid #638e28;padding:5px 9px;border-radius:999px;white-space:nowrap}.app{display:grid;grid-template-columns:minmax(0,1050px);justify-content:center;padding:18px max(4vw,18px);max-width:1150px;margin:auto}.panel{background:color-mix(in srgb,var(--panel) 92%,transparent);border:1px solid var(--line);border-radius:14px;padding:16px;box-shadow:0 16px 45px #0004}.controls{align-self:start}.step{padding:13px 0;border-bottom:1px solid var(--line)}.step:last-child{border:0}.step h2{font-size:13px;letter-spacing:.08em;margin:0 0 10px;color:var(--lime);text-transform:uppercase}.step p{color:var(--muted);font-size:13px;margin:7px 0}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}button,.fileLabel,select,input{font:inherit}button,.fileLabel{border:1px solid #3b4a5d;background:#192231;color:var(--text);border-radius:8px;padding:9px 11px;cursor:pointer}button:hover,.fileLabel:hover{border-color:var(--lime)}button.primary{background:var(--lime);color:#0d1308;border-color:var(--lime);font-weight:700}button:disabled{opacity:.42;cursor:not-allowed}input[type=file]{display:none}input[type=range]{accent-color:var(--lime);max-width:140px}.value{font:ui-monospace,SFMono-Regular,monospace;color:var(--cyan);font-size:12px}.videoBox{position:relative;background:#06080b;border:1px solid var(--line);border-radius:14px;overflow:hidden;min-height:300px;display:grid;place-items:center}video{max-width:100%;max-height:68vh;display:block}#overlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}.videoBox.calibrate #overlay{pointer-events:auto;cursor:crosshair}.empty{padding:70px 20px;text-align:center;color:var(--muted)}.status{min-height:20px;font-size:12px;color:var(--cyan);margin:8px 0 0}.active{outline:2px solid var(--orange);outline-offset:2px}.hidden{display:none}@media(max-width:850px){header{align-items:flex-start;flex-direction:column}.videoBox{min-height:220px}}
 </style><style>.modeTabs{display:flex;margin:12px 0 4px}.modeTab{border-radius:0;flex:1;padding:9px 7px;color:var(--muted)}.modeTab:first-child{border-radius:8px 0 0 8px}.modeTab:last-child{border-radius:0 8px 8px 0}.modeTab.active{background:var(--lime);border-color:var(--lime);color:#0d1308;font-weight:700;outline:0}.localNote{margin:14px 0 0;color:var(--muted);font-size:12px;text-align:center}.brandTitle{font-family:"Bradley Hand","Comic Sans MS",cursive;font-style:italic;transform:rotate(-1.5deg);transform-origin:left center;letter-spacing:.02em}@media(max-width:600px){body{font-size:16px;padding-bottom:env(safe-area-inset-bottom)}header{padding:20px 18px 15px;gap:3px}header p{font-size:14px}.app{display:block;padding:10px 10px 24px;max-width:none}.panel{padding:0 13px;border-radius:12px}.step{padding:18px 0}.step h2{font-size:14px;margin-bottom:11px}.step p{font-size:14px;line-height:1.55;margin:9px 0}.fileLabel,button{min-height:48px;padding:11px 13px;display:inline-flex;align-items:center;justify-content:center}.fileLabel{width:100%}.videoBox{min-height:0;aspect-ratio:4/3;border-radius:10px}.videoBox video{width:100%;height:auto;max-height:62vh;object-fit:contain}.empty{padding:20px;font-size:14px}.modeTabs{margin:14px 0 8px}.modeTab{min-height:48px;padding:10px 6px;font-size:14px;line-height:1.2}.step input[type=range]{width:min(52vw,240px);max-width:none;min-height:28px;vertical-align:middle}.value{display:inline-block;min-width:7.5em;margin-left:3px}.row{display:block}.row button{width:100%;min-height:54px;margin-top:5px;font-weight:700}.localNote{margin:12px 0 0;padding:0 8px;font-size:12px;line-height:1.6}.status{font-size:13px;line-height:1.5}}</style></head>
-<body><header><div><h1 class="brandTitle">DRIFT <b>ECHO</b></h1><p>あなたのドリフトが、残響になる。</p><small style="display:block;margin-top:4px;color:var(--muted);font-size:11px;letter-spacing:.08em">v0.0.2</small></div></header>
+<body><header><div><h1 class="brandTitle">DRIFT <b>ECHO</b></h1><p>あなたのドリフトが、残響になる。</p><small style="display:block;margin-top:4px;color:var(--muted);font-size:11px;letter-spacing:.08em">v0.0.3</small></div></header>
 <main class="app"><aside class="panel controls">
 <div class="step"><h2>01 / 動画</h2><label class="fileLabel">動画ファイルを選択<input id="file" type="file" accept="video/mp4,video/quicktime,video/*"></label><p id="fileName">動画はまだ読み込まれていません。</p></div>
 <div class="step videoStep"><h2>02 / 車体を指定</h2><div hidden><button id="boxBtn" disabled>車体を囲む</button><button id="autoBtn" disabled>矩形内を自動認識</button><button id="colorBtn" disabled>車体色を採取</button><button id="frontBtn" disabled>前端を指定</button><button id="rearBtn" disabled>後端を指定</button><input id="carLen" type="hidden" value="155"><input id="tol" type="hidden" value="72"><span id="tolVal">72</span></div><p class="status" id="setupStatus">動画を選ぶと、車体をタップできます。</p><div id="box" class="videoBox"><div id="empty" class="empty">動画を読み込むと、ここに走りの軌跡が現れます。</div><video id="video" playsinline preload="auto"></video><canvas id="overlay"></canvas></div></div>
 <div class="step"><h2>03 / 解析</h2><input id="rate" type="hidden" value="30"><div class="modeTabs" role="tablist" aria-label="表示モード"><button id="trailTab" class="modeTab active" type="button" role="tab" aria-selected="true">残像モード</button><button id="chaseTab" class="modeTab" type="button" role="tab" aria-selected="false">擬似追走モード</button><select id="visualMode" hidden><option value="trail">残像モード</option><option value="chase">擬似追走モード</option></select></div><div id="trailSettings"><p>残像の長さ <input id="trailLen" type="range" min="1" max="8" value="6" step="1"> <span id="trailLenVal" class="value">車体 6 台分</span></p><p>残像の密度 <input id="trailDensity" type="range" min="0" max="5" value="0" step="1"> <span id="trailDensityVal" class="value">極薄</span></p></div><div id="chaseSettings" class="hidden"><p>追走遅延 <input id="chaseDist" type="range" min="1" max="8" value="4" step="1"> <span id="chaseDistVal" class="value">0.4 秒前の走り</span></p><p>擬似追走は指定時間前の自分の走りを、後ろの1台として表示します。</p></div><div class="row"><button id="analyze" class="primary" disabled>残響を描く</button></div><div id="progress" class="status"></div></div>
-<div class="step"><h2>04 / 出力</h2><div class="row"><button id="webm" disabled>動画を保存</button><span hidden><button id="csv" disabled>CSV</button><button id="png" disabled>PNG</button></span></div><p>動画の最後に、残響画像を挿入します。</p></div>
+<div class="step"><h2>04 / 出力</h2><div class="row"><button id="webm" disabled>動画を保存</button><span hidden><button id="csv" disabled>CSV</button><button id="png" disabled>PNG</button></span></div><div id="saveStatus" class="status" role="status"></div><p>動画の最後に、残響画像を挿入します。</p></div>
 </aside><p class="localNote">● 端末内で処理・外部送信なし</p></main>
 <script>
 /*! Includes Mediabunny 1.66.5 (MPL-2.0); source and license: https://www.npmjs.com/package/mediabunny/v/1.66.5 */
@@ -226,14 +226,128 @@ function trailLimit(){return Math.hypot(front.x-rear.x,front.y-rear.y)*+$('trail
 function draw(){if(!v.videoWidth)return;o.clearRect(0,0,ov.width,ov.height);if(!data.length){if(roi&&!isAnalyzing){let a=screen(roi),b=screen({x:roi.x+roi.w,y:roi.y+roi.h});o.strokeStyle='#b7ff3c';o.lineWidth=2;o.setLineDash([7,5]);o.strokeRect(a.x,a.y,b.x-a.x,b.y-a.y);o.setLineDash([])}return}let idx=data.reduce((best,d,i)=>Math.abs(d.t-v.currentTime)<Math.abs(data[best].t-v.currentTime)?i:best,0);if($('visualMode').value==='chase'){let d=followerAt(v.currentTime);if(d)ghost(d,.92,true);return}let limit=trailLimit(),covered=0,seen=0,step=6-+$('trailDensity').value;for(let i=idx-1;i>=0;i--){covered+=Math.hypot(data[i+1].x-data[i].x,data[i+1].y-data[i].y);if(covered>limit)break;if(data[i].sprite&&++seen%step===0)ghost(data[i],.72*(1-covered/limit),false)}}
 function ghost(d,a,last){if(d.sprite){let p=screen({x:d.sprite.x,y:d.sprite.y}),r=ov.getBoundingClientRect(),w=d.sprite.w/v.videoWidth*r.width,h=d.sprite.h/v.videoHeight*r.height;o.save();o.globalAlpha=last?.92:Math.min(.74,a);o.drawImage(d.sprite.canvas,p.x-w/2,p.y-h/2,w,h);o.restore();return}let p=screen(d),s=Math.max(10,Math.min(22,ov.clientWidth*.035));o.save();o.translate(p.x,p.y);o.rotate(d.heading);o.globalAlpha=last?1:.2;o.strokeStyle=last?'#fff':'#ff5067';o.lineWidth=2;o.strokeRect(-s,-s*.48,s*2,s*.96);o.restore()}
 function angleColor(a){let n=Math.min(1,Math.abs(a||0)/65);return `hsl(${190-n*185} 95% 60%)`}
-$('file').onchange=e=>{let f=e.target.files[0];if(!f)return;v.pause();v.onended=null;data=[];roi=color=front=rear=null;mode=null;backgroundFrame=backgroundSurface=null;spriteMaskState=null;introSprite=null;preparedMp4=null;$('analyze').disabled=true;$('autoBtn').disabled=true;$('csv').disabled=$('png').disabled=$('webm').disabled=true;if(objectURL)URL.revokeObjectURL(objectURL);objectURL=URL.createObjectURL(f);v.onloadedmetadata=()=>{size();['boxBtn','colorBtn','frontBtn','rearBtn'].forEach(x=>$(x).disabled=false);setMode('tap');if(v.duration>.01)v.currentTime=.01};v.onloadeddata=()=>size();v.src=objectURL;v.load();$('fileName').textContent=f.name+' / '+(f.size/1048576).toFixed(1)+' MB';$('empty').classList.add('hidden');v.classList.remove('hidden');};window.addEventListener('resize',size);new ResizeObserver(size).observe(v);v.addEventListener('timeupdate',draw);
+let videoSelection;
+function waitForMedia(events, ready, begin, signal) {
+  return new Promise((resolve, reject) => {
+    const cleanup = () => {
+      clearTimeout(timer);
+      for (const event of events) v.removeEventListener(event, check);
+      v.removeEventListener('error', failed);
+      signal?.removeEventListener('abort', cancelled);
+    };
+    const stop = error => { cleanup(); reject(error); };
+    const failed = () => stop(new Error(v.error?.message || 'Video could not be loaded'));
+    const cancelled = () => stop(new DOMException('Video selection changed', 'AbortError'));
+    const check = () => {
+      if (ready()) { cleanup(); resolve(); }
+    };
+    const timer = setTimeout(() => stop(new Error('Video load or seek timed out')), 15000);
+    if (signal?.aborted) { cancelled(); return; }
+    for (const event of events) v.addEventListener(event, check);
+    v.addEventListener('error', failed);
+    signal?.addEventListener('abort', cancelled, { once: true });
+    try {
+      begin();
+      if (v.error) failed();
+      else check();
+    } catch (error) { stop(error); }
+  });
+}
+
+async function loadSelectedVideo(url, signal) {
+  await waitForMedia(['loadedmetadata'], () => v.readyState >= 1, () => {
+    v.src = url;
+    v.load();
+  }, signal);
+  if (!v.videoWidth || !Number.isFinite(v.duration) || v.duration <= 0) {
+    throw new Error('No usable video track');
+  }
+  await seekVideo(Math.min(.01, v.duration / 2), signal);
+}
+
+function seekVideo(time, signal = videoSelection?.signal) {
+  const samePosition = Math.abs(v.currentTime - time) < .0001;
+  return waitForMedia(['seeked', 'loadeddata', 'canplay'], () => !v.seeking && v.readyState >= 2, () => {
+    if (!samePosition || v.readyState < 2) v.currentTime = time;
+  }, signal);
+}
+
+$('file').onchange = async event => {
+  const fileInput = event.target;
+  const file = fileInput.files[0];
+  if (!file || isAnalyzing) return;
+  videoSelection?.abort();
+  const selection = videoSelection = new AbortController();
+  v.pause();
+  v.onended = null;
+  releaseAnalysisImages();
+  data = [];
+  roi = color = front = rear = null;
+  mode = null;
+  releaseSprite(introSprite);
+  introSprite = null;
+  preparedMp4 = null;
+  $('box').classList.remove('calibrate');
+  $('saveStatus').textContent = $('progress').textContent = '';
+  for (const id of ['analyze', 'autoBtn', 'webm', 'csv', 'png', 'boxBtn', 'colorBtn', 'frontBtn', 'rearBtn']) $(id).disabled = true;
+  if (objectURL) URL.revokeObjectURL(objectURL);
+  const url = objectURL = URL.createObjectURL(file);
+  $('fileName').textContent = file.name + ' / ' + (file.size / 1048576).toFixed(1) + ' MB';
+  $('empty').classList.add('hidden');
+  v.classList.remove('hidden');
+  state('動画を読み込み中…');
+  try {
+    await loadSelectedVideo(url, selection.signal);
+    if (selection.signal.aborted) return;
+    size();
+    for (const id of ['boxBtn', 'colorBtn', 'frontBtn', 'rearBtn']) $(id).disabled = false;
+    setMode('tap');
+  } catch (error) {
+    if (selection.signal.aborted) return;
+    console.warn(error);
+    v.removeAttribute('src');
+    v.load();
+    URL.revokeObjectURL(url);
+    objectURL = null;
+    fileInput.value = '';
+    $('empty').classList.remove('hidden');
+    v.classList.add('hidden');
+    state('動画を読み込めませんでした。動画ファイルを選び直してください。');
+  }
+};
+window.addEventListener('resize', size);
+new ResizeObserver(size).observe(v);
+v.addEventListener('timeupdate', draw);
 function setMode(m){mode=m;$('box').classList.add('calibrate');['boxBtn','colorBtn','frontBtn','rearBtn'].forEach(x=>$(x).classList.toggle('active',x===m+'Btn'));state(m==='tap'?'車体の中央を1回タップしてください。':m==='box'?'ドラッグして車体全体を囲みます。':m==='color'?'車体の代表色（床や壁ではない色）をクリック。':m==='front'?'車体の前端をクリック。':'車体の後端をクリック。');}
 $('boxBtn').onclick=()=>setMode('box');$('colorBtn').onclick=()=>setMode('color');$('frontBtn').onclick=()=>setMode('front');$('rearBtn').onclick=()=>setMode('rear');let start=null;ov.onpointerdown=e=>{if(mode==='box'){start=pt(e);ov.setPointerCapture(e.pointerId)}else if(mode){let p=pt(e);if(mode==='color'){cv.width=v.videoWidth;cv.height=v.videoHeight;cx.drawImage(v,0,0);let z=cx.getImageData(Math.round(p.x),Math.round(p.y),1,1).data;color=[z[0],z[1],z[2]];state('色を採取しました。前端・後端を指定してください。')}else if(mode==='front'){front=p;state('前端を指定しました。次に後端を指定してください。')}else{rear=p;state('解析を開始できます。')}mode=null;$('box').classList.remove('calibrate');['boxBtn','colorBtn','frontBtn','rearBtn'].forEach(x=>$(x).classList.remove('active'));ready();draw()}};ov.onpointermove=e=>{if(start&&mode==='box'){let q=pt(e);roi={x:Math.min(start.x,q.x),y:Math.min(start.y,q.y),w:Math.abs(q.x-start.x),h:Math.abs(q.y-start.y)};draw()}};ov.onpointerup=()=>{if(start){start=null;mode=null;$('box').classList.remove('calibrate');$('boxBtn').classList.remove('active');$('autoBtn').disabled=false;state('車体を自動認識中…');draw();$('autoBtn').click()}};
 function ready(){$('analyze').disabled=!(roi&&front&&rear)}$('tol').oninput=e=>$('tolVal').textContent=e.target.value;
 ov.addEventListener('pointerup',()=>{if(roi)$('autoBtn').disabled=false});
 $('autoBtn').onclick=async()=>{if(!roi)return;let at=v.currentTime,original={...roi},start={x:roi.x+roi.w/2,y:roi.y+roi.h/2},last=null,best=null;v.pause();state('前後フレームから車体を探索中…');for(let n=0;n<=12;n++){v.currentTime=Math.min(v.duration-.001,at+n/12);await new Promise(r=>v.onseeked=r);let frame=grab();if(last){let c=motionCar(last,frame,start);if(c&&(!best||c.n>best.c.n))best={c,frame,time:v.currentTime}}last=frame}v.currentTime=at;if(!best){state('この先のフレームで十分な動きを検出できませんでした。車が動き始める位置でお試しください。');return}roi=original;let sprite=captureSprite(best.frame,best.c),bounds=null;if(sprite){let pixels=sprite.canvas.getContext('2d').getImageData(0,0,sprite.canvas.width,sprite.canvas.height).data,minX=sprite.canvas.width,minY=sprite.canvas.height,maxX=-1,maxY=-1;for(let y=0;y<sprite.canvas.height;y++)for(let x=0;x<sprite.canvas.width;x++)if(pixels[(y*sprite.canvas.width+x)*4+3]){minX=Math.min(minX,x);minY=Math.min(minY,y);maxX=Math.max(maxX,x);maxY=Math.max(maxY,y)}if(maxX>minX&&maxY>minY)bounds={x:best.c.x-sprite.w/2+minX/best.frame.scale,y:best.c.y-sprite.h/2+minY/best.frame.scale,w:(maxX-minX+1)/best.frame.scale,h:(maxY-minY+1)/best.frame.scale}}if(bounds){let pad=.12;roi={x:Math.max(0,bounds.x-bounds.w*pad),y:Math.max(0,bounds.y-bounds.h*pad),w:bounds.w*(1+pad*2),h:bounds.h*(1+pad*2)}}let travel=Math.atan2(best.c.y-start.y,best.c.x-start.x),axis=bodyAngle(best.frame,best.c,travel),heading=[axis,axis+Math.PI].reduce((x,y)=>Math.abs(norm(y-travel))<Math.abs(norm(x-travel))?y:x),length=Math.max(roi.w,roi.h)*.88;front={x:best.c.x+Math.cos(heading)*length/2,y:best.c.y+Math.sin(heading)*length/2};rear={x:best.c.x-Math.cos(heading)*length/2,y:best.c.y-Math.sin(heading)*length/2};state('差分が最も明確なフレームから車体を認識しました。前端・後端は必要に応じて微調整できます。');ready();draw()};
-$('autoBtn').onclick=async()=>{if(!roi)return;let at=v.currentTime,original={...roi},start={x:roi.x+roi.w/2,y:roi.y+roi.h/2},last=null,best=null;v.pause();state('矩形内の前後フレームから車体を探索中…');for(let n=0;n<=12;n++){v.currentTime=Math.min(v.duration-.001,at+n/12);await new Promise(r=>v.onseeked=r);let frame=grab();if(last){let c=motionCar(last,frame,start),near=c&&Math.abs(c.x-start.x)<original.w*.8&&Math.abs(c.y-start.y)<original.h*.8;if(near&&c.n>18){best={c,frame};break}}last=frame}v.currentTime=at;if(!best){state('矩形内で十分な車体の動きを検出できませんでした。車が動き始める位置でお試しください。');return}roi=original;let travel=Math.atan2(best.c.y-start.y,best.c.x-start.x),axis=bodyAngle(best.frame,best.c,travel),heading=[axis,axis+Math.PI].reduce((x,y)=>Math.abs(norm(y-travel))<Math.abs(norm(x-travel))?y:x),length=Math.max(original.w,original.h)*.88;front={x:start.x+Math.cos(heading)*length/2,y:start.y+Math.sin(heading)*length/2};rear={x:start.x-Math.cos(heading)*length/2,y:start.y-Math.sin(heading)*length/2};state('矩形は固定したまま、内部の差分から車体を認識しました。前端・後端は必要に応じて微調整できます。');ready();draw()};
-let recognizeCar=$('autoBtn').onclick;$('autoBtn').onclick=async()=>{await recognizeCar();if(front&&rear){introSprite=captureSprite(grab(),{x:roi.x+roi.w/2,y:roi.y+roi.h/2});spriteMaskState=null}if(roi){setMode('tap');state(front&&rear?'認識しました。必要なら車体をもう一度タップできます。':'もう一度、車体をタップしてください。')}};function tapRoi(p){let side=Math.max(96,Math.min(v.videoWidth,v.videoHeight)*.26);return{x:Math.max(0,Math.min(v.videoWidth-side,p.x-side/2)),y:Math.max(0,Math.min(v.videoHeight-side,p.y-side/2)),w:side,h:side}}ov.onpointerdown=e=>{if(isAnalyzing||mode!=='tap')return;let p=pt(e);roi=tapRoi(p);mode=null;$('box').classList.remove('calibrate');$('autoBtn').disabled=false;state('車体を自動認識中…');draw();$('autoBtn').click()};
+$('autoBtn').onclick=async(signal)=>{if(!roi)return;let at=v.currentTime,original={...roi},start={x:roi.x+roi.w/2,y:roi.y+roi.h/2},last=null,best=null;v.pause();state('矩形内の前後フレームから車体を探索中…');for(let n=0;n<=12;n++){await seekVideo(Math.min(v.duration-.001,at+n/12),signal);let frame=grab();if(last){let c=motionCar(last,frame,start),near=c&&Math.abs(c.x-start.x)<original.w*.8&&Math.abs(c.y-start.y)<original.h*.8;if(near&&c.n>18){best={c,frame};break}}last=frame}await seekVideo(at,signal);if(!best){state('矩形内で十分な車体の動きを検出できませんでした。車が動き始める位置でお試しください。');return}roi=original;let travel=Math.atan2(best.c.y-start.y,best.c.x-start.x),axis=bodyAngle(best.frame,best.c,travel),heading=[axis,axis+Math.PI].reduce((x,y)=>Math.abs(norm(y-travel))<Math.abs(norm(x-travel))?y:x),length=Math.max(original.w,original.h)*.88;front={x:start.x+Math.cos(heading)*length/2,y:start.y+Math.sin(heading)*length/2};rear={x:start.x-Math.cos(heading)*length/2,y:start.y-Math.sin(heading)*length/2};state('矩形は固定したまま、内部の差分から車体を認識しました。前端・後端は必要に応じて微調整できます。');ready();draw()};
+const recognizeCar = $('autoBtn').onclick;
+$('autoBtn').onclick = async () => {
+  const signal = videoSelection?.signal;
+  try {
+    await recognizeCar(signal);
+    if (signal?.aborted || !roi) return;
+    if (front && rear) {
+      releaseSprite(introSprite);
+      introSprite = captureSprite(grab(), { x: roi.x + roi.w / 2, y: roi.y + roi.h / 2 });
+      spriteMaskState = null;
+    }
+    setMode('tap');
+    state(front && rear ? '認識しました。必要なら車体をもう一度タップできます。' : 'もう一度、車体をタップしてください。');
+  } catch (error) {
+    if (signal?.aborted) return;
+    console.warn(error);
+    roi = front = rear = null;
+    ready();
+    setMode('tap');
+    draw();
+    state('動画の読み込みに失敗しました。車体をタップし直すか、動画を選び直してください。');
+  }
+};
+function tapRoi(p){let side=Math.max(96,Math.min(v.videoWidth,v.videoHeight)*.26);return{x:Math.max(0,Math.min(v.videoWidth-side,p.x-side/2)),y:Math.max(0,Math.min(v.videoHeight-side,p.y-side/2)),w:side,h:side}}ov.onpointerdown=e=>{if(isAnalyzing||mode!=='tap')return;let p=pt(e);front=rear=null;ready();roi=tapRoi(p);mode=null;$('box').classList.remove('calibrate');$('autoBtn').disabled=false;state('車体を自動認識中…');draw();$('autoBtn').click()};
 function grab(){let W=Math.min(640,v.videoWidth),H=Math.round(v.videoHeight*W/v.videoWidth);cv.width=W;cv.height=H;cx.drawImage(v,0,0,W,H);return{W,H,p:cx.getImageData(0,0,W,H).data,scale:W/v.videoWidth}}
 function motionCar(last,now,expect){if(!last)return null;let s=now.scale,rr={x:expect.x*s,y:expect.y*s,w:roi.w*s,h:roi.h*s},rad=Math.max(rr.w,rr.h)*2.6,sx=Math.max(1,Math.floor(rr.x-rad)),ex=Math.min(now.W-1,Math.ceil(rr.x+rad)),sy=Math.max(1,Math.floor(rr.y-rad)),ey=Math.min(now.H-1,Math.ceil(rr.y+rad)),sum=0,mx=0,my=0,n=0;for(let y=sy;y<ey;y+=2)for(let x=sx;x<ex;x+=2){let k=(y*now.W+x)*4,d=Math.abs(now.p[k]-last.p[k])+Math.abs(now.p[k+1]-last.p[k+1])+Math.abs(now.p[k+2]-last.p[k+2]);if(d>74){let near=Math.hypot(x-rr.x,y-rr.y),w=d*Math.max(.08,1-near/rad);sum+=w;mx+=x*w;my+=y*w;n++}}if(n<9||!sum)return null;return{x:mx/sum/s,y:my/sum/s,n}}
 function bodyAngle(frame,pos,fallback){let s=frame.scale,cx0=pos.x*s,cy0=pos.y*s,rx=roi.w*s*.72,ry=roi.h*s*.72,outerX=rx*1.45,outerY=ry*1.45,bg=[0,0,0],bn=0;for(let y=Math.max(0,Math.floor(cy0-outerY));y<Math.min(frame.H,Math.ceil(cy0+outerY));y+=4)for(let x=Math.max(0,Math.floor(cx0-outerX));x<Math.min(frame.W,Math.ceil(cx0+outerX));x+=4){if(Math.abs(x-cx0)<rx&&Math.abs(y-cy0)<ry)continue;let k=(y*frame.W+x)*4;bg[0]+=frame.p[k];bg[1]+=frame.p[k+1];bg[2]+=frame.p[k+2];bn++}if(!bn)return fallback;bg=bg.map(x=>x/bn);let pts=[];for(let y=Math.max(0,Math.floor(cy0-ry));y<Math.min(frame.H,Math.ceil(cy0+ry));y+=2)for(let x=Math.max(0,Math.floor(cx0-rx));x<Math.min(frame.W,Math.ceil(cx0+rx));x+=2){let k=(y*frame.W+x)*4,fromFloor=Math.hypot(frame.p[k]-bg[0],frame.p[k+1]-bg[1],frame.p[k+2]-bg[2]),fromColor=color?Math.hypot(frame.p[k]-color[0],frame.p[k+1]-color[1],frame.p[k+2]-color[2]):999;if(fromFloor>48||fromColor<+$('tol').value)pts.push([x,y])}if(pts.length<12)return fallback;let mx=0,my=0;pts.forEach(p=>{mx+=p[0];my+=p[1]});mx/=pts.length;my/=pts.length;let xx=0,xy=0,yy=0;pts.forEach(p=>{let x=p[0]-mx,y=p[1]-my;xx+=x*x;xy+=x*y;yy+=y*y});return .5*Math.atan2(2*xy,xx-yy)}
@@ -242,13 +356,48 @@ function waitFrame(){return new Promise(r=>v.requestVideoFrameCallback?r(v.reque
 $('analyze').onclick=async()=>{let rate=+$('rate').value,dt=1/rate,total=Math.ceil(v.duration*rate),prev=null,lastFrame=null,origin={...roi},head0=Math.atan2(front.y-(roi.y+roi.h/2),front.x-(roi.x+roi.w/2));data=[];$('analyze').disabled=true;v.pause();for(let i=0;i<total;i++){v.currentTime=Math.min(v.duration-.001,i*dt);await new Promise(r=>v.onseeked=r);let frame=grab(),guess=prev?{x:prev.x+(prev.vx||0)*dt,y:prev.y+(prev.vy||0)*dt}:{x:origin.x+origin.w/2,y:origin.y+origin.h/2},c=motionCar(lastFrame,frame,guess);if(c){let raw=bodyAngle(frame,c,prev?.heading??head0),cands=[raw,raw+Math.PI],heading=cands.reduce((a,b)=>Math.abs(norm(b-(prev?.heading??head0)))<Math.abs(norm(a-(prev?.heading??head0)))?b:a),speed=0,travel=prev?.travel??heading,vx=0,vy=0;if(prev){vx=(c.x-prev.x)/dt;vy=(c.y-prev.y)/dt;speed=Math.hypot(vx,vy);if(speed>1.2)travel=Math.atan2(vy,vx)}let delta=prev?norm(heading-travel):0;if(delta>Math.PI/2)delta-=Math.PI;if(delta<-Math.PI/2)delta+=Math.PI;let row={t:i*dt,x:c.x,y:c.y,heading,travel,speed,drift:delta*180/Math.PI,quality:c.n,vx,vy};row.sprite=captureSprite(frame,c);data.push(row);roi={x:c.x-roi.w/2,y:c.y-roi.h/2,w:roi.w,h:roi.h};prev=row}lastFrame=frame;if(i%Math.max(3,Math.round(rate/3))===0){$('progress').textContent=`解析中… ${Math.round((i+1)/total*100)}% / ${data.length} フレーム`;draw();await new Promise(r=>setTimeout(r,0))}}$('progress').textContent=`完了：${data.length}/${total} フレームを追跡（差分方式・${rate} fps）`;$('analyze').disabled=false;$('csv').disabled=$('png').disabled=$('webm').disabled=!data.length;render();draw()};
 function render(){}
 function scaleKmh(pxPerSecond){if(!front||!rear)return 0;let pxPerMm=Math.hypot(front.x-rear.x,front.y-rear.y)/+$('carLen').value;return pxPerSecond/pxPerMm*28*.0036}
-$('csv').onclick=()=>{let s='time_s,x_px,y_px,heading_deg,travel_deg,drift_deg,speed_px_s,scale_speed_kmh,quality\n'+data.map(d=>[d.t,d.x,d.y,d.heading*180/Math.PI,d.travel*180/Math.PI,d.drift,d.speed,scaleKmh(d.speed),d.quality].map(n=>Number(n).toFixed(3)).join(',')).join('\n');download(new Blob([s],{type:'text/csv'}),'drift-dna.csv')};function download(b,n){if(b instanceof Promise){b.then(x=>download(x,n));return}let a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=n;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)}async function saveVideo(b,n){let file=new File([b],n,{type:b.type||'video/mp4'}),share={files:[file],title:'DRIFT ECHO'};if(navigator.share&&navigator.canShare?.(share))try{await navigator.share(share);return true}catch(error){if(error?.name==='AbortError')return false}download(b,n);return true}
+$('csv').onclick=()=>{let s='time_s,x_px,y_px,heading_deg,travel_deg,drift_deg,speed_px_s,scale_speed_kmh,quality\n'+data.map(d=>[d.t,d.x,d.y,d.heading*180/Math.PI,d.travel*180/Math.PI,d.drift,d.speed,scaleKmh(d.speed),d.quality].map(n=>Number(n).toFixed(3)).join(',')).join('\n');download(new Blob([s],{type:'text/csv'}),'drift-dna.csv')};function download(b,n){if(b instanceof Promise){b.then(x=>download(x,n));return}let a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=n;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)}
+async function saveVideo(blob, name) {
+  const file = new File([blob], name, { type: 'video/mp4' });
+  const share = { files: [file], title: 'DRIFT ECHO' };
+  if (navigator.share && navigator.canShare?.(share)) {
+    try {
+      await navigator.share(share);
+      return 'shared';
+    } catch (error) {
+      if (error?.name === 'AbortError') return 'cancelled';
+    }
+  }
+  download(blob, name);
+  return 'downloaded';
+}
 function paintAfterimages(ctx,time,fadeTail=true,opacity=1,extent=1){let endFade=opacity,idx=data.reduce((best,d,i)=>Math.abs(d.t-time)<Math.abs(data[best].t-time)?i:best,0);if($('visualMode').value==='chase'){let d=followerAt(time);if(d?.sprite){ctx.save();ctx.globalAlpha=.92*endFade;ctx.drawImage(d.sprite.canvas,d.sprite.x-d.sprite.w/2,d.sprite.y-d.sprite.h/2,d.sprite.w,d.sprite.h);ctx.restore()}return}let limit=trailLimit()*extent;if(limit<=0)return;let covered=0,seen=0,step=6-+$('trailDensity').value;for(let i=idx-1;i>=0;i--){covered+=Math.hypot(data[i+1].x-data[i].x,data[i+1].y-data[i].y);if(covered>limit)break;let d=data[i];if(!d.sprite||++seen%step)continue;ctx.save();ctx.globalAlpha=.72*(1-covered/limit)*endFade;ctx.drawImage(d.sprite.canvas,d.sprite.x-d.sprite.w/2,d.sprite.y-d.sprite.h/2,d.sprite.w,d.sprite.h);ctx.restore()}}
-let paintAfterimagesBase=paintAfterimages;paintAfterimages=(ctx,time,fadeTail=true,opacity=1,extent=1)=>{paintAfterimagesBase(ctx,time,fadeTail,opacity,extent);if(!introOverlay)return;let alpha=Math.max(0,1-(performance.now()-introOverlay.start)/introOverlay.duration);if(!alpha){introOverlay=null;return}ctx.save();ctx.globalAlpha=alpha;ctx.drawImage(introOverlay.card,0,0);ctx.restore()};
+let paintAfterimagesBase=paintAfterimages;paintAfterimages=(ctx,time,fadeTail=true,opacity=1,extent=1)=>{paintAfterimagesBase(ctx,time,fadeTail,opacity,extent);if(!introOverlay)return;let alpha=Math.max(0,1-(performance.now()-introOverlay.start)/introOverlay.duration);if(!alpha){releaseCanvas(introOverlay.card);introOverlay=null;return}ctx.save();ctx.globalAlpha=alpha;ctx.drawImage(introOverlay.card,0,0);ctx.restore()};
 $('trailLen').oninput=e=>{$('trailLenVal').textContent=`車体 ${e.target.value} 台分`;draw()};$('trailDensity').oninput=e=>{let labels=['極薄','かなり薄い','薄い','標準','濃い','連続写真'];$('trailDensityVal').textContent=labels[e.target.value];draw()};$('chaseDist').oninput=e=>{$('chaseDistVal').textContent=`${(+e.target.value/10).toFixed(1)} 秒前の走り`;draw()};function selectVisualMode(mode){$('visualMode').value=mode;['trail','chase'].forEach(x=>{$(x+'Tab').classList.toggle('active',x===mode);$(x+'Tab').setAttribute('aria-selected',x===mode)});$('trailSettings').classList.toggle('hidden',mode!=='trail');$('chaseSettings').classList.toggle('hidden',mode!=='chase');draw()}$('trailTab').onclick=()=>selectVisualMode('trail');$('chaseTab').onclick=()=>selectVisualMode('chase');$('visualMode').onchange=e=>selectVisualMode(e.target.value);
 $('png').onclick=()=>{let c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;let z=c.getContext('2d');z.drawImage(v,0,0);paintAfterimages(z,v.currentTime,false);download(new Promise(r=>c.toBlob(r,'image/png')),'drift-afterimage.png')};
 $('webm').onclick=async()=>{let mp4Types=['video/mp4;codecs=avc1.42E01E','video/mp4'],type=mp4Types.find(t=>window.MediaRecorder&&MediaRecorder.isTypeSupported(t));if(!type){state('このブラウザはMP4書き出しに未対応です。Safariまたは最新版Chromeで開いてください。');return}let rate=+$('rate').value,c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;let z=c.getContext('2d'),stream=c.captureStream(rate),rec=new MediaRecorder(stream,{mimeType:type,videoBitsPerSecond:16000000}),chunks=[],oldRate=v.playbackRate;rec.ondataavailable=e=>e.data.size&&chunks.push(e.data);let done=new Promise(r=>rec.onstop=r),frame=(_,meta)=>{z.drawImage(v,0,0);paintAfterimages(z,meta?.mediaTime??v.currentTime);if(!v.paused&&!v.ended)v.requestVideoFrameCallback? v.requestVideoFrameCallback(frame):requestAnimationFrame(frame)};rec.start();$('webm').disabled=true;state(`${rate}fps・等速MP4を書き出し中…`);v.currentTime=0;v.playbackRate=1;await new Promise(r=>v.onseeked=r);v.onended=()=>{z.drawImage(v,0,0);paintAfterimages(z,v.duration);rec.stop()};await v.play();if(v.requestVideoFrameCallback)v.requestVideoFrameCallback(frame);else frame();await done;v.playbackRate=oldRate;download(new Blob(chunks,{type}),'drift-afterimage.mp4');$('webm').disabled=false;state('残像MP4を保存しました。')};
-let preparedMp4=null;$('webm').onclick=async()=>{if(!preparedMp4){state('先に解析を開始して、MP4を準備してください。');return}state('共有シートで「ビデオを保存」を選ぶと、写真に保存できます。');let saved=await saveVideo(preparedMp4,'drift-afterimage.mp4');if(saved)state('動画の保存を完了しました。')};
+let preparedMp4 = null;
+$('webm').onclick = async () => {
+  const video = preparedMp4;
+  if (!video || $('webm').disabled) return;
+  const status = $('saveStatus');
+  $('webm').disabled = true;
+  status.textContent = '';
+  try {
+    const result = await saveVideo(video, 'drift-afterimage.mp4');
+    if (preparedMp4 !== video) return;
+    status.textContent = {
+      shared: '保存先への受け渡しが完了しました。',
+      downloaded: 'ダウンロードを開始しました。',
+      cancelled: '保存をキャンセルしました。',
+    }[result];
+  } catch (error) {
+    console.warn(error);
+    if (preparedMp4 === video) status.textContent = '動画を保存できませんでした。もう一度お試しください。';
+  } finally {
+    if (preparedMp4 === video) $('webm').disabled = false;
+  }
+};
 async function analyzeAndExport(originalFile) {
   const rate = Number($('rate').value);
   const interval = 1 / rate;
@@ -259,11 +408,7 @@ async function analyzeAndExport(originalFile) {
   );
 
   v.pause();
-  if (v.currentTime !== 0 || v.seeking) {
-    const seeked = new Promise(resolve => v.addEventListener('seeked', resolve, { once: true }));
-    v.currentTime = 0;
-    await seeked;
-  }
+  await seekVideo(0);
   v.playbackRate = 1;
 
   let exporter;
@@ -285,26 +430,42 @@ async function analyzeAndExport(originalFile) {
       exporter = { canvas, ctx, stream };
       const recorder = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 16000000 });
       exporter.recorder = recorder;
-      const chunks = [];
+      const chunks = exporter.chunks = [];
       recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
       exporter.done = new Promise(resolve => {
-        recorder.onstop = () => resolve(new Blob(chunks, { type: 'video/mp4' }));
+        recorder.onstop = () => {
+          const result = new Blob(chunks, { type: 'video/mp4' });
+          chunks.length = 0;
+          resolve(result);
+        };
         recorder.onerror = () => resolve(null);
       });
       recordStart = performance.now();
       recorder.start();
-      await appendIntro(canvas, card);
       introOverlay = { card, start: null, duration: 1000 };
+      await appendIntro(canvas, card);
     }
 
     state('等速解析とMP4準備中…');
     await new Promise((resolve, reject) => {
       const onError = () => reject(v.error || new Error('Video playback failed'));
+      let playbackTimer;
+      let lastTime = -1;
+      const watchPlayback = () => {
+        if (v.currentTime <= lastTime) return;
+        lastTime = v.currentTime;
+        clearTimeout(playbackTimer);
+        playbackTimer = setTimeout(() => reject(new Error('Video playback stopped progressing')), 15000);
+      };
+      watchPlayback();
       v.addEventListener('ended', resolve, { once: true });
       v.addEventListener('error', onError, { once: true });
+      v.addEventListener('timeupdate', watchPlayback);
       removeListeners = () => {
+        clearTimeout(playbackTimer);
         v.removeEventListener('ended', resolve);
         v.removeEventListener('error', onError);
+        v.removeEventListener('timeupdate', watchPlayback);
       };
 
       function nextFrame() {
@@ -359,16 +520,32 @@ async function analyzeAndExport(originalFile) {
           reject(error);
         }
       }
-      v.play().then(nextFrame, reject);
+      v.play().then(() => { if (!v.paused && !v.ended) nextFrame(); }, reject);
     });
+    removeListeners();
+    lastFrame = previous = null;
 
     let message = 'このブラウザではMP4を書き出せません。';
     if (exporter) {
+      releaseCanvas(introOverlay?.card);
       introOverlay = null;
       await fadeTrailOut(exporter.canvas, rate);
-      await new Promise(resolve => appendEndCard(exporter.canvas, resolve));
+      await appendEndCard(exporter.canvas);
+      releaseAnalysisImages();
       if (exporter.recorder.state !== 'inactive') exporter.recorder.stop();
-      preparedMp4 = await exporter.done;
+      let finishTimer;
+      try {
+        preparedMp4 = await Promise.race([
+          exporter.done,
+          new Promise((_, reject) => {
+            finishTimer = setTimeout(() => reject(new Error('MP4 recorder did not finish')), 15000);
+          }),
+        ]);
+      } finally {
+        clearTimeout(finishTimer);
+      }
+      exporter.stream.getTracks().forEach(track => track.stop());
+      releaseCanvas(exporter.canvas);
       if (!preparedMp4?.size || driveStart === undefined) {
         preparedMp4 = null;
         throw new Error('No recording of the source video');
@@ -393,19 +570,124 @@ async function analyzeAndExport(originalFile) {
     cancelAnimationFrame(animationFrame);
     clearPendingVideoFrames();
     v.pause();
-    if (exporter?.recorder && exporter.recorder.state !== 'inactive') exporter.recorder.stop();
-    exporter?.stream.getTracks().forEach(track => track.stop());
+    if (exporter) {
+      const { recorder, stream, canvas, chunks } = exporter;
+      if (recorder) {
+        recorder.ondataavailable = recorder.onstop = recorder.onerror = null;
+        if (recorder.state !== 'inactive') recorder.stop();
+      }
+      stream.getTracks().forEach(track => track.stop());
+      if (chunks) chunks.length = 0;
+      releaseCanvas(canvas);
+    }
   }
 }
-async function buildBackground(){let origin=v.currentTime,frames=[],count=15;for(let i=0;i<count;i++){v.currentTime=Math.min(v.duration-.001,v.duration*(i+.5)/count);await new Promise(r=>v.onseeked=r);frames.push(grab());$('progress').textContent=`背景を生成中… ${i+1}/${count}`;await new Promise(r=>setTimeout(r,0))}let first=frames[0],out=new Uint8ClampedArray(first.p.length),noise=new Uint8Array(first.p.length/4),values=new Uint8Array(count),deviation=new Uint8Array(count);for(let k=0;k<out.length;k+=4){for(let c=0;c<3;c++){for(let i=0;i<count;i++)values[i]=frames[i].p[k+c];values.sort();out[k+c]=values[Math.floor(count/2)]}for(let i=0;i<count;i++)deviation[i]=Math.min(255,Math.abs(frames[i].p[k]-out[k])+Math.abs(frames[i].p[k+1]-out[k+1])+Math.abs(frames[i].p[k+2]-out[k+2]));deviation.sort();noise[k/4]=deviation[Math.floor(count/2)];out[k+3]=255}v.currentTime=origin;await new Promise(r=>v.onseeked=r);return{W:first.W,H:first.H,p:out,noise,scale:first.scale}}
+function releaseCanvas(canvas) {
+  if (canvas?.width || canvas?.height) canvas.width = canvas.height = 0;
+}
+
+function releaseSprite(sprite) {
+  releaseCanvas(sprite?.canvas);
+}
+
+function releaseAnalysisImages() {
+  for (const row of data) {
+    releaseSprite(row.sprite);
+    row.sprite = null;
+  }
+  releaseCanvas(backgroundSurface);
+  backgroundFrame = backgroundSurface = spriteMaskState = null;
+  releaseCanvas(cv);
+}
+async function buildBackground(){let origin=v.currentTime,frames=[],count=15;for(let i=0;i<count;i++){await seekVideo(Math.min(v.duration-.001,v.duration*(i+.5)/count));frames.push(grab());$('progress').textContent=`背景を生成中… ${i+1}/${count}`;await new Promise(r=>setTimeout(r,0))}let first=frames[0],out=new Uint8ClampedArray(first.p.length),noise=new Uint8Array(first.p.length/4),values=new Uint8Array(count),deviation=new Uint8Array(count);for(let k=0;k<out.length;k+=4){for(let c=0;c<3;c++){for(let i=0;i<count;i++)values[i]=frames[i].p[k+c];values.sort();out[k+c]=values[Math.floor(count/2)]}for(let i=0;i<count;i++)deviation[i]=Math.min(255,Math.abs(frames[i].p[k]-out[k])+Math.abs(frames[i].p[k+1]-out[k+1])+Math.abs(frames[i].p[k+2]-out[k+2]));deviation.sort();noise[k/4]=deviation[Math.floor(count/2)];out[k+3]=255}await seekVideo(origin);return{W:first.W,H:first.H,p:out,noise,scale:first.scale}}
 function drawCleanBackground(ctx,width,height){if(!backgroundFrame)return false;if(!backgroundSurface){backgroundSurface=document.createElement('canvas');backgroundSurface.width=backgroundFrame.W;backgroundSurface.height=backgroundFrame.H;let image=backgroundSurface.getContext('2d').createImageData(backgroundFrame.W,backgroundFrame.H);image.data.set(backgroundFrame.p);backgroundSurface.getContext('2d').putImageData(image,0,0)}ctx.drawImage(backgroundSurface,0,0,width,height);return true}
-function fadeTrailOut(canvas,rate){let z=canvas.getContext('2d'),lead=document.createElement('canvas');lead.width=canvas.width;lead.height=canvas.height;lead.getContext('2d').drawImage(v,0,0);return new Promise(resolve=>{let start=performance.now(),duration=900,hold=420,tick=()=>{let elapsed=performance.now()-start,progress=Math.min(1,elapsed/duration);z.clearRect(0,0,canvas.width,canvas.height);z.drawImage(lead,0,0);paintAfterimages(z,v.duration,false,1,1-progress);if(elapsed<duration+hold)setTimeout(tick,1000/rate);else resolve()};tick()})}
-async function resetVideoForAnalysis(){if(!objectURL)return;v.pause();v.onended=null;v.removeAttribute('src');v.load();let loaded=new Promise(r=>v.addEventListener('loadedmetadata',r,{once:true}));v.src=objectURL;v.load();await loaded;v.currentTime=.01;await new Promise(r=>v.onseeked=r)}
-function handTitle(x,W,y){x.save();x.translate(W/2,y);x.rotate(-.028);x.textAlign='center';x.fillStyle='#112f39';x.font=`italic 700 ${Math.max(28,W*.034)}px "Bradley Hand", "Comic Sans MS", cursive`;x.fillText('DRIFT ECHO',0,0);x.globalAlpha=.16;x.fillText('DRIFT ECHO',1.4,-.8);x.restore()}
-function endCard(canvas){let W=canvas.width,H=canvas.height,card=document.createElement('canvas');card.width=W;card.height=H;let x=card.getContext('2d');x.fillStyle='#fdfcf8';x.fillRect(0,0,W,H);let glow=x.createRadialGradient(W*.5,H*.45,0,W*.5,H*.45,Math.max(W,H)*.72);glow.addColorStop(0,'#fff');glow.addColorStop(1,'#f3f0e7');x.fillStyle=glow;x.fillRect(0,0,W,H);for(let i=0;i<data.length;i+=3){let d=data[i];if(!d.sprite)continue;x.save();x.globalAlpha=.15+.24*i/Math.max(1,data.length);x.globalCompositeOperation='multiply';x.drawImage(d.sprite.canvas,d.sprite.x-d.sprite.w/2,d.sprite.y-d.sprite.h/2,d.sprite.w,d.sprite.h);x.restore()}handTitle(x,W,H*.92);return card}
-function appendEndCard(canvas,finish){let card=endCard(canvas),last=document.createElement('canvas');last.width=canvas.width;last.height=canvas.height;last.getContext('2d').drawImage(canvas,0,0);let x=canvas.getContext('2d'),start=performance.now(),tick=()=>{let t=Math.min(1,(performance.now()-start)/500);x.clearRect(0,0,canvas.width,canvas.height);x.drawImage(last,0,0);x.globalAlpha=t;x.drawImage(card,0,0);x.globalAlpha=1;if(performance.now()-start<2000)setTimeout(tick,1000/30);else finish()};tick()}
+function animateFrames(duration, fps, paint) {
+  return new Promise((resolve, reject) => {
+    const start = performance.now();
+    function frame() {
+      try {
+        const elapsed = performance.now() - start;
+        paint(elapsed);
+        if (elapsed < duration) setTimeout(frame, 1000 / fps);
+        else resolve();
+      } catch (error) { reject(error); }
+    }
+    frame();
+  });
+}
+
+async function fadeTrailOut(canvas, rate) {
+  const lead = document.createElement('canvas');
+  lead.width = canvas.width;
+  lead.height = canvas.height;
+  try {
+    lead.getContext('2d').drawImage(v, 0, 0);
+    const ctx = canvas.getContext('2d');
+    await animateFrames(1320, rate, elapsed => {
+      ctx.drawImage(lead, 0, 0);
+      paintAfterimages(ctx, v.duration, false, 1, 1 - Math.min(1, elapsed / 900));
+    });
+  } finally { releaseCanvas(lead); }
+}
+async function resetVideoForAnalysis() {
+  v.pause();
+  v.removeAttribute('src');
+  v.load();
+  await loadSelectedVideo(objectURL, videoSelection?.signal);
+}
+function handTitle(ctx, width, y, whiteBackdrop = false) {
+  const fontSize = Math.max(28, width * .034);
+  ctx.save();
+  ctx.translate(width / 2, y);
+  ctx.rotate(-.028);
+  ctx.textAlign = 'center';
+  ctx.font = `italic 700 ${fontSize}px "Bradley Hand", "Comic Sans MS", cursive`;
+  if (whiteBackdrop) {
+    const radiusX = Math.max(width * .17, ctx.measureText('DRIFT ECHO').width * .76);
+    ctx.save();
+    ctx.translate(0, -fontSize * .34);
+    ctx.scale(radiusX, fontSize * 1.45);
+    const fade = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+    fade.addColorStop(0, '#fff');
+    fade.addColorStop(.58, '#fff');
+    fade.addColorStop(.78, 'rgba(255,255,255,.68)');
+    fade.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = fade;
+    ctx.fillRect(-1, -1, 2, 2);
+    ctx.restore();
+  }
+  ctx.fillStyle = '#112f39';
+  ctx.fillText('DRIFT ECHO', 0, 0);
+  ctx.globalAlpha = .16;
+  ctx.fillText('DRIFT ECHO', 1.4, -.8);
+  ctx.restore();
+}
+function endCard(canvas){let W=canvas.width,H=canvas.height,card=document.createElement('canvas');card.width=W;card.height=H;let x=card.getContext('2d');x.fillStyle='#fdfcf8';x.fillRect(0,0,W,H);let glow=x.createRadialGradient(W*.5,H*.45,0,W*.5,H*.45,Math.max(W,H)*.72);glow.addColorStop(0,'#fff');glow.addColorStop(1,'#f3f0e7');x.fillStyle=glow;x.fillRect(0,0,W,H);for(let i=0;i<data.length;i+=3){let d=data[i];if(!d.sprite)continue;x.save();x.globalAlpha=.15+.24*i/Math.max(1,data.length);x.globalCompositeOperation='multiply';x.drawImage(d.sprite.canvas,d.sprite.x-d.sprite.w/2,d.sprite.y-d.sprite.h/2,d.sprite.w,d.sprite.h);x.restore()}handTitle(x,W,H*.92,true);return card}
+async function appendEndCard(canvas) {
+  const card = endCard(canvas);
+  const last = document.createElement('canvas');
+  last.width = canvas.width;
+  last.height = canvas.height;
+  try {
+    last.getContext('2d').drawImage(canvas, 0, 0);
+    const ctx = canvas.getContext('2d');
+    await animateFrames(2000, 30, elapsed => {
+      ctx.drawImage(last, 0, 0);
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, elapsed / 500);
+      ctx.drawImage(card, 0, 0);
+      ctx.restore();
+    });
+  } finally {
+    releaseCanvas(card);
+    releaseCanvas(last);
+  }
+}
 function introCard(canvas){let W=canvas.width,H=canvas.height,card=document.createElement('canvas');card.width=W;card.height=H;let x=card.getContext('2d'),sprite=introSprite,heading=Math.atan2(front.y-rear.y,front.x-rear.x),w=Math.min(W*.42,(sprite?.w||roi.w)*2.3),h=(sprite?.h||roi.h)*w/(sprite?.w||roi.w),cx=W/2,cy=H*.47;x.fillStyle='#fdfcf8';x.fillRect(0,0,W,H);let glow=x.createRadialGradient(cx,cy,0,cx,cy,Math.max(W,H)*.6);glow.addColorStop(0,'#fff');glow.addColorStop(1,'#f0eee5');x.fillStyle=glow;x.fillRect(0,0,W,H);if(sprite){for(let i=3;i>0;i--){x.save();x.globalAlpha=.1*i;x.globalCompositeOperation='multiply';x.drawImage(sprite.canvas,cx-w/2-Math.cos(heading)*w*.13*i,cy-h/2-Math.sin(heading)*h*.13*i,w,h);x.restore()}x.drawImage(sprite.canvas,cx-w/2,cy-h/2,w,h)}handTitle(x,W,H*.84);return card}
-function appendIntro(canvas,card){return new Promise(resolve=>{let x=canvas.getContext('2d'),start=performance.now(),tick=()=>{x.clearRect(0,0,canvas.width,canvas.height);x.drawImage(card,0,0);if(performance.now()-start<900)setTimeout(tick,1000/30);else resolve(card)};tick()})}
+function appendIntro(canvas, card) {
+  const ctx = canvas.getContext('2d');
+  return animateFrames(900, 30, () => ctx.drawImage(card, 0, 0));
+}
 $('analyze').onclick = async () => {
   if (isAnalyzing) return;
   const fileInput = $('file');
@@ -413,6 +695,7 @@ $('analyze').onclick = async () => {
   if (!originalFile || !roi || !front || !rear) return;
 
   $('analyze').disabled = $('webm').disabled = fileInput.disabled = true;
+  $('saveStatus').textContent = '';
   preparedMp4 = null;
   spriteMaskState = null;
   introOverlay = null;
@@ -432,6 +715,8 @@ $('analyze').onclick = async () => {
     state('書き出しに失敗しました。もう一度お試しください。');
     $('progress').textContent = '';
   } finally {
+    releaseAnalysisImages();
+    releaseCanvas(introOverlay?.card);
     introOverlay = null;
     isAnalyzing = false;
     if (mode === 'tap') $('box').classList.add('calibrate');
