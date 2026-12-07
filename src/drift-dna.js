@@ -3,7 +3,26 @@ const state=t=>$('setupStatus').textContent=t; const norm=a=>Math.atan2(Math.sin
 function size(){let r=v.getBoundingClientRect(),box=$('box').getBoundingClientRect();ov.width=Math.round(r.width*devicePixelRatio);ov.height=Math.round(r.height*devicePixelRatio);ov.style.width=r.width+'px';ov.style.height=r.height+'px';ov.style.left=(r.left-box.left)+'px';ov.style.top=(r.top-box.top)+'px';ov.style.right='auto';ov.style.bottom='auto';o.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);draw()}
 function pt(e){let r=ov.getBoundingClientRect();return{x:(e.clientX-r.left)/r.width*v.videoWidth,y:(e.clientY-r.top)/r.height*v.videoHeight}}
 function screen(p){let r=ov.getBoundingClientRect();return{x:p.x/v.videoWidth*r.width,y:p.y/v.videoHeight*r.height}}
-function followerAt(time){let target=time-(+$('chaseDist').value/10),best=null;for(let d of data)if(d.sprite&&d.t<=time&&(!best||Math.abs(d.t-target)<Math.abs(best.t-target)))best=d;return target>0?best:null}
+const chaseSamples = [];
+
+function forEachFollower(samples, time, count, delay, drawFollower) {
+  for (let car = count; car >= 1; car--) {
+    const target = time - car * delay;
+    const index = sampleIndexAtOrBefore(samples, target);
+    if (index < 0) continue;
+
+    const before = samples[index];
+    const after = samples[index + 1];
+    const closest = after && after.t <= time && after.t - target < target - before.t ? after : before;
+    drawFollower(closest);
+  }
+}
+
+function drawFollowers(time, drawFollower) {
+  const count = Number($('chaseCount').value);
+  const delay = Number($('chaseDist').value) / 10;
+  forEachFollower(chaseSamples, time, count, delay, drawFollower);
+}
 function trailLimit(){return Math.hypot(front.x-rear.x,front.y-rear.y)*+$('trailLen').value*.5}
 function sampleIndexAtOrBefore(samples, time) {
   let low = 0;
@@ -83,7 +102,7 @@ function strobeFinishOpacity(elapsed) {
   return 1 - progress * progress * (3 - 2 * progress);
 }
 
-function draw(strobeTime, opacity=1){if(!v.videoWidth)return;o.clearRect(0,0,ov.width,ov.height);if(!data.length||!front||!rear){if(roi&&!isAnalyzing){let a=screen(roi),b=screen({x:roi.x+roi.w,y:roi.y+roi.h});o.strokeStyle='#b7ff3c';o.lineWidth=2;o.setLineDash([7,5]);o.strokeRect(a.x,a.y,b.x-a.x,b.y-a.y);o.setLineDash([])}return}if(isStrobeSelected()){drawStrobe(typeof strobeTime==='number'?strobeTime:v.currentTime,(sample,alpha)=>ghost(sample,alpha*opacity,false));return}let idx=data.reduce((best,d,i)=>Math.abs(d.t-v.currentTime)<Math.abs(data[best].t-v.currentTime)?i:best,0);if($('visualMode').value==='chase'){let d=followerAt(v.currentTime);if(d)ghost(d,.92,true);return}let limit=trailLimit(),covered=0,seen=0,step=6-+$('trailDensity').value;for(let i=idx-1;i>=0;i--){covered+=Math.hypot(data[i+1].x-data[i].x,data[i+1].y-data[i].y);if(covered>limit)break;if(data[i].sprite&&++seen%step===0)ghost(data[i],.72*(1-covered/limit),false)}}
+function draw(mediaTime, opacity=1){if(!v.videoWidth)return;o.clearRect(0,0,ov.width,ov.height);if(!data.length||!front||!rear){if(roi&&!isAnalyzing){let a=screen(roi),b=screen({x:roi.x+roi.w,y:roi.y+roi.h});o.strokeStyle='#b7ff3c';o.lineWidth=2;o.setLineDash([7,5]);o.strokeRect(a.x,a.y,b.x-a.x,b.y-a.y);o.setLineDash([])}return}if(isStrobeSelected()){drawStrobe(typeof mediaTime==='number'?mediaTime:v.currentTime,(sample,alpha)=>ghost(sample,alpha*opacity,false));return}if($('visualMode').value==='chase'){drawFollowers(typeof mediaTime==='number'?mediaTime:v.currentTime,sample=>ghost(sample,.92,true));return}let idx=data.reduce((best,d,i)=>Math.abs(d.t-v.currentTime)<Math.abs(data[best].t-v.currentTime)?i:best,0);let limit=trailLimit(),covered=0,seen=0,step=6-+$('trailDensity').value;for(let i=idx-1;i>=0;i--){covered+=Math.hypot(data[i+1].x-data[i].x,data[i+1].y-data[i].y);if(covered>limit)break;if(data[i].sprite&&++seen%step===0)ghost(data[i],.72*(1-covered/limit),false)}}
 function ghost(d,a,last){if(d.sprite){let p=screen({x:d.sprite.x,y:d.sprite.y}),r=ov.getBoundingClientRect(),w=d.sprite.w/v.videoWidth*r.width,h=d.sprite.h/v.videoHeight*r.height;o.save();o.globalAlpha=last?.92:a;o.drawImage(d.sprite.canvas,p.x-w/2,p.y-h/2,w,h);o.restore();return}let p=screen(d),s=Math.max(10,Math.min(22,ov.clientWidth*.035));o.save();o.translate(p.x,p.y);o.rotate(d.heading);o.globalAlpha=last?1:.2;o.strokeStyle=last?'#fff':'#ff5067';o.lineWidth=2;o.strokeRect(-s,-s*.48,s*2,s*.96);o.restore()}
 function angleColor(a){let n=Math.min(1,Math.abs(a||0)/65);return `hsl(${190-n*185} 95% 60%)`}
 let videoSelection;
@@ -231,7 +250,7 @@ async function saveVideo(blob, name) {
   download(blob, name);
   return 'downloaded';
 }
-function paintAfterimages(ctx,time,fadeTail=true,opacity=1,extent=1){if(isStrobeSelected()){drawStrobe(time,(sample,alpha)=>{const sprite=sample.sprite;ctx.save();ctx.globalAlpha=alpha*opacity;ctx.drawImage(sprite.canvas,sprite.x-sprite.w/2,sprite.y-sprite.h/2,sprite.w,sprite.h);ctx.restore()});return}let endFade=opacity,idx=data.reduce((best,d,i)=>Math.abs(d.t-time)<Math.abs(data[best].t-time)?i:best,0);if($('visualMode').value==='chase'){let d=followerAt(time);if(d?.sprite){ctx.save();ctx.globalAlpha=.92*endFade;ctx.drawImage(d.sprite.canvas,d.sprite.x-d.sprite.w/2,d.sprite.y-d.sprite.h/2,d.sprite.w,d.sprite.h);ctx.restore()}return}let limit=trailLimit()*extent;if(limit<=0)return;let covered=0,seen=0,step=6-+$('trailDensity').value;for(let i=idx-1;i>=0;i--){covered+=Math.hypot(data[i+1].x-data[i].x,data[i+1].y-data[i].y);if(covered>limit)break;let d=data[i];if(!d.sprite||++seen%step)continue;ctx.save();ctx.globalAlpha=.72*(1-covered/limit)*endFade;ctx.drawImage(d.sprite.canvas,d.sprite.x-d.sprite.w/2,d.sprite.y-d.sprite.h/2,d.sprite.w,d.sprite.h);ctx.restore()}}
+function paintAfterimages(ctx,time,fadeTail=true,opacity=1,extent=1){if(isStrobeSelected()){drawStrobe(time,(sample,alpha)=>{const sprite=sample.sprite;ctx.save();ctx.globalAlpha=alpha*opacity;ctx.drawImage(sprite.canvas,sprite.x-sprite.w/2,sprite.y-sprite.h/2,sprite.w,sprite.h);ctx.restore()});return}let endFade=opacity;if($('visualMode').value==='chase'){drawFollowers(time,({sprite})=>{ctx.save();ctx.globalAlpha=.92*endFade;ctx.drawImage(sprite.canvas,sprite.x-sprite.w/2,sprite.y-sprite.h/2,sprite.w,sprite.h);ctx.restore()});return}let idx=data.reduce((best,d,i)=>Math.abs(d.t-time)<Math.abs(data[best].t-time)?i:best,0);let limit=trailLimit()*extent;if(limit<=0)return;let covered=0,seen=0,step=6-+$('trailDensity').value;for(let i=idx-1;i>=0;i--){covered+=Math.hypot(data[i+1].x-data[i].x,data[i+1].y-data[i].y);if(covered>limit)break;let d=data[i];if(!d.sprite||++seen%step)continue;ctx.save();ctx.globalAlpha=.72*(1-covered/limit)*endFade;ctx.drawImage(d.sprite.canvas,d.sprite.x-d.sprite.w/2,d.sprite.y-d.sprite.h/2,d.sprite.w,d.sprite.h);ctx.restore()}}
 let paintAfterimagesBase=paintAfterimages;paintAfterimages=(ctx,time,fadeTail=true,opacity=1,extent=1)=>{paintAfterimagesBase(ctx,time,fadeTail,opacity,extent);if(!introOverlay)return;let alpha=Math.max(0,1-(performance.now()-introOverlay.start)/introOverlay.duration);if(!alpha){releaseCanvas(introOverlay.card);introOverlay=null;return}ctx.save();ctx.globalAlpha=alpha;ctx.drawImage(introOverlay.card,0,0);ctx.restore()};
 $('trailLen').oninput = event => {
   $('trailLenVal').textContent = `車体 ${event.target.value} 台分`;
@@ -243,7 +262,11 @@ $('trailDensity').oninput = event => {
   draw();
 };
 $('chaseDist').oninput = event => {
-  $('chaseDistVal').textContent = `${(Number(event.target.value) / 10).toFixed(1)} 秒前の走り`;
+  $('chaseDistVal').textContent = `${(Number(event.target.value) / 10).toFixed(1)} 秒間隔`;
+  draw();
+};
+$('chaseCount').oninput = event => {
+  $('chaseCountVal').textContent = `${event.target.value} 台`;
   draw();
 };
 
@@ -414,6 +437,7 @@ async function analyzeAndExport(originalFile) {
               previous = { t: time, x: car.x, y: car.y, heading, travel, speed, pathDistance, drift: drift * 180 / Math.PI,
                 quality: car.n, vx, vy, sprite: captureSprite(frame, car) };
               data.push(previous);
+              if (previous.sprite) chaseSamples.push(previous);
               roi = { ...roi, x: car.x - roi.w / 2, y: car.y - roi.h / 2 };
             }
             lastFrame = frame;
@@ -432,6 +456,7 @@ async function analyzeAndExport(originalFile) {
             }
             exporter.ctx.drawImage(v, 0, 0);
             paintAfterimages(exporter.ctx, time);
+            if (!introOverlay) paintModeLabel(exporter.ctx);
           }
           if (shouldTrack || isStrobeSelected()) draw(time);
           nextFrame();
@@ -513,6 +538,7 @@ function releaseSprite(sprite) {
 }
 
 function releaseAnalysisImages() {
+  chaseSamples.length = 0;
   strobeTrack.stamps.length = 0;
   strobeTrack.nextSlot = 1;
   for (const row of data) {
@@ -566,6 +592,27 @@ async function resetVideoForAnalysis() {
   v.load();
   await loadSelectedVideo(objectURL, videoSelection?.signal);
 }
+function paintModeLabel(ctx) {
+  const label = $('visualMode').selectedOptions[0]?.label;
+  if (!label) return;
+  const { width, height } = ctx.canvas;
+  const size = Math.min(width, height);
+  const fontSize = Math.max(10, Math.round(size * .032));
+  const inset = Math.max(6, Math.round(size * .027));
+  const padding = fontSize * .6;
+  const labelHeight = fontSize * 1.65;
+  ctx.save();
+  ctx.font = `600 ${fontSize}px system-ui, sans-serif`;
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  const labelWidth = ctx.measureText(label).width + 2 * padding;
+  ctx.fillStyle = 'rgba(251, 248, 239, .88)';
+  ctx.fillRect(width - inset - labelWidth, inset, labelWidth, labelHeight);
+  ctx.fillStyle = '#262925';
+  ctx.fillText(label, width - inset - padding, inset + labelHeight / 2);
+  ctx.restore();
+}
+
 function handTitle(ctx, width, y, whiteBackdrop = false) {
   const fontSize = Math.max(28, width * .034);
   ctx.save();

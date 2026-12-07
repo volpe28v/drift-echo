@@ -9,7 +9,7 @@
 <header class="masthead">
   <h1 class="brandTitle">DRIFT <b>ECHO</b></h1>
   <p>走った軌跡を、あなただけの作品に。</p>
-  <small class="version">v0.0.6</small>
+  <small class="version">v0.0.7</small>
 </header>
 <main class="app"><aside class="panel controls">
 <div class="step"><h2>01 / 動画</h2><label class="fileLabel">動画ファイルを選択<input id="file" type="file" accept="video/mp4,video/quicktime,video/*"></label><p id="fileName">動画はまだ読み込まれていません。</p></div>
@@ -32,7 +32,8 @@
   <div class="setting"><label for="strobeTime">残る時間</label><input id="strobeTime" type="range" min="2" max="30" value="5" step="1"><span id="strobeTimeVal" class="value">5 秒</span></div>
 </div>
 <div id="chaseSettings" class="modeSettings hidden" role="tabpanel" aria-labelledby="chaseTab">
-  <div class="setting"><label for="chaseDist">追走遅延</label><input id="chaseDist" type="range" min="1" max="8" value="4" step="1"><span id="chaseDistVal" class="value">0.4 秒前の走り</span></div>
+  <div class="setting"><label for="chaseCount">追走車の台数</label><input id="chaseCount" type="range" min="1" max="8" value="1" step="1"><span id="chaseCountVal" class="value">1 台</span></div>
+  <div class="setting"><label for="chaseDist">追走遅延</label><input id="chaseDist" type="range" min="1" max="8" value="4" step="1"><span id="chaseDistVal" class="value">0.4 秒間隔</span></div>
 </div>
 <div class="row"><button id="analyze" class="primary" disabled>残響を描く</button></div>
 <div id="progress" class="status" role="status"></div>
