@@ -181,6 +181,8 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 video { display: block; max-width: 100%; max-height: 68vh; width: auto; height: auto; }
 #overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .videoBox.calibrate #overlay { pointer-events: auto; cursor: crosshair; }
+.videoBox.manual-box #overlay { touch-action: none; }
+.manualSelect { margin: 6px 0; }
 .empty { padding: 32px 16px; color: var(--soft-ink); text-align: center; font-size: 14px; }
 .empty:not(.hidden) + video { display: none; }
 .status, .step p.status { margin: 8px 0 0; color: #625138; font-size: 13px; }
@@ -217,7 +219,13 @@ video { display: block; max-width: 100%; max-height: 68vh; width: auto; height: 
 </header>
 <main class="app"><aside class="panel controls">
 <div class="step"><h2>01 / 動画</h2><label class="fileLabel">動画ファイルを選択<input id="file" type="file" accept="video/mp4,video/quicktime,video/*"></label><p id="fileName">動画はまだ読み込まれていません。</p></div>
-<div class="step videoStep"><h2>02 / 車体を指定</h2><div hidden><button id="boxBtn" disabled>車体を囲む</button><button id="autoBtn" disabled>矩形内を自動認識</button><button id="colorBtn" disabled>車体色を採取</button><button id="frontBtn" disabled>前端を指定</button><button id="rearBtn" disabled>後端を指定</button><input id="carLen" type="hidden" value="155"><input id="tol" type="hidden" value="72"><span id="tolVal">72</span></div><p class="status" id="setupStatus">動画を選ぶと、車体をタップできます。</p><div id="box" class="videoBox"><div id="empty" class="empty">動画を読み込むと、ここに走りの軌跡が現れます。</div><video id="video" playsinline preload="auto"></video><canvas id="overlay"></canvas></div></div>
+<div class="step videoStep">
+<h2>02 / 車体を指定</h2>
+<input id="carLen" type="hidden" value="155"><input id="tol" type="hidden" value="72">
+<p class="status" id="setupStatus">動画を選ぶと、車体をタップできます。</p>
+<button id="boxBtn" class="manualSelect" type="button" hidden>手動で囲む</button>
+<div id="box" class="videoBox"><div id="empty" class="empty">動画を読み込むと、ここに走りの軌跡が現れます。</div><video id="video" playsinline preload="auto"></video><canvas id="overlay"></canvas></div>
+</div>
 <div class="step">
 <h2>03 / 演出</h2>
 <input id="rate" type="hidden" value="30">
@@ -611,13 +619,16 @@ $('file').onchange = async event => {
   releaseAnalysisImages();
   data = [];
   roi = color = front = rear = null;
+  manualBoxStart = selectedCarBox = selectedCarShape = null;
   mode = null;
   releaseSprite(introSprite);
   introSprite = null;
   preparedMp4 = null;
   $('box').classList.remove('calibrate');
+  $('box').classList.remove('manual-box');
+  $('boxBtn').hidden = true;
   $('saveStatus').textContent = $('progress').textContent = '';
-  for (const id of ['analyze', 'autoBtn', 'webm', 'csv', 'png', 'boxBtn', 'colorBtn', 'frontBtn', 'rearBtn']) $(id).disabled = true;
+  for (const id of ['analyze', 'webm', 'csv', 'png', 'boxBtn']) $(id).disabled = true;
   if (objectURL) URL.revokeObjectURL(objectURL);
   const url = objectURL = URL.createObjectURL(file);
   $('fileName').textContent = file.name + ' / ' + (file.size / 1048576).toFixed(1) + ' MB';
@@ -628,7 +639,7 @@ $('file').onchange = async event => {
     await loadSelectedVideo(url, selection.signal);
     if (selection.signal.aborted) return;
     size();
-    for (const id of ['boxBtn', 'colorBtn', 'frontBtn', 'rearBtn']) $(id).disabled = false;
+    $('boxBtn').hidden = false;
     setMode('tap');
   } catch (error) {
     if (selection.signal.aborted) return;
@@ -646,40 +657,308 @@ $('file').onchange = async event => {
 window.addEventListener('resize', size);
 new ResizeObserver(size).observe(v);
 v.addEventListener('timeupdate', draw);
-function setMode(m){mode=m;$('box').classList.add('calibrate');['boxBtn','colorBtn','frontBtn','rearBtn'].forEach(x=>$(x).classList.toggle('active',x===m+'Btn'));state(m==='tap'?'車体の中央を1回タップしてください。':m==='box'?'ドラッグして車体全体を囲みます。':m==='color'?'車体の代表色（床や壁ではない色）をクリック。':m==='front'?'車体の前端をクリック。':'車体の後端をクリック。');}
-$('boxBtn').onclick=()=>setMode('box');$('colorBtn').onclick=()=>setMode('color');$('frontBtn').onclick=()=>setMode('front');$('rearBtn').onclick=()=>setMode('rear');let start=null;ov.onpointerdown=e=>{if(mode==='box'){start=pt(e);ov.setPointerCapture(e.pointerId)}else if(mode){let p=pt(e);if(mode==='color'){cv.width=v.videoWidth;cv.height=v.videoHeight;cx.drawImage(v,0,0);let z=cx.getImageData(Math.round(p.x),Math.round(p.y),1,1).data;color=[z[0],z[1],z[2]];state('色を採取しました。前端・後端を指定してください。')}else if(mode==='front'){front=p;state('前端を指定しました。次に後端を指定してください。')}else{rear=p;state('解析を開始できます。')}mode=null;$('box').classList.remove('calibrate');['boxBtn','colorBtn','frontBtn','rearBtn'].forEach(x=>$(x).classList.remove('active'));ready();draw()}};ov.onpointermove=e=>{if(start&&mode==='box'){let q=pt(e);roi={x:Math.min(start.x,q.x),y:Math.min(start.y,q.y),w:Math.abs(q.x-start.x),h:Math.abs(q.y-start.y)};draw()}};ov.onpointerup=()=>{if(start){start=null;mode=null;$('box').classList.remove('calibrate');$('boxBtn').classList.remove('active');$('autoBtn').disabled=false;state('車体を自動認識中…');draw();$('autoBtn').click()}};
-function ready(){$('analyze').disabled=!(roi&&front&&rear)}$('tol').oninput=e=>$('tolVal').textContent=e.target.value;
-ov.addEventListener('pointerup',()=>{if(roi)$('autoBtn').disabled=false});
-$('autoBtn').onclick=async()=>{if(!roi)return;let at=v.currentTime,original={...roi},start={x:roi.x+roi.w/2,y:roi.y+roi.h/2},last=null,best=null;v.pause();state('前後フレームから車体を探索中…');for(let n=0;n<=12;n++){v.currentTime=Math.min(v.duration-.001,at+n/12);await new Promise(r=>v.onseeked=r);let frame=grab();if(last){let c=motionCar(last,frame,start);if(c&&(!best||c.n>best.c.n))best={c,frame,time:v.currentTime}}last=frame}v.currentTime=at;if(!best){state('この先のフレームで十分な動きを検出できませんでした。車が動き始める位置でお試しください。');return}roi=original;let sprite=captureSprite(best.frame,best.c),bounds=null;if(sprite){let pixels=sprite.canvas.getContext('2d').getImageData(0,0,sprite.canvas.width,sprite.canvas.height).data,minX=sprite.canvas.width,minY=sprite.canvas.height,maxX=-1,maxY=-1;for(let y=0;y<sprite.canvas.height;y++)for(let x=0;x<sprite.canvas.width;x++)if(pixels[(y*sprite.canvas.width+x)*4+3]){minX=Math.min(minX,x);minY=Math.min(minY,y);maxX=Math.max(maxX,x);maxY=Math.max(maxY,y)}if(maxX>minX&&maxY>minY)bounds={x:best.c.x-sprite.w/2+minX/best.frame.scale,y:best.c.y-sprite.h/2+minY/best.frame.scale,w:(maxX-minX+1)/best.frame.scale,h:(maxY-minY+1)/best.frame.scale}}if(bounds){let pad=.12;roi={x:Math.max(0,bounds.x-bounds.w*pad),y:Math.max(0,bounds.y-bounds.h*pad),w:bounds.w*(1+pad*2),h:bounds.h*(1+pad*2)}}let travel=Math.atan2(best.c.y-start.y,best.c.x-start.x),axis=bodyAngle(best.frame,best.c,travel),heading=[axis,axis+Math.PI].reduce((x,y)=>Math.abs(norm(y-travel))<Math.abs(norm(x-travel))?y:x),length=Math.max(roi.w,roi.h)*.88;front={x:best.c.x+Math.cos(heading)*length/2,y:best.c.y+Math.sin(heading)*length/2};rear={x:best.c.x-Math.cos(heading)*length/2,y:best.c.y-Math.sin(heading)*length/2};state('差分が最も明確なフレームから車体を認識しました。前端・後端は必要に応じて微調整できます。');ready();draw()};
-$('autoBtn').onclick=async(signal)=>{if(!roi)return;let at=v.currentTime,original={...roi},start={x:roi.x+roi.w/2,y:roi.y+roi.h/2},last=null,best=null;v.pause();state('矩形内の前後フレームから車体を探索中…');for(let n=0;n<=12;n++){await seekVideo(Math.min(v.duration-.001,at+n/12),signal);let frame=grab();if(last){let c=motionCar(last,frame,start),near=c&&Math.abs(c.x-start.x)<original.w*.8&&Math.abs(c.y-start.y)<original.h*.8;if(near&&c.n>18){best={c,frame};break}}last=frame}await seekVideo(at,signal);if(!best){state('矩形内で十分な車体の動きを検出できませんでした。車が動き始める位置でお試しください。');return}roi=original;let travel=Math.atan2(best.c.y-start.y,best.c.x-start.x),axis=bodyAngle(best.frame,best.c,travel),heading=[axis,axis+Math.PI].reduce((x,y)=>Math.abs(norm(y-travel))<Math.abs(norm(x-travel))?y:x),length=Math.max(original.w,original.h)*.88;front={x:start.x+Math.cos(heading)*length/2,y:start.y+Math.sin(heading)*length/2};rear={x:start.x-Math.cos(heading)*length/2,y:start.y-Math.sin(heading)*length/2};state('矩形は固定したまま、内部の差分から車体を認識しました。前端・後端は必要に応じて微調整できます。');ready();draw()};
-const recognizeCar = $('autoBtn').onclick;
-$('autoBtn').onclick = async () => {
-  const signal = videoSelection?.signal;
-  try {
-    await recognizeCar(signal);
-    if (signal?.aborted || !roi) return;
-    if (front && rear) {
-      releaseSprite(introSprite);
-      introSprite = captureSprite(grab(), { x: roi.x + roi.w / 2, y: roi.y + roi.h / 2 });
-      spriteMaskState = null;
+let manualBoxStart = null;
+let selectedCarBox = null;
+let selectedCarShape = null;
+
+function setMode(next) {
+  mode = next;
+  $('box').classList.toggle('calibrate', Boolean(next));
+  $('box').classList.toggle('manual-box', next === 'box');
+  $('boxBtn').disabled = !next || isAnalyzing;
+  $('boxBtn').textContent = next === 'box' ? 'タップで指定' : '手動で囲む';
+  if (next === 'tap') state('車体の中央を1回タップしてください。');
+  if (next === 'box') state('ドラッグして車体全体を囲みます。');
+  ready();
+}
+
+function ready() {
+  $('analyze').disabled = isAnalyzing || mode !== 'tap' || !(roi && front && rear);
+}
+
+function grabSelectionFrame() {
+  const scale = Math.min(1, 360 / Math.max(v.videoWidth, v.videoHeight));
+  return grab(Math.max(1, Math.round(v.videoWidth * scale)));
+}
+
+function addSelectionComparison(reference, comparison, votes) {
+  const { W, H, p } = reference;
+  const changes = new Uint8Array(W * H);
+  let changed = 0;
+  let border = 0;
+  let changedBorder = 0;
+  const rim = Math.max(2, Math.round(Math.min(W, H) * .06));
+  for (let y = 0, at = 0; y < H; y++) {
+    for (let x = 0; x < W; x++, at++) {
+      const k = at * 4;
+      const diff = Math.abs(p[k] - comparison.p[k]) + Math.abs(p[k + 1] - comparison.p[k + 1])
+        + Math.abs(p[k + 2] - comparison.p[k + 2]);
+      const different = diff > 62;
+      if (different) { changes[at] = 1; changed++; }
+      if (x < rim || x >= W - rim || y < rim || y >= H - rim) {
+        border++;
+        if (different) changedBorder++;
+      }
     }
-    setMode('tap');
-    state(front && rear ? '認識しました。必要なら車体をもう一度タップできます。' : 'もう一度、車体をタップしてください。');
+  }
+  // Broad movement at the frame edges is often a camera move or a cut.
+  if (changed > W * H * .26 && changedBorder > border * .52) return false;
+  for (let i = 0; i < votes.length; i++) votes[i] += changes[i];
+  return true;
+}
+
+function selectConnectedCar(frame, votes, comparisons, tap) {
+  if (!comparisons) return null;
+  const { W, H, scale } = frame;
+  const majority = Math.min(2, comparisons);
+  const dilated = new Uint8Array(votes.length);
+  const mask = new Uint8Array(votes.length);
+  // Close narrow gaps in the silhouette without merging distant motion.
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x;
+    if (votes[i] < majority) continue;
+    dilated[i] = 1;
+    if (x) dilated[i - 1] = 1;
+    if (x + 1 < W) dilated[i + 1] = 1;
+    if (y) dilated[i - W] = 1;
+    if (y + 1 < H) dilated[i + W] = 1;
+  }
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x;
+    if (dilated[i] && (!x || dilated[i - 1]) && (x + 1 === W || dilated[i + 1])
+      && (!y || dilated[i - W]) && (y + 1 === H || dilated[i + W])) mask[i] = 1;
+  }
+
+  const tapX = Math.max(0, Math.min(W - 1, Math.round(tap.x * scale)));
+  const tapY = Math.max(0, Math.min(H - 1, Math.round(tap.y * scale)));
+  const tolerance = Math.max(2, Math.round(Math.min(W, H) * .04));
+  let nearest = -1;
+  let minDistance = tolerance * tolerance + 1;
+  for (let y = Math.max(0, tapY - tolerance); y <= Math.min(H - 1, tapY + tolerance); y++) {
+    for (let x = Math.max(0, tapX - tolerance); x <= Math.min(W - 1, tapX + tolerance); x++) {
+      const d = (x - tapX) ** 2 + (y - tapY) ** 2;
+      if (mask[y * W + x] && d < minDistance) {
+        nearest = y * W + x;
+        minDistance = d;
+      }
+    }
+  }
+  if (nearest < 0) return null;
+
+  const pixels = new Int32Array(mask.length);
+  let count = 1;
+  pixels[0] = nearest;
+  mask[nearest] = 0;
+  let left = W, top = H, right = 0, bottom = 0;
+  let sumX = 0, sumY = 0, xx = 0, xy = 0, yy = 0;
+  for (let n = 0; n < count; n++) {
+    const i = pixels[n];
+    const x = i % W;
+    const y = Math.floor(i / W);
+    left = Math.min(left, x);
+    right = Math.max(right, x + 1);
+    top = Math.min(top, y);
+    bottom = Math.max(bottom, y + 1);
+    sumX += x; sumY += y; xx += x * x; xy += x * y; yy += y * y;
+    for (let row = Math.max(0, y - 1); row <= Math.min(H - 1, y + 1); row++) {
+      for (let col = Math.max(0, x - 1); col <= Math.min(W - 1, x + 1); col++) {
+        const neighbor = row * W + col;
+        if (mask[neighbor]) {
+          mask[neighbor] = 0;
+          pixels[count++] = neighbor;
+        }
+      }
+    }
+  }
+  const w = right - left;
+  const h = bottom - top;
+  if (w < 5 || h < 5 || count < 24 || count > mask.length * .76 || count < w * h * .22) return null;
+
+  const heading = .5 * Math.atan2(2 * (xy - sumX * sumY / count), xx - yy - (sumX ** 2 - sumY ** 2) / count);
+  const c = Math.cos(heading), s = Math.sin(heading);
+  let alongMin = Infinity, acrossMin = Infinity, alongMax = -Infinity, acrossMax = -Infinity;
+  for (let i = 0; i < count; i++) {
+    const x = pixels[i] % W, y = Math.floor(pixels[i] / W);
+    const along = c * x + s * y, across = -s * x + c * y;
+    alongMin = Math.min(alongMin, along); alongMax = Math.max(alongMax, along);
+    acrossMin = Math.min(acrossMin, across); acrossMax = Math.max(acrossMax, across);
+  }
+  return {
+    pixels: pixels.subarray(0, count), left, top, w, h, heading,
+    length: (alongMax - alongMin + 1) / scale,
+    breadth: (acrossMax - acrossMin + 1) / scale,
+  };
+}
+
+function captureSelectionSprite(frame, car) {
+  const canvas = document.createElement('canvas');
+  canvas.width = car.w;
+  canvas.height = car.h;
+  const ctx = canvas.getContext('2d');
+  const image = ctx.createImageData(car.w, car.h);
+  for (const index of car.pixels) {
+    const x = index % frame.W - car.left;
+    const y = Math.floor(index / frame.W) - car.top;
+    const target = (y * car.w + x) * 4;
+    const source = index * 4;
+    image.data[target] = frame.p[source];
+    image.data[target + 1] = frame.p[source + 1];
+    image.data[target + 2] = frame.p[source + 2];
+    image.data[target + 3] = 235;
+  }
+  ctx.putImageData(image, 0, 0);
+  return {
+    canvas, x: (car.left + car.w / 2) / frame.scale, y: (car.top + car.h / 2) / frame.scale,
+    w: car.w / frame.scale, h: car.h / frame.scale,
+  };
+}
+
+function confirmCar(box, heading, length, shape, sprite) {
+  selectedCarBox = { ...box };
+  selectedCarShape = shape;
+  roi = { ...box };
+  const x = box.x + box.w / 2, y = box.y + box.h / 2;
+  const dx = Math.cos(heading) * length / 2, dy = Math.sin(heading) * length / 2;
+  front = { x: x + dx, y: y + dy };
+  rear = { x: x - dx, y: y - dy };
+  releaseSprite(introSprite);
+  introSprite = sprite;
+  spriteMaskState = null;
+  setMode('tap');
+  state('車体を認識しました。必要なら囲み直せます。');
+  draw();
+}
+
+function selectionSearchStages(time, duration) {
+  const lastFrame = Math.max(0, duration - .001);
+  const seen = new Set();
+  return [
+    [.15, .32, .58, .88, 1.25, 1.8, -.25, -.65],
+    [2.4, 3.2, 4.2, 5.4, 6.7, 8, -1.3, -2.4, -3.6, -5, -6.5, -8],
+  ].map(offsets => {
+    const times = [];
+    for (const offset of offsets) {
+      const target = Math.max(0, Math.min(lastFrame, time + offset));
+      if (seen.has(target) || Math.abs(target - time) < .04) continue;
+      seen.add(target);
+      times.push(target);
+    }
+    return times;
+  });
+}
+
+async function detectCarAt(tap) {
+  const signal = videoSelection?.signal;
+  const time = v.currentTime;
+  setMode(null);
+  selectedCarBox = selectedCarShape = roi = front = rear = null;
+  data = [];
+  state('前後のフレームから車体の輪郭を探しています…');
+  draw();
+  try {
+    const reference = grabSelectionFrame();
+    const votes = new Uint8Array(reference.W * reference.H);
+    let compared = 0;
+    let car = null;
+    const stages = selectionSearchStages(time, v.duration);
+    for (const [stage, times] of stages.entries()) {
+      if (!times.length) continue;
+      if (stage > 0) state('探索範囲を広げて車体の輪郭を探しています…');
+      for (const target of times) {
+        await seekVideo(target, signal);
+        if (addSelectionComparison(reference, grabSelectionFrame(), votes)) compared++;
+      }
+      car = selectConnectedCar(reference, votes, compared, tap);
+      if (car) break;
+    }
+    await seekVideo(time, signal);
+    if (signal?.aborted) return;
+    if (!car) {
+      setMode('tap');
+      state('輪郭を見つけられませんでした。車体をタップし直すか、手動で囲んでください。');
+      return;
+    }
+    const s = reference.scale;
+    const padX = Math.max(2, car.w * .09), padY = Math.max(2, car.h * .09);
+    const x = Math.max(0, (car.left - padX) / s);
+    const y = Math.max(0, (car.top - padY) / s);
+    const w = Math.min(v.videoWidth, (car.left + car.w + padX) / s) - x;
+    const h = Math.min(v.videoHeight, (car.top + car.h + padY) / s) - y;
+    confirmCar({ x, y, w, h }, car.heading, car.length, { length: car.length, breadth: car.breadth },
+      captureSelectionSprite(reference, car));
   } catch (error) {
     if (signal?.aborted) return;
     console.warn(error);
-    roi = front = rear = null;
-    ready();
     setMode('tap');
-    draw();
-    state('動画の読み込みに失敗しました。車体をタップし直すか、動画を選び直してください。');
+    state('前後の画像を読み込めませんでした。車体をタップし直すか、手動で囲んでください。');
+  }
+}
+
+$('boxBtn').onclick = () => {
+  manualBoxStart = null;
+  data = [];
+  roi = selectedCarBox && { ...selectedCarBox };
+  setMode(mode === 'box' ? 'tap' : 'box');
+  draw();
+};
+ov.onpointerdown = event => {
+  if (isAnalyzing || !event.isPrimary) return;
+  const point = pt(event);
+  if (mode === 'tap') {
+    void detectCarAt(point);
+  } else if (mode === 'box') {
+    manualBoxStart = point;
+    ov.setPointerCapture(event.pointerId);
   }
 };
-function tapRoi(p){let side=Math.max(96,Math.min(v.videoWidth,v.videoHeight)*.26);return{x:Math.max(0,Math.min(v.videoWidth-side,p.x-side/2)),y:Math.max(0,Math.min(v.videoHeight-side,p.y-side/2)),w:side,h:side}}ov.onpointerdown=e=>{if(isAnalyzing||mode!=='tap')return;let p=pt(e);front=rear=null;ready();roi=tapRoi(p);mode=null;$('box').classList.remove('calibrate');$('autoBtn').disabled=false;state('車体を自動認識中…');draw();$('autoBtn').click()};
-function grab(){let W=Math.min(640,v.videoWidth),H=Math.round(v.videoHeight*W/v.videoWidth);cv.width=W;cv.height=H;cx.drawImage(v,0,0,W,H);return{W,H,p:cx.getImageData(0,0,W,H).data,scale:W/v.videoWidth}}
+ov.onpointermove = event => {
+  if (!manualBoxStart || mode !== 'box' || !event.isPrimary) return;
+  const point = pt(event);
+  const x = Math.max(0, Math.min(v.videoWidth, point.x));
+  const y = Math.max(0, Math.min(v.videoHeight, point.y));
+  roi = { x: Math.min(manualBoxStart.x, x), y: Math.min(manualBoxStart.y, y),
+    w: Math.abs(manualBoxStart.x - x), h: Math.abs(manualBoxStart.y - y) };
+  draw();
+};
+ov.onpointerup = event => {
+  if (!manualBoxStart || !event.isPrimary) return;
+  ov.onpointermove(event);
+  manualBoxStart = null;
+  if (!roi || roi.w < 5 || roi.h < 5) {
+    roi = selectedCarBox && { ...selectedCarBox };
+    draw();
+    return;
+  }
+  try {
+    const frame = grab();
+    const center = { x: roi.x + roi.w / 2, y: roi.y + roi.h / 2 };
+    const heading = bodyAngle(frame, center, roi.w >= roi.h ? 0 : Math.PI / 2);
+    spriteMaskState = null;
+    confirmCar(roi, heading, Math.max(roi.w, roi.h) * .88, null, captureSprite(frame, center));
+    state('手動で指定した範囲を使います。');
+  } catch (error) {
+    console.warn(error);
+    roi = selectedCarBox && { ...selectedCarBox };
+    draw();
+    state('このフレームを読み取れませんでした。囲み直してください。');
+  }
+};
+ov.onpointercancel = () => {
+  manualBoxStart = null;
+  roi = selectedCarBox && { ...selectedCarBox };
+  draw();
+};
+function grab(maxWidth = 640){let W=Math.min(maxWidth,v.videoWidth),H=Math.round(v.videoHeight*W/v.videoWidth);cv.width=W;cv.height=H;cx.drawImage(v,0,0,W,H);return{W,H,p:cx.getImageData(0,0,W,H).data,scale:W/v.videoWidth}}
 function motionCar(last,now,expect){if(!last)return null;let s=now.scale,rr={x:expect.x*s,y:expect.y*s,w:roi.w*s,h:roi.h*s},rad=Math.max(rr.w,rr.h)*2.6,sx=Math.max(1,Math.floor(rr.x-rad)),ex=Math.min(now.W-1,Math.ceil(rr.x+rad)),sy=Math.max(1,Math.floor(rr.y-rad)),ey=Math.min(now.H-1,Math.ceil(rr.y+rad)),sum=0,mx=0,my=0,n=0;for(let y=sy;y<ey;y+=2)for(let x=sx;x<ex;x+=2){let k=(y*now.W+x)*4,d=Math.abs(now.p[k]-last.p[k])+Math.abs(now.p[k+1]-last.p[k+1])+Math.abs(now.p[k+2]-last.p[k+2]);if(d>74){let near=Math.hypot(x-rr.x,y-rr.y),w=d*Math.max(.08,1-near/rad);sum+=w;mx+=x*w;my+=y*w;n++}}if(n<9||!sum)return null;return{x:mx/sum/s,y:my/sum/s,n}}
 function bodyAngle(frame,pos,fallback){let s=frame.scale,cx0=pos.x*s,cy0=pos.y*s,rx=roi.w*s*.72,ry=roi.h*s*.72,outerX=rx*1.45,outerY=ry*1.45,bg=[0,0,0],bn=0;for(let y=Math.max(0,Math.floor(cy0-outerY));y<Math.min(frame.H,Math.ceil(cy0+outerY));y+=4)for(let x=Math.max(0,Math.floor(cx0-outerX));x<Math.min(frame.W,Math.ceil(cx0+outerX));x+=4){if(Math.abs(x-cx0)<rx&&Math.abs(y-cy0)<ry)continue;let k=(y*frame.W+x)*4;bg[0]+=frame.p[k];bg[1]+=frame.p[k+1];bg[2]+=frame.p[k+2];bn++}if(!bn)return fallback;bg=bg.map(x=>x/bn);let pts=[];for(let y=Math.max(0,Math.floor(cy0-ry));y<Math.min(frame.H,Math.ceil(cy0+ry));y+=2)for(let x=Math.max(0,Math.floor(cx0-rx));x<Math.min(frame.W,Math.ceil(cx0+rx));x+=2){let k=(y*frame.W+x)*4,fromFloor=Math.hypot(frame.p[k]-bg[0],frame.p[k+1]-bg[1],frame.p[k+2]-bg[2]),fromColor=color?Math.hypot(frame.p[k]-color[0],frame.p[k+1]-color[1],frame.p[k+2]-color[2]):999;if(fromFloor>48||fromColor<+$('tol').value)pts.push([x,y])}if(pts.length<12)return fallback;let mx=0,my=0;pts.forEach(p=>{mx+=p[0];my+=p[1]});mx/=pts.length;my/=pts.length;let xx=0,xy=0,yy=0;pts.forEach(p=>{let x=p[0]-mx,y=p[1]-my;xx+=x*x;xy+=x*y;yy+=y*y});return .5*Math.atan2(2*xy,xx-yy)}
-function captureSprite(frame,pos){let s=frame.scale,w=Math.max(12,Math.round(roi.w*s*1.25)),h=Math.max(12,Math.round(roi.h*s*1.25)),left=Math.round(pos.x*s-w/2),top=Math.round(pos.y*s-h/2),sprite=document.createElement('canvas');sprite.width=w;sprite.height=h;let sc=sprite.getContext('2d'),out=sc.createImageData(w,h),bg=[0,0,0],bn=0;for(let y=top-h*.3;y<top+h*1.3;y+=4)for(let x=left-w*.3;x<left+w*1.3;x+=4){if(x>=left&&x<left+w&&y>=top&&y<top+h)continue;if(x<0||y<0||x>=frame.W||y>=frame.H)continue;let k=(Math.floor(y)*frame.W+Math.floor(x))*4;bg[0]+=frame.p[k];bg[1]+=frame.p[k+1];bg[2]+=frame.p[k+2];bn++}if(!bn)return null;bg=bg.map(x=>x/bn);let reference=backgroundFrame?.W===frame.W&&backgroundFrame?.H===frame.H?backgroundFrame.p:null,noise=backgroundFrame?.noise,prior=spriteMaskState?.w===w&&spriteMaskState?.h===h?spriteMaskState.p:null,raw=new Uint8Array(w*h),mask=new Uint8Array(w*h);for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){let sx=left+x,sy=top+y,k=(sy*frame.W+sx)*4,at=y*w+x,r=frame.p[k],g=frame.p[k+1],b=frame.p[k+2],d=reference?Math.hypot(r-reference[k],g-reference[k+1],b-reference[k+2]):Math.hypot(r-bg[0],g-bg[1],b-bg[2]),cd=color?Math.hypot(r-color[0],g-color[1],b-color[2]):999,threshold=reference?Math.max(38,30+(noise?.[Math.floor(k/4)]||0)*3):58,strong=d>threshold||cd<+$('tol').value*.58,held=prior?.[at]&&d>threshold*.52;if(strong||held)raw[at]=1}for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){let n=0;for(let yy=-1;yy<=1;yy++)for(let xx=-1;xx<=1;xx++)n+=raw[(y+yy)*w+x+xx];if(raw[y*w+x]&&n>=4)mask[y*w+x]=1}let seed=Math.floor(h/2)*w+Math.floor(w/2);if(!mask[seed]){let found=-1;for(let r=1;r<Math.min(w,h)/2&&found<0;r++)for(let y=Math.max(0,Math.floor(h/2)-r);y<=Math.min(h-1,Math.floor(h/2)+r)&&found<0;y++)for(let x=Math.max(0,Math.floor(w/2)-r);x<=Math.min(w-1,Math.floor(w/2)+r);x++)if(mask[y*w+x]){found=y*w+x;break}seed=found}if(seed<0){spriteMaskState=null;return null}let keep=new Uint8Array(w*h),stack=[seed];keep[seed]=1;while(stack.length){let q=stack.pop(),x=q%w,y=Math.floor(q/w);for(let yy=-1;yy<=1;yy++)for(let xx=-1;xx<=1;xx++){let nx=x+xx,ny=y+yy,n=ny*w+nx;if(nx>0&&ny>0&&nx<w-1&&ny<h-1&&mask[n]&&!keep[n]){keep[n]=1;stack.push(n)}}}spriteMaskState={w,h,p:keep};for(let y=0;y<h;y++)for(let x=0;x<w;x++){let at=(y*w+x)*4;if(!keep[y*w+x])continue;let sx=left+x,sy=top+y,k=(sy*frame.W+sx)*4;out.data[at]=frame.p[k];out.data[at+1]=frame.p[k+1];out.data[at+2]=frame.p[k+2];out.data[at+3]=235}sc.putImageData(out,0,0);return{canvas:sprite,x:pos.x,y:pos.y,w:w/s,h:h/s}}
+function spriteFootprint(heading) {
+  if (!selectedCarShape || !Number.isFinite(heading)) return roi;
+  const { length, breadth } = selectedCarShape;
+  const x = Math.abs(Math.cos(heading));
+  const y = Math.abs(Math.sin(heading));
+  return { w: length * x + breadth * y, h: length * y + breadth * x };
+}
+function captureSprite(frame,pos){let s=frame.scale,{w:width,h:height}=spriteFootprint(pos.heading),w=Math.max(12,Math.round(width*s*1.25)),h=Math.max(12,Math.round(height*s*1.25)),left=Math.round(pos.x*s-w/2),top=Math.round(pos.y*s-h/2),sprite=document.createElement('canvas');sprite.width=w;sprite.height=h;let sc=sprite.getContext('2d'),out=sc.createImageData(w,h),bg=[0,0,0],bn=0;for(let y=top-h*.3;y<top+h*1.3;y+=4)for(let x=left-w*.3;x<left+w*1.3;x+=4){if(x>=left&&x<left+w&&y>=top&&y<top+h)continue;if(x<0||y<0||x>=frame.W||y>=frame.H)continue;let k=(Math.floor(y)*frame.W+Math.floor(x))*4;bg[0]+=frame.p[k];bg[1]+=frame.p[k+1];bg[2]+=frame.p[k+2];bn++}if(!bn)return null;bg=bg.map(x=>x/bn);let reference=backgroundFrame?.W===frame.W&&backgroundFrame?.H===frame.H?backgroundFrame.p:null,noise=backgroundFrame?.noise,prior=spriteMaskState?.w===w&&spriteMaskState?.h===h?spriteMaskState.p:null,raw=new Uint8Array(w*h),mask=new Uint8Array(w*h);for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){let sx=left+x,sy=top+y;if(sx<0||sy<0||sx>=frame.W||sy>=frame.H)continue;let k=(sy*frame.W+sx)*4,at=y*w+x,r=frame.p[k],g=frame.p[k+1],b=frame.p[k+2],d=reference?Math.hypot(r-reference[k],g-reference[k+1],b-reference[k+2]):Math.hypot(r-bg[0],g-bg[1],b-bg[2]),cd=color?Math.hypot(r-color[0],g-color[1],b-color[2]):999,threshold=reference?Math.max(38,30+(noise?.[Math.floor(k/4)]||0)*3):58,strong=d>threshold||cd<+$('tol').value*.58,held=prior?.[at]&&d>threshold*.52;if(strong||held)raw[at]=1}for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){let n=0;for(let yy=-1;yy<=1;yy++)for(let xx=-1;xx<=1;xx++)n+=raw[(y+yy)*w+x+xx];if(raw[y*w+x]&&n>=4)mask[y*w+x]=1}let seed=Math.floor(h/2)*w+Math.floor(w/2);if(!mask[seed]){let found=-1;for(let r=1;r<Math.min(w,h)/2&&found<0;r++)for(let y=Math.max(0,Math.floor(h/2)-r);y<=Math.min(h-1,Math.floor(h/2)+r)&&found<0;y++)for(let x=Math.max(0,Math.floor(w/2)-r);x<=Math.min(w-1,Math.floor(w/2)+r);x++)if(mask[y*w+x]){found=y*w+x;break}seed=found}if(seed<0){spriteMaskState=null;return null}let keep=new Uint8Array(w*h),stack=[seed];keep[seed]=1;while(stack.length){let q=stack.pop(),x=q%w,y=Math.floor(q/w);for(let yy=-1;yy<=1;yy++)for(let xx=-1;xx<=1;xx++){let nx=x+xx,ny=y+yy,n=ny*w+nx;if(nx>0&&ny>0&&nx<w-1&&ny<h-1&&mask[n]&&!keep[n]){keep[n]=1;stack.push(n)}}}spriteMaskState={w,h,p:keep};for(let y=0;y<h;y++)for(let x=0;x<w;x++){let at=(y*w+x)*4;if(!keep[y*w+x])continue;let sx=left+x,sy=top+y,k=(sy*frame.W+sx)*4;out.data[at]=frame.p[k];out.data[at+1]=frame.p[k+1];out.data[at+2]=frame.p[k+2];out.data[at+3]=235}sc.putImageData(out,0,0);return{canvas:sprite,x:pos.x,y:pos.y,w:w/s,h:h/s}}
 function waitFrame(){return new Promise(r=>v.requestVideoFrameCallback?r(v.requestVideoFrameCallback(()=>r())):setTimeout(r,10))}
 $('analyze').onclick=async()=>{let rate=+$('rate').value,dt=1/rate,total=Math.ceil(v.duration*rate),prev=null,lastFrame=null,origin={...roi},head0=Math.atan2(front.y-(roi.y+roi.h/2),front.x-(roi.x+roi.w/2));data=[];$('analyze').disabled=true;v.pause();for(let i=0;i<total;i++){v.currentTime=Math.min(v.duration-.001,i*dt);await new Promise(r=>v.onseeked=r);let frame=grab(),guess=prev?{x:prev.x+(prev.vx||0)*dt,y:prev.y+(prev.vy||0)*dt}:{x:origin.x+origin.w/2,y:origin.y+origin.h/2},c=motionCar(lastFrame,frame,guess);if(c){let raw=bodyAngle(frame,c,prev?.heading??head0),cands=[raw,raw+Math.PI],heading=cands.reduce((a,b)=>Math.abs(norm(b-(prev?.heading??head0)))<Math.abs(norm(a-(prev?.heading??head0)))?b:a),speed=0,travel=prev?.travel??heading,vx=0,vy=0;if(prev){vx=(c.x-prev.x)/dt;vy=(c.y-prev.y)/dt;speed=Math.hypot(vx,vy);if(speed>1.2)travel=Math.atan2(vy,vx)}let delta=prev?norm(heading-travel):0;if(delta>Math.PI/2)delta-=Math.PI;if(delta<-Math.PI/2)delta+=Math.PI;let row={t:i*dt,x:c.x,y:c.y,heading,travel,speed,drift:delta*180/Math.PI,quality:c.n,vx,vy};row.sprite=captureSprite(frame,c);data.push(row);roi={x:c.x-roi.w/2,y:c.y-roi.h/2,w:roi.w,h:roi.h};prev=row}lastFrame=frame;if(i%Math.max(3,Math.round(rate/3))===0){$('progress').textContent=`解析中… ${Math.round((i+1)/total*100)}% / ${data.length} フレーム`;draw();await new Promise(r=>setTimeout(r,0))}}$('progress').textContent=`完了：${data.length}/${total} フレームを追跡（差分方式・${rate} fps）`;$('analyze').disabled=false;$('csv').disabled=$('png').disabled=$('webm').disabled=!data.length;render();draw()};
 function render(){}
@@ -884,7 +1163,7 @@ async function analyzeAndExport(originalFile) {
                 ? previous.pathDistance + Math.hypot(car.x - previous.x, car.y - previous.y)
                 : 0;
               previous = { t: time, x: car.x, y: car.y, heading, travel, speed, pathDistance, drift: drift * 180 / Math.PI,
-                quality: car.n, vx, vy, sprite: captureSprite(frame, car) };
+                quality: car.n, vx, vy, sprite: captureSprite(frame, { ...car, heading }) };
               data.push(previous);
               if (previous.sprite) chaseSamples.push(previous);
               roi = { ...roi, x: car.x - roi.w / 2, y: car.y - roi.h / 2 };
@@ -1122,6 +1401,8 @@ $('analyze').onclick = async () => {
   if (!originalFile || !roi || !front || !rear) return;
 
   $('analyze').disabled = $('webm').disabled = fileInput.disabled = true;
+  $('boxBtn').disabled = true;
+  roi = { ...selectedCarBox };
   $('saveStatus').textContent = '';
   preparedMp4 = null;
   spriteMaskState = null;
@@ -1146,6 +1427,8 @@ $('analyze').onclick = async () => {
     releaseCanvas(introOverlay?.card);
     introOverlay = null;
     isAnalyzing = false;
+    roi = selectedCarBox && { ...selectedCarBox };
+    $('boxBtn').disabled = false;
     if (mode === 'tap') $('box').classList.add('calibrate');
     fileInput.disabled = false;
     $('webm').disabled = !preparedMp4;

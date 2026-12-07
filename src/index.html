@@ -13,7 +13,13 @@
 </header>
 <main class="app"><aside class="panel controls">
 <div class="step"><h2>01 / 動画</h2><label class="fileLabel">動画ファイルを選択<input id="file" type="file" accept="video/mp4,video/quicktime,video/*"></label><p id="fileName">動画はまだ読み込まれていません。</p></div>
-<div class="step videoStep"><h2>02 / 車体を指定</h2><div hidden><button id="boxBtn" disabled>車体を囲む</button><button id="autoBtn" disabled>矩形内を自動認識</button><button id="colorBtn" disabled>車体色を採取</button><button id="frontBtn" disabled>前端を指定</button><button id="rearBtn" disabled>後端を指定</button><input id="carLen" type="hidden" value="155"><input id="tol" type="hidden" value="72"><span id="tolVal">72</span></div><p class="status" id="setupStatus">動画を選ぶと、車体をタップできます。</p><div id="box" class="videoBox"><div id="empty" class="empty">動画を読み込むと、ここに走りの軌跡が現れます。</div><video id="video" playsinline preload="auto"></video><canvas id="overlay"></canvas></div></div>
+<div class="step videoStep">
+<h2>02 / 車体を指定</h2>
+<input id="carLen" type="hidden" value="155"><input id="tol" type="hidden" value="72">
+<p class="status" id="setupStatus">動画を選ぶと、車体をタップできます。</p>
+<button id="boxBtn" class="manualSelect" type="button" hidden>手動で囲む</button>
+<div id="box" class="videoBox"><div id="empty" class="empty">動画を読み込むと、ここに走りの軌跡が現れます。</div><video id="video" playsinline preload="auto"></video><canvas id="overlay"></canvas></div>
+</div>
 <div class="step">
 <h2>03 / 演出</h2>
 <input id="rate" type="hidden" value="30">
