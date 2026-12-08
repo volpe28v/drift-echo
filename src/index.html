@@ -9,7 +9,7 @@
 <header class="masthead">
   <h1 class="brandTitle">DRIFT <b>ECHO</b></h1>
   <p>走った軌跡を、あなただけの作品に。</p>
-  <small class="version">v0.0.8</small>
+  <small class="version">v0.0.9</small>
 </header>
 <main class="app"><aside class="panel controls">
 <div class="step"><h2>01 / 動画</h2><label class="fileLabel">動画ファイルを選択<input id="file" type="file" accept="video/mp4,video/quicktime,video/*"></label><p id="fileName">動画はまだ読み込まれていません。</p></div>
@@ -18,7 +18,11 @@
 <input id="carLen" type="hidden" value="155"><input id="tol" type="hidden" value="72">
 <p class="status" id="setupStatus">動画を選ぶと、車体をタップできます。</p>
 <button id="boxBtn" class="manualSelect" type="button" hidden>手動で囲む</button>
-<div id="box" class="videoBox"><div id="empty" class="empty">動画を読み込むと、ここに走りの軌跡が現れます。</div><video id="video" playsinline preload="auto"></video><canvas id="overlay"></canvas></div>
+<div id="box" class="videoBox">
+  <div id="empty" class="empty">動画を読み込むと、ここに走りの軌跡が現れます。</div>
+  <video id="video" playsinline preload="auto"></video>
+  <canvas id="overlay"></canvas>
+</div>
 </div>
 <div class="step">
 <h2>03 / 演出</h2>
@@ -27,8 +31,9 @@
   <button id="trailTab" class="modeTab" type="button" role="tab" aria-controls="trailSettings" aria-selected="true">残像</button>
   <button id="strobeTab" class="modeTab" type="button" role="tab" aria-controls="strobeSettings" aria-selected="false" tabindex="-1">ストロボ</button>
   <button id="chaseTab" class="modeTab" type="button" role="tab" aria-controls="chaseSettings" aria-selected="false" tabindex="-1">追走</button>
+  <button id="autoTab" class="modeTab" type="button" role="tab" aria-controls="autoSettings" aria-selected="false" tabindex="-1">自動演出</button>
 </div>
-<select id="visualMode" hidden><option value="trail" selected>残像</option><option value="strobe">ストロボ</option><option value="chase">追走</option></select>
+<select id="visualMode" hidden><option value="trail" selected>残像</option><option value="strobe">ストロボ</option><option value="chase">追走</option><option value="auto">自動演出</option></select>
 <div id="trailSettings" class="modeSettings" role="tabpanel" aria-labelledby="trailTab">
   <div class="setting"><label for="trailLen">残像の長さ</label><input id="trailLen" type="range" min="1" max="8" value="6" step="1"><span id="trailLenVal" class="value">車体 6 台分</span></div>
   <div class="setting"><label for="trailDensity">残像の密度</label><input id="trailDensity" type="range" min="0" max="5" value="0" step="1"><span id="trailDensityVal" class="value">極薄</span></div>
@@ -41,9 +46,12 @@
   <div class="setting"><label for="chaseCount">追走車の台数</label><input id="chaseCount" type="range" min="1" max="8" value="1" step="1"><span id="chaseCountVal" class="value">1 台</span></div>
   <div class="setting"><label for="chaseDist">追走遅延</label><input id="chaseDist" type="range" min="1" max="8" value="4" step="1"><span id="chaseDistVal" class="value">0.4 秒間隔</span></div>
 </div>
+<div id="autoSettings" class="modeSettings hidden" role="tabpanel" aria-labelledby="autoTab">
+  <p>ドリフトが続くと残像が伸び、角度が浅くなるとゆっくり消えます。</p>
+</div>
 <div class="row"><button id="analyze" class="primary" disabled>残響を描く</button></div>
 <div id="progress" class="status" role="status"></div>
 </div>
 <div class="step"><h2>04 / 出力</h2><div class="row"><button id="webm" disabled>動画を保存</button><span hidden><button id="csv" disabled>CSV</button><button id="png" disabled>PNG</button></span></div><div id="saveStatus" class="status" role="status"></div><p>動画の最後に、残響画像を挿入します。</p></div>
 </aside><p class="localNote">● 端末内で処理・外部送信なし</p></main>
-<script src="drift-dna.js"></script></body></html>
+<script src="auto-director.js"></script><script src="drift-dna.js"></script></body></html>

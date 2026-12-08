@@ -119,7 +119,7 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 
 .modeTabs {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 3px;
   max-width: 420px;
   padding: 3px;
@@ -134,8 +134,8 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
   border: 1px solid transparent;
   background: transparent;
   border-radius: 3px;
-  font: 700 17px/1.2 var(--serif);
-  letter-spacing: .12em;
+  font: 700 clamp(12px, 3.6vw, 17px)/1.2 var(--serif);
+  letter-spacing: .04em;
 }
 
 .modeTab[aria-selected="true"], .modeTab[aria-selected="true"]:hover {
