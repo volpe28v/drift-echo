@@ -1,6 +1,6 @@
 const autoZoomHold = 2;
 const autoZoomMin = 1.5;
-const autoZoomMax = 3;
+const autoZoomMax = 2;
 const autoCameraResponse = 12;
 
 function zoomCameraAt(shot, time) {
