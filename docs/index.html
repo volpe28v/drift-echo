@@ -227,7 +227,7 @@ video { display: block; max-width: 100%; max-height: 68vh; width: auto; height: 
 <header class="masthead">
   <h1 class="brandTitle">DRIFT <b>ECHO</b></h1>
   <p>走った軌跡を、あなただけの作品に。</p>
-  <small class="version">v0.0.12</small>
+  <small class="version">v0.0.13</small>
 </header>
 <main class="app"><aside class="panel controls">
 <div class="step"><h2>01 / 動画</h2><label class="fileLabel">動画ファイルを選択<input id="file" type="file" accept="video/mp4,video/quicktime,video/*"></label><p id="fileName">動画はまだ読み込まれていません。</p></div>
@@ -276,6 +276,7 @@ video { display: block; max-width: 100%; max-height: 68vh; width: auto; height: 
 <section class="releaseHistory" aria-labelledby="releaseHistoryTitle">
   <h2 id="releaseHistoryTitle">更新履歴</h2>
   <ul role="list">
+    <li><strong>v0.0.13</strong> ズーム描画と車体解析を軽量化しました。</li>
     <li><strong>v0.0.12</strong> ボタンを「走りを描く」に変更しました。</li>
     <li><strong>v0.0.11</strong> 残像に連動するズームを追加しました。</li>
     <li><strong>v0.0.10</strong> 履歴を追加し、残像を濃くしました。</li>
@@ -720,6 +721,15 @@ function paintAutoFrame(ctx, time, { source = v, opacity = 1, preview = false } 
     ctx.drawImage(sprite.canvas, sprite.x - sprite.w / 2, sprite.y - sprite.h / 2, sprite.w, sprite.h);
   });
   ctx.restore();
+  return Boolean(crop);
+}
+
+function drawRecordedZoomPreview(canvas) {
+  o.save();
+  o.setTransform(1, 0, 0, 1, 0, 0);
+  o.clearRect(0, 0, ov.width, ov.height);
+  o.drawImage(canvas, 0, 0, ov.width, ov.height);
+  o.restore();
 }
 
 function forEachAutoTrailSprite(time, opacity, visitSprite) {
@@ -986,7 +996,9 @@ $('file').onchange = async event => {
 };
 window.addEventListener('resize', size);
 new ResizeObserver(size).observe(v);
-v.addEventListener('timeupdate', draw);
+v.addEventListener('timeupdate', () => {
+  if (!isAnalyzing || !isAutoSelected()) draw();
+});
 let manualBoxStart = null;
 let selectedCarBox = null;
 let selectedCarShape = null;
@@ -1280,7 +1292,15 @@ ov.onpointercancel = () => {
   roi = selectedCarBox && { ...selectedCarBox };
   draw();
 };
-function grab(maxWidth = 640){let W=Math.min(maxWidth,v.videoWidth),H=Math.round(v.videoHeight*W/v.videoWidth);cv.width=W;cv.height=H;cx.drawImage(v,0,0,W,H);return{W,H,p:cx.getImageData(0,0,W,H).data,scale:W/v.videoWidth}}
+function grab(maxWidth = 640) {
+  const W = Math.min(maxWidth, v.videoWidth);
+  const H = Math.round(v.videoHeight * W / v.videoWidth);
+  if (cv.width !== W) cv.width = W;
+  if (cv.height !== H) cv.height = H;
+  cx.clearRect(0, 0, W, H);
+  cx.drawImage(v, 0, 0, W, H);
+  return { W, H, p: cx.getImageData(0, 0, W, H).data, scale: W / v.videoWidth };
+}
 function motionCar(last,now,expect){if(!last)return null;let s=now.scale,rr={x:expect.x*s,y:expect.y*s,w:roi.w*s,h:roi.h*s},rad=Math.max(rr.w,rr.h)*2.6,sx=Math.max(1,Math.floor(rr.x-rad)),ex=Math.min(now.W-1,Math.ceil(rr.x+rad)),sy=Math.max(1,Math.floor(rr.y-rad)),ey=Math.min(now.H-1,Math.ceil(rr.y+rad)),sum=0,mx=0,my=0,n=0;for(let y=sy;y<ey;y+=2)for(let x=sx;x<ex;x+=2){let k=(y*now.W+x)*4,d=Math.abs(now.p[k]-last.p[k])+Math.abs(now.p[k+1]-last.p[k+1])+Math.abs(now.p[k+2]-last.p[k+2]);if(d>74){let near=Math.hypot(x-rr.x,y-rr.y),w=d*Math.max(.08,1-near/rad);sum+=w;mx+=x*w;my+=y*w;n++}}if(n<9||!sum)return null;return{x:mx/sum/s,y:my/sum/s,n}}
 function bodyAngle(frame,pos,fallback){let s=frame.scale,cx0=pos.x*s,cy0=pos.y*s,rx=roi.w*s*.72,ry=roi.h*s*.72,outerX=rx*1.45,outerY=ry*1.45,bg=[0,0,0],bn=0;for(let y=Math.max(0,Math.floor(cy0-outerY));y<Math.min(frame.H,Math.ceil(cy0+outerY));y+=4)for(let x=Math.max(0,Math.floor(cx0-outerX));x<Math.min(frame.W,Math.ceil(cx0+outerX));x+=4){if(Math.abs(x-cx0)<rx&&Math.abs(y-cy0)<ry)continue;let k=(y*frame.W+x)*4;bg[0]+=frame.p[k];bg[1]+=frame.p[k+1];bg[2]+=frame.p[k+2];bn++}if(!bn)return fallback;bg=bg.map(x=>x/bn);let pts=[];for(let y=Math.max(0,Math.floor(cy0-ry));y<Math.min(frame.H,Math.ceil(cy0+ry));y+=2)for(let x=Math.max(0,Math.floor(cx0-rx));x<Math.min(frame.W,Math.ceil(cx0+rx));x+=2){let k=(y*frame.W+x)*4,fromFloor=Math.hypot(frame.p[k]-bg[0],frame.p[k+1]-bg[1],frame.p[k+2]-bg[2]),fromColor=color?Math.hypot(frame.p[k]-color[0],frame.p[k+1]-color[1],frame.p[k+2]-color[2]):999;if(fromFloor>48||fromColor<+$('tol').value)pts.push([x,y])}if(pts.length<12)return fallback;let mx=0,my=0;pts.forEach(p=>{mx+=p[0];my+=p[1]});mx/=pts.length;my/=pts.length;let xx=0,xy=0,yy=0;pts.forEach(p=>{let x=p[0]-mx,y=p[1]-my;xx+=x*x;xy+=x*y;yy+=y*y});return .5*Math.atan2(2*xy,xx-yy)}
 function fitCarRectangle(sprite, mask, expectedLength) {
@@ -1630,6 +1650,7 @@ async function analyzeAndExport(originalFile) {
           if (time >= strobeTrack.nextSlot * strobeInterval) {
             collectStrobeStamps(strobeTrack, data, time, carLength);
           }
+          let previewPainted = false;
           if (exporter) {
             const now = performance.now();
             if (driveStart === undefined) {
@@ -1638,7 +1659,12 @@ async function analyzeAndExport(originalFile) {
               introOverlay.start = now;
             }
             if (isAutoSelected()) {
-              paintAutoFrame(exporter.ctx, time);
+              const zoomed = paintAutoFrame(exporter.ctx, time);
+              if (zoomed) {
+                // Copy the finished scene before adding the recording-only title and mode label.
+                drawRecordedZoomPreview(exporter.canvas);
+                previewPainted = true;
+              }
             } else {
               exporter.ctx.drawImage(v, 0, 0);
               paintAfterimages(exporter.ctx, time);
@@ -1646,7 +1672,7 @@ async function analyzeAndExport(originalFile) {
             paintIntroOverlay(exporter.ctx);
             if (!introOverlay) paintModeLabel(exporter.ctx);
           }
-          if (shouldTrack || isStrobeSelected() || isAutoSelected()) draw(time);
+          if (!previewPainted && (shouldTrack || isStrobeSelected() || isAutoSelected())) draw(time);
           nextFrame();
         } catch (error) {
           reject(error);
