@@ -9,7 +9,7 @@
 <header class="masthead">
   <h1 class="brandTitle">DRIFT <b>ECHO</b></h1>
   <p>走った軌跡を、あなただけの作品に。</p>
-  <small class="version">v0.0.9</small>
+  <small class="version">v0.0.10</small>
 </header>
 <main class="app"><aside class="panel controls">
 <div class="step"><h2>01 / 動画</h2><label class="fileLabel">動画ファイルを選択<input id="file" type="file" accept="video/mp4,video/quicktime,video/*"></label><p id="fileName">動画はまだ読み込まれていません。</p></div>
@@ -53,5 +53,22 @@
 <div id="progress" class="status" role="status"></div>
 </div>
 <div class="step"><h2>04 / 出力</h2><div class="row"><button id="webm" disabled>動画を保存</button><span hidden><button id="csv" disabled>CSV</button><button id="png" disabled>PNG</button></span></div><div id="saveStatus" class="status" role="status"></div><p>動画の最後に、残響画像を挿入します。</p></div>
-</aside><p class="localNote">● 端末内で処理・外部送信なし</p></main>
+</aside>
+<p class="localNote">● 端末内で処理・外部送信なし</p>
+<section class="releaseHistory" aria-labelledby="releaseHistoryTitle">
+  <h2 id="releaseHistoryTitle">更新履歴</h2>
+  <ul role="list">
+    <li><strong>v0.0.10</strong> 履歴を追加し、残像を濃くしました。</li>
+    <li><strong>v0.0.9</strong> 自動演出を追加しました。</li>
+    <li><strong>v0.0.8</strong> タップでの車体検出を改善しました。</li>
+    <li><strong>v0.0.7</strong> 最大8台の追走に対応しました。</li>
+    <li><strong>v0.0.6</strong> ストロボ演出を追加しました。</li>
+    <li><strong>v0.0.5</strong> 画面を水墨画風にしました。</li>
+    <li><strong>v0.0.4</strong> 開始画面のロゴを見やすくしました。</li>
+    <li><strong>v0.0.3</strong> 動画保存時にメッセージを表示しました。</li>
+    <li><strong>v0.0.2</strong> 音声付きMP4の保存に対応しました。</li>
+    <li><strong>v0.0.1</strong> 残像・追走モードを公開しました。</li>
+  </ul>
+</section>
+</main>
 <script src="auto-director.js"></script><script src="drift-dna.js"></script></body></html>

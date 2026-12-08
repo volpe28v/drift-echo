@@ -32,7 +32,7 @@ function paintAutoTrail(ctx, time, opacity = 1, overlay = false) {
     if (t < since || time - t > 9 || data[i + 1].t - t > .18 || distance >= maxDistance) break;
     if (!sprite || distance - lastDistance < spacing) continue;
     lastDistance = distance;
-    ctx.globalAlpha = .48 * alpha * opacity * (1 - distance / maxDistance);
+    ctx.globalAlpha = .68 * alpha * opacity * (1 - distance / maxDistance);
     ctx.drawImage(sprite.canvas, sprite.x - sprite.w / 2, sprite.y - sprite.h / 2, sprite.w, sprite.h);
   }
   ctx.restore();
