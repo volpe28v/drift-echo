@@ -9,7 +9,7 @@
 <header class="masthead">
   <h1 class="brandTitle">DRIFT <b>ECHO</b></h1>
   <p>走った軌跡を、あなただけの作品に。</p>
-  <small class="version">v0.0.11</small>
+  <small class="version">v0.0.12</small>
 </header>
 <main class="app"><aside class="panel controls">
 <div class="step"><h2>01 / 動画</h2><label class="fileLabel">動画ファイルを選択<input id="file" type="file" accept="video/mp4,video/quicktime,video/*"></label><p id="fileName">動画はまだ読み込まれていません。</p></div>
@@ -49,15 +49,16 @@
 <div id="autoSettings" class="modeSettings hidden" role="tabpanel" aria-labelledby="autoTab">
   <p>深いドリフトで残像が濃くなり、車体にパッと寄って追いかけます。</p>
 </div>
-<div class="row"><button id="analyze" class="primary" disabled>残響を描く</button></div>
+<div class="row"><button id="analyze" class="primary" disabled>走りを描く</button></div>
 <div id="progress" class="status" role="status"></div>
 </div>
-<div class="step"><h2>04 / 出力</h2><div class="row"><button id="webm" disabled>動画を保存</button><span hidden><button id="csv" disabled>CSV</button><button id="png" disabled>PNG</button></span></div><div id="saveStatus" class="status" role="status"></div><p>動画の最後に、残響画像を挿入します。</p></div>
+<div class="step"><h2>04 / 出力</h2><div class="row"><button id="webm" disabled>動画を保存</button><span hidden><button id="csv" disabled>CSV</button><button id="png" disabled>PNG</button></span></div><div id="saveStatus" class="status" role="status"></div><p>動画の最後に、走行の軌跡を表示します。</p></div>
 </aside>
 <p class="localNote">● 端末内で処理・外部送信なし</p>
 <section class="releaseHistory" aria-labelledby="releaseHistoryTitle">
   <h2 id="releaseHistoryTitle">更新履歴</h2>
   <ul role="list">
+    <li><strong>v0.0.12</strong> ボタンを「走りを描く」に変更しました。</li>
     <li><strong>v0.0.11</strong> 残像に連動するズームを追加しました。</li>
     <li><strong>v0.0.10</strong> 履歴を追加し、残像を濃くしました。</li>
     <li><strong>v0.0.9</strong> 自動演出を追加しました。</li>
