@@ -9,7 +9,7 @@
 <header class="masthead">
   <h1 class="brandTitle">DRIFT <b>ECHO</b></h1>
   <p>走った軌跡を、あなただけの作品に。</p>
-  <small class="version">v0.0.10</small>
+  <small class="version">v0.0.11</small>
 </header>
 <main class="app"><aside class="panel controls">
 <div class="step"><h2>01 / 動画</h2><label class="fileLabel">動画ファイルを選択<input id="file" type="file" accept="video/mp4,video/quicktime,video/*"></label><p id="fileName">動画はまだ読み込まれていません。</p></div>
@@ -47,7 +47,7 @@
   <div class="setting"><label for="chaseDist">追走遅延</label><input id="chaseDist" type="range" min="1" max="8" value="4" step="1"><span id="chaseDistVal" class="value">0.4 秒間隔</span></div>
 </div>
 <div id="autoSettings" class="modeSettings hidden" role="tabpanel" aria-labelledby="autoTab">
-  <p>ドリフトが続くと残像が伸び、角度が浅くなるとゆっくり消えます。</p>
+  <p>深いドリフトで残像が濃くなり、車体にパッと寄って追いかけます。</p>
 </div>
 <div class="row"><button id="analyze" class="primary" disabled>残響を描く</button></div>
 <div id="progress" class="status" role="status"></div>
@@ -58,6 +58,7 @@
 <section class="releaseHistory" aria-labelledby="releaseHistoryTitle">
   <h2 id="releaseHistoryTitle">更新履歴</h2>
   <ul role="list">
+    <li><strong>v0.0.11</strong> 残像に連動するズームを追加しました。</li>
     <li><strong>v0.0.10</strong> 履歴を追加し、残像を濃くしました。</li>
     <li><strong>v0.0.9</strong> 自動演出を追加しました。</li>
     <li><strong>v0.0.8</strong> タップでの車体検出を改善しました。</li>

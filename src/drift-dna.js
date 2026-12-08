@@ -10,19 +10,34 @@ function isAutoSelected() {
   return $('visualMode').value === 'auto';
 }
 
-function paintAutoTrail(ctx, time, opacity = 1, overlay = false) {
-  if (!autoDirector) return;
-  const { distance: trailDistance, alpha, since } = autoDirector.frame(time);
+function paintAutoFrame(ctx, time, { source = v, opacity = 1, preview = false } = {}) {
+  const width = v.videoWidth, height = v.videoHeight;
+  const crop = v.ended ? null : autoDirector?.viewport(time, width, height);
+  ctx.save();
+  if (preview) {
+    const view = ov.getBoundingClientRect();
+    ctx.scale(view.width / width, view.height / height);
+  }
+  if (crop) {
+    ctx.scale(crop.zoom, crop.zoom);
+    ctx.translate(-crop.x, -crop.y);
+  }
+  if (!preview || crop) ctx.drawImage(source, 0, 0);
+  forEachAutoTrailSprite(time, opacity, (sprite, alpha) => {
+    ctx.globalAlpha = alpha;
+    ctx.drawImage(sprite.canvas, sprite.x - sprite.w / 2, sprite.y - sprite.h / 2, sprite.w, sprite.h);
+  });
+  ctx.restore();
+}
+
+function forEachAutoTrailSprite(time, opacity, visitSprite) {
+  if (!autoDirector) return false;
+  const { distance: trailDistance, alpha, since, ink } = autoDirector.frame(time);
   const maxDistance = trailDistance * opacity;
   const spacing = autoDirector.carLength * .2;
   const index = sampleIndexAtOrBefore(data, time);
-  if (alpha * opacity <= .015 || maxDistance <= spacing || index < 1) return;
+  if (alpha * opacity <= .015 || maxDistance <= spacing || index < 1) return false;
 
-  ctx.save();
-  if (overlay) {
-    const view = ov.getBoundingClientRect();
-    ctx.scale(view.width / v.videoWidth, view.height / v.videoHeight);
-  }
   const distanceNow = data[index].pathDistance;
   let lastDistance = 0;
   for (let i = index - 1; i >= 0; i--) {
@@ -32,10 +47,17 @@ function paintAutoTrail(ctx, time, opacity = 1, overlay = false) {
     if (t < since || time - t > 9 || data[i + 1].t - t > .18 || distance >= maxDistance) break;
     if (!sprite || distance - lastDistance < spacing) continue;
     lastDistance = distance;
-    ctx.globalAlpha = .68 * alpha * opacity * (1 - distance / maxDistance);
-    ctx.drawImage(sprite.canvas, sprite.x - sprite.w / 2, sprite.y - sprite.h / 2, sprite.w, sprite.h);
+    const fade = 1 - distance / maxDistance;
+    const toned = .68 * (1 - ink) + .98 * (.44 + .56 * fade) * ink;
+    if (visitSprite(sprite, toned * alpha * opacity * fade, distance)) return true;
   }
-  ctx.restore();
+  return false;
+}
+
+function hasLongAutoTrail(time) {
+  if (!isAutoSelected() || !autoDirector) return false;
+  const minimum = autoDirector.carLength * .45;
+  return forEachAutoTrailSprite(time, 1, (_sprite, alpha, distance) => distance >= minimum && alpha >= .08);
 }
 
 function forEachFollower(samples, time, count, delay, drawFollower) {
@@ -153,7 +175,7 @@ function draw(mediaTime, opacity = 1) {
 
   const time = typeof mediaTime === 'number' ? mediaTime : v.currentTime;
   if (isAutoSelected()) {
-    paintAutoTrail(o, time, opacity, true);
+    paintAutoFrame(o, time, { opacity, preview: true });
     return;
   }
   if (isStrobeSelected()) {
@@ -796,7 +818,7 @@ async function analyzeAndExport(originalFile) {
   const rate = Number($('rate').value);
   const interval = 1 / rate;
   const carLength = Math.hypot(front.x - rear.x, front.y - rear.y);
-  autoDirector = new AutoDirector(carLength);
+  autoDirector = new AutoDirector(carLength, v.videoWidth, v.videoHeight);
   const origin = { ...roi };
   const initialHeading = Math.atan2(front.y - rear.y, front.x - rear.x);
   let lastFront = { heading: initialHeading, t: 0, turnRate: 0 };
@@ -905,7 +927,7 @@ async function analyzeAndExport(originalFile) {
               previous = { t: time, x: center.x, y: center.y, heading, travel, speed, pathDistance, drift,
                 quality: car.n, vx, vy, sprite };
               data.push(previous);
-              autoDirector.update(previous);
+              autoDirector.update(previous, sprite !== null && measuredTravel !== undefined, hasLongAutoTrail);
               if (previous.sprite) chaseSamples.push(previous);
               roi = { ...roi, x: center.x - roi.w / 2, y: center.y - roi.h / 2 };
             }
@@ -923,9 +945,12 @@ async function analyzeAndExport(originalFile) {
               driveStart = Math.max(0, (now - recordStart) / 1000 - time);
               introOverlay.start = now;
             }
-            exporter.ctx.drawImage(v, 0, 0);
-            if (isAutoSelected()) paintAutoTrail(exporter.ctx, time);
-            else paintAfterimages(exporter.ctx, time);
+            if (isAutoSelected()) {
+              paintAutoFrame(exporter.ctx, time);
+            } else {
+              exporter.ctx.drawImage(v, 0, 0);
+              paintAfterimages(exporter.ctx, time);
+            }
             paintIntroOverlay(exporter.ctx);
             if (!introOverlay) paintModeLabel(exporter.ctx);
           }
@@ -1051,8 +1076,7 @@ async function fadeTrailOut(canvas, rate) {
     if (isAutoSelected()) {
       await animateFrames(strobeEndFadeMs, rate, elapsed => {
         const opacity = strobeFinishOpacity(elapsed);
-        ctx.drawImage(lead, 0, 0);
-        paintAutoTrail(ctx, v.duration, opacity);
+        paintAutoFrame(ctx, v.duration, { source: lead, opacity });
         draw(v.duration, opacity);
       });
       return;

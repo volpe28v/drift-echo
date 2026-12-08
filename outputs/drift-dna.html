@@ -227,7 +227,7 @@ video { display: block; max-width: 100%; max-height: 68vh; width: auto; height: 
 <header class="masthead">
   <h1 class="brandTitle">DRIFT <b>ECHO</b></h1>
   <p>走った軌跡を、あなただけの作品に。</p>
-  <small class="version">v0.0.10</small>
+  <small class="version">v0.0.11</small>
 </header>
 <main class="app"><aside class="panel controls">
 <div class="step"><h2>01 / 動画</h2><label class="fileLabel">動画ファイルを選択<input id="file" type="file" accept="video/mp4,video/quicktime,video/*"></label><p id="fileName">動画はまだ読み込まれていません。</p></div>
@@ -265,7 +265,7 @@ video { display: block; max-width: 100%; max-height: 68vh; width: auto; height: 
   <div class="setting"><label for="chaseDist">追走遅延</label><input id="chaseDist" type="range" min="1" max="8" value="4" step="1"><span id="chaseDistVal" class="value">0.4 秒間隔</span></div>
 </div>
 <div id="autoSettings" class="modeSettings hidden" role="tabpanel" aria-labelledby="autoTab">
-  <p>ドリフトが続くと残像が伸び、角度が浅くなるとゆっくり消えます。</p>
+  <p>深いドリフトで残像が濃くなり、車体にパッと寄って追いかけます。</p>
 </div>
 <div class="row"><button id="analyze" class="primary" disabled>残響を描く</button></div>
 <div id="progress" class="status" role="status"></div>
@@ -276,6 +276,7 @@ video { display: block; max-width: 100%; max-height: 68vh; width: auto; height: 
 <section class="releaseHistory" aria-labelledby="releaseHistoryTitle">
   <h2 id="releaseHistoryTitle">更新履歴</h2>
   <ul role="list">
+    <li><strong>v0.0.11</strong> 残像に連動するズームを追加しました。</li>
     <li><strong>v0.0.10</strong> 履歴を追加し、残像を濃くしました。</li>
     <li><strong>v0.0.9</strong> 自動演出を追加しました。</li>
     <li><strong>v0.0.8</strong> タップでの車体検出を改善しました。</li>
@@ -492,32 +493,73 @@ var DriftAudio=(()=>{var si=Object.defineProperty;var ho=Object.getOwnPropertyDe
  */var fo=Symbol.for("mediabunny loaded");globalThis[fo]&&F._error(`[WARNING]
 Mediabunny was loaded twice. This will likely cause Mediabunny not to work correctly. Check if multiple dependencies are importing different versions of Mediabunny, or if something is being bundled incorrectly.`);globalThis[fo]=!0;async function Rc(t,e,r,i){let s=new Pt({source:new St(e),formats:[jr,Kr]}),o;try{let n=await s.getPrimaryAudioTrack();if(!n)return null;if(await n.getCodec()!=="aac")throw new Error("Unsupported source audio codec");let a=await n.getDecoderConfig();o=new Pt({source:new St(t),formats:[jr,Kr]});let c=await o.getPrimaryVideoTrack(),l=await c?.getCodec(),u=await c?.getDecoderConfig();if(!l||!u||!a)throw new Error("Missing track configuration");let f=new Ke,d=new dr({target:f,format:new Vt({fastStart:"in-memory"})}),h=new or(l),m=new ar("aac");d.addVideoTrack(h,{rotation:await c.getRotation()}),d.addAudioTrack(m),await d.start();let p=!1;try{if(await Promise.all([(async()=>{for await(let g of new He(c).packets())await h.add(g,{decoderConfig:u});h.close()})(),(async()=>{for await(let g of new He(n).packets())if(!(g.timestamp<0)){if(g.timestamp>=i)break;await m.add(g.clone({timestamp:g.timestamp+r,duration:Math.min(g.duration,i-g.timestamp)}),{decoderConfig:a}),p=!0}m.close()})()]),!p)throw new Error("Source audio track is empty");return await d.finalize(),new Blob([f.buffer],{type:"video/mp4"})}catch(g){throw await d.cancel(),g}}finally{o?.dispose(),s.dispose()}}return wo(Mc);})();
 
+const autoZoomHold = 2;
+const autoZoomMin = 1.5;
+const autoZoomMax = 3;
+const autoCameraResponse = 12;
+
+function zoomCameraAt(shot, time) {
+  // Keep position and velocity continuous when a new tracking sample changes the target.
+  const elapsed = Math.max(0, time - shot.cameraAt);
+  const decay = Math.exp(-autoCameraResponse * elapsed);
+  const dx = shot.x - shot.centerX, dy = shot.y - shot.centerY;
+  const moveX = shot.vx + autoCameraResponse * dx;
+  const moveY = shot.vy + autoCameraResponse * dy;
+  return {
+    x: shot.centerX + (dx + moveX * elapsed) * decay,
+    y: shot.centerY + (dy + moveY * elapsed) * decay,
+    vx: (shot.vx - autoCameraResponse * moveX * elapsed) * decay,
+    vy: (shot.vy - autoCameraResponse * moveY * elapsed) * decay,
+  };
+}
+
 class AutoDirector {
-  constructor(carLength) {
+  constructor(carLength, videoWidth, videoHeight) {
     this.carLength = Math.max(1, carLength);
+    this.videoWidth = videoWidth;
+    this.videoHeight = videoHeight;
     this.angle = 0;
     this.trail = 0;
     this.length = 0;
+    this.ink = 0;
     this.candidateSince = null;
     this.trailStart = null;
+    this.zoomMotion = null;
+    this.zoomCandidate = null;
+    this.zoomAngleBaseline = 0;
+    this.sharpSince = null;
+    this.sharpTried = false;
+    this.zoomedThisDrift = false;
+    this.lastZoomAt = -Infinity;
+    this.zoomShot = null;
   }
 
-  update({ t, x, y, drift }) {
+  update({ t, x, y, drift }, trackingValid, longTrail) {
     const previous = this.previous;
     this.previous = { t, x, y };
     if (!previous || t - previous.t > .18) {
-      this.angle = this.trail = this.length = 0;
+      this.angle = this.trail = this.length = this.ink = 0;
       this.candidateSince = null;
       this.trailStart = null;
+      this.zoomMotion = null;
+      this.zoomCandidate = null;
+      this.zoomAngleBaseline = 0;
+      this.sharpSince = null;
+      this.sharpTried = false;
+      this.zoomedThisDrift = false;
       return;
     }
 
     const dt = t - previous.t;
     if (dt <= 0) return;
-    const moving = Math.hypot(x - previous.x, y - previous.y) > this.carLength * .45 * dt;
+    const displacement = Math.hypot(x - previous.x, y - previous.y);
+    const moving = displacement > this.carLength * .45 * dt;
+    const coherent = displacement <= this.carLength * Math.max(.55, 15 * dt);
 
     // Use the angle magnitude so the folded axis stays continuous around 90 degrees.
-    this.angle += ((moving ? Math.abs(drift) : 0) - this.angle) * (1 - Math.exp(-dt / .065));
+    const degrees = moving ? Math.abs(drift) : 0;
+    this.angle += (degrees - this.angle) * (1 - Math.exp(-dt / .065));
+    this.zoomAngleBaseline += (this.angle - this.zoomAngleBaseline) * (1 - Math.exp(-dt / .20));
     if (this.trailStart === null) {
       if (moving && this.angle >= 24) {
         this.candidateSince ??= t;
@@ -533,23 +575,116 @@ class AutoDirector {
     const support = angleProgress * angleProgress * (3 - 2 * angleProgress);
     const targetLength = 1.25 * support;
     const targetAlpha = Math.sqrt(support);
+    const targetInk = active ? Math.max(0, Math.min(1, (this.angle - 29) / 18)) : 0;
     const lengthTime = targetLength > this.length ? .62 : .46;
     const alphaTime = targetAlpha > this.trail ? .24 : .42;
     this.length += (targetLength - this.length) * (1 - Math.exp(-dt / lengthTime));
     this.trail += (targetAlpha - this.trail) * (1 - Math.exp(-dt / alphaTime));
+    this.ink += (targetInk - this.ink) * (1 - Math.exp(-dt / .34));
 
     if (this.trailStart !== null && support === 0 && this.length < .04 && this.trail < .04) {
       this.trailStart = this.candidateSince = null;
     }
+    this.updateZoom(t, x, y, moving && coherent, trackingValid && coherent, degrees, longTrail(t));
+  }
+
+  updateZoom(t, x, y, moving, tracked, degrees, longTrail) {
+    const cropCenter = (position, size, zoom) => {
+      const half = size / (2 * zoom);
+      return Math.max(half, Math.min(size - half, position));
+    };
+    const shot = this.zoomShot;
+    if (shot && t < shot.t + autoZoomHold) {
+      const elapsed = t - shot.targetAt;
+      const maxStep = this.carLength * Math.min(1.25, Math.max(.55, 15 * elapsed));
+      if (tracked && elapsed > 0 && Math.hypot(x - shot.targetX, y - shot.targetY) <= maxStep) {
+        Object.assign(shot, zoomCameraAt(shot, t));
+        shot.cameraAt = t;
+        const weight = 1 - Math.exp(-elapsed / .15);
+        shot.targetVx += ((x - shot.targetX) / elapsed - shot.targetVx) * weight;
+        shot.targetVy += ((y - shot.targetY) / elapsed - shot.targetVy) * weight;
+        const maxLead = this.carLength * .55;
+        const leadX = Math.max(-maxLead, Math.min(maxLead, shot.targetVx * .11));
+        const leadY = Math.max(-maxLead, Math.min(maxLead, shot.targetVy * .11));
+        shot.centerX = cropCenter(x + leadX, this.videoWidth, shot.zoom);
+        shot.centerY = cropCenter(y + leadY, this.videoHeight, shot.zoom);
+        shot.targetX = x;
+        shot.targetY = y;
+        shot.targetAt = t;
+      }
+    } else {
+      this.zoomShot = null;
+    }
+
+    if (this.zoomCandidate && t - this.zoomCandidate.lastAt > .18) {
+      this.zoomCandidate = null;
+      this.zoomedThisDrift = false;
+    }
+    if (this.zoomMotion && t - this.zoomMotion.lastAt > .14) {
+      this.zoomMotion = null;
+      this.sharpTried = false;
+    }
+    if (!moving) {
+      this.sharpSince = null;
+      return;
+    }
+
+    const motion = this.zoomMotion ??= { t, x, y, lastAt: t, confirmed: false };
+    motion.lastAt = t;
+    if (t - motion.t >= .32 && Math.hypot(x - motion.x, y - motion.y) >= this.carLength * .60) {
+      motion.confirmed = true;
+    }
+    const rise = this.angle - this.zoomAngleBaseline;
+    if (rise < 5) this.sharpTried = false;
+    if (tracked && degrees >= 28 && this.angle >= 27 && rise >= 10) {
+      this.sharpSince ??= t;
+    } else {
+      this.sharpSince = null;
+    }
+    if (!longTrail) return;
+    const candidate = this.zoomCandidate ??= { t, lastAt: t, wait: .06 + Math.random() * .16 };
+    candidate.lastAt = t;
+    if (!motion.confirmed || t - this.lastZoomAt < 4.5) return;
+    const sustained = !this.zoomedThisDrift && t - candidate.t >= candidate.wait;
+    let sharp = false;
+    if (!sustained && !this.sharpTried && this.sharpSince !== null && t - this.sharpSince >= .045) {
+      this.sharpTried = true;
+      sharp = Math.random() < .35;
+    }
+    if (sustained || sharp) {
+      const zoom = autoZoomMin + Math.random() * (autoZoomMax - autoZoomMin);
+      const centerX = cropCenter(x, this.videoWidth, zoom);
+      const centerY = cropCenter(y, this.videoHeight, zoom);
+      this.zoomShot = {
+        t, zoom, x: centerX, y: centerY, centerX, centerY, vx: 0, vy: 0,
+        cameraAt: t, targetX: x, targetY: y, targetAt: t, targetVx: 0, targetVy: 0,
+      };
+      this.lastZoomAt = t;
+      this.zoomedThisDrift = true;
+    }
+  }
+
+  viewport(time, width, height) {
+    const shot = this.zoomShot;
+    if (!shot || time < shot.t || time >= shot.t + autoZoomHold) return null;
+    const { zoom } = shot;
+    const cropWidth = width / zoom, cropHeight = height / zoom;
+    const camera = zoomCameraAt(shot, time);
+    return {
+      zoom,
+      x: Math.max(0, Math.min(width - cropWidth, camera.x - cropWidth / 2)),
+      y: Math.max(0, Math.min(height - cropHeight, camera.y - cropHeight / 2)),
+    };
   }
 
   frame(time) {
-    if (!this.previous) return { distance: 0, alpha: 0, since: 0 };
+    if (!this.previous) return { distance: 0, alpha: 0, since: 0, ink: 0 };
     const age = Math.max(0, time - this.previous.t - .055);
     return {
       distance: this.length * this.carLength * Math.exp(-age / .46),
       alpha: this.trail * Math.exp(-age / .42),
       since: this.trailStart ?? 0,
+      ink: this.ink,
     };
   }
 }
@@ -566,19 +701,34 @@ function isAutoSelected() {
   return $('visualMode').value === 'auto';
 }
 
-function paintAutoTrail(ctx, time, opacity = 1, overlay = false) {
-  if (!autoDirector) return;
-  const { distance: trailDistance, alpha, since } = autoDirector.frame(time);
+function paintAutoFrame(ctx, time, { source = v, opacity = 1, preview = false } = {}) {
+  const width = v.videoWidth, height = v.videoHeight;
+  const crop = v.ended ? null : autoDirector?.viewport(time, width, height);
+  ctx.save();
+  if (preview) {
+    const view = ov.getBoundingClientRect();
+    ctx.scale(view.width / width, view.height / height);
+  }
+  if (crop) {
+    ctx.scale(crop.zoom, crop.zoom);
+    ctx.translate(-crop.x, -crop.y);
+  }
+  if (!preview || crop) ctx.drawImage(source, 0, 0);
+  forEachAutoTrailSprite(time, opacity, (sprite, alpha) => {
+    ctx.globalAlpha = alpha;
+    ctx.drawImage(sprite.canvas, sprite.x - sprite.w / 2, sprite.y - sprite.h / 2, sprite.w, sprite.h);
+  });
+  ctx.restore();
+}
+
+function forEachAutoTrailSprite(time, opacity, visitSprite) {
+  if (!autoDirector) return false;
+  const { distance: trailDistance, alpha, since, ink } = autoDirector.frame(time);
   const maxDistance = trailDistance * opacity;
   const spacing = autoDirector.carLength * .2;
   const index = sampleIndexAtOrBefore(data, time);
-  if (alpha * opacity <= .015 || maxDistance <= spacing || index < 1) return;
+  if (alpha * opacity <= .015 || maxDistance <= spacing || index < 1) return false;
 
-  ctx.save();
-  if (overlay) {
-    const view = ov.getBoundingClientRect();
-    ctx.scale(view.width / v.videoWidth, view.height / v.videoHeight);
-  }
   const distanceNow = data[index].pathDistance;
   let lastDistance = 0;
   for (let i = index - 1; i >= 0; i--) {
@@ -588,10 +738,17 @@ function paintAutoTrail(ctx, time, opacity = 1, overlay = false) {
     if (t < since || time - t > 9 || data[i + 1].t - t > .18 || distance >= maxDistance) break;
     if (!sprite || distance - lastDistance < spacing) continue;
     lastDistance = distance;
-    ctx.globalAlpha = .68 * alpha * opacity * (1 - distance / maxDistance);
-    ctx.drawImage(sprite.canvas, sprite.x - sprite.w / 2, sprite.y - sprite.h / 2, sprite.w, sprite.h);
+    const fade = 1 - distance / maxDistance;
+    const toned = .68 * (1 - ink) + .98 * (.44 + .56 * fade) * ink;
+    if (visitSprite(sprite, toned * alpha * opacity * fade, distance)) return true;
   }
-  ctx.restore();
+  return false;
+}
+
+function hasLongAutoTrail(time) {
+  if (!isAutoSelected() || !autoDirector) return false;
+  const minimum = autoDirector.carLength * .45;
+  return forEachAutoTrailSprite(time, 1, (_sprite, alpha, distance) => distance >= minimum && alpha >= .08);
 }
 
 function forEachFollower(samples, time, count, delay, drawFollower) {
@@ -709,7 +866,7 @@ function draw(mediaTime, opacity = 1) {
 
   const time = typeof mediaTime === 'number' ? mediaTime : v.currentTime;
   if (isAutoSelected()) {
-    paintAutoTrail(o, time, opacity, true);
+    paintAutoFrame(o, time, { opacity, preview: true });
     return;
   }
   if (isStrobeSelected()) {
@@ -1352,7 +1509,7 @@ async function analyzeAndExport(originalFile) {
   const rate = Number($('rate').value);
   const interval = 1 / rate;
   const carLength = Math.hypot(front.x - rear.x, front.y - rear.y);
-  autoDirector = new AutoDirector(carLength);
+  autoDirector = new AutoDirector(carLength, v.videoWidth, v.videoHeight);
   const origin = { ...roi };
   const initialHeading = Math.atan2(front.y - rear.y, front.x - rear.x);
   let lastFront = { heading: initialHeading, t: 0, turnRate: 0 };
@@ -1461,7 +1618,7 @@ async function analyzeAndExport(originalFile) {
               previous = { t: time, x: center.x, y: center.y, heading, travel, speed, pathDistance, drift,
                 quality: car.n, vx, vy, sprite };
               data.push(previous);
-              autoDirector.update(previous);
+              autoDirector.update(previous, sprite !== null && measuredTravel !== undefined, hasLongAutoTrail);
               if (previous.sprite) chaseSamples.push(previous);
               roi = { ...roi, x: center.x - roi.w / 2, y: center.y - roi.h / 2 };
             }
@@ -1479,9 +1636,12 @@ async function analyzeAndExport(originalFile) {
               driveStart = Math.max(0, (now - recordStart) / 1000 - time);
               introOverlay.start = now;
             }
-            exporter.ctx.drawImage(v, 0, 0);
-            if (isAutoSelected()) paintAutoTrail(exporter.ctx, time);
-            else paintAfterimages(exporter.ctx, time);
+            if (isAutoSelected()) {
+              paintAutoFrame(exporter.ctx, time);
+            } else {
+              exporter.ctx.drawImage(v, 0, 0);
+              paintAfterimages(exporter.ctx, time);
+            }
             paintIntroOverlay(exporter.ctx);
             if (!introOverlay) paintModeLabel(exporter.ctx);
           }
@@ -1607,8 +1767,7 @@ async function fadeTrailOut(canvas, rate) {
     if (isAutoSelected()) {
       await animateFrames(strobeEndFadeMs, rate, elapsed => {
         const opacity = strobeFinishOpacity(elapsed);
-        ctx.drawImage(lead, 0, 0);
-        paintAutoTrail(ctx, v.duration, opacity);
+        paintAutoFrame(ctx, v.duration, { source: lead, opacity });
         draw(v.duration, opacity);
       });
       return;
