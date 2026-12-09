@@ -28,12 +28,12 @@
 <h2>03 / 演出</h2>
 <input id="rate" type="hidden" value="30">
 <div class="modeTabs" role="tablist" aria-label="表示モード">
+  <button id="autoTab" class="modeTab" type="button" role="tab" aria-controls="autoSettings" aria-selected="true">自動</button>
   <button id="trailTab" class="modeTab" type="button" role="tab" aria-controls="trailSettings" aria-selected="false" tabindex="-1">残像</button>
   <button id="strobeTab" class="modeTab" type="button" role="tab" aria-controls="strobeSettings" aria-selected="false" tabindex="-1">ストロボ</button>
   <button id="chaseTab" class="modeTab" type="button" role="tab" aria-controls="chaseSettings" aria-selected="false" tabindex="-1">追走</button>
-  <button id="autoTab" class="modeTab" type="button" role="tab" aria-controls="autoSettings" aria-selected="true">自動演出</button>
 </div>
-<select id="visualMode" hidden><option value="trail">残像</option><option value="strobe">ストロボ</option><option value="chase">追走</option><option value="auto" selected>自動演出</option></select>
+<select id="visualMode" hidden><option value="auto" selected>自動</option><option value="trail">残像</option><option value="strobe">ストロボ</option><option value="chase">追走</option></select>
 <div id="trailSettings" class="modeSettings hidden" role="tabpanel" aria-labelledby="trailTab">
   <div class="setting"><label for="trailLen">残像の長さ</label><input id="trailLen" type="range" min="1" max="8" value="6" step="1"><span id="trailLenVal" class="value">車体 6 台分</span></div>
   <div class="setting"><label for="trailDensity">残像の密度</label><input id="trailDensity" type="range" min="0" max="5" value="0" step="1"><span id="trailDensityVal" class="value">極薄</span></div>
@@ -49,6 +49,7 @@
 <div id="autoSettings" class="modeSettings" role="tabpanel" aria-labelledby="autoTab">
   <p>深いドリフトで残像が濃くなり、車体にパッと寄って追いかけます。</p>
 </div>
+<label id="autoZoomOption" class="zoomOption" hidden><input id="autoZoom" type="checkbox" checked>自動拡大</label>
 <div class="row"><button id="analyze" class="primary" disabled>走りを描く</button></div>
 <div id="progress" class="status" role="status"></div>
 </div>

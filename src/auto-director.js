@@ -1,4 +1,7 @@
 const autoZoomHold = 2;
+const autoZoomOpeningHold = 8;
+const autoZoomWideHold = 2;
+const autoZoomRepeatInterval = 7;
 const autoZoomMin = 1.5;
 const autoZoomMax = 2;
 const autoCameraResponse = 8;
@@ -48,16 +51,16 @@ class AutoDirector {
     this.candidateSince = null;
     this.trailStart = null;
     this.zoomMotion = null;
+    this.driveStartedAt = null;
     this.zoomCandidate = null;
-    this.zoomAngleBaseline = 0;
-    this.sharpSince = null;
-    this.sharpTried = false;
-    this.zoomedThisDrift = false;
+    this.zoomCarLength = this.carLength;
+    this.zoomAngle = 0;
+    this.zoomCutsThisDrift = 0;
     this.lastZoomAt = -Infinity;
     this.zoomShot = null;
   }
 
-  update({ t, x, y, drift }, trackingValid, longTrail) {
+  update({ t, x, y, drift }, trackingValid, longTrail, apparentLength) {
     const previous = this.previous;
     this.previous = { t, x, y };
     if (!previous || t - previous.t > .18) {
@@ -66,10 +69,8 @@ class AutoDirector {
       this.trailStart = null;
       this.zoomMotion = null;
       this.zoomCandidate = null;
-      this.zoomAngleBaseline = 0;
-      this.sharpSince = null;
-      this.sharpTried = false;
-      this.zoomedThisDrift = false;
+      this.zoomAngle = 0;
+      this.zoomCutsThisDrift = 0;
       return;
     }
 
@@ -82,7 +83,6 @@ class AutoDirector {
     // Use the angle magnitude so the folded axis stays continuous around 90 degrees.
     const degrees = moving ? Math.abs(drift) : 0;
     this.angle += (degrees - this.angle) * (1 - Math.exp(-dt / .065));
-    this.zoomAngleBaseline += (this.angle - this.zoomAngleBaseline) * (1 - Math.exp(-dt / .20));
     if (this.trailStart === null) {
       if (moving && this.angle >= 24) {
         this.candidateSince ??= t;
@@ -108,16 +108,23 @@ class AutoDirector {
     if (this.trailStart !== null && support === 0 && this.length < .04 && this.trail < .04) {
       this.trailStart = this.candidateSince = null;
     }
-    this.updateZoom(t, x, y, moving && coherent, trackingValid && coherent, degrees, longTrail(t));
+    const tracked = trackingValid && coherent;
+    if (tracked && Number.isFinite(apparentLength)) {
+      this.zoomCarLength += (apparentLength - this.zoomCarLength) * (1 - Math.exp(-dt / .22));
+    }
+    const zoomMoving = tracked && displacement > Math.max(9, this.zoomCarLength * .45) * dt;
+    const zoomDegrees = zoomMoving ? Math.abs(drift) : 0;
+    this.zoomAngle += (zoomDegrees - this.zoomAngle) * (1 - Math.exp(-dt / .065));
+    this.updateZoom(t, x, y, zoomMoving, tracked, zoomDegrees, longTrail);
   }
 
-  updateZoom(t, x, y, moving, tracked, degrees, longTrail) {
+  updateZoom(t, x, y, moving, tracked, degrees, hasLongTrail) {
     const cropCenter = (position, size, zoom) => {
       const half = size / (2 * zoom);
       return Math.max(half, Math.min(size - half, position));
     };
     const shot = this.zoomShot;
-    if (shot && t < shot.t + autoZoomHold) {
+    if (hasLongTrail && shot && t < shot.t + autoZoomHold) {
       const elapsed = t - shot.targetAt;
       const maxStep = this.carLength * Math.min(1.25, Math.max(.55, 15 * elapsed));
       const reacquiring = elapsed > .18;
@@ -140,52 +147,47 @@ class AutoDirector {
       this.zoomShot = null;
     }
 
-    if (this.zoomCandidate && t - this.zoomCandidate.lastAt > .18) {
+    if (this.zoomCandidate && (t - this.zoomCandidate.lastAt > .18 || this.zoomAngle < 19)) {
       this.zoomCandidate = null;
-      this.zoomedThisDrift = false;
+      this.zoomCutsThisDrift = 0;
     }
     if (this.zoomMotion && t - this.zoomMotion.lastAt > .14) {
       this.zoomMotion = null;
-      this.sharpTried = false;
     }
-    if (!moving) {
-      this.sharpSince = null;
-      return;
-    }
+    if (!moving) return;
 
     const motion = this.zoomMotion ??= { t, x, y, lastAt: t, confirmed: false };
     motion.lastAt = t;
-    if (t - motion.t >= .32 && Math.hypot(x - motion.x, y - motion.y) >= this.carLength * .60) {
+    const distant = this.zoomCarLength < this.carLength * .72;
+    const minTravel = Math.max(3, this.zoomCarLength * .48);
+    if (t - motion.t >= .32 && Math.hypot(x - motion.x, y - motion.y) >= minTravel) {
       motion.confirmed = true;
+      this.driveStartedAt ??= motion.t;
     }
-    const rise = this.angle - this.zoomAngleBaseline;
-    if (rise < 5) this.sharpTried = false;
-    if (tracked && degrees >= 28 && this.angle >= 27 && rise >= 10) {
-      this.sharpSince ??= t;
-    } else {
-      this.sharpSince = null;
-    }
-    if (!longTrail) return;
-    const candidate = this.zoomCandidate ??= { t, lastAt: t, wait: .06 + Math.random() * .16 };
+    if (!hasLongTrail || !motion.confirmed || this.zoomAngle < (distant ? 23 : 25)) return;
+    const candidate = this.zoomCandidate ??= { t, lastAt: t, wait: .04 + Math.random() * .12 };
     candidate.lastAt = t;
-    if (!motion.confirmed || t - this.lastZoomAt < 4.5) return;
-    const sustained = !this.zoomedThisDrift && t - candidate.t >= candidate.wait;
-    let sharp = false;
-    if (!sustained && !this.sharpTried && this.sharpSince !== null && t - this.sharpSince >= .045) {
-      this.sharpTried = true;
-      sharp = Math.random() < .35;
-    }
-    if (sustained || sharp) {
-      const zoom = autoZoomMin + Math.random() * (autoZoomMax - autoZoomMin);
-      const centerX = cropCenter(x, this.videoWidth, zoom);
-      const centerY = cropCenter(y, this.videoHeight, zoom);
-      this.zoomShot = {
-        t, zoom, x: centerX, y: centerY, centerX, centerY, vx: 0, vy: 0,
-        cameraAt: t, targetX: x, targetY: y, targetAt: t, targetVx: 0, targetVy: 0,
-      };
-      this.lastZoomAt = t;
-      this.zoomedThisDrift = true;
-    }
+    const sinceZoom = t - this.lastZoomAt;
+    if (t - this.driveStartedAt < autoZoomOpeningHold || sinceZoom < autoZoomHold + autoZoomWideHold) return;
+    if (this.zoomCutsThisDrift >= 2) return;
+    // A steady drift can earn a cut before the trail has stretched far enough in screen pixels.
+    const steady = t - candidate.t >= candidate.wait + (distant ? .10 : .20) &&
+      degrees >= (distant ? 22 : 24);
+    const firstCut = this.zoomCutsThisDrift === 0 &&
+      (steady || (t - candidate.t >= candidate.wait && hasLongTrail(t)));
+    const repeatCut = this.zoomCutsThisDrift === 1 && sinceZoom >= autoZoomRepeatInterval &&
+      steady && this.zoomAngle >= 28;
+    if (!firstCut && !repeatCut) return;
+
+    const zoom = autoZoomMin + Math.random() * (autoZoomMax - autoZoomMin);
+    const centerX = cropCenter(x, this.videoWidth, zoom);
+    const centerY = cropCenter(y, this.videoHeight, zoom);
+    this.zoomShot = {
+      t, zoom, x: centerX, y: centerY, centerX, centerY, vx: 0, vy: 0,
+      cameraAt: t, targetX: x, targetY: y, targetAt: t, targetVx: 0, targetVy: 0,
+    };
+    this.lastZoomAt = t;
+    this.zoomCutsThisDrift++;
   }
 
   viewport(time, width, height) {

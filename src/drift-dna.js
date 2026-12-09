@@ -10,25 +10,35 @@ function isAutoSelected() {
   return $('visualMode').value === 'auto';
 }
 
-function paintAutoFrame(ctx, time, { source = v, opacity = 1, preview = false } = {}) {
-  const width = v.videoWidth, height = v.videoHeight;
-  const crop = v.ended ? null : autoDirector?.viewport(time, width, height);
+function isAutoZoomEnabled() {
+  return isAutoSelected() || $('autoZoom').checked;
+}
+
+function zoomCropAt(time) {
+  if (v.ended || !isAutoZoomEnabled()) return null;
+  return autoDirector?.viewport(time, v.videoWidth, v.videoHeight) ?? null;
+}
+
+function paintDriveFrame(ctx, time, { source = v, opacity = 1, preview = false, crop = zoomCropAt(time) } = {}) {
   ctx.save();
   if (preview) {
     const view = ov.getBoundingClientRect();
-    ctx.scale(view.width / width, view.height / height);
+    ctx.scale(view.width / v.videoWidth, view.height / v.videoHeight);
   }
   if (crop) {
     ctx.scale(crop.zoom, crop.zoom);
     ctx.translate(-crop.x, -crop.y);
   }
   if (!preview || crop) ctx.drawImage(source, 0, 0);
-  forEachAutoTrailSprite(time, opacity, (sprite, alpha) => {
-    ctx.globalAlpha = alpha;
-    ctx.drawImage(sprite.canvas, sprite.x - sprite.w / 2, sprite.y - sprite.h / 2, sprite.w, sprite.h);
-  });
+  if (isAutoSelected()) {
+    forEachAutoTrailSprite(time, opacity, (sprite, alpha) => {
+      ctx.globalAlpha = alpha;
+      ctx.drawImage(sprite.canvas, sprite.x - sprite.w / 2, sprite.y - sprite.h / 2, sprite.w, sprite.h);
+    });
+  } else {
+    paintAfterimages(ctx, time, true, opacity);
+  }
   ctx.restore();
-  return Boolean(crop);
 }
 
 function drawRecordedZoomPreview(canvas) {
@@ -64,7 +74,6 @@ function forEachAutoTrailSprite(time, opacity, visitSprite) {
 }
 
 function hasLongAutoTrail(time) {
-  if (!isAutoSelected() || !autoDirector) return false;
   const minimum = autoDirector.carLength * .45;
   return forEachAutoTrailSprite(time, 1, (_sprite, alpha, distance) => distance >= minimum && alpha >= .08);
 }
@@ -97,6 +106,13 @@ function sampleIndexAtOrBefore(samples, time) {
     else high = mid;
   }
   return low - 1;
+}
+
+function nearestSampleIndex(samples, time) {
+  const before = sampleIndexAtOrBefore(samples, time);
+  if (before < 0) return 0;
+  const after = samples[before + 1];
+  return after && after.t - time < time - samples[before].t ? before + 1 : before;
 }
 
 const strobeInterval = .25;
@@ -183,20 +199,22 @@ function draw(mediaTime, opacity = 1) {
   }
 
   const time = typeof mediaTime === 'number' ? mediaTime : v.currentTime;
-  if (isAutoSelected()) {
-    paintAutoFrame(o, time, { opacity, preview: true });
+  const crop = zoomCropAt(time);
+  if (isAutoSelected() || crop) {
+    paintDriveFrame(o, time, { opacity, preview: true, crop });
     return;
   }
+  const view = ov.getBoundingClientRect();
+  const scaleX = view.width / v.videoWidth, scaleY = view.height / v.videoHeight;
   if (isStrobeSelected()) {
-    drawStrobe(time, (sample, alpha) => ghost(sample, alpha * opacity, false));
+    drawStrobe(time, (sample, alpha) => ghost(sample, alpha * opacity, false, scaleX, scaleY));
     return;
   }
   if ($('visualMode').value === 'chase') {
-    drawFollowers(time, sample => ghost(sample, .92, true));
+    drawFollowers(time, sample => ghost(sample, .92, true, scaleX, scaleY));
     return;
   }
-  const index = data.reduce((best, row, i) =>
-    Math.abs(row.t - v.currentTime) < Math.abs(data[best].t - v.currentTime) ? i : best, 0);
+  const index = nearestSampleIndex(data, v.currentTime);
   const limit = trailLimit();
   const step = 6 - Number($('trailDensity').value);
   let covered = 0;
@@ -204,10 +222,29 @@ function draw(mediaTime, opacity = 1) {
   for (let i = index - 1; i >= 0; i--) {
     covered += Math.hypot(data[i + 1].x - data[i].x, data[i + 1].y - data[i].y);
     if (covered > limit) break;
-    if (data[i].sprite && ++seen % step === 0) ghost(data[i], .72 * (1 - covered / limit), false);
+    if (data[i].sprite && ++seen % step === 0) {
+      ghost(data[i], .72 * (1 - covered / limit), false, scaleX, scaleY);
+    }
   }
 }
-function ghost(d,a,last){if(d.sprite){let p=screen({x:d.sprite.x,y:d.sprite.y}),r=ov.getBoundingClientRect(),w=d.sprite.w/v.videoWidth*r.width,h=d.sprite.h/v.videoHeight*r.height;o.save();o.globalAlpha=last?.92:a;o.drawImage(d.sprite.canvas,p.x-w/2,p.y-h/2,w,h);o.restore();return}let p=screen(d),s=Math.max(10,Math.min(22,ov.clientWidth*.035));o.save();o.translate(p.x,p.y);o.rotate(d.heading);o.globalAlpha=last?1:.2;o.strokeStyle=last?'#fff':'#ff5067';o.lineWidth=2;o.strokeRect(-s,-s*.48,s*2,s*.96);o.restore()}
+function ghost(row, alpha, last, scaleX, scaleY) {
+  const { sprite } = row;
+  o.save();
+  if (sprite) {
+    const width = sprite.w * scaleX, height = sprite.h * scaleY;
+    o.globalAlpha = last ? .92 : alpha;
+    o.drawImage(sprite.canvas, sprite.x * scaleX - width / 2, sprite.y * scaleY - height / 2, width, height);
+  } else {
+    const size = Math.max(10, Math.min(22, ov.clientWidth * .035));
+    o.translate(row.x * scaleX, row.y * scaleY);
+    o.rotate(row.heading);
+    o.globalAlpha = last ? 1 : .2;
+    o.strokeStyle = last ? '#fff' : '#ff5067';
+    o.lineWidth = 2;
+    o.strokeRect(-size, -size * .48, size * 2, size * .96);
+  }
+  o.restore();
+}
 function angleColor(a){let n=Math.min(1,Math.abs(a||0)/65);return `hsl(${190-n*185} 95% 60%)`}
 let videoSelection;
 function waitForMedia(events, ready, begin, signal) {
@@ -618,7 +655,7 @@ function fitCarRectangle(sprite, mask, expectedLength) {
   const area = w * h;
   let count = 0, sumX = 0, sumY = 0, xx = 0, xy = 0, yy = 0;
   for (let i = 0; i < area; i++) {
-    if (!p[i]) continue;
+    if (p[i] !== 1) continue;
     const x = i % w, y = Math.floor(i / w);
     count++;
     sumX += x;
@@ -636,7 +673,7 @@ function fitCarRectangle(sprite, mask, expectedLength) {
   const cos = Math.cos(heading), sin = Math.sin(heading);
   let alongMin = Infinity, alongMax = -Infinity, acrossMin = Infinity, acrossMax = -Infinity;
   for (let i = 0; i < area; i++) {
-    if (!p[i]) continue;
+    if (p[i] !== 1) continue;
     const x = i % w, y = Math.floor(i / w);
     const along = cos * x + sin * y, across = -sin * x + cos * y;
     alongMin = Math.min(alongMin, along);
@@ -648,12 +685,14 @@ function fitCarRectangle(sprite, mask, expectedLength) {
   const length = (alongMax - alongMin + 1) * scale;
   const breadth = (acrossMax - acrossMin + 1) * scale;
   const expectedSize = !expectedLength || (length >= .5 * expectedLength && length <= 1.65 * expectedLength);
+  const carShape = elongated && length >= 1.18 * breadth;
 
   const along = (alongMin + alongMax) / 2, across = (acrossMin + acrossMax) / 2;
   return {
     x: sprite.x - sprite.w / 2 + (along * cos - across * sin + .5) * scale,
     y: sprite.y - sprite.h / 2 + (along * sin + across * cos + .5) * scale,
-    heading, length, breadth, usable: elongated && length >= 1.18 * breadth && expectedSize,
+    heading, length, breadth, usable: carShape && expectedSize,
+    apparentLength: carShape && length >= .3 * expectedLength && length <= 1.65 * expectedLength ? length : undefined,
   };
 }
 
@@ -722,8 +761,9 @@ function spriteFootprint(heading) {
   return { w: length * x + breadth * y, h: length * y + breadth * x };
 }
 let spriteWorkspace = null;
+const spriteOpacity = [0, 235, 165, 205, 235];
 
-function captureSprite(frame, pos) {
+function captureSprite(frame, pos, time) {
   const scale = frame.scale;
   const footprint = spriteFootprint(pos.heading);
   const w = Math.max(12, Math.round(footprint.w * scale * 1.25));
@@ -748,7 +788,8 @@ function captureSprite(frame, pos) {
   const [bgR, bgG, bgB] = background.map(sum => sum / backgroundCount);
 
   const area = w * h;
-  const prior = spriteMaskState?.w === w && spriteMaskState?.h === h ? spriteMaskState.p : null;
+  const previousMask = spriteMaskState;
+  const prior = previousMask?.w === w && previousMask?.h === h ? previousMask.p : null;
   if (!spriteWorkspace || spriteWorkspace.raw.length < area) {
     const capacity = Math.max(area, Math.ceil((spriteWorkspace?.raw.length ?? 0) * 1.5));
     spriteWorkspace = {
@@ -766,7 +807,30 @@ function captureSprite(frame, pos) {
 
   const reference = backgroundFrame?.W === frame.W && backgroundFrame?.H === frame.H ? backgroundFrame.p : null;
   const noise = backgroundFrame?.noise;
-  const colorThreshold = Number($('tol').value) * .58;
+  const scaleX = previousMask?.w / w, scaleY = previousMask?.h / h;
+  const elapsed = time - previousMask?.time;
+  const canRecover = reference && elapsed > 0 && elapsed <= .18 &&
+    scaleX >= .8 && scaleX <= 1.2 && scaleY >= .8 && scaleY <= 1.2;
+  const cropX = left + w / 2, cropY = top + h / 2;
+  let shiftX = 0, shiftY = 0;
+  let velocityX = null, velocityY = null;
+  if (canRecover) {
+    const dx = cropX - previousMask.x, dy = cropY - previousMask.y;
+    const vx = previousMask.vx ?? dx / elapsed;
+    const vy = previousMask.vy ?? dy / elapsed;
+    // Account for small jumps of the crop around the moving car before comparing masks.
+    const limit = Math.min(w, h) * .25;
+    const residualX = Math.max(-limit, Math.min(limit, dx - vx * elapsed));
+    const residualY = Math.max(-limit, Math.min(limit, dy - vy * elapsed));
+    shiftX = Math.round(residualX * scaleX);
+    shiftY = Math.round(residualY * scaleY);
+    const follow = (1 - Math.exp(-elapsed / .12)) / elapsed;
+    velocityX = vx + residualX * follow;
+    velocityY = vy + residualY * follow;
+  }
+  const alignedPrior = shiftX === 0 && shiftY === 0 ? prior : null;
+  const maskMargin = Math.max(1, Math.round(Math.min(w, h) * .06));
+  const colorThresholdSquared = (Number($('tol').value) * .58) ** 2;
   for (let y = 1; y < h - 1; y++) {
     for (let x = 1; x < w - 1; x++) {
       const sx = left + x, sy = top + y;
@@ -774,12 +838,15 @@ function captureSprite(frame, pos) {
       const k = (sy * frame.W + sx) * 4;
       const at = y * w + x;
       const r = pixels[k], g = pixels[k + 1], b = pixels[k + 2];
-      const distance = reference
-        ? Math.hypot(r - reference[k], g - reference[k + 1], b - reference[k + 2])
-        : Math.hypot(r - bgR, g - bgG, b - bgB);
-      const fromColor = color ? Math.hypot(r - color[0], g - color[1], b - color[2]) : 999;
+      const dr = r - (reference ? reference[k] : bgR);
+      const dg = g - (reference ? reference[k + 1] : bgG);
+      const db = b - (reference ? reference[k + 2] : bgB);
+      const distanceSquared = dr * dr + dg * dg + db * db;
       const threshold = reference ? Math.max(38, 30 + (noise?.[k / 4] || 0) * 3) : 58;
-      if (distance > threshold || fromColor < colorThreshold || (prior?.[at] && distance > threshold * .52)) {
+      const thresholdSquared = threshold * threshold;
+      if (distanceSquared > thresholdSquared || (prior?.[at] === 1 && distanceSquared > thresholdSquared * .52 ** 2)) {
+        raw[at] = 1;
+      } else if (color && (r - color[0]) ** 2 + (g - color[1]) ** 2 + (b - color[2]) ** 2 < colorThresholdSquared) {
         raw[at] = 1;
       }
     }
@@ -836,7 +903,7 @@ function captureSprite(frame, pos) {
       }
     }
   }
-  spriteMaskState = { w, h, p: keep };
+  spriteMaskState = { w, h, p: keep, time, x: cropX, y: cropY, vx: velocityX, vy: velocityY };
 
   const canvas = document.createElement('canvas');
   canvas.width = w;
@@ -849,14 +916,44 @@ function captureSprite(frame, pos) {
     image = spriteWorkspace.image = ctx.createImageData(w, h);
   }
   for (let y = 0; y < h; y++) {
+    const sy = top + y;
+    const row = y * w;
+    const pixelRow = (sy * frame.W + left) * 4;
+    const previousY = Math.floor((y + .5) * scaleY) + shiftY;
+    const recoverRow = canRecover && previousY >= 0 && previousY < previousMask.h;
     for (let x = 0; x < w; x++) {
-      const at = y * w + x;
-      if (!keep[at]) continue;
-      const k = ((top + y) * frame.W + left + x) * 4;
+      const at = row + x;
+      let strength = keep[at];
+      const k = pixelRow + x * 4;
+      if (!strength) {
+        if (!recoverRow || (!mask[at] && alignedPrior && alignedPrior[at] < 2)) continue;
+        const previousX = Math.floor((x + .5) * scaleX) + shiftX;
+        const { w: stride, h: rows, p } = previousMask;
+        if (previousX < 0 || previousX >= stride) continue;
+        const previousAt = previousY * stride + previousX;
+        const previousStrength = p[previousAt];
+        const sx = left + x;
+        if (!mask[at] && (previousStrength < 2 || sx < 0 || sy < 0 || sx >= frame.W || sy >= frame.H)) continue;
+        const supported = previousStrength ||
+          (previousX >= maskMargin && p[previousAt - maskMargin]) ||
+          (previousX + maskMargin < stride && p[previousAt + maskMargin]) ||
+          (previousY >= maskMargin && p[previousAt - stride * maskMargin]) ||
+          (previousY + maskMargin < rows && p[previousAt + stride * maskMargin]);
+        if (!supported) continue;
+
+        // Copy a visible fragment only if it differs from the stationary background.
+        const dr = pixels[k] - reference[k], dg = pixels[k + 1] - reference[k + 1];
+        const db = pixels[k + 2] - reference[k + 2];
+        // Hold an existing fragment through weak contrast, but drop matching background immediately.
+        const threshold = Math.max(38, 30 + (noise?.[k / 4] || 0) * 3) * (previousStrength >= 2 ? .8 : 1);
+        if (dr * dr + dg * dg + db * db <= threshold * threshold) continue;
+        // Keep opacity stable across a split, and fade in pixels first seen at its edges.
+        strength = keep[at] = previousStrength === 0 ? 2 : previousStrength === 2 ? 3 : 4;
+      }
       image.data[at * 4] = pixels[k];
       image.data[at * 4 + 1] = pixels[k + 1];
       image.data[at * 4 + 2] = pixels[k + 2];
-      image.data[at * 4 + 3] = 235;
+      image.data[at * 4 + 3] = spriteOpacity[strength];
     }
   }
   ctx.putImageData(image, 0, 0);
@@ -881,7 +978,7 @@ async function saveVideo(blob, name) {
   download(blob, name);
   return 'downloaded';
 }
-function paintAfterimages(ctx,time,fadeTail=true,opacity=1,extent=1){if(isStrobeSelected()){drawStrobe(time,(sample,alpha)=>{const sprite=sample.sprite;ctx.save();ctx.globalAlpha=alpha*opacity;ctx.drawImage(sprite.canvas,sprite.x-sprite.w/2,sprite.y-sprite.h/2,sprite.w,sprite.h);ctx.restore()});return}let endFade=opacity;if($('visualMode').value==='chase'){drawFollowers(time,({sprite})=>{ctx.save();ctx.globalAlpha=.92*endFade;ctx.drawImage(sprite.canvas,sprite.x-sprite.w/2,sprite.y-sprite.h/2,sprite.w,sprite.h);ctx.restore()});return}let idx=data.reduce((best,d,i)=>Math.abs(d.t-time)<Math.abs(data[best].t-time)?i:best,0);let limit=trailLimit()*extent;if(limit<=0)return;let covered=0,seen=0,step=6-+$('trailDensity').value;for(let i=idx-1;i>=0;i--){covered+=Math.hypot(data[i+1].x-data[i].x,data[i+1].y-data[i].y);if(covered>limit)break;let d=data[i];if(!d.sprite||++seen%step)continue;ctx.save();ctx.globalAlpha=.72*(1-covered/limit)*endFade;ctx.drawImage(d.sprite.canvas,d.sprite.x-d.sprite.w/2,d.sprite.y-d.sprite.h/2,d.sprite.w,d.sprite.h);ctx.restore()}}
+function paintAfterimages(ctx,time,fadeTail=true,opacity=1,extent=1){if(isStrobeSelected()){drawStrobe(time,(sample,alpha)=>{const sprite=sample.sprite;ctx.save();ctx.globalAlpha=alpha*opacity;ctx.drawImage(sprite.canvas,sprite.x-sprite.w/2,sprite.y-sprite.h/2,sprite.w,sprite.h);ctx.restore()});return}let endFade=opacity;if($('visualMode').value==='chase'){drawFollowers(time,({sprite})=>{ctx.save();ctx.globalAlpha=.92*endFade;ctx.drawImage(sprite.canvas,sprite.x-sprite.w/2,sprite.y-sprite.h/2,sprite.w,sprite.h);ctx.restore()});return}let idx=nearestSampleIndex(data,time);let limit=trailLimit()*extent;if(limit<=0)return;let covered=0,seen=0,step=6-+$('trailDensity').value;for(let i=idx-1;i>=0;i--){covered+=Math.hypot(data[i+1].x-data[i].x,data[i+1].y-data[i].y);if(covered>limit)break;let d=data[i];if(!d.sprite||++seen%step)continue;ctx.save();ctx.globalAlpha=.72*(1-covered/limit)*endFade;ctx.drawImage(d.sprite.canvas,d.sprite.x-d.sprite.w/2,d.sprite.y-d.sprite.h/2,d.sprite.w,d.sprite.h);ctx.restore()}}
 function paintIntroOverlay(ctx) {
   if (!introOverlay) return;
   const alpha = Math.max(0, 1 - (performance.now() - introOverlay.start) / introOverlay.duration);
@@ -913,7 +1010,7 @@ $('chaseCount').oninput = event => {
   draw();
 };
 
-const visualModes = ['trail', 'strobe', 'chase', 'auto'];
+const visualModes = ['auto', 'trail', 'strobe', 'chase'];
 function selectVisualMode(mode) {
   $('visualMode').value = mode;
   for (const key of visualModes) {
@@ -923,6 +1020,7 @@ function selectVisualMode(mode) {
     tab.tabIndex = selected ? 0 : -1;
     $(key + 'Settings').classList.toggle('hidden', !selected);
   }
+  $('autoZoomOption').hidden = mode === 'auto';
   draw();
 }
 
@@ -943,6 +1041,7 @@ for (const [index, key] of visualModes.entries()) {
   };
 }
 $('visualMode').onchange = event => selectVisualMode(event.target.value);
+$('autoZoom').onchange = () => draw();
 $('strobeLen').oninput = event => {
   $('strobeLenVal').textContent = `車体 ${event.target.value} 台分`;
   draw();
@@ -998,7 +1097,11 @@ async function analyzeAndExport(originalFile) {
   let previous = null;
   let lastFrame = null;
   let lastSample = -Infinity;
+  let nextProgressAt = 0;
+  const progress = $('progress');
+  const labelWidths = new Map();
   let lastExportSlot = -1;
+  let hadZoomCrop = false;
   let animationFrame;
   let removeListeners = () => {};
 
@@ -1069,7 +1172,7 @@ async function analyzeAndExport(originalFile) {
             const car = motionCar(lastFrame, frame, guess);
             if (car) {
               const priorHeading = previous?.heading ?? initialHeading;
-              const sprite = captureSprite(frame, { ...car, heading: priorHeading });
+              const sprite = captureSprite(frame, { ...car, heading: priorHeading }, time);
               const detected = fitCarRectangle(sprite, spriteMaskState, carLength);
               const rectangle = detected?.usable ? detected : null;
               const center = rectangle ?? car;
@@ -1090,18 +1193,23 @@ async function analyzeAndExport(originalFile) {
               previous = { t: time, x: center.x, y: center.y, heading, travel, speed, pathDistance, drift,
                 quality: car.n, vx, vy, sprite };
               data.push(previous);
-              autoDirector.update(previous, sprite !== null && measuredTravel !== undefined, hasLongAutoTrail);
+              autoDirector.update(previous, sprite !== null && measuredTravel !== undefined,
+                isAutoZoomEnabled() ? hasLongAutoTrail : null, detected?.apparentLength);
               if (previous.sprite) chaseSamples.push(previous);
               roi = { ...roi, x: center.x - roi.w / 2, y: center.y - roi.h / 2 };
             }
             lastFrame = frame;
             lastSample = time;
-            $('progress').textContent = `等速解析中… ${Math.round(time / v.duration * 100)}% / ${data.length} フレーム`;
+            if (time >= nextProgressAt) {
+              progress.textContent = `等速解析中… ${Math.round(time / v.duration * 100)}% / ${data.length} フレーム`;
+              nextProgressAt = time + .2;
+            }
           }
           if (time >= strobeTrack.nextSlot * strobeInterval) {
             collectStrobeStamps(strobeTrack, data, time, carLength);
           }
           let previewPainted = false;
+          const crop = zoomCropAt(time);
           // Multiple source frames can fall in the same recording slot (for example, 60 fps input).
           const exportSlot = Math.floor((time + .0001) * rate);
           if (exporter && exportSlot > lastExportSlot) {
@@ -1112,21 +1220,17 @@ async function analyzeAndExport(originalFile) {
               driveStart = Math.max(0, (now - recordStart) / 1000 - time);
               introOverlay.start = now;
             }
-            if (isAutoSelected()) {
-              const zoomed = paintAutoFrame(exporter.ctx, time);
-              if (zoomed) {
-                // Copy the finished scene before adding the recording-only title and mode label.
-                drawRecordedZoomPreview(exporter.canvas);
-                previewPainted = true;
-              }
-            } else {
-              exporter.ctx.drawImage(v, 0, 0);
-              paintAfterimages(exporter.ctx, time);
+            paintDriveFrame(exporter.ctx, time, { crop });
+            if (crop) {
+              // Copy the finished scene before adding the recording-only title and mode label.
+              drawRecordedZoomPreview(exporter.canvas);
+              previewPainted = true;
             }
             paintIntroOverlay(exporter.ctx);
-            if (!introOverlay) paintModeLabel(exporter.ctx);
+            if (!introOverlay) paintModeLabel(exporter.ctx, labelWidths);
           }
-          if (!previewPainted && (shouldTrack || isStrobeSelected() || isAutoSelected())) draw(time);
+          if (!previewPainted && (shouldTrack || isStrobeSelected() || isAutoSelected() || crop || hadZoomCrop)) draw(time);
+          hadZoomCrop = Boolean(crop);
           nextFrame();
         } catch (error) {
           reject(error);
@@ -1221,7 +1325,64 @@ function releaseAnalysisImages() {
   backgroundFrame = backgroundSurface = spriteMaskState = spriteWorkspace = null;
   releaseCanvas(cv);
 }
-async function buildBackground(){let origin=v.currentTime,frames=[],count=15;for(let i=0;i<count;i++){await seekVideo(Math.min(v.duration-.001,v.duration*(i+.5)/count));frames.push(grab());$('progress').textContent=`背景を生成中… ${i+1}/${count}`;await new Promise(r=>setTimeout(r,0))}let first=frames[0],out=new Uint8ClampedArray(first.p.length),noise=new Uint8Array(first.p.length/4),values=new Uint8Array(count),deviation=new Uint8Array(count);for(let k=0;k<out.length;k+=4){for(let c=0;c<3;c++){for(let i=0;i<count;i++)values[i]=frames[i].p[k+c];values.sort();out[k+c]=values[Math.floor(count/2)]}for(let i=0;i<count;i++)deviation[i]=Math.min(255,Math.abs(frames[i].p[k]-out[k])+Math.abs(frames[i].p[k+1]-out[k+1])+Math.abs(frames[i].p[k+2]-out[k+2]));deviation.sort();noise[k/4]=deviation[Math.floor(count/2)];out[k+3]=255}await seekVideo(origin);return{W:first.W,H:first.H,p:out,noise,scale:first.scale}}
+function medianByte(values, buckets) {
+  // Narrow the byte range to the group containing the median, then count within it.
+  buckets.fill(0);
+  for (let i = 0; i < values.length; i++) buckets[values[i] >> 4]++;
+
+  let rank = values.length >> 1;
+  let group = 0;
+  while (rank >= buckets[group]) rank -= buckets[group++];
+
+  buckets.fill(0);
+  for (let i = 0; i < values.length; i++) {
+    const value = values[i];
+    if ((value >> 4) === group) buckets[value & 15]++;
+  }
+  let digit = 0;
+  while (rank >= buckets[digit]) rank -= buckets[digit++];
+  return group * 16 + digit;
+}
+
+function combineBackgroundFrames(frames) {
+  const first = frames[0];
+  const pixels = frames.map(frame => frame.p);
+  const out = new Uint8ClampedArray(first.p.length);
+  const noise = new Uint8Array(out.length / 4);
+  const values = new Uint8Array(frames.length);
+  const buckets = new Uint8Array(16);
+  const abs = Math.abs;
+  for (let k = 0; k < out.length; k += 4) {
+    for (let channel = 0; channel < 3; channel++) {
+      for (let i = 0; i < pixels.length; i++) values[i] = pixels[i][k + channel];
+      out[k + channel] = medianByte(values, buckets);
+    }
+    const r = out[k], g = out[k + 1], b = out[k + 2];
+    for (let i = 0; i < pixels.length; i++) {
+      const p = pixels[i];
+      const deviation = abs(p[k] - r) + abs(p[k + 1] - g) + abs(p[k + 2] - b);
+      values[i] = deviation > 255 ? 255 : deviation;
+    }
+    noise[k / 4] = medianByte(values, buckets);
+    out[k + 3] = 255;
+  }
+  return { W: first.W, H: first.H, p: out, noise, scale: first.scale };
+}
+
+async function buildBackground() {
+  const origin = v.currentTime;
+  const frames = [];
+  const count = 15;
+  for (let i = 0; i < count; i++) {
+    await seekVideo(Math.min(v.duration - .001, v.duration * (i + .5) / count));
+    frames.push(grab());
+    $('progress').textContent = `背景を生成中… ${i + 1}/${count}`;
+    await new Promise(resolve => setTimeout(resolve, 0));
+  }
+  const background = combineBackgroundFrames(frames);
+  await seekVideo(origin);
+  return background;
+}
 function drawCleanBackground(ctx,width,height){if(!backgroundFrame)return false;if(!backgroundSurface){backgroundSurface=document.createElement('canvas');backgroundSurface.width=backgroundFrame.W;backgroundSurface.height=backgroundFrame.H;let image=backgroundSurface.getContext('2d').createImageData(backgroundFrame.W,backgroundFrame.H);image.data.set(backgroundFrame.p);backgroundSurface.getContext('2d').putImageData(image,0,0)}ctx.drawImage(backgroundSurface,0,0,width,height);return true}
 function animateFrames(duration, fps, paint) {
   return new Promise((resolve, reject) => {
@@ -1248,7 +1409,7 @@ async function fadeTrailOut(canvas, rate) {
     if (isAutoSelected()) {
       await animateFrames(strobeEndFadeMs, rate, elapsed => {
         const opacity = strobeFinishOpacity(elapsed);
-        paintAutoFrame(ctx, v.duration, { source: lead, opacity });
+        paintDriveFrame(ctx, v.duration, { source: lead, opacity, crop: null });
         draw(v.duration, opacity);
       });
       return;
@@ -1272,7 +1433,7 @@ async function resetVideoForAnalysis() {
   v.load();
   await loadSelectedVideo(objectURL, videoSelection?.signal);
 }
-function paintModeLabel(ctx) {
+function paintModeLabel(ctx, labelWidths) {
   const label = $('visualMode').selectedOptions[0]?.label;
   if (!label) return;
   const { width, height } = ctx.canvas;
@@ -1285,7 +1446,12 @@ function paintModeLabel(ctx) {
   ctx.font = `600 ${fontSize}px system-ui, sans-serif`;
   ctx.textAlign = 'right';
   ctx.textBaseline = 'middle';
-  const labelWidth = ctx.measureText(label).width + 2 * padding;
+  let textWidth = labelWidths.get(label);
+  if (textWidth === undefined) {
+    textWidth = ctx.measureText(label).width;
+    labelWidths.set(label, textWidth);
+  }
+  const labelWidth = textWidth + 2 * padding;
   ctx.fillStyle = 'rgba(251, 248, 239, .88)';
   ctx.fillRect(width - inset - labelWidth, inset, labelWidth, labelHeight);
   ctx.fillStyle = '#262925';
