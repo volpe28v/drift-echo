@@ -592,6 +592,8 @@ ov.onpointerup = event => {
     roi = selectedCarBox && { ...selectedCarBox };
     draw();
     state('このフレームを読み取れませんでした。囲み直してください。');
+  } finally {
+    spriteMaskState = spriteWorkspace = null;
   }
 };
 ov.onpointercancel = () => {
@@ -612,9 +614,10 @@ function motionCar(last,now,expect){if(!last)return null;let s=now.scale,rr={x:e
 function bodyAngle(frame,pos,fallback){let s=frame.scale,cx0=pos.x*s,cy0=pos.y*s,rx=roi.w*s*.72,ry=roi.h*s*.72,outerX=rx*1.45,outerY=ry*1.45,bg=[0,0,0],bn=0;for(let y=Math.max(0,Math.floor(cy0-outerY));y<Math.min(frame.H,Math.ceil(cy0+outerY));y+=4)for(let x=Math.max(0,Math.floor(cx0-outerX));x<Math.min(frame.W,Math.ceil(cx0+outerX));x+=4){if(Math.abs(x-cx0)<rx&&Math.abs(y-cy0)<ry)continue;let k=(y*frame.W+x)*4;bg[0]+=frame.p[k];bg[1]+=frame.p[k+1];bg[2]+=frame.p[k+2];bn++}if(!bn)return fallback;bg=bg.map(x=>x/bn);let pts=[];for(let y=Math.max(0,Math.floor(cy0-ry));y<Math.min(frame.H,Math.ceil(cy0+ry));y+=2)for(let x=Math.max(0,Math.floor(cx0-rx));x<Math.min(frame.W,Math.ceil(cx0+rx));x+=2){let k=(y*frame.W+x)*4,fromFloor=Math.hypot(frame.p[k]-bg[0],frame.p[k+1]-bg[1],frame.p[k+2]-bg[2]),fromColor=color?Math.hypot(frame.p[k]-color[0],frame.p[k+1]-color[1],frame.p[k+2]-color[2]):999;if(fromFloor>48||fromColor<+$('tol').value)pts.push([x,y])}if(pts.length<12)return fallback;let mx=0,my=0;pts.forEach(p=>{mx+=p[0];my+=p[1]});mx/=pts.length;my/=pts.length;let xx=0,xy=0,yy=0;pts.forEach(p=>{let x=p[0]-mx,y=p[1]-my;xx+=x*x;xy+=x*y;yy+=y*y});return .5*Math.atan2(2*xy,xx-yy)}
 function fitCarRectangle(sprite, mask, expectedLength) {
   if (!sprite || !mask) return null;
-  const { w, p } = mask;
+  const { w, h, p } = mask;
+  const area = w * h;
   let count = 0, sumX = 0, sumY = 0, xx = 0, xy = 0, yy = 0;
-  for (let i = 0; i < p.length; i++) {
+  for (let i = 0; i < area; i++) {
     if (!p[i]) continue;
     const x = i % w, y = Math.floor(i / w);
     count++;
@@ -632,7 +635,7 @@ function fitCarRectangle(sprite, mask, expectedLength) {
   const heading = .5 * Math.atan2(c, a - b);
   const cos = Math.cos(heading), sin = Math.sin(heading);
   let alongMin = Infinity, alongMax = -Infinity, acrossMin = Infinity, acrossMax = -Infinity;
-  for (let i = 0; i < p.length; i++) {
+  for (let i = 0; i < area; i++) {
     if (!p[i]) continue;
     const x = i % w, y = Math.floor(i / w);
     const along = cos * x + sin * y, across = -sin * x + cos * y;
@@ -718,7 +721,147 @@ function spriteFootprint(heading) {
   const y = Math.abs(Math.sin(heading));
   return { w: length * x + breadth * y, h: length * y + breadth * x };
 }
-function captureSprite(frame,pos){let s=frame.scale,{w:width,h:height}=spriteFootprint(pos.heading),w=Math.max(12,Math.round(width*s*1.25)),h=Math.max(12,Math.round(height*s*1.25)),left=Math.round(pos.x*s-w/2),top=Math.round(pos.y*s-h/2),sprite=document.createElement('canvas');sprite.width=w;sprite.height=h;let sc=sprite.getContext('2d'),out=sc.createImageData(w,h),bg=[0,0,0],bn=0;for(let y=top-h*.3;y<top+h*1.3;y+=4)for(let x=left-w*.3;x<left+w*1.3;x+=4){if(x>=left&&x<left+w&&y>=top&&y<top+h)continue;if(x<0||y<0||x>=frame.W||y>=frame.H)continue;let k=(Math.floor(y)*frame.W+Math.floor(x))*4;bg[0]+=frame.p[k];bg[1]+=frame.p[k+1];bg[2]+=frame.p[k+2];bn++}if(!bn)return null;bg=bg.map(x=>x/bn);let reference=backgroundFrame?.W===frame.W&&backgroundFrame?.H===frame.H?backgroundFrame.p:null,noise=backgroundFrame?.noise,prior=spriteMaskState?.w===w&&spriteMaskState?.h===h?spriteMaskState.p:null,raw=new Uint8Array(w*h),mask=new Uint8Array(w*h);for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){let sx=left+x,sy=top+y;if(sx<0||sy<0||sx>=frame.W||sy>=frame.H)continue;let k=(sy*frame.W+sx)*4,at=y*w+x,r=frame.p[k],g=frame.p[k+1],b=frame.p[k+2],d=reference?Math.hypot(r-reference[k],g-reference[k+1],b-reference[k+2]):Math.hypot(r-bg[0],g-bg[1],b-bg[2]),cd=color?Math.hypot(r-color[0],g-color[1],b-color[2]):999,threshold=reference?Math.max(38,30+(noise?.[Math.floor(k/4)]||0)*3):58,strong=d>threshold||cd<+$('tol').value*.58,held=prior?.[at]&&d>threshold*.52;if(strong||held)raw[at]=1}for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){let n=0;for(let yy=-1;yy<=1;yy++)for(let xx=-1;xx<=1;xx++)n+=raw[(y+yy)*w+x+xx];if(raw[y*w+x]&&n>=4)mask[y*w+x]=1}let seed=Math.floor(h/2)*w+Math.floor(w/2);if(!mask[seed]){let found=-1;for(let r=1;r<Math.min(w,h)/2&&found<0;r++)for(let y=Math.max(0,Math.floor(h/2)-r);y<=Math.min(h-1,Math.floor(h/2)+r)&&found<0;y++)for(let x=Math.max(0,Math.floor(w/2)-r);x<=Math.min(w-1,Math.floor(w/2)+r);x++)if(mask[y*w+x]){found=y*w+x;break}seed=found}if(seed<0){spriteMaskState=null;return null}let keep=new Uint8Array(w*h),stack=[seed];keep[seed]=1;while(stack.length){let q=stack.pop(),x=q%w,y=Math.floor(q/w);for(let yy=-1;yy<=1;yy++)for(let xx=-1;xx<=1;xx++){let nx=x+xx,ny=y+yy,n=ny*w+nx;if(nx>0&&ny>0&&nx<w-1&&ny<h-1&&mask[n]&&!keep[n]){keep[n]=1;stack.push(n)}}}spriteMaskState={w,h,p:keep};for(let y=0;y<h;y++)for(let x=0;x<w;x++){let at=(y*w+x)*4;if(!keep[y*w+x])continue;let sx=left+x,sy=top+y,k=(sy*frame.W+sx)*4;out.data[at]=frame.p[k];out.data[at+1]=frame.p[k+1];out.data[at+2]=frame.p[k+2];out.data[at+3]=235}sc.putImageData(out,0,0);return{canvas:sprite,x:pos.x,y:pos.y,w:w/s,h:h/s}}
+let spriteWorkspace = null;
+
+function captureSprite(frame, pos) {
+  const scale = frame.scale;
+  const footprint = spriteFootprint(pos.heading);
+  const w = Math.max(12, Math.round(footprint.w * scale * 1.25));
+  const h = Math.max(12, Math.round(footprint.h * scale * 1.25));
+  const left = Math.round(pos.x * scale - w / 2);
+  const top = Math.round(pos.y * scale - h / 2);
+  const pixels = frame.p;
+  const background = [0, 0, 0];
+  let backgroundCount = 0;
+  for (let y = top - h * .3; y < top + h * 1.3; y += 4) {
+    for (let x = left - w * .3; x < left + w * 1.3; x += 4) {
+      if (x >= left && x < left + w && y >= top && y < top + h) continue;
+      if (x < 0 || y < 0 || x >= frame.W || y >= frame.H) continue;
+      const k = (Math.floor(y) * frame.W + Math.floor(x)) * 4;
+      background[0] += pixels[k];
+      background[1] += pixels[k + 1];
+      background[2] += pixels[k + 2];
+      backgroundCount++;
+    }
+  }
+  if (!backgroundCount) return null;
+  const [bgR, bgG, bgB] = background.map(sum => sum / backgroundCount);
+
+  const area = w * h;
+  const prior = spriteMaskState?.w === w && spriteMaskState?.h === h ? spriteMaskState.p : null;
+  if (!spriteWorkspace || spriteWorkspace.raw.length < area) {
+    const capacity = Math.max(area, Math.ceil((spriteWorkspace?.raw.length ?? 0) * 1.5));
+    spriteWorkspace = {
+      raw: new Uint8Array(capacity),
+      mask: new Uint8Array(capacity),
+      keepA: new Uint8Array(capacity),
+      keepB: new Uint8Array(capacity),
+      stack: new Int32Array(capacity),
+      image: null,
+    };
+  }
+  const { raw, mask, keepA, keepB, stack } = spriteWorkspace;
+  raw.fill(0, 0, area);
+  mask.fill(0, 0, area);
+
+  const reference = backgroundFrame?.W === frame.W && backgroundFrame?.H === frame.H ? backgroundFrame.p : null;
+  const noise = backgroundFrame?.noise;
+  const colorThreshold = Number($('tol').value) * .58;
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const sx = left + x, sy = top + y;
+      if (sx < 0 || sy < 0 || sx >= frame.W || sy >= frame.H) continue;
+      const k = (sy * frame.W + sx) * 4;
+      const at = y * w + x;
+      const r = pixels[k], g = pixels[k + 1], b = pixels[k + 2];
+      const distance = reference
+        ? Math.hypot(r - reference[k], g - reference[k + 1], b - reference[k + 2])
+        : Math.hypot(r - bgR, g - bgG, b - bgB);
+      const fromColor = color ? Math.hypot(r - color[0], g - color[1], b - color[2]) : 999;
+      const threshold = reference ? Math.max(38, 30 + (noise?.[k / 4] || 0) * 3) : 58;
+      if (distance > threshold || fromColor < colorThreshold || (prior?.[at] && distance > threshold * .52)) {
+        raw[at] = 1;
+      }
+    }
+  }
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const at = y * w + x;
+      if (!raw[at]) continue;
+      let neighbors = 0;
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) neighbors += raw[at + dy * w + dx];
+      }
+      if (neighbors >= 4) mask[at] = 1;
+    }
+  }
+
+  const centerY = Math.floor(h / 2), centerX = Math.floor(w / 2);
+  let seed = centerY * w + centerX;
+  if (!mask[seed]) {
+    seed = -1;
+    for (let radius = 1; radius < Math.min(w, h) / 2 && seed < 0; radius++) {
+      for (let y = Math.max(0, centerY - radius); y <= Math.min(h - 1, centerY + radius) && seed < 0; y++) {
+        for (let x = Math.max(0, centerX - radius); x <= Math.min(w - 1, centerX + radius); x++) {
+          if (mask[y * w + x]) {
+            seed = y * w + x;
+            break;
+          }
+        }
+      }
+    }
+  }
+  if (seed < 0) {
+    spriteMaskState = null;
+    return null;
+  }
+
+  // Keep the previous frame's mask readable while building the current one.
+  const keep = spriteMaskState?.p === keepA ? keepB : keepA;
+  keep.fill(0, 0, area);
+  let stackSize = 1;
+  stack[0] = seed;
+  keep[seed] = 1;
+  while (stackSize) {
+    const at = stack[--stackSize];
+    const x = at % w, y = Math.floor(at / w);
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const nx = x + dx, ny = y + dy;
+        const neighbor = ny * w + nx;
+        if (nx > 0 && ny > 0 && nx < w - 1 && ny < h - 1 && mask[neighbor] && !keep[neighbor]) {
+          keep[neighbor] = 1;
+          stack[stackSize++] = neighbor;
+        }
+      }
+    }
+  }
+  spriteMaskState = { w, h, p: keep };
+
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  let image = spriteWorkspace.image;
+  if (image?.width === w && image.height === h) {
+    image.data.fill(0);
+  } else {
+    image = spriteWorkspace.image = ctx.createImageData(w, h);
+  }
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const at = y * w + x;
+      if (!keep[at]) continue;
+      const k = ((top + y) * frame.W + left + x) * 4;
+      image.data[at * 4] = pixels[k];
+      image.data[at * 4 + 1] = pixels[k + 1];
+      image.data[at * 4 + 2] = pixels[k + 2];
+      image.data[at * 4 + 3] = 235;
+    }
+  }
+  ctx.putImageData(image, 0, 0);
+  return { canvas, x: pos.x, y: pos.y, w: w / scale, h: h / scale };
+}
 function waitFrame(){return new Promise(r=>v.requestVideoFrameCallback?r(v.requestVideoFrameCallback(()=>r())):setTimeout(r,10))}
 $('analyze').onclick=async()=>{let rate=+$('rate').value,dt=1/rate,total=Math.ceil(v.duration*rate),prev=null,lastFrame=null,origin={...roi},head0=Math.atan2(front.y-(roi.y+roi.h/2),front.x-(roi.x+roi.w/2));data=[];$('analyze').disabled=true;v.pause();for(let i=0;i<total;i++){v.currentTime=Math.min(v.duration-.001,i*dt);await new Promise(r=>v.onseeked=r);let frame=grab(),guess=prev?{x:prev.x+(prev.vx||0)*dt,y:prev.y+(prev.vy||0)*dt}:{x:origin.x+origin.w/2,y:origin.y+origin.h/2},c=motionCar(lastFrame,frame,guess);if(c){let raw=bodyAngle(frame,c,prev?.heading??head0),cands=[raw,raw+Math.PI],heading=cands.reduce((a,b)=>Math.abs(norm(b-(prev?.heading??head0)))<Math.abs(norm(a-(prev?.heading??head0)))?b:a),speed=0,travel=prev?.travel??heading,vx=0,vy=0;if(prev){vx=(c.x-prev.x)/dt;vy=(c.y-prev.y)/dt;speed=Math.hypot(vx,vy);if(speed>1.2)travel=Math.atan2(vy,vx)}let delta=prev?norm(heading-travel):0;if(delta>Math.PI/2)delta-=Math.PI;if(delta<-Math.PI/2)delta+=Math.PI;let row={t:i*dt,x:c.x,y:c.y,heading,travel,speed,drift:delta*180/Math.PI,quality:c.n,vx,vy};row.sprite=captureSprite(frame,c);data.push(row);roi={x:c.x-roi.w/2,y:c.y-roi.h/2,w:roi.w,h:roi.h};prev=row}lastFrame=frame;if(i%Math.max(3,Math.round(rate/3))===0){$('progress').textContent=`解析中… ${Math.round((i+1)/total*100)}% / ${data.length} フレーム`;draw();await new Promise(r=>setTimeout(r,0))}}$('progress').textContent=`完了：${data.length}/${total} フレームを追跡（差分方式・${rate} fps）`;$('analyze').disabled=false;$('csv').disabled=$('png').disabled=$('webm').disabled=!data.length;render();draw()};
 function render(){}
@@ -855,6 +998,7 @@ async function analyzeAndExport(originalFile) {
   let previous = null;
   let lastFrame = null;
   let lastSample = -Infinity;
+  let lastExportSlot = -1;
   let animationFrame;
   let removeListeners = () => {};
 
@@ -958,7 +1102,10 @@ async function analyzeAndExport(originalFile) {
             collectStrobeStamps(strobeTrack, data, time, carLength);
           }
           let previewPainted = false;
-          if (exporter) {
+          // Multiple source frames can fall in the same recording slot (for example, 60 fps input).
+          const exportSlot = Math.floor((time + .0001) * rate);
+          if (exporter && exportSlot > lastExportSlot) {
+            lastExportSlot = exportSlot;
             const now = performance.now();
             if (driveStart === undefined) {
               // Map source time zero onto the recorded canvas timeline.
@@ -1071,7 +1218,7 @@ function releaseAnalysisImages() {
     row.sprite = null;
   }
   releaseCanvas(backgroundSurface);
-  backgroundFrame = backgroundSurface = spriteMaskState = null;
+  backgroundFrame = backgroundSurface = spriteMaskState = spriteWorkspace = null;
   releaseCanvas(cv);
 }
 async function buildBackground(){let origin=v.currentTime,frames=[],count=15;for(let i=0;i<count;i++){await seekVideo(Math.min(v.duration-.001,v.duration*(i+.5)/count));frames.push(grab());$('progress').textContent=`背景を生成中… ${i+1}/${count}`;await new Promise(r=>setTimeout(r,0))}let first=frames[0],out=new Uint8ClampedArray(first.p.length),noise=new Uint8Array(first.p.length/4),values=new Uint8Array(count),deviation=new Uint8Array(count);for(let k=0;k<out.length;k+=4){for(let c=0;c<3;c++){for(let i=0;i<count;i++)values[i]=frames[i].p[k+c];values.sort();out[k+c]=values[Math.floor(count/2)]}for(let i=0;i<count;i++)deviation[i]=Math.min(255,Math.abs(frames[i].p[k]-out[k])+Math.abs(frames[i].p[k+1]-out[k+1])+Math.abs(frames[i].p[k+2]-out[k+2]));deviation.sort();noise[k/4]=deviation[Math.floor(count/2)];out[k+3]=255}await seekVideo(origin);return{W:first.W,H:first.H,p:out,noise,scale:first.scale}}
