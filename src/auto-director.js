@@ -214,3 +214,80 @@ class AutoDirector {
     };
   }
 }
+
+function smokeOrigin(samples, length) {
+  const current = samples.at(-1);
+  const target = current.pathDistance - length * .34;
+  for (let i = samples.length - 2; i >= 0; i--) {
+    const before = samples[i], after = samples[i + 1];
+    const elapsed = after.t - before.t;
+    const distance = after.pathDistance - before.pathDistance;
+    if (current.t - before.t > .65 || elapsed <= 0 || elapsed > .18 ||
+        distance > length * Math.max(.55, 15 * elapsed)) return null;
+    if (before.pathDistance > target || distance === 0) continue;
+
+    // Interpolate along the recorded line instead of inferring a rear axle from the body axis.
+    const fraction = (target - before.pathDistance) / distance;
+    const x = before.x + (after.x - before.x) * fraction;
+    const y = before.y + (after.y - before.y) * fraction;
+    const dx = current.x - x, dy = current.y - y;
+    const span = Math.hypot(dx, dy);
+    if (span < length * .10) return null;
+    return { x, y, forwardX: dx / span, forwardY: dy / span };
+  }
+  return null;
+}
+
+class DriftSmoke {
+  constructor() {
+    this.puffs = [];
+    this.lastTime = null;
+    this.density = 0;
+    this.nextPuffAt = 0;
+    this.seed = 8233;
+  }
+
+  random() {
+    this.seed = (Math.imul(this.seed, 1664525) + 1013904223) >>> 0;
+    return this.seed / 4294967296;
+  }
+
+  update(samples, angle, length, tracked, enabled, amount = 1) {
+    const { t, vx, vy, speed } = samples.at(-1);
+    const elapsed = this.lastTime === null ? 0 : t - this.lastTime;
+    this.lastTime = t;
+    let remaining = 0;
+    for (const puff of this.puffs) {
+      if (t - puff.t < puff.life) this.puffs[remaining++] = puff;
+    }
+    this.puffs.length = remaining;
+
+    if (elapsed > .18) this.density = 0;
+    const moving = tracked && elapsed > 0 && elapsed <= .18 &&
+      speed > Math.max(9, length * .45) && speed * elapsed <= length * Math.max(.55, 15 * elapsed);
+    const angleWeight = Math.max(0, Math.min(1, (angle - 23) / 21));
+    const target = enabled && moving ? angleWeight : 0;
+    this.density += (target - this.density) * (1 - Math.exp(-Math.max(0, elapsed) / .13));
+    if (target === 0 || this.density < .14 || t < this.nextPuffAt) return;
+
+    const origin = smokeOrigin(samples, length);
+    if (!origin) return;
+    this.nextPuffAt = t + .075 - .031 * this.density;
+    const { x, y, forwardX, forwardY } = origin;
+    const drag = Math.min(.075, length * .42 / speed);
+    for (const side of [-1, 1]) {
+      if (this.puffs.length >= 48) break;
+      const spread = length * (.08 + this.random() * .12) * side;
+      this.puffs.push({
+        t, x: x - forwardY * length * .10 * side, y: y + forwardX * length * .10 * side,
+        vx: vx * drag - forwardX * length * .14 - forwardY * spread,
+        vy: vy * drag - forwardY * length * .14 + forwardX * spread,
+        life: (1.18 + this.random() * .27) * (1 + (amount - 1) * .18),
+        size: length * (.28 + this.random() * .16),
+        growth: length * (.65 + this.random() * .28) * (1 + (amount - 1) * .24),
+        alpha: Math.min(.95, (.29 + .43 * this.density) * (.8 + this.random() * .2) * amount),
+        texture: Math.floor(this.random() * 3),
+      });
+    }
+  }
+}

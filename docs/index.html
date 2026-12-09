@@ -243,7 +243,7 @@ video { display: block; max-width: 100%; max-height: 68vh; width: auto; height: 
 <header class="masthead">
   <h1 class="brandTitle">DRIFT <b>ECHO</b></h1>
   <p>走った軌跡を、あなただけの作品に。</p>
-  <small class="version">v0.0.18</small>
+  <small class="version">v0.0.19</small>
 </header>
 <main class="app"><aside class="panel controls">
 <div class="step"><h2>01 / 動画</h2><label class="fileLabel">動画ファイルを選択<input id="file" type="file" accept="video/mp4,video/quicktime,video/*"></label><p id="fileName">動画はまだ読み込まれていません。</p></div>
@@ -262,12 +262,12 @@ video { display: block; max-width: 100%; max-height: 68vh; width: auto; height: 
 <h2>03 / 演出</h2>
 <input id="rate" type="hidden" value="30">
 <div class="modeTabs" role="tablist" aria-label="表示モード">
-  <button id="autoTab" class="modeTab" type="button" role="tab" aria-controls="autoSettings" aria-selected="true">自動</button>
+  <button id="autoTab" class="modeTab" type="button" role="tab" aria-controls="autoSettings" aria-selected="true">煙</button>
   <button id="trailTab" class="modeTab" type="button" role="tab" aria-controls="trailSettings" aria-selected="false" tabindex="-1">残像</button>
   <button id="strobeTab" class="modeTab" type="button" role="tab" aria-controls="strobeSettings" aria-selected="false" tabindex="-1">ストロボ</button>
   <button id="chaseTab" class="modeTab" type="button" role="tab" aria-controls="chaseSettings" aria-selected="false" tabindex="-1">追走</button>
 </div>
-<select id="visualMode" hidden><option value="auto" selected>自動</option><option value="trail">残像</option><option value="strobe">ストロボ</option><option value="chase">追走</option></select>
+<select id="visualMode" hidden><option value="auto" selected>煙</option><option value="trail">残像</option><option value="strobe">ストロボ</option><option value="chase">追走</option></select>
 <div id="trailSettings" class="modeSettings hidden" role="tabpanel" aria-labelledby="trailTab">
   <div class="setting"><label for="trailLen">残像の長さ</label><input id="trailLen" type="range" min="1" max="8" value="6" step="1"><span id="trailLenVal" class="value">車体 6 台分</span></div>
   <div class="setting"><label for="trailDensity">残像の密度</label><input id="trailDensity" type="range" min="0" max="5" value="0" step="1"><span id="trailDensityVal" class="value">極薄</span></div>
@@ -281,9 +281,10 @@ video { display: block; max-width: 100%; max-height: 68vh; width: auto; height: 
   <div class="setting"><label for="chaseDist">追走遅延</label><input id="chaseDist" type="range" min="1" max="8" value="4" step="1"><span id="chaseDistVal" class="value">0.4 秒間隔</span></div>
 </div>
 <div id="autoSettings" class="modeSettings" role="tabpanel" aria-labelledby="autoTab">
-  <p>深いドリフトで残像が濃くなり、車体にパッと寄って追いかけます。</p>
+  <div class="setting"><label for="smokeAmount">煙の量</label><input id="smokeAmount" type="range" min="1" max="5" value="3" step="1" aria-valuetext="標準"><span id="smokeAmountVal" class="value">標準</span></div>
+  <p>深いドリフトで走ったラインに白い煙が残ります。</p>
 </div>
-<label id="autoZoomOption" class="zoomOption" hidden><input id="autoZoom" type="checkbox" checked>自動拡大</label>
+<label class="zoomOption"><input id="autoZoom" type="checkbox" checked>自動拡大</label>
 <div class="row"><button id="analyze" class="primary" disabled>走りを描く</button></div>
 <div id="progress" class="status" role="status"></div>
 </div>
@@ -293,11 +294,12 @@ video { display: block; max-width: 100%; max-height: 68vh; width: auto; height: 
 <section class="releaseHistory" aria-labelledby="releaseHistoryTitle">
   <h2 id="releaseHistoryTitle">更新履歴</h2>
   <ul role="list">
-    <li><strong>v0.0.18</strong> フレーム単位の書き出しと等速プレビューを標準にし、過去の更新履歴を折りたたみました。</li>
+    <li><strong>v0.0.19</strong> 煙モードを追加し、煙の量と自動拡大を調整できるようにしました。</li>
   </ul>
   <details>
     <summary>過去の更新履歴</summary>
     <ul role="list">
+        <li><strong>v0.0.18</strong> フレーム単位の書き出しと等速プレビューを標準にし、過去の更新履歴を折りたたみました。</li>
         <li><strong>v0.0.17</strong> フレーム単位の書き出しと等速プレビューを追加しました。</li>
         <li><strong>v0.0.16</strong> 全演出に自動拡大を追加し、終了演出・車体抽出・処理速度を改善しました。</li>
         <li><strong>v0.0.15</strong> 書き出し時の描画と車体抽出を軽量化しました。</li>
@@ -751,6 +753,83 @@ class AutoDirector {
   }
 }
 
+function smokeOrigin(samples, length) {
+  const current = samples.at(-1);
+  const target = current.pathDistance - length * .34;
+  for (let i = samples.length - 2; i >= 0; i--) {
+    const before = samples[i], after = samples[i + 1];
+    const elapsed = after.t - before.t;
+    const distance = after.pathDistance - before.pathDistance;
+    if (current.t - before.t > .65 || elapsed <= 0 || elapsed > .18 ||
+        distance > length * Math.max(.55, 15 * elapsed)) return null;
+    if (before.pathDistance > target || distance === 0) continue;
+
+    // Interpolate along the recorded line instead of inferring a rear axle from the body axis.
+    const fraction = (target - before.pathDistance) / distance;
+    const x = before.x + (after.x - before.x) * fraction;
+    const y = before.y + (after.y - before.y) * fraction;
+    const dx = current.x - x, dy = current.y - y;
+    const span = Math.hypot(dx, dy);
+    if (span < length * .10) return null;
+    return { x, y, forwardX: dx / span, forwardY: dy / span };
+  }
+  return null;
+}
+
+class DriftSmoke {
+  constructor() {
+    this.puffs = [];
+    this.lastTime = null;
+    this.density = 0;
+    this.nextPuffAt = 0;
+    this.seed = 8233;
+  }
+
+  random() {
+    this.seed = (Math.imul(this.seed, 1664525) + 1013904223) >>> 0;
+    return this.seed / 4294967296;
+  }
+
+  update(samples, angle, length, tracked, enabled, amount = 1) {
+    const { t, vx, vy, speed } = samples.at(-1);
+    const elapsed = this.lastTime === null ? 0 : t - this.lastTime;
+    this.lastTime = t;
+    let remaining = 0;
+    for (const puff of this.puffs) {
+      if (t - puff.t < puff.life) this.puffs[remaining++] = puff;
+    }
+    this.puffs.length = remaining;
+
+    if (elapsed > .18) this.density = 0;
+    const moving = tracked && elapsed > 0 && elapsed <= .18 &&
+      speed > Math.max(9, length * .45) && speed * elapsed <= length * Math.max(.55, 15 * elapsed);
+    const angleWeight = Math.max(0, Math.min(1, (angle - 23) / 21));
+    const target = enabled && moving ? angleWeight : 0;
+    this.density += (target - this.density) * (1 - Math.exp(-Math.max(0, elapsed) / .13));
+    if (target === 0 || this.density < .14 || t < this.nextPuffAt) return;
+
+    const origin = smokeOrigin(samples, length);
+    if (!origin) return;
+    this.nextPuffAt = t + .075 - .031 * this.density;
+    const { x, y, forwardX, forwardY } = origin;
+    const drag = Math.min(.075, length * .42 / speed);
+    for (const side of [-1, 1]) {
+      if (this.puffs.length >= 48) break;
+      const spread = length * (.08 + this.random() * .12) * side;
+      this.puffs.push({
+        t, x: x - forwardY * length * .10 * side, y: y + forwardX * length * .10 * side,
+        vx: vx * drag - forwardX * length * .14 - forwardY * spread,
+        vy: vy * drag - forwardY * length * .14 + forwardX * spread,
+        life: (1.18 + this.random() * .27) * (1 + (amount - 1) * .18),
+        size: length * (.28 + this.random() * .16),
+        growth: length * (.65 + this.random() * .28) * (1 + (amount - 1) * .24),
+        alpha: Math.min(.95, (.29 + .43 * this.density) * (.8 + this.random() * .2) * amount),
+        texture: Math.floor(this.random() * 3),
+      });
+    }
+  }
+}
+
 (()=>{const $=id=>document.getElementById(id),v=$('video'),ov=$('overlay'),o=ov.getContext('2d'),cv=document.createElement('canvas'),cx=cv.getContext('2d',{willReadFrequently:true}),pendingVideoFrames=new Set(),nativeVideoFrameCallback=v.requestVideoFrameCallback?.bind(v);if(nativeVideoFrameCallback)v.requestVideoFrameCallback=callback=>{let id=nativeVideoFrameCallback((...args)=>{pendingVideoFrames.delete(id);callback(...args)});pendingVideoFrames.add(id);return id};const clearPendingVideoFrames=()=>{pendingVideoFrames.forEach(id=>v.cancelVideoFrameCallback?.(id));pendingVideoFrames.clear()};let roi=null,color=null,front=null,rear=null,mode=null,data=[],objectURL=null,backgroundFrame=null,backgroundSurface=null,spriteMaskState=null,isAnalyzing=false,introSprite=null,introOverlay=null;
 const state=t=>$('setupStatus').textContent=t; const norm=a=>Math.atan2(Math.sin(a),Math.cos(a));
 function size(){let r=v.getBoundingClientRect(),box=$('box').getBoundingClientRect();ov.width=Math.round(r.width*devicePixelRatio);ov.height=Math.round(r.height*devicePixelRatio);ov.style.width=r.width+'px';ov.style.height=r.height+'px';ov.style.left=(r.left-box.left)+'px';ov.style.top=(r.top-box.top)+'px';ov.style.right='auto';ov.style.bottom='auto';o.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);draw()}
@@ -759,13 +838,15 @@ function screen(p){let r=ov.getBoundingClientRect();return{x:p.x/v.videoWidth*r.
 const chaseSamples = [];
 let autoDirector = null;
 let frameExportInProgress = false;
+let driftSmoke = null;
+let smokeTextures = null;
 
 function isAutoSelected() {
   return $('visualMode').value === 'auto';
 }
 
 function isAutoZoomEnabled() {
-  return isAutoSelected() || $('autoZoom').checked;
+  return $('autoZoom').checked;
 }
 
 function zoomCropAt(time) {
@@ -785,14 +866,62 @@ function paintDriveFrame(ctx, time, { source = v, opacity = 1, preview = false, 
   }
   if (!preview || crop) ctx.drawImage(source, 0, 0);
   if (isAutoSelected()) {
-    forEachAutoTrailSprite(time, opacity, (sprite, alpha) => {
-      ctx.globalAlpha = alpha;
-      ctx.drawImage(sprite.canvas, sprite.x - sprite.w / 2, sprite.y - sprite.h / 2, sprite.w, sprite.h);
-    });
+    paintDriftSmoke(ctx, time, opacity);
   } else {
     paintAfterimages(ctx, time, true, opacity);
   }
   ctx.restore();
+}
+
+function makeSmokeTexture(variant) {
+  const canvas = document.createElement('canvas');
+  const size = canvas.width = canvas.height = 72;
+  const ctx = canvas.getContext('2d');
+  const lobes = [
+    { x: 0, y: 0, rx: .84, ry: .67, opacity: .62 },
+    { x: -.31, y: -.09, rx: .53, ry: .37, opacity: .36 },
+    { x: .28, y: .10, rx: .58, ry: .42, opacity: .40 },
+    { x: -.10, y: .33, rx: .46, ry: .43, opacity: .33 },
+    { x: .16, y: -.32, rx: .41, ry: .48, opacity: .29 },
+  ];
+  ctx.translate(size / 2, size / 2);
+  ctx.rotate(variant * 2.15);
+  ctx.scale(size / 2, size / 2);
+  for (const { x, y, rx, ry, opacity } of lobes) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(rx, ry);
+    const mist = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+    mist.addColorStop(0, `rgba(239, 241, 243, ${opacity})`);
+    mist.addColorStop(.35, `rgba(239, 241, 243, ${opacity * .84})`);
+    mist.addColorStop(.7, `rgba(239, 241, 243, ${opacity * .30})`);
+    mist.addColorStop(1, 'rgba(239, 241, 243, 0)');
+    ctx.fillStyle = mist;
+    ctx.fillRect(-1, -1, 2, 2);
+    ctx.restore();
+  }
+  return canvas;
+}
+
+function paintDriftSmoke(ctx, time, opacity) {
+  if (!driftSmoke || opacity <= 0) return;
+  for (const puff of driftSmoke.puffs) {
+    const age = time - puff.t;
+    if (age < 0 || age >= puff.life) continue;
+    const progress = age / puff.life;
+    const fade = (1 - progress) ** 1.5;
+    const rise = Math.min(1, age / .12);
+    const fadeIn = .32 + .68 * rise * rise * (3 - 2 * rise);
+    const alpha = puff.alpha * fade * fadeIn * opacity;
+    if (alpha <= .008) continue;
+    smokeTextures ??= Array.from({ length: 3 }, (_, variant) => makeSmokeTexture(variant));
+    const spread = puff.size + puff.growth * (1 - (1 - progress) ** 2);
+    const height = spread * .75;
+    const x = puff.x + puff.vx * age;
+    const y = puff.y + puff.vy * age;
+    ctx.globalAlpha = alpha;
+    ctx.drawImage(smokeTextures[puff.texture], x - spread / 2, y - height / 2, spread, height);
+  }
 }
 
 function drawRecordedPreview(canvas) {
@@ -1763,6 +1892,18 @@ $('chaseCount').oninput = event => {
   $('chaseCountVal').textContent = `${event.target.value} 台`;
   draw();
 };
+$('smokeAmount').oninput = () => {
+  const input = $('smokeAmount');
+  const [label, amount] = smokeAmountLevels[Number(input.value) - 1];
+  smokeAmount = amount;
+  input.setAttribute('aria-valuetext', label);
+  $('smokeAmountVal').textContent = label;
+};
+
+const smokeAmountLevels = [
+  ['最少', .45], ['少なめ', .70], ['標準', 1], ['多め', 1.28], ['最大', 1.58],
+];
+let smokeAmount = smokeAmountLevels[Number($('smokeAmount').value) - 1][1];
 
 const visualModes = ['auto', 'trail', 'strobe', 'chase'];
 function selectVisualMode(mode) {
@@ -1774,7 +1915,6 @@ function selectVisualMode(mode) {
     tab.tabIndex = selected ? 0 : -1;
     $(key + 'Settings').classList.toggle('hidden', !selected);
   }
-  $('autoZoomOption').hidden = mode === 'auto';
   draw();
 }
 
@@ -1836,6 +1976,7 @@ function createDriveTracker(carLength, interval) {
   let lastFront = { heading: initialHeading, t: 0, turnRate: 0 };
   let previous = null;
   let lastFrame = null;
+  driftSmoke = new DriftSmoke();
   return (time, source) => {
     const frame = grab(640, source);
     const guess = previous
@@ -1865,8 +2006,11 @@ function createDriveTracker(carLength, interval) {
       previous = { t: time, x: center.x, y: center.y, heading, travel, speed, pathDistance, drift,
         quality: car.n, vx, vy, sprite };
       data.push(previous);
-      autoDirector.update(previous, sprite !== null && measuredTravel !== undefined,
+      const trackingValid = sprite !== null && measuredTravel !== undefined;
+      autoDirector.update(previous, trackingValid,
         isAutoZoomEnabled() ? hasLongAutoTrail : null, detected?.apparentLength);
+      driftSmoke.update(data, autoDirector.zoomAngle, autoDirector.zoomCarLength, trackingValid,
+        isAutoSelected() && autoDirector.driveStartedAt !== null, smokeAmount);
       if (previous.sprite) chaseSamples.push(previous);
       roi = { ...roi, x: center.x - roi.w / 2, y: center.y - roi.h / 2 };
     }
@@ -2217,6 +2361,9 @@ function releaseSprite(sprite) {
 
 function releaseAnalysisImages() {
   autoDirector = null;
+  driftSmoke = null;
+  smokeTextures?.forEach(releaseCanvas);
+  smokeTextures = null;
   chaseSamples.length = 0;
   strobeTrack.stamps.length = 0;
   strobeTrack.nextSlot = 1;

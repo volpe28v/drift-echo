@@ -6,13 +6,15 @@ function screen(p){let r=ov.getBoundingClientRect();return{x:p.x/v.videoWidth*r.
 const chaseSamples = [];
 let autoDirector = null;
 let frameExportInProgress = false;
+let driftSmoke = null;
+let smokeTextures = null;
 
 function isAutoSelected() {
   return $('visualMode').value === 'auto';
 }
 
 function isAutoZoomEnabled() {
-  return isAutoSelected() || $('autoZoom').checked;
+  return $('autoZoom').checked;
 }
 
 function zoomCropAt(time) {
@@ -32,14 +34,62 @@ function paintDriveFrame(ctx, time, { source = v, opacity = 1, preview = false, 
   }
   if (!preview || crop) ctx.drawImage(source, 0, 0);
   if (isAutoSelected()) {
-    forEachAutoTrailSprite(time, opacity, (sprite, alpha) => {
-      ctx.globalAlpha = alpha;
-      ctx.drawImage(sprite.canvas, sprite.x - sprite.w / 2, sprite.y - sprite.h / 2, sprite.w, sprite.h);
-    });
+    paintDriftSmoke(ctx, time, opacity);
   } else {
     paintAfterimages(ctx, time, true, opacity);
   }
   ctx.restore();
+}
+
+function makeSmokeTexture(variant) {
+  const canvas = document.createElement('canvas');
+  const size = canvas.width = canvas.height = 72;
+  const ctx = canvas.getContext('2d');
+  const lobes = [
+    { x: 0, y: 0, rx: .84, ry: .67, opacity: .62 },
+    { x: -.31, y: -.09, rx: .53, ry: .37, opacity: .36 },
+    { x: .28, y: .10, rx: .58, ry: .42, opacity: .40 },
+    { x: -.10, y: .33, rx: .46, ry: .43, opacity: .33 },
+    { x: .16, y: -.32, rx: .41, ry: .48, opacity: .29 },
+  ];
+  ctx.translate(size / 2, size / 2);
+  ctx.rotate(variant * 2.15);
+  ctx.scale(size / 2, size / 2);
+  for (const { x, y, rx, ry, opacity } of lobes) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(rx, ry);
+    const mist = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+    mist.addColorStop(0, `rgba(239, 241, 243, ${opacity})`);
+    mist.addColorStop(.35, `rgba(239, 241, 243, ${opacity * .84})`);
+    mist.addColorStop(.7, `rgba(239, 241, 243, ${opacity * .30})`);
+    mist.addColorStop(1, 'rgba(239, 241, 243, 0)');
+    ctx.fillStyle = mist;
+    ctx.fillRect(-1, -1, 2, 2);
+    ctx.restore();
+  }
+  return canvas;
+}
+
+function paintDriftSmoke(ctx, time, opacity) {
+  if (!driftSmoke || opacity <= 0) return;
+  for (const puff of driftSmoke.puffs) {
+    const age = time - puff.t;
+    if (age < 0 || age >= puff.life) continue;
+    const progress = age / puff.life;
+    const fade = (1 - progress) ** 1.5;
+    const rise = Math.min(1, age / .12);
+    const fadeIn = .32 + .68 * rise * rise * (3 - 2 * rise);
+    const alpha = puff.alpha * fade * fadeIn * opacity;
+    if (alpha <= .008) continue;
+    smokeTextures ??= Array.from({ length: 3 }, (_, variant) => makeSmokeTexture(variant));
+    const spread = puff.size + puff.growth * (1 - (1 - progress) ** 2);
+    const height = spread * .75;
+    const x = puff.x + puff.vx * age;
+    const y = puff.y + puff.vy * age;
+    ctx.globalAlpha = alpha;
+    ctx.drawImage(smokeTextures[puff.texture], x - spread / 2, y - height / 2, spread, height);
+  }
 }
 
 function drawRecordedPreview(canvas) {
@@ -1010,6 +1060,18 @@ $('chaseCount').oninput = event => {
   $('chaseCountVal').textContent = `${event.target.value} 台`;
   draw();
 };
+$('smokeAmount').oninput = () => {
+  const input = $('smokeAmount');
+  const [label, amount] = smokeAmountLevels[Number(input.value) - 1];
+  smokeAmount = amount;
+  input.setAttribute('aria-valuetext', label);
+  $('smokeAmountVal').textContent = label;
+};
+
+const smokeAmountLevels = [
+  ['最少', .45], ['少なめ', .70], ['標準', 1], ['多め', 1.28], ['最大', 1.58],
+];
+let smokeAmount = smokeAmountLevels[Number($('smokeAmount').value) - 1][1];
 
 const visualModes = ['auto', 'trail', 'strobe', 'chase'];
 function selectVisualMode(mode) {
@@ -1021,7 +1083,6 @@ function selectVisualMode(mode) {
     tab.tabIndex = selected ? 0 : -1;
     $(key + 'Settings').classList.toggle('hidden', !selected);
   }
-  $('autoZoomOption').hidden = mode === 'auto';
   draw();
 }
 
@@ -1083,6 +1144,7 @@ function createDriveTracker(carLength, interval) {
   let lastFront = { heading: initialHeading, t: 0, turnRate: 0 };
   let previous = null;
   let lastFrame = null;
+  driftSmoke = new DriftSmoke();
   return (time, source) => {
     const frame = grab(640, source);
     const guess = previous
@@ -1112,8 +1174,11 @@ function createDriveTracker(carLength, interval) {
       previous = { t: time, x: center.x, y: center.y, heading, travel, speed, pathDistance, drift,
         quality: car.n, vx, vy, sprite };
       data.push(previous);
-      autoDirector.update(previous, sprite !== null && measuredTravel !== undefined,
+      const trackingValid = sprite !== null && measuredTravel !== undefined;
+      autoDirector.update(previous, trackingValid,
         isAutoZoomEnabled() ? hasLongAutoTrail : null, detected?.apparentLength);
+      driftSmoke.update(data, autoDirector.zoomAngle, autoDirector.zoomCarLength, trackingValid,
+        isAutoSelected() && autoDirector.driveStartedAt !== null, smokeAmount);
       if (previous.sprite) chaseSamples.push(previous);
       roi = { ...roi, x: center.x - roi.w / 2, y: center.y - roi.h / 2 };
     }
@@ -1464,6 +1529,9 @@ function releaseSprite(sprite) {
 
 function releaseAnalysisImages() {
   autoDirector = null;
+  driftSmoke = null;
+  smokeTextures?.forEach(releaseCanvas);
+  smokeTextures = null;
   chaseSamples.length = 0;
   strobeTrack.stamps.length = 0;
   strobeTrack.nextSlot = 1;

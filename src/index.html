@@ -9,7 +9,7 @@
 <header class="masthead">
   <h1 class="brandTitle">DRIFT <b>ECHO</b></h1>
   <p>走った軌跡を、あなただけの作品に。</p>
-  <small class="version">v0.0.18</small>
+  <small class="version">v0.0.19</small>
 </header>
 <main class="app"><aside class="panel controls">
 <div class="step"><h2>01 / 動画</h2><label class="fileLabel">動画ファイルを選択<input id="file" type="file" accept="video/mp4,video/quicktime,video/*"></label><p id="fileName">動画はまだ読み込まれていません。</p></div>
@@ -28,12 +28,12 @@
 <h2>03 / 演出</h2>
 <input id="rate" type="hidden" value="30">
 <div class="modeTabs" role="tablist" aria-label="表示モード">
-  <button id="autoTab" class="modeTab" type="button" role="tab" aria-controls="autoSettings" aria-selected="true">自動</button>
+  <button id="autoTab" class="modeTab" type="button" role="tab" aria-controls="autoSettings" aria-selected="true">煙</button>
   <button id="trailTab" class="modeTab" type="button" role="tab" aria-controls="trailSettings" aria-selected="false" tabindex="-1">残像</button>
   <button id="strobeTab" class="modeTab" type="button" role="tab" aria-controls="strobeSettings" aria-selected="false" tabindex="-1">ストロボ</button>
   <button id="chaseTab" class="modeTab" type="button" role="tab" aria-controls="chaseSettings" aria-selected="false" tabindex="-1">追走</button>
 </div>
-<select id="visualMode" hidden><option value="auto" selected>自動</option><option value="trail">残像</option><option value="strobe">ストロボ</option><option value="chase">追走</option></select>
+<select id="visualMode" hidden><option value="auto" selected>煙</option><option value="trail">残像</option><option value="strobe">ストロボ</option><option value="chase">追走</option></select>
 <div id="trailSettings" class="modeSettings hidden" role="tabpanel" aria-labelledby="trailTab">
   <div class="setting"><label for="trailLen">残像の長さ</label><input id="trailLen" type="range" min="1" max="8" value="6" step="1"><span id="trailLenVal" class="value">車体 6 台分</span></div>
   <div class="setting"><label for="trailDensity">残像の密度</label><input id="trailDensity" type="range" min="0" max="5" value="0" step="1"><span id="trailDensityVal" class="value">極薄</span></div>
@@ -47,9 +47,10 @@
   <div class="setting"><label for="chaseDist">追走遅延</label><input id="chaseDist" type="range" min="1" max="8" value="4" step="1"><span id="chaseDistVal" class="value">0.4 秒間隔</span></div>
 </div>
 <div id="autoSettings" class="modeSettings" role="tabpanel" aria-labelledby="autoTab">
-  <p>深いドリフトで残像が濃くなり、車体にパッと寄って追いかけます。</p>
+  <div class="setting"><label for="smokeAmount">煙の量</label><input id="smokeAmount" type="range" min="1" max="5" value="3" step="1" aria-valuetext="標準"><span id="smokeAmountVal" class="value">標準</span></div>
+  <p>深いドリフトで走ったラインに白い煙が残ります。</p>
 </div>
-<label id="autoZoomOption" class="zoomOption" hidden><input id="autoZoom" type="checkbox" checked>自動拡大</label>
+<label class="zoomOption"><input id="autoZoom" type="checkbox" checked>自動拡大</label>
 <div class="row"><button id="analyze" class="primary" disabled>走りを描く</button></div>
 <div id="progress" class="status" role="status"></div>
 </div>
@@ -59,11 +60,12 @@
 <section class="releaseHistory" aria-labelledby="releaseHistoryTitle">
   <h2 id="releaseHistoryTitle">更新履歴</h2>
   <ul role="list">
-    <li><strong>v0.0.18</strong> フレーム単位の書き出しと等速プレビューを標準にし、過去の更新履歴を折りたたみました。</li>
+    <li><strong>v0.0.19</strong> 煙モードを追加し、煙の量と自動拡大を調整できるようにしました。</li>
   </ul>
   <details>
     <summary>過去の更新履歴</summary>
     <ul role="list">
+        <li><strong>v0.0.18</strong> フレーム単位の書き出しと等速プレビューを標準にし、過去の更新履歴を折りたたみました。</li>
         <li><strong>v0.0.17</strong> フレーム単位の書き出しと等速プレビューを追加しました。</li>
         <li><strong>v0.0.16</strong> 全演出に自動拡大を追加し、終了演出・車体抽出・処理速度を改善しました。</li>
         <li><strong>v0.0.15</strong> 書き出し時の描画と車体抽出を軽量化しました。</li>
