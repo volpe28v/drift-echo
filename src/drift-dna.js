@@ -651,20 +651,9 @@ function motionCar(last,now,expect){if(!last)return null;let s=now.scale,rr={x:e
 function bodyAngle(frame,pos,fallback){let s=frame.scale,cx0=pos.x*s,cy0=pos.y*s,rx=roi.w*s*.72,ry=roi.h*s*.72,outerX=rx*1.45,outerY=ry*1.45,bg=[0,0,0],bn=0;for(let y=Math.max(0,Math.floor(cy0-outerY));y<Math.min(frame.H,Math.ceil(cy0+outerY));y+=4)for(let x=Math.max(0,Math.floor(cx0-outerX));x<Math.min(frame.W,Math.ceil(cx0+outerX));x+=4){if(Math.abs(x-cx0)<rx&&Math.abs(y-cy0)<ry)continue;let k=(y*frame.W+x)*4;bg[0]+=frame.p[k];bg[1]+=frame.p[k+1];bg[2]+=frame.p[k+2];bn++}if(!bn)return fallback;bg=bg.map(x=>x/bn);let pts=[];for(let y=Math.max(0,Math.floor(cy0-ry));y<Math.min(frame.H,Math.ceil(cy0+ry));y+=2)for(let x=Math.max(0,Math.floor(cx0-rx));x<Math.min(frame.W,Math.ceil(cx0+rx));x+=2){let k=(y*frame.W+x)*4,fromFloor=Math.hypot(frame.p[k]-bg[0],frame.p[k+1]-bg[1],frame.p[k+2]-bg[2]),fromColor=color?Math.hypot(frame.p[k]-color[0],frame.p[k+1]-color[1],frame.p[k+2]-color[2]):999;if(fromFloor>48||fromColor<+$('tol').value)pts.push([x,y])}if(pts.length<12)return fallback;let mx=0,my=0;pts.forEach(p=>{mx+=p[0];my+=p[1]});mx/=pts.length;my/=pts.length;let xx=0,xy=0,yy=0;pts.forEach(p=>{let x=p[0]-mx,y=p[1]-my;xx+=x*x;xy+=x*y;yy+=y*y});return .5*Math.atan2(2*xy,xx-yy)}
 function fitCarRectangle(sprite, mask, expectedLength) {
   if (!sprite || !mask) return null;
-  const { w, h, p } = mask;
-  const area = w * h;
-  let count = 0, sumX = 0, sumY = 0, xx = 0, xy = 0, yy = 0;
-  for (let i = 0; i < area; i++) {
-    if (p[i] !== 1) continue;
-    const x = i % w, y = Math.floor(i / w);
-    count++;
-    sumX += x;
-    sumY += y;
-    xx += x * x;
-    xy += x * y;
-    yy += y * y;
-  }
+  const { w, h, p, count, sumX, sumY, xx, xy, yy } = mask;
   if (count < 16) return null;
+  const area = w * h;
   const a = xx - sumX ** 2 / count, b = yy - sumY ** 2 / count;
   const c = 2 * (xy - sumX * sumY / count);
   const elongated = Math.hypot(a - b, c) >= (a + b) * .23;
@@ -889,9 +878,17 @@ function captureSprite(frame, pos, time) {
   let stackSize = 1;
   stack[0] = seed;
   keep[seed] = 1;
+  let count = 0, sumX = 0, sumY = 0, xx = 0, xy = 0, yy = 0;
   while (stackSize) {
     const at = stack[--stackSize];
     const x = at % w, y = Math.floor(at / w);
+    // Measure the connected car while visiting it. Recovered fragments are added later.
+    count++;
+    sumX += x;
+    sumY += y;
+    xx += x * x;
+    xy += x * y;
+    yy += y * y;
     for (let dy = -1; dy <= 1; dy++) {
       for (let dx = -1; dx <= 1; dx++) {
         const nx = x + dx, ny = y + dy;
@@ -903,7 +900,10 @@ function captureSprite(frame, pos, time) {
       }
     }
   }
-  spriteMaskState = { w, h, p: keep, time, x: cropX, y: cropY, vx: velocityX, vy: velocityY };
+  spriteMaskState = {
+    w, h, p: keep, time, x: cropX, y: cropY, vx: velocityX, vy: velocityY,
+    count, sumX, sumY, xx, xy, yy,
+  };
 
   const canvas = document.createElement('canvas');
   canvas.width = w;
