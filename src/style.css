@@ -194,11 +194,6 @@ video { display: block; max-width: 100%; max-height: 68vh; width: auto; height: 
 .empty:not(.hidden) + video { display: none; }
 .status, .step p.status { margin: 8px 0 0; color: #625138; font-size: 13px; }
 .status:empty { margin: 0; }
-.frameDiagnostics { margin-top: 12px; font-size: 13px; }
-.frameDiagnostics summary { width: fit-content; cursor: pointer; }
-.frameDiagnostics .zoomOption { margin-bottom: 0; }
-.frameDiagnostics .status { white-space: pre-line; }
-#checkRepeatedFrames { margin-top: 8px; }
 .localNote { margin: 14px 0 0; color: var(--soft-ink); font-size: 12px; text-align: center; }
 .releaseHistory {
   max-width: 560px;
@@ -212,6 +207,9 @@ video { display: block; max-width: 100%; max-height: 68vh; width: auto; height: 
 .releaseHistory ul { margin: 0; padding: 0; list-style: none; }
 .releaseHistory li { display: grid; grid-template-columns: max-content 1fr; gap: 8px; padding-block: 2px; }
 .releaseHistory strong { color: var(--ink); font-variant-numeric: tabular-nums; }
+.releaseHistory details { margin-top: 4px; }
+.releaseHistory summary { width: fit-content; padding-block: 8px; cursor: pointer; }
+.releaseHistory summary:focus-visible { outline: 2px solid var(--stamp); outline-offset: 2px; }
 .active { outline: 2px solid var(--stamp); outline-offset: 2px; }
 .hidden, [hidden] { display: none !important; }
 
