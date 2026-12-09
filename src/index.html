@@ -9,7 +9,7 @@
 <header class="masthead">
   <h1 class="brandTitle">DRIFT <b>ECHO</b></h1>
   <p>走った軌跡を、あなただけの作品に。</p>
-  <small class="version">v0.0.16</small>
+  <small class="version">v0.0.17</small>
 </header>
 <main class="app"><aside class="panel controls">
 <div class="step"><h2>01 / 動画</h2><label class="fileLabel">動画ファイルを選択<input id="file" type="file" accept="video/mp4,video/quicktime,video/*"></label><p id="fileName">動画はまだ読み込まれていません。</p></div>
@@ -52,6 +52,15 @@
 <label id="autoZoomOption" class="zoomOption" hidden><input id="autoZoom" type="checkbox" checked>自動拡大</label>
 <div class="row"><button id="analyze" class="primary" disabled>走りを描く</button></div>
 <div id="progress" class="status" role="status"></div>
+<details class="frameDiagnostics">
+  <summary>録画パフォーマンス</summary>
+  <label class="zoomOption"><input id="preferFrameExport" type="checkbox" checked>フレーム単位で書き出す（試験）</label>
+  <label class="zoomOption"><input id="pacePreview" type="checkbox" checked>フレーム単位のプレビューを等速にする</label>
+  <label class="zoomOption"><input id="limitPreview" type="checkbox" checked>処理中のプレビューを最大15fpsにする</label>
+  <p id="frameMetrics" class="status"></p>
+  <button id="checkRepeatedFrames" type="button" hidden>保存動画の同じコマを調べる</button>
+  <p id="repeatMetrics" class="status" role="status"></p>
+</details>
 </div>
 <div class="step"><h2>04 / 出力</h2><div class="row"><button id="webm" disabled>動画を保存</button><span hidden><button id="csv" disabled>CSV</button><button id="png" disabled>PNG</button></span></div><div id="saveStatus" class="status" role="status"></div><p>動画の最後に、走行の軌跡を表示します。</p></div>
 </aside>
@@ -59,6 +68,7 @@
 <section class="releaseHistory" aria-labelledby="releaseHistoryTitle">
   <h2 id="releaseHistoryTitle">更新履歴</h2>
   <ul role="list">
+    <li><strong>v0.0.17</strong> フレーム単位の書き出しと等速プレビューを追加しました。</li>
     <li><strong>v0.0.16</strong> 全演出に自動拡大を追加し、終了演出・車体抽出・処理速度を改善しました。</li>
     <li><strong>v0.0.15</strong> 書き出し時の描画と車体抽出を軽量化しました。</li>
     <li><strong>v0.0.14</strong> ズームの上限を2倍にしました。</li>

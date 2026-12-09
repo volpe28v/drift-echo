@@ -5,6 +5,7 @@ function pt(e){let r=ov.getBoundingClientRect();return{x:(e.clientX-r.left)/r.wi
 function screen(p){let r=ov.getBoundingClientRect();return{x:p.x/v.videoWidth*r.width,y:p.y/v.videoHeight*r.height}}
 const chaseSamples = [];
 let autoDirector = null;
+let frameExportInProgress = false;
 
 function isAutoSelected() {
   return $('visualMode').value === 'auto';
@@ -41,7 +42,7 @@ function paintDriveFrame(ctx, time, { source = v, opacity = 1, preview = false, 
   ctx.restore();
 }
 
-function drawRecordedZoomPreview(canvas) {
+function drawRecordedPreview(canvas) {
   o.save();
   o.setTransform(1, 0, 0, 1, 0, 0);
   o.clearRect(0, 0, ov.width, ov.height);
@@ -183,7 +184,7 @@ function strobeFinishOpacity(elapsed) {
 }
 
 function draw(mediaTime, opacity = 1) {
-  if (!v.videoWidth) return;
+  if (frameExportInProgress || !v.videoWidth) return;
   o.clearRect(0, 0, ov.width, ov.height);
   if (!data.length || !front || !rear) {
     if (roi && !isAnalyzing) {
@@ -308,6 +309,7 @@ $('file').onchange = async event => {
   releaseSprite(introSprite);
   introSprite = null;
   preparedMp4 = null;
+  resetFrameDiagnostics();
   $('box').classList.remove('calibrate');
   $('box').classList.remove('manual-box');
   $('boxBtn').hidden = true;
@@ -638,13 +640,13 @@ ov.onpointercancel = () => {
   roi = selectedCarBox && { ...selectedCarBox };
   draw();
 };
-function grab(maxWidth = 640) {
+function grab(maxWidth = 640, source = v) {
   const W = Math.min(maxWidth, v.videoWidth);
   const H = Math.round(v.videoHeight * W / v.videoWidth);
   if (cv.width !== W) cv.width = W;
   if (cv.height !== H) cv.height = H;
   cx.clearRect(0, 0, W, H);
-  cx.drawImage(v, 0, 0, W, H);
+  cx.drawImage(source, 0, 0, W, H);
   return { W, H, p: cx.getImageData(0, 0, W, H).data, scale: W / v.videoWidth };
 }
 function motionCar(last,now,expect){if(!last)return null;let s=now.scale,rr={x:expect.x*s,y:expect.y*s,w:roi.w*s,h:roi.h*s},rad=Math.max(rr.w,rr.h)*2.6,sx=Math.max(1,Math.floor(rr.x-rad)),ex=Math.min(now.W-1,Math.ceil(rr.x+rad)),sy=Math.max(1,Math.floor(rr.y-rad)),ey=Math.min(now.H-1,Math.ceil(rr.y+rad)),sum=0,mx=0,my=0,n=0;for(let y=sy;y<ey;y+=2)for(let x=sx;x<ex;x+=2){let k=(y*now.W+x)*4,d=Math.abs(now.p[k]-last.p[k])+Math.abs(now.p[k+1]-last.p[k+1])+Math.abs(now.p[k+2]-last.p[k+2]);if(d>74){let near=Math.hypot(x-rr.x,y-rr.y),w=d*Math.max(.08,1-near/rad);sum+=w;mx+=x*w;my+=y*w;n++}}if(n<9||!sum)return null;return{x:mx/sum/s,y:my/sum/s,n}}
@@ -979,9 +981,9 @@ async function saveVideo(blob, name) {
   return 'downloaded';
 }
 function paintAfterimages(ctx,time,fadeTail=true,opacity=1,extent=1){if(isStrobeSelected()){drawStrobe(time,(sample,alpha)=>{const sprite=sample.sprite;ctx.save();ctx.globalAlpha=alpha*opacity;ctx.drawImage(sprite.canvas,sprite.x-sprite.w/2,sprite.y-sprite.h/2,sprite.w,sprite.h);ctx.restore()});return}let endFade=opacity;if($('visualMode').value==='chase'){drawFollowers(time,({sprite})=>{ctx.save();ctx.globalAlpha=.92*endFade;ctx.drawImage(sprite.canvas,sprite.x-sprite.w/2,sprite.y-sprite.h/2,sprite.w,sprite.h);ctx.restore()});return}let idx=nearestSampleIndex(data,time);let limit=trailLimit()*extent;if(limit<=0)return;let covered=0,seen=0,step=6-+$('trailDensity').value;for(let i=idx-1;i>=0;i--){covered+=Math.hypot(data[i+1].x-data[i].x,data[i+1].y-data[i].y);if(covered>limit)break;let d=data[i];if(!d.sprite||++seen%step)continue;ctx.save();ctx.globalAlpha=.72*(1-covered/limit)*endFade;ctx.drawImage(d.sprite.canvas,d.sprite.x-d.sprite.w/2,d.sprite.y-d.sprite.h/2,d.sprite.w,d.sprite.h);ctx.restore()}}
-function paintIntroOverlay(ctx) {
+function paintIntroOverlay(ctx, elapsed) {
   if (!introOverlay) return;
-  const alpha = Math.max(0, 1 - (performance.now() - introOverlay.start) / introOverlay.duration);
+  const alpha = Math.max(0, 1 - (elapsed ?? (performance.now() - introOverlay.start)) / introOverlay.duration);
   if (!alpha) {
     releaseCanvas(introOverlay.card);
     introOverlay = null;
@@ -1054,6 +1056,44 @@ selectVisualMode($('visualMode').value);
 $('png').onclick=()=>{let c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;let z=c.getContext('2d');z.drawImage(v,0,0);paintAfterimages(z,v.currentTime,false);download(new Promise(r=>c.toBlob(r,'image/png')),'drift-afterimage.png')};
 $('webm').onclick=async()=>{let mp4Types=['video/mp4;codecs=avc1.42E01E','video/mp4'],type=mp4Types.find(t=>window.MediaRecorder&&MediaRecorder.isTypeSupported(t));if(!type){state('このブラウザはMP4書き出しに未対応です。Safariまたは最新版Chromeで開いてください。');return}let rate=+$('rate').value,c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;let z=c.getContext('2d'),stream=c.captureStream(rate),rec=new MediaRecorder(stream,{mimeType:type,videoBitsPerSecond:16000000}),chunks=[],oldRate=v.playbackRate;rec.ondataavailable=e=>e.data.size&&chunks.push(e.data);let done=new Promise(r=>rec.onstop=r),frame=(_,meta)=>{z.drawImage(v,0,0);paintAfterimages(z,meta?.mediaTime??v.currentTime);if(!v.paused&&!v.ended)v.requestVideoFrameCallback? v.requestVideoFrameCallback(frame):requestAnimationFrame(frame)};rec.start();$('webm').disabled=true;state(`${rate}fps・等速MP4を書き出し中…`);v.currentTime=0;v.playbackRate=1;await new Promise(r=>v.onseeked=r);v.onended=()=>{z.drawImage(v,0,0);paintAfterimages(z,v.duration);rec.stop()};await v.play();if(v.requestVideoFrameCallback)v.requestVideoFrameCallback(frame);else frame();await done;v.playbackRate=oldRate;download(new Blob(chunks,{type}),'drift-afterimage.mp4');$('webm').disabled=false;state('残像MP4を保存しました。')};
 let preparedMp4 = null;
+let frameCheckRange = null;
+let repeatCheck = null;
+
+function resetFrameDiagnostics() {
+  repeatCheck?.abort();
+  repeatCheck = frameCheckRange = null;
+  $('frameMetrics').textContent = $('repeatMetrics').textContent = '';
+  $('checkRepeatedFrames').hidden = true;
+}
+
+$('checkRepeatedFrames').onclick = async event => {
+  if (!preparedMp4 || !frameCheckRange) return;
+  const button = event.currentTarget;
+  const status = $('repeatMetrics');
+  const check = repeatCheck = new AbortController();
+  const { start, end } = frameCheckRange;
+  button.disabled = true;
+  status.textContent = '保存動画を確認中…';
+  try {
+    const result = await DriftAudio.measureRepeatedFrames(preparedMp4, start, end, check.signal);
+    if (!check.signal.aborted) {
+      status.textContent = result.compared
+        ? `連続して同じ縮小画像 ${result.repeated} / ${result.compared} 組（停止シーンも含む）`
+        : '比較できる連続フレームがありません。';
+    }
+  } catch (error) {
+    if (!check.signal.aborted) {
+      console.warn(error);
+      status.textContent = 'この端末では保存動画のコマを比較できませんでした。';
+    }
+  } finally {
+    if (repeatCheck === check) {
+      repeatCheck = null;
+      button.disabled = false;
+    }
+  }
+};
+
 $('webm').onclick = async () => {
   const video = preparedMp4;
   if (!video || $('webm').disabled) return;
@@ -1075,14 +1115,230 @@ $('webm').onclick = async () => {
     if (preparedMp4 === video) $('webm').disabled = false;
   }
 };
+function createDriveTracker(carLength, interval) {
+  const origin = { ...roi };
+  const initialHeading = Math.atan2(front.y - rear.y, front.x - rear.x);
+  let lastFront = { heading: initialHeading, t: 0, turnRate: 0 };
+  let previous = null;
+  let lastFrame = null;
+  return (time, source) => {
+    const frame = grab(640, source);
+    const guess = previous
+      ? { x: previous.x + (previous.vx || 0) * interval, y: previous.y + (previous.vy || 0) * interval }
+      : { x: origin.x + origin.w / 2, y: origin.y + origin.h / 2 };
+    const car = motionCar(lastFrame, frame, guess);
+    if (car) {
+      const priorHeading = previous?.heading ?? initialHeading;
+      const sprite = captureSprite(frame, { ...car, heading: priorHeading }, time);
+      const detected = fitCarRectangle(sprite, spriteMaskState, carLength);
+      const rectangle = detected?.usable ? detected : null;
+      const center = rectangle ?? car;
+      const elapsed = previous ? time - previous.t : interval;
+      const measuredTravel = measureTravel(data, time, center, carLength);
+      const pose = followCarRectangle(rectangle, lastFront, time);
+      const heading = measuredTravel === undefined ? pose.heading
+        : headingAlongTravel(detected?.heading ?? pose.heading, measuredTravel, pose.heading);
+      if (pose.reliable) lastFront = { heading, t: time, turnRate: pose.turnRate };
+      const dx = previous ? center.x - previous.x : 0;
+      const dy = previous ? center.y - previous.y : 0;
+      const vx = dx / elapsed, vy = dy / elapsed;
+      const speed = Math.hypot(vx, vy);
+      const travel = measuredTravel ?? previous?.travel ?? heading;
+      const drift = measuredTravel === undefined ? 0
+        : Math.max(-90, Math.min(90, norm(heading - measuredTravel) * 180 / Math.PI));
+      const pathDistance = (previous?.pathDistance ?? 0) + Math.hypot(dx, dy);
+      previous = { t: time, x: center.x, y: center.y, heading, travel, speed, pathDistance, drift,
+        quality: car.n, vx, vy, sprite };
+      data.push(previous);
+      autoDirector.update(previous, sprite !== null && measuredTravel !== undefined,
+        isAutoZoomEnabled() ? hasLongAutoTrail : null, detected?.apparentLength);
+      if (previous.sprite) chaseSamples.push(previous);
+      roi = { ...roi, x: center.x - roi.w / 2, y: center.y - roi.h / 2 };
+    }
+    lastFrame = frame;
+  };
+}
+
+async function completeVideoExport(originalFile, driveStart, rate, metrics, sourceStart = 0) {
+  let message;
+  if (!preparedMp4?.size || driveStart === undefined) {
+    preparedMp4 = null;
+    throw new Error('No recording of the source video');
+  }
+  // Keep the video available even if the source audio format is unsupported.
+  $('progress').textContent = '元の音声を合成中…';
+  try {
+    const withAudio = await DriftAudio.addOriginalAudio(preparedMp4, originalFile, driveStart, v.duration, sourceStart);
+    if (withAudio) preparedMp4 = withAudio;
+    message = withAudio ? '音声付きの動画を保存できます。' : '元動画に音声トラックがありません。動画を保存できます。';
+  } catch (error) {
+    console.warn('Audio could not be added:', error);
+    message = '元動画の音声を合成できませんでした。無音の動画を保存できます。';
+  }
+  const driveEnd = driveStart + v.duration;
+  try {
+    const timing = await DriftAudio.measureOutputFrameTiming(preparedMp4, driveStart, driveEnd, rate);
+    metrics.push(`保存MP4の走行部分 ${timing.frames} コマ`);
+    if (timing.frames > 1) {
+      metrics.push(`最長フレーム間隔 ${Math.round(timing.longestGap * 1000)}ms、${Math.round(1500 / rate)}ms超 ${timing.longGaps} 回`);
+    }
+  } catch (error) {
+    console.warn('Output frame timing could not be measured:', error);
+    metrics.push('保存MP4のフレーム間隔は計測できませんでした。');
+  }
+  frameCheckRange = { start: driveStart, end: driveEnd };
+  $('checkRepeatedFrames').disabled = false;
+  $('checkRepeatedFrames').hidden = false;
+  return message;
+}
+
+function createFramePacer(rate) {
+  const interval = 1000 / rate;
+  let nextFrameAt;
+  return async () => {
+    const now = performance.now();
+    const deadline = nextFrameAt ?? now;
+    if (deadline > now) await new Promise(resolve => setTimeout(resolve, deadline - now));
+    // Avoid a burst of fast preview frames after a slow decode or encode.
+    nextFrameAt = Math.max(deadline + interval, performance.now() + interval * .75);
+  };
+}
+
+async function exportFrameByFrame(originalFile) {
+  const rate = Number($('rate').value);
+  const canvas = document.createElement('canvas');
+  canvas.width = v.videoWidth;
+  canvas.height = v.videoHeight;
+  let session;
+  try {
+    session = await DriftAudio.openFrameExport(originalFile, canvas, rate);
+    if (!session) return false;
+    v.pause();
+    frameExportInProgress = true;
+    const ctx = canvas.getContext('2d');
+    const carLength = Math.hypot(front.x - rear.x, front.y - rear.y);
+    let trackDriveFrame = createDriveTracker(carLength, 1 / rate);
+    autoDirector = new AutoDirector(carLength, v.videoWidth, v.videoHeight);
+    const limitPreview = $('limitPreview').checked;
+    const paceFrame = $('pacePreview').checked ? createFramePacer(rate) : null;
+    const labelWidths = new Map();
+    let outputIndex = 0;
+    const animate = async (duration, _fps, paint) => {
+      const frames = Math.ceil(duration * rate / 1000);
+      if (!frames) paint(0);
+      for (let i = 0; i < frames; i++) {
+        paint(i === frames - 1 && i > 0 ? duration : i * 1000 / rate);
+        await session.addFrame(outputIndex++);
+      }
+    };
+
+    state('フレーム単位で書き出し中…');
+    introOverlay = { card: introCard(canvas), duration: 1000 };
+    await appendIntro(canvas, introOverlay.card, animate);
+    const driveStart = outputIndex / rate;
+    const frameCount = Math.max(1, Math.ceil(v.duration * rate - .000001));
+    let index = 0, previewFrames = 0, nextPreviewAt = 0, nextProgressAt = 0;
+    let hadZoomCrop = false;
+    let source = null;
+    let sourceTime;
+    let reusedSourceFrames = 0;
+    const progress = $('progress');
+    for await (const sample of session.frames(frameCount)) {
+      if (index >= frameCount) break;
+      if (paceFrame) await paceFrame();
+      const time = index / rate;
+      if (sample) {
+        source = sample.canvas;
+      }
+      if (!source) throw new Error('No source video frame could be decoded');
+      if (sample && sample.timestamp !== sourceTime) {
+        trackDriveFrame(time, source);
+        sourceTime = sample.timestamp;
+      } else {
+        reusedSourceFrames++;
+      }
+      if (time >= strobeTrack.nextSlot * strobeInterval) {
+        collectStrobeStamps(strobeTrack, data, time, carLength);
+      }
+      const crop = zoomCropAt(time);
+      paintDriveFrame(ctx, time, { source, crop });
+      if (!limitPreview || time + .0001 >= nextPreviewAt || Boolean(crop) !== hadZoomCrop) {
+        drawRecordedPreview(canvas);
+        previewFrames++;
+        nextPreviewAt = time + 1 / 15;
+      }
+      hadZoomCrop = Boolean(crop);
+      paintIntroOverlay(ctx, time * 1000);
+      if (!introOverlay) paintModeLabel(ctx, labelWidths);
+      await session.addFrame(outputIndex++);
+      index++;
+      if (time >= nextProgressAt) {
+        progress.textContent = `フレーム単位で書き出し中… ${Math.round(index / frameCount * 100)}% / ${index} コマ`;
+        nextProgressAt = time + .2;
+        await new Promise(resolve => setTimeout(resolve, 0));
+      }
+    }
+    if (index !== frameCount) throw new Error('Input ended before all output frames were written');
+    trackDriveFrame = null;
+
+    releaseCanvas(introOverlay?.card);
+    introOverlay = null;
+    await fadeTrailOut(canvas, rate, { source, animate, preview: false });
+    releaseCanvas(source);
+    await appendEndCard(canvas, animate);
+    releaseAnalysisImages();
+    preparedMp4 = await session.finish();
+    const sourceStart = session.sourceStart;
+    await session.close();
+    session = null;
+    releaseCanvas(canvas);
+    const metrics = [
+      '書き出し方式 フレーム単位',
+      `走行プレビューの速度 ${paceFrame ? '等速優先' : '処理速度に合わせる'}`,
+      `保存用の合成 ${index} / ${frameCount} コマ（設定 ${rate}fps）`,
+      `同じ入力コマを再利用 ${reusedSourceFrames} コマ`,
+      `走行中のプレビュー描画 ${previewFrames} 回（${limitPreview ? '最大15fps・ズーム切替時を除く' : '間引きなし'}）`,
+    ];
+    progress.textContent = await completeVideoExport(originalFile, driveStart, rate, metrics, sourceStart);
+    $('frameMetrics').textContent = metrics.join('\n');
+    return true;
+  } finally {
+    frameExportInProgress = false;
+    releaseCanvas(introOverlay?.card);
+    introOverlay = null;
+    try {
+      await session?.close();
+    } finally {
+      releaseCanvas(canvas);
+    }
+  }
+}
+
 async function analyzeAndExport(originalFile) {
+  const preferFrames = $('preferFrameExport').checked;
+  if (preferFrames) {
+    const savedBackground = backgroundFrame;
+    try {
+      if (await exportFrameByFrame(originalFile)) return;
+    } catch (error) {
+      console.warn('Frame export failed, falling back to real-time recording:', error);
+      preparedMp4 = null;
+      releaseAnalysisImages();
+      backgroundFrame = savedBackground;
+      data = [];
+      spriteMaskState = null;
+      roi = { ...selectedCarBox };
+    }
+  }
+  await exportInRealTime(originalFile, preferFrames);
+}
+
+async function exportInRealTime(originalFile, fellBack) {
   const rate = Number($('rate').value);
   const interval = 1 / rate;
   const carLength = Math.hypot(front.x - rear.x, front.y - rear.y);
   autoDirector = new AutoDirector(carLength, v.videoWidth, v.videoHeight);
-  const origin = { ...roi };
-  const initialHeading = Math.atan2(front.y - rear.y, front.x - rear.x);
-  let lastFront = { heading: initialHeading, t: 0, turnRate: 0 };
+  let trackDriveFrame = createDriveTracker(carLength, interval);
   const type = ['video/mp4;codecs=avc1.42E01E', 'video/mp4'].find(
     mimeType => window.MediaRecorder?.isTypeSupported(mimeType)
   );
@@ -1094,14 +1350,16 @@ async function analyzeAndExport(originalFile) {
   let exporter;
   let recordStart;
   let driveStart;
-  let previous = null;
-  let lastFrame = null;
   let lastSample = -Infinity;
   let nextProgressAt = 0;
   const progress = $('progress');
   const labelWidths = new Map();
+  const limitPreview = $('limitPreview').checked;
   let lastExportSlot = -1;
   let hadZoomCrop = false;
+  let nextPreviewAt = 0;
+  let previousPresentedFrames;
+  let missedCallbacks = 0, composedFrames = 0, previewFrames = 0;
   let animationFrame;
   let removeListeners = () => {};
 
@@ -1132,6 +1390,7 @@ async function analyzeAndExport(originalFile) {
       await appendIntro(canvas, card);
     }
 
+    const inputBefore = v.getVideoPlaybackQuality?.();
     state('等速解析とMP4準備中…');
     await new Promise((resolve, reject) => {
       const onError = () => reject(v.error || new Error('Video playback failed'));
@@ -1163,42 +1422,16 @@ async function analyzeAndExport(originalFile) {
         if (v.ended || v.paused) return;
         try {
           const time = metadata?.mediaTime ?? v.currentTime;
+          const presented = metadata?.presentedFrames;
+          if (presented !== undefined) {
+            if (previousPresentedFrames !== undefined) {
+              missedCallbacks += Math.max(0, presented - previousPresentedFrames - 1);
+            }
+            previousPresentedFrames = presented;
+          }
           const shouldTrack = time - lastSample >= interval * .85;
           if (shouldTrack) {
-            const frame = grab();
-            const guess = previous
-              ? { x: previous.x + (previous.vx || 0) * interval, y: previous.y + (previous.vy || 0) * interval }
-              : { x: origin.x + origin.w / 2, y: origin.y + origin.h / 2 };
-            const car = motionCar(lastFrame, frame, guess);
-            if (car) {
-              const priorHeading = previous?.heading ?? initialHeading;
-              const sprite = captureSprite(frame, { ...car, heading: priorHeading }, time);
-              const detected = fitCarRectangle(sprite, spriteMaskState, carLength);
-              const rectangle = detected?.usable ? detected : null;
-              const center = rectangle ?? car;
-              const elapsed = previous ? time - previous.t : interval;
-              const measuredTravel = measureTravel(data, time, center, carLength);
-              const pose = followCarRectangle(rectangle, lastFront, time);
-              const heading = measuredTravel === undefined ? pose.heading
-                : headingAlongTravel(detected?.heading ?? pose.heading, measuredTravel, pose.heading);
-              if (pose.reliable) lastFront = { heading, t: time, turnRate: pose.turnRate };
-              const dx = previous ? center.x - previous.x : 0;
-              const dy = previous ? center.y - previous.y : 0;
-              const vx = dx / elapsed, vy = dy / elapsed;
-              const speed = Math.hypot(vx, vy);
-              const travel = measuredTravel ?? previous?.travel ?? heading;
-              const drift = measuredTravel === undefined ? 0
-                : Math.max(-90, Math.min(90, norm(heading - measuredTravel) * 180 / Math.PI));
-              const pathDistance = (previous?.pathDistance ?? 0) + Math.hypot(dx, dy);
-              previous = { t: time, x: center.x, y: center.y, heading, travel, speed, pathDistance, drift,
-                quality: car.n, vx, vy, sprite };
-              data.push(previous);
-              autoDirector.update(previous, sprite !== null && measuredTravel !== undefined,
-                isAutoZoomEnabled() ? hasLongAutoTrail : null, detected?.apparentLength);
-              if (previous.sprite) chaseSamples.push(previous);
-              roi = { ...roi, x: center.x - roi.w / 2, y: center.y - roi.h / 2 };
-            }
-            lastFrame = frame;
+            trackDriveFrame(time, v);
             lastSample = time;
             if (time >= nextProgressAt) {
               progress.textContent = `等速解析中… ${Math.round(time / v.duration * 100)}% / ${data.length} フレーム`;
@@ -1210,6 +1443,8 @@ async function analyzeAndExport(originalFile) {
           }
           let previewPainted = false;
           const crop = zoomCropAt(time);
+          const zoomChanged = Boolean(crop) !== hadZoomCrop;
+          const previewDue = !limitPreview || time + .0001 >= nextPreviewAt || zoomChanged;
           // Multiple source frames can fall in the same recording slot (for example, 60 fps input).
           const exportSlot = Math.floor((time + .0001) * rate);
           if (exporter && exportSlot > lastExportSlot) {
@@ -1221,15 +1456,24 @@ async function analyzeAndExport(originalFile) {
               introOverlay.start = now;
             }
             paintDriveFrame(exporter.ctx, time, { crop });
-            if (crop) {
+            composedFrames++;
+            if (crop && previewDue) {
               // Copy the finished scene before adding the recording-only title and mode label.
-              drawRecordedZoomPreview(exporter.canvas);
+              drawRecordedPreview(exporter.canvas);
               previewPainted = true;
             }
             paintIntroOverlay(exporter.ctx);
             if (!introOverlay) paintModeLabel(exporter.ctx, labelWidths);
           }
-          if (!previewPainted && (shouldTrack || isStrobeSelected() || isAutoSelected() || crop || hadZoomCrop)) draw(time);
+          if (!previewPainted && previewDue &&
+              (shouldTrack || isStrobeSelected() || isAutoSelected() || crop || zoomChanged)) {
+            draw(time);
+            previewPainted = true;
+          }
+          if (previewPainted) {
+            previewFrames++;
+            nextPreviewAt = time + 1 / 15;
+          }
           hadZoomCrop = Boolean(crop);
           nextFrame();
         } catch (error) {
@@ -1242,7 +1486,18 @@ async function analyzeAndExport(originalFile) {
       }, reject);
     });
     removeListeners();
-    lastFrame = previous = null;
+    const inputAfter = v.getVideoPlaybackQuality?.();
+    const inputDrops = inputBefore && inputAfter
+      ? `${inputAfter.droppedVideoFrames - inputBefore.droppedVideoFrames} / ${inputAfter.totalVideoFrames - inputBefore.totalVideoFrames} コマ`
+      : '計測不可';
+    const metrics = [
+      fellBack ? '書き出し方式 リアルタイム（フレーム単位から切替）' : '書き出し方式 リアルタイム',
+      `元動画のドロップ ${inputDrops}`,
+      `通知で拾えなかったコマ ${previousPresentedFrames === undefined ? '計測不可' : missedCallbacks}`,
+      `保存用の合成 ${composedFrames} コマ（設定 ${rate}fps）`,
+      `走行中のプレビュー描画 ${previewFrames} 回（${limitPreview ? '最大15fps・ズーム切替時を除く' : '間引きなし'}）`,
+    ];
+    trackDriveFrame = null;
 
     let message = 'このブラウザではMP4を書き出せません。';
     if (exporter) {
@@ -1265,25 +1520,13 @@ async function analyzeAndExport(originalFile) {
       }
       exporter.stream.getTracks().forEach(track => track.stop());
       releaseCanvas(exporter.canvas);
-      if (!preparedMp4?.size || driveStart === undefined) {
-        preparedMp4 = null;
-        throw new Error('No recording of the source video');
-      }
-      // Keep the video available even if the source audio format is unsupported.
-      $('progress').textContent = '元の音声を合成中…';
-      try {
-        const withAudio = await DriftAudio.addOriginalAudio(preparedMp4, originalFile, driveStart, v.duration);
-        if (withAudio) preparedMp4 = withAudio;
-        message = withAudio ? '音声付きの動画を保存できます。' : '元動画に音声トラックがありません。動画を保存できます。';
-      } catch (error) {
-        console.warn('Audio could not be added:', error);
-        message = '元動画の音声を合成できませんでした。無音の動画を保存できます。';
-      }
+      message = await completeVideoExport(originalFile, driveStart, rate, metrics);
     }
     if (!exporter && isStrobeSelected()) {
       await animateFrames(strobeFinishDuration(), rate, elapsed => draw(v.duration, strobeFinishOpacity(elapsed)));
     }
     $('progress').textContent = message;
+    $('frameMetrics').textContent = metrics.join('\n');
     $('csv').disabled = $('png').disabled = !data.length;
     render();
     draw();
@@ -1399,28 +1642,28 @@ function animateFrames(duration, fps, paint) {
   });
 }
 
-async function fadeTrailOut(canvas, rate) {
+async function fadeTrailOut(canvas, rate, { source = v, animate = animateFrames, preview = true } = {}) {
   const lead = document.createElement('canvas');
   lead.width = canvas.width;
   lead.height = canvas.height;
   try {
-    lead.getContext('2d').drawImage(v, 0, 0);
+    lead.getContext('2d').drawImage(source, 0, 0);
     const ctx = canvas.getContext('2d');
     if (isAutoSelected()) {
-      await animateFrames(strobeEndFadeMs, rate, elapsed => {
+      await animate(strobeEndFadeMs, rate, elapsed => {
         const opacity = strobeFinishOpacity(elapsed);
         paintDriveFrame(ctx, v.duration, { source: lead, opacity, crop: null });
-        draw(v.duration, opacity);
+        if (preview) draw(v.duration, opacity);
       });
       return;
     }
     const duration = isStrobeSelected() ? strobeFinishDuration() : 1320;
-    await animateFrames(duration, rate, elapsed => {
+    await animate(duration, rate, elapsed => {
       ctx.drawImage(lead, 0, 0);
       if (isStrobeSelected()) {
         const opacity = strobeFinishOpacity(elapsed);
         paintAfterimages(ctx, v.duration, false, opacity);
-        draw(v.duration, opacity);
+        if (preview) draw(v.duration, opacity);
       } else {
         paintAfterimages(ctx, v.duration, false, 1, 1 - Math.min(1, elapsed / 900));
       }
@@ -1501,7 +1744,7 @@ function endTrail(canvas) {
   return trail;
 }
 
-async function appendEndCard(canvas) {
+async function appendEndCard(canvas, animate = animateFrames) {
   const { width, height } = canvas;
   const trail = endTrail(canvas);
   const last = document.createElement('canvas');
@@ -1518,7 +1761,7 @@ async function appendEndCard(canvas) {
       const progress = Math.max(0, Math.min(1, (elapsed - start) / duration));
       return progress * progress * (3 - 2 * progress);
     };
-    await animateFrames(3400, 30, elapsed => {
+    await animate(3400, 30, elapsed => {
       // Let the trail come into focus while the room can still be recognized.
       const paperOpacity = fade(elapsed, 420, 1950);
       if (paperOpacity < 1) ctx.drawImage(last, 0, 0);
@@ -1544,9 +1787,9 @@ async function appendEndCard(canvas) {
   }
 }
 function introCard(canvas){let W=canvas.width,H=canvas.height,card=document.createElement('canvas');card.width=W;card.height=H;let x=card.getContext('2d'),sprite=introSprite,heading=Math.atan2(front.y-rear.y,front.x-rear.x),w=Math.min(W*.42,(sprite?.w||roi.w)*2.3),h=(sprite?.h||roi.h)*w/(sprite?.w||roi.w),cx=W/2,cy=H*.47;x.fillStyle='#fdfcf8';x.fillRect(0,0,W,H);let glow=x.createRadialGradient(cx,cy,0,cx,cy,Math.max(W,H)*.6);glow.addColorStop(0,'#fff');glow.addColorStop(1,'#f0eee5');x.fillStyle=glow;x.fillRect(0,0,W,H);if(sprite){for(let i=3;i>0;i--){x.save();x.globalAlpha=.1*i;x.globalCompositeOperation='multiply';x.drawImage(sprite.canvas,cx-w/2-Math.cos(heading)*w*.13*i,cy-h/2-Math.sin(heading)*h*.13*i,w,h);x.restore()}x.drawImage(sprite.canvas,cx-w/2,cy-h/2,w,h)}handTitle(x,W,H*.84,true);return card}
-function appendIntro(canvas, card) {
+function appendIntro(canvas, card, animate = animateFrames) {
   const ctx = canvas.getContext('2d');
-  return animateFrames(900, 30, () => ctx.drawImage(card, 0, 0));
+  return animate(900, 30, () => ctx.drawImage(card, 0, 0));
 }
 $('analyze').onclick = async () => {
   if (isAnalyzing) return;
@@ -1559,6 +1802,8 @@ $('analyze').onclick = async () => {
   roi = { ...selectedCarBox };
   $('saveStatus').textContent = '';
   preparedMp4 = null;
+  resetFrameDiagnostics();
+  $('limitPreview').disabled = $('pacePreview').disabled = $('preferFrameExport').disabled = true;
   spriteMaskState = null;
   introOverlay = null;
   data = [];
@@ -1584,6 +1829,7 @@ $('analyze').onclick = async () => {
     roi = selectedCarBox && { ...selectedCarBox };
     draw();
     $('boxBtn').disabled = false;
+    $('limitPreview').disabled = $('pacePreview').disabled = $('preferFrameExport').disabled = false;
     if (mode === 'tap') $('box').classList.add('calibrate');
     fileInput.disabled = false;
     $('webm').disabled = !preparedMp4;
