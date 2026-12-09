@@ -951,7 +951,7 @@ $('strobeTime').oninput = event => {
   $('strobeTimeVal').textContent = `${Number(event.target.value)} 秒`;
   draw();
 };
-selectVisualMode('trail');
+selectVisualMode($('visualMode').value);
 $('png').onclick=()=>{let c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;let z=c.getContext('2d');z.drawImage(v,0,0);paintAfterimages(z,v.currentTime,false);download(new Promise(r=>c.toBlob(r,'image/png')),'drift-afterimage.png')};
 $('webm').onclick=async()=>{let mp4Types=['video/mp4;codecs=avc1.42E01E','video/mp4'],type=mp4Types.find(t=>window.MediaRecorder&&MediaRecorder.isTypeSupported(t));if(!type){state('このブラウザはMP4書き出しに未対応です。Safariまたは最新版Chromeで開いてください。');return}let rate=+$('rate').value,c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;let z=c.getContext('2d'),stream=c.captureStream(rate),rec=new MediaRecorder(stream,{mimeType:type,videoBitsPerSecond:16000000}),chunks=[],oldRate=v.playbackRate;rec.ondataavailable=e=>e.data.size&&chunks.push(e.data);let done=new Promise(r=>rec.onstop=r),frame=(_,meta)=>{z.drawImage(v,0,0);paintAfterimages(z,meta?.mediaTime??v.currentTime);if(!v.paused&&!v.ended)v.requestVideoFrameCallback? v.requestVideoFrameCallback(frame):requestAnimationFrame(frame)};rec.start();$('webm').disabled=true;state(`${rate}fps・等速MP4を書き出し中…`);v.currentTime=0;v.playbackRate=1;await new Promise(r=>v.onseeked=r);v.onended=()=>{z.drawImage(v,0,0);paintAfterimages(z,v.duration);rec.stop()};await v.play();if(v.requestVideoFrameCallback)v.requestVideoFrameCallback(frame);else frame();await done;v.playbackRate=oldRate;download(new Blob(chunks,{type}),'drift-afterimage.mp4');$('webm').disabled=false;state('残像MP4を保存しました。')};
 let preparedMp4 = null;
@@ -1316,28 +1316,64 @@ function handTitle(ctx, width, y, whiteBackdrop = false) {
   }
   ctx.fillStyle = '#112f39';
   ctx.fillText('DRIFT ECHO', 0, 0);
-  ctx.globalAlpha = .16;
+  ctx.globalAlpha *= .16;
   ctx.fillText('DRIFT ECHO', 1.4, -.8);
   ctx.restore();
 }
-function endCard(canvas){let W=canvas.width,H=canvas.height,card=document.createElement('canvas');card.width=W;card.height=H;let x=card.getContext('2d');x.fillStyle='#fdfcf8';x.fillRect(0,0,W,H);let glow=x.createRadialGradient(W*.5,H*.45,0,W*.5,H*.45,Math.max(W,H)*.72);glow.addColorStop(0,'#fff');glow.addColorStop(1,'#f3f0e7');x.fillStyle=glow;x.fillRect(0,0,W,H);for(let i=0;i<data.length;i+=3){let d=data[i];if(!d.sprite)continue;x.save();x.globalAlpha=.15+.24*i/Math.max(1,data.length);x.globalCompositeOperation='multiply';x.drawImage(d.sprite.canvas,d.sprite.x-d.sprite.w/2,d.sprite.y-d.sprite.h/2,d.sprite.w,d.sprite.h);x.restore()}handTitle(x,W,H*.92,true);return card}
+function endTrail(canvas) {
+  const trail = document.createElement('canvas');
+  trail.width = canvas.width;
+  trail.height = canvas.height;
+  const ctx = trail.getContext('2d');
+  ctx.globalCompositeOperation = 'multiply';
+  for (let i = 0; i < data.length; i += 3) {
+    const { sprite } = data[i];
+    if (!sprite) continue;
+    ctx.globalAlpha = .15 + .24 * i / data.length;
+    ctx.drawImage(sprite.canvas, sprite.x - sprite.w / 2, sprite.y - sprite.h / 2, sprite.w, sprite.h);
+  }
+  return trail;
+}
+
 async function appendEndCard(canvas) {
-  const card = endCard(canvas);
+  const { width, height } = canvas;
+  const trail = endTrail(canvas);
   const last = document.createElement('canvas');
-  last.width = canvas.width;
-  last.height = canvas.height;
+  last.width = width;
+  last.height = height;
   try {
     last.getContext('2d').drawImage(canvas, 0, 0);
     const ctx = canvas.getContext('2d');
-    await animateFrames(2000, 30, elapsed => {
-      ctx.drawImage(last, 0, 0);
+    const paper = ctx.createRadialGradient(width * .5, height * .45, 0,
+      width * .5, height * .45, Math.max(width, height) * .72);
+    paper.addColorStop(0, '#fff');
+    paper.addColorStop(1, '#f3f0e7');
+    const fade = (elapsed, start, duration) => {
+      const progress = Math.max(0, Math.min(1, (elapsed - start) / duration));
+      return progress * progress * (3 - 2 * progress);
+    };
+    await animateFrames(3400, 30, elapsed => {
+      // Let the trail come into focus while the room can still be recognized.
+      const paperOpacity = fade(elapsed, 420, 1950);
+      if (paperOpacity < 1) ctx.drawImage(last, 0, 0);
       ctx.save();
-      ctx.globalAlpha = Math.min(1, elapsed / 500);
-      ctx.drawImage(card, 0, 0);
+      ctx.globalAlpha = paperOpacity;
+      ctx.fillStyle = paper;
+      ctx.fillRect(0, 0, width, height);
+      ctx.globalAlpha = fade(elapsed, 120, 1000);
+      ctx.globalCompositeOperation = 'multiply';
+      ctx.drawImage(trail, 0, 0);
       ctx.restore();
+
+      if (elapsed > 2400) {
+        ctx.save();
+        ctx.globalAlpha = fade(elapsed, 2400, 350);
+        handTitle(ctx, width, height * .92, true);
+        ctx.restore();
+      }
     });
   } finally {
-    releaseCanvas(card);
+    releaseCanvas(trail);
     releaseCanvas(last);
   }
 }

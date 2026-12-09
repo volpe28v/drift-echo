@@ -1,7 +1,7 @@
 const autoZoomHold = 2;
 const autoZoomMin = 1.5;
 const autoZoomMax = 2;
-const autoCameraResponse = 12;
+const autoCameraResponse = 8;
 
 function zoomCameraAt(shot, time) {
   // Keep position and velocity continuous when a new tracking sample changes the target.
@@ -16,6 +16,24 @@ function zoomCameraAt(shot, time) {
     vx: (shot.vx - autoCameraResponse * moveX * elapsed) * decay,
     vy: (shot.vy - autoCameraResponse * moveY * elapsed) * decay,
   };
+}
+
+function followCameraAxis(center, velocity, car, carVelocity, size, zoom, carLength) {
+  const view = size / zoom;
+  const lead = Math.max(-carLength * .7, Math.min(carLength * .7, carVelocity * .13));
+  const offset = car + lead - center;
+  const distance = Math.max(0, Math.abs(offset) - view * .07);
+  // Ease out of the central area so small tracking changes do not move the camera.
+  const softness = view * .09;
+  const shift = (distance < softness ? distance ** 2 / (2 * softness) : distance - softness / 2) * Math.sign(offset);
+  const half = view / 2;
+  const target = Math.max(half, Math.min(size - half, center + shift));
+  const responseSquared = autoCameraResponse ** 2;
+  const damping = 2 * autoCameraResponse * velocity;
+  const acceleration = responseSquared * (target - center) - damping;
+  const limit = view * 5;
+  const limited = Math.max(-limit, Math.min(limit, acceleration));
+  return center + (limited + damping) / responseSquared;
 }
 
 class AutoDirector {
@@ -102,17 +120,18 @@ class AutoDirector {
     if (shot && t < shot.t + autoZoomHold) {
       const elapsed = t - shot.targetAt;
       const maxStep = this.carLength * Math.min(1.25, Math.max(.55, 15 * elapsed));
-      if (tracked && elapsed > 0 && Math.hypot(x - shot.targetX, y - shot.targetY) <= maxStep) {
+      const reacquiring = elapsed > .18;
+      if (tracked && elapsed > 0 &&
+          (reacquiring || Math.hypot(x - shot.targetX, y - shot.targetY) <= maxStep)) {
         Object.assign(shot, zoomCameraAt(shot, t));
         shot.cameraAt = t;
-        const weight = 1 - Math.exp(-elapsed / .15);
-        shot.targetVx += ((x - shot.targetX) / elapsed - shot.targetVx) * weight;
-        shot.targetVy += ((y - shot.targetY) / elapsed - shot.targetVy) * weight;
-        const maxLead = this.carLength * .55;
-        const leadX = Math.max(-maxLead, Math.min(maxLead, shot.targetVx * .11));
-        const leadY = Math.max(-maxLead, Math.min(maxLead, shot.targetVy * .11));
-        shot.centerX = cropCenter(x + leadX, this.videoWidth, shot.zoom);
-        shot.centerY = cropCenter(y + leadY, this.videoHeight, shot.zoom);
+        const weight = 1 - Math.exp(-elapsed / .12);
+        const vx = reacquiring ? 0 : (x - shot.targetX) / elapsed;
+        const vy = reacquiring ? 0 : (y - shot.targetY) / elapsed;
+        shot.targetVx += (vx - shot.targetVx) * weight;
+        shot.targetVy += (vy - shot.targetVy) * weight;
+        shot.centerX = followCameraAxis(shot.x, shot.vx, x, shot.targetVx, this.videoWidth, shot.zoom, this.carLength);
+        shot.centerY = followCameraAxis(shot.y, shot.vy, y, shot.targetVy, this.videoHeight, shot.zoom, this.carLength);
         shot.targetX = x;
         shot.targetY = y;
         shot.targetAt = t;
