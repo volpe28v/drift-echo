@@ -40,10 +40,11 @@ function followCameraAxis(center, velocity, car, carVelocity, size, zoom, carLen
 }
 
 class AutoDirector {
-  constructor(carLength, videoWidth, videoHeight) {
+  constructor(carLength, videoWidth, videoHeight, sharedCamera = false) {
     this.carLength = Math.max(1, carLength);
     this.videoWidth = videoWidth;
     this.videoHeight = videoHeight;
+    this.sharedCamera = sharedCamera;
     this.angle = 0;
     this.trail = 0;
     this.length = 0;
@@ -58,9 +59,11 @@ class AutoDirector {
     this.zoomCutsThisDrift = 0;
     this.lastZoomAt = -Infinity;
     this.zoomShot = null;
+    this.zoomProposalAt = null;
   }
 
-  update({ t, x, y, drift }, trackingValid, longTrail, apparentLength) {
+  update({ t, x, y, drift, zoomValid }, trackingValid, longTrail, apparentLength, canStartZoom) {
+    this.zoomProposalAt = null;
     const previous = this.previous;
     this.previous = { t, x, y };
     if (!previous || t - previous.t > .18) {
@@ -115,14 +118,11 @@ class AutoDirector {
     const zoomMoving = tracked && displacement > Math.max(9, this.zoomCarLength * .45) * dt;
     const zoomDegrees = zoomMoving ? Math.abs(drift) : 0;
     this.zoomAngle += (zoomDegrees - this.zoomAngle) * (1 - Math.exp(-dt / .065));
-    this.updateZoom(t, x, y, zoomMoving, tracked, zoomDegrees, longTrail);
+    const cameraTracked = tracked && (!this.sharedCamera || zoomValid);
+    this.updateZoom(t, x, y, zoomMoving, cameraTracked, zoomDegrees, longTrail, canStartZoom);
   }
 
-  updateZoom(t, x, y, moving, tracked, degrees, hasLongTrail) {
-    const cropCenter = (position, size, zoom) => {
-      const half = size / (2 * zoom);
-      return Math.max(half, Math.min(size - half, position));
-    };
+  updateZoom(t, x, y, moving, tracked, degrees, hasLongTrail, canStartZoom) {
     const shot = this.zoomShot;
     if (hasLongTrail && shot && t < shot.t + autoZoomHold) {
       const elapsed = t - shot.targetAt;
@@ -168,7 +168,7 @@ class AutoDirector {
     const candidate = this.zoomCandidate ??= { t, lastAt: t, wait: .04 + Math.random() * .12 };
     candidate.lastAt = t;
     const sinceZoom = t - this.lastZoomAt;
-    if (t - this.driveStartedAt < autoZoomOpeningHold || sinceZoom < autoZoomHold + autoZoomWideHold) return;
+    if (!canStartZoom || t - this.driveStartedAt < autoZoomOpeningHold || sinceZoom < autoZoomHold + autoZoomWideHold) return;
     if (this.zoomCutsThisDrift >= 2) return;
     // A steady drift can earn a cut before the trail has stretched far enough in screen pixels.
     const steady = t - candidate.t >= candidate.wait + (distant ? .10 : .20) &&
@@ -179,13 +179,26 @@ class AutoDirector {
       steady && this.zoomAngle >= 28;
     if (!firstCut && !repeatCut) return;
 
+    if (this.sharedCamera) {
+      if (tracked) this.zoomProposalAt = t;
+    } else {
+      this.startZoom(t, x, y);
+    }
+  }
+
+  startZoom(t, x, y, targetAt = t) {
+    const cropCenter = (position, size, zoom) => {
+      const half = size / (2 * zoom);
+      return Math.max(half, Math.min(size - half, position));
+    };
     const zoom = autoZoomMin + Math.random() * (autoZoomMax - autoZoomMin);
     const centerX = cropCenter(x, this.videoWidth, zoom);
     const centerY = cropCenter(y, this.videoHeight, zoom);
     this.zoomShot = {
       t, zoom, x: centerX, y: centerY, centerX, centerY, vx: 0, vy: 0,
-      cameraAt: t, targetX: x, targetY: y, targetAt: t, targetVx: 0, targetVy: 0,
+      cameraAt: t, targetX: x, targetY: y, targetAt, targetVx: 0, targetVy: 0,
     };
+    this.zoomProposalAt = null;
     this.lastZoomAt = t;
     this.zoomCutsThisDrift++;
   }

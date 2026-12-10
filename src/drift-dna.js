@@ -18,20 +18,17 @@ function isAutoZoomEnabled() {
   return $('autoZoom').checked;
 }
 
-function recentZoomSubject(track, time) {
-  const subject = track.samples[sampleIndexAtOrBefore(track.samples, time)];
-  if (!subject?.zoomValid || time - subject.t > .12) return null;
-  if (subject.x < 0 || subject.x >= v.videoWidth || subject.y < 0 || subject.y >= v.videoHeight) return null;
-  return subject;
+function hasTimeForZoom(time) {
+  return time + autoZoomHold <= v.duration;
 }
 
-function frameZoomSubject(crop, subject, breadth) {
+function frameZoomSubject(crop, { targetX, targetY }, breadth) {
   const width = v.videoWidth / crop.zoom, height = v.videoHeight / crop.zoom;
   const margin = Math.min(breadth * .4, width / 4, height / 4);
   const x = Math.max(0, Math.min(v.videoWidth - width,
-    Math.max(subject.x - width + margin, Math.min(crop.x, subject.x - margin))));
+    Math.max(targetX - width + margin, Math.min(crop.x, targetX - margin))));
   const y = Math.max(0, Math.min(v.videoHeight - height,
-    Math.max(subject.y - height + margin, Math.min(crop.y, subject.y - margin))));
+    Math.max(targetY - height + margin, Math.min(crop.y, targetY - margin))));
   return x === crop.x && y === crop.y ? crop : { x, y, zoom: crop.zoom };
 }
 
@@ -40,37 +37,34 @@ function updateDualZoom(time) {
   const enabled = isAutoZoomEnabled() && !v.ended;
   const active = dualZoom.active;
   if (active) {
-    const held = time - active.startedAt;
-    if (enabled && held < autoZoomHold) {
-      const subject = recentZoomSubject(active.track, time);
-      if (subject) {
-        const director = active.track.director;
-        const followed = director.zoomShot === active.shot && time - active.shot.targetAt <= .12
-          ? director.viewport(time, v.videoWidth, v.videoHeight) : null;
-        active.crop = frameZoomSubject(followed ?? active.crop, subject, active.track.shape.breadth);
-        active.lastSeenAt = subject.t;
-        return;
-      }
-      // Keep the shot through short tracking gaps instead of cutting on a single uncertain frame.
-      if (held < 1 || time - active.lastSeenAt < .45) return;
+    const { director, shape } = active.track;
+    const shot = director.zoomShot;
+    // Keep framing the last confirmed target during tracking gaps until the shot ends.
+    const crop = enabled ? director.viewport(time, v.videoWidth, v.videoHeight) : null;
+    if (crop) {
+      active.crop = frameZoomSubject(crop, shot, shape.breadth);
+      return;
     }
     dualZoom.active = null;
+    director.zoomShot = null;
     dualZoom.wideUntil = time + autoZoomWideHold;
   }
-  if (!enabled || time < dualZoom.wideUntil) return;
+  if (!enabled || time < dualZoom.wideUntil || !hasTimeForZoom(time)) return;
 
-  // Keep one camera target for the whole cut. Old proposals cannot restart it halfway through.
+  let chosen;
   for (const track of tracks) {
-    const shot = track.director?.zoomShot;
-    if (!shot || time - shot.t > .075 || time - shot.targetAt > .12) continue;
-    const subject = recentZoomSubject(track, time);
-    const crop = subject && track.director.viewport(time, v.videoWidth, v.videoHeight);
-    if (!crop || (dualZoom.active && dualZoom.active.track.director.zoomAngle >= track.director.zoomAngle)) continue;
-    dualZoom.active = {
-      track, shot, startedAt: time, lastSeenAt: subject.t,
-      crop: frameZoomSubject(crop, subject, track.shape.breadth),
-    };
+    const at = track.director.zoomProposalAt;
+    if (at === null || at < dualZoom.wideUntil || time - at > .075) continue;
+    if (!chosen || track.director.zoomAngle > chosen.director.zoomAngle) chosen = track;
   }
+  if (!chosen) return;
+
+  // Only a cut shown on screen consumes the chosen car's cooldown and drift cut count.
+  const { x, y, t } = chosen.samples.at(-1);
+  const { director, shape } = chosen;
+  director.startZoom(time, x, y, t);
+  const crop = director.viewport(time, v.videoWidth, v.videoHeight);
+  dualZoom.active = { track: chosen, crop: frameZoomSubject(crop, director.zoomShot, shape.breadth) };
 }
 
 function zoomCropAt(time) {
@@ -1439,7 +1433,7 @@ function createDriveTracker(interval) {
     box, shape, heading, samples: [], chase: [], strobe: { stamps: [], nextSlot: 1 },
     chroma: twoCars ? carChroma(sprite) : null,
     lastFront: { heading, t: 0, turnRate: 0 }, vx: 0, vy: 0,
-    director: new AutoDirector(shape.length, v.videoWidth, v.videoHeight), smoke: new DriftSmoke(),
+    director: new AutoDirector(shape.length, v.videoWidth, v.videoHeight, twoCars), smoke: new DriftSmoke(),
   }));
   for (const track of tracks) track.hasLongTrail = time => hasLongAutoTrail(track, time);
 
@@ -1482,14 +1476,16 @@ function createDriveTracker(interval) {
       const pathDistance = (previous?.pathDistance ?? 0) + Math.hypot(dx, dy);
       const trackingValid = sprite !== null && measuredTravel !== undefined;
       const sample = { t: time, x: center.x, y: center.y, heading, travel, speed, pathDistance, drift,
-        quality: car.n, vx, vy, sprite, zoomValid: !interrupted && detected?.apparentLength !== undefined };
+        quality: car.n, vx, vy, sprite, zoomValid: !interrupted && detected?.apparentLength !== undefined &&
+          center.x >= 0 && center.x < v.videoWidth && center.y >= 0 && center.y < v.videoHeight };
       track.samples.push(sample);
       if (twoCars) {
         track.vx = interrupted ? 0 : track.vx + (vx - track.vx) * .55;
         track.vy = interrupted ? 0 : track.vy + (vy - track.vy) * .55;
       }
       const { director, smoke } = track;
-      director.update(sample, trackingValid, isAutoZoomEnabled() ? track.hasLongTrail : null, detected?.apparentLength);
+      director.update(sample, trackingValid, isAutoZoomEnabled() ? track.hasLongTrail : null,
+        detected?.apparentLength, hasTimeForZoom(time));
       smoke.update(track.samples, director.zoomAngle, director.zoomCarLength, trackingValid,
         isAutoSelected() && director.driveStartedAt !== null, smokeAmount, smokeStartAngle);
       if (sprite) track.chase.push(sample);
