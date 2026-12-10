@@ -9,15 +9,20 @@
 <header class="masthead">
   <h1 class="brandTitle">DRIFT <b>ECHO</b></h1>
   <p>走った軌跡を、あなただけの作品に。</p>
-  <small class="version">v0.0.19</small>
+  <small class="version">v0.0.20</small>
 </header>
 <main class="app"><aside class="panel controls">
 <div class="step"><h2>01 / 動画</h2><label class="fileLabel">動画ファイルを選択<input id="file" type="file" accept="video/mp4,video/quicktime,video/*"></label><p id="fileName">動画はまだ読み込まれていません。</p></div>
 <div class="step videoStep">
 <h2>02 / 車体を指定</h2>
-<input id="carLen" type="hidden" value="155"><input id="tol" type="hidden" value="72">
-<p class="status" id="setupStatus">動画を選ぶと、車体をタップできます。</p>
-<button id="boxBtn" class="manualSelect" type="button" hidden>手動で囲む</button>
+<input id="carLen" type="hidden" value="155">
+<p class="status" id="setupStatus" role="status">動画を選ぶと、車体をタップできます。</p>
+<div class="selectionActions">
+  <button id="boxBtn" type="button" hidden>手動で囲む</button>
+  <button id="firstCarBtn" type="button" hidden>1台目を指定</button>
+  <button id="secondCarBtn" type="button" hidden>2台目を追加</button>
+  <button id="removeCarBtn" type="button" hidden>2台目を外す</button>
+</div>
 <div id="box" class="videoBox">
   <div id="empty" class="empty">動画を読み込むと、ここに走りの軌跡が現れます。</div>
   <video id="video" playsinline preload="auto"></video>
@@ -48,7 +53,8 @@
 </div>
 <div id="autoSettings" class="modeSettings" role="tabpanel" aria-labelledby="autoTab">
   <div class="setting"><label for="smokeAmount">煙の量</label><input id="smokeAmount" type="range" min="1" max="5" value="3" step="1" aria-valuetext="標準"><span id="smokeAmountVal" class="value">標準</span></div>
-  <p>深いドリフトで走ったラインに白い煙が残ります。</p>
+  <div class="setting"><label for="smokeSensitivity">煙の出やすさ</label><input id="smokeSensitivity" type="range" min="1" max="5" value="3" step="1" aria-valuetext="標準"><span id="smokeSensitivityVal" class="value">標準</span></div>
+  <p>ドリフトが深いほど、走ったラインに煙が濃く残ります。</p>
 </div>
 <label class="zoomOption"><input id="autoZoom" type="checkbox" checked>自動拡大</label>
 <div class="row"><button id="analyze" class="primary" disabled>走りを描く</button></div>
@@ -60,11 +66,12 @@
 <section class="releaseHistory" aria-labelledby="releaseHistoryTitle">
   <h2 id="releaseHistoryTitle">更新履歴</h2>
   <ul role="list">
-    <li><strong>v0.0.19</strong> 煙モードを追加し、煙の量と自動拡大を調整できるようにしました。</li>
+    <li><strong>v0.0.20</strong> 2台の車体追跡と煙の出やすさ調整に対応し、自動拡大を安定させました。</li>
   </ul>
   <details>
     <summary>過去の更新履歴</summary>
     <ul role="list">
+        <li><strong>v0.0.19</strong> 煙モードを追加し、煙の量と自動拡大を調整できるようにしました。</li>
         <li><strong>v0.0.18</strong> フレーム単位の書き出しと等速プレビューを標準にし、過去の更新履歴を折りたたみました。</li>
         <li><strong>v0.0.17</strong> フレーム単位の書き出しと等速プレビューを追加しました。</li>
         <li><strong>v0.0.16</strong> 全演出に自動拡大を追加し、終了演出・車体抽出・処理速度を改善しました。</li>

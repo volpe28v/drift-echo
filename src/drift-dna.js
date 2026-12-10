@@ -1,12 +1,13 @@
-(()=>{const $=id=>document.getElementById(id),v=$('video'),ov=$('overlay'),o=ov.getContext('2d'),cv=document.createElement('canvas'),cx=cv.getContext('2d',{willReadFrequently:true}),pendingVideoFrames=new Set(),nativeVideoFrameCallback=v.requestVideoFrameCallback?.bind(v);if(nativeVideoFrameCallback)v.requestVideoFrameCallback=callback=>{let id=nativeVideoFrameCallback((...args)=>{pendingVideoFrames.delete(id);callback(...args)});pendingVideoFrames.add(id);return id};const clearPendingVideoFrames=()=>{pendingVideoFrames.forEach(id=>v.cancelVideoFrameCallback?.(id));pendingVideoFrames.clear()};let roi=null,color=null,front=null,rear=null,mode=null,data=[],objectURL=null,backgroundFrame=null,backgroundSurface=null,spriteMaskState=null,isAnalyzing=false,introSprite=null,introOverlay=null;
+(()=>{const $=id=>document.getElementById(id),v=$('video'),ov=$('overlay'),o=ov.getContext('2d'),cv=document.createElement('canvas'),cx=cv.getContext('2d',{willReadFrequently:true}),pendingVideoFrames=new Set(),nativeVideoFrameCallback=v.requestVideoFrameCallback?.bind(v);if(nativeVideoFrameCallback)v.requestVideoFrameCallback=callback=>{let id=nativeVideoFrameCallback((...args)=>{pendingVideoFrames.delete(id);callback(...args)});pendingVideoFrames.add(id);return id};const clearPendingVideoFrames=()=>{pendingVideoFrames.forEach(id=>v.cancelVideoFrameCallback?.(id));pendingVideoFrames.clear()};let roi=null,mode=null,objectURL=null,backgroundFrame=null,backgroundSurface=null,isAnalyzing=false,introOverlay=null;
 const state=t=>$('setupStatus').textContent=t; const norm=a=>Math.atan2(Math.sin(a),Math.cos(a));
 function size(){let r=v.getBoundingClientRect(),box=$('box').getBoundingClientRect();ov.width=Math.round(r.width*devicePixelRatio);ov.height=Math.round(r.height*devicePixelRatio);ov.style.width=r.width+'px';ov.style.height=r.height+'px';ov.style.left=(r.left-box.left)+'px';ov.style.top=(r.top-box.top)+'px';ov.style.right='auto';ov.style.bottom='auto';o.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);draw()}
 function pt(e){let r=ov.getBoundingClientRect();return{x:(e.clientX-r.left)/r.width*v.videoWidth,y:(e.clientY-r.top)/r.height*v.videoHeight}}
 function screen(p){let r=ov.getBoundingClientRect();return{x:p.x/v.videoWidth*r.width,y:p.y/v.videoHeight*r.height}}
-const chaseSamples = [];
-let autoDirector = null;
+const selectedCars = [];
+let carSlot = 0;
+let tracks = [];
+let dualZoom = null;
 let frameExportInProgress = false;
-let driftSmoke = null;
 let smokeTextures = null;
 
 function isAutoSelected() {
@@ -17,9 +18,65 @@ function isAutoZoomEnabled() {
   return $('autoZoom').checked;
 }
 
+function recentZoomSubject(track, time) {
+  const subject = track.samples[sampleIndexAtOrBefore(track.samples, time)];
+  if (!subject?.zoomValid || time - subject.t > .12) return null;
+  if (subject.x < 0 || subject.x >= v.videoWidth || subject.y < 0 || subject.y >= v.videoHeight) return null;
+  return subject;
+}
+
+function frameZoomSubject(crop, subject, breadth) {
+  const width = v.videoWidth / crop.zoom, height = v.videoHeight / crop.zoom;
+  const margin = Math.min(breadth * .4, width / 4, height / 4);
+  const x = Math.max(0, Math.min(v.videoWidth - width,
+    Math.max(subject.x - width + margin, Math.min(crop.x, subject.x - margin))));
+  const y = Math.max(0, Math.min(v.videoHeight - height,
+    Math.max(subject.y - height + margin, Math.min(crop.y, subject.y - margin))));
+  return x === crop.x && y === crop.y ? crop : { x, y, zoom: crop.zoom };
+}
+
+function updateDualZoom(time) {
+  if (!dualZoom) return;
+  const enabled = isAutoZoomEnabled() && !v.ended;
+  const active = dualZoom.active;
+  if (active) {
+    const held = time - active.startedAt;
+    if (enabled && held < autoZoomHold) {
+      const subject = recentZoomSubject(active.track, time);
+      if (subject) {
+        const director = active.track.director;
+        const followed = director.zoomShot === active.shot && time - active.shot.targetAt <= .12
+          ? director.viewport(time, v.videoWidth, v.videoHeight) : null;
+        active.crop = frameZoomSubject(followed ?? active.crop, subject, active.track.shape.breadth);
+        active.lastSeenAt = subject.t;
+        return;
+      }
+      // Keep the shot through short tracking gaps instead of cutting on a single uncertain frame.
+      if (held < 1 || time - active.lastSeenAt < .45) return;
+    }
+    dualZoom.active = null;
+    dualZoom.wideUntil = time + autoZoomWideHold;
+  }
+  if (!enabled || time < dualZoom.wideUntil) return;
+
+  // Keep one camera target for the whole cut. Old proposals cannot restart it halfway through.
+  for (const track of tracks) {
+    const shot = track.director?.zoomShot;
+    if (!shot || time - shot.t > .075 || time - shot.targetAt > .12) continue;
+    const subject = recentZoomSubject(track, time);
+    const crop = subject && track.director.viewport(time, v.videoWidth, v.videoHeight);
+    if (!crop || (dualZoom.active && dualZoom.active.track.director.zoomAngle >= track.director.zoomAngle)) continue;
+    dualZoom.active = {
+      track, shot, startedAt: time, lastSeenAt: subject.t,
+      crop: frameZoomSubject(crop, subject, track.shape.breadth),
+    };
+  }
+}
+
 function zoomCropAt(time) {
   if (v.ended || !isAutoZoomEnabled()) return null;
-  return autoDirector?.viewport(time, v.videoWidth, v.videoHeight) ?? null;
+  if (dualZoom) return dualZoom.active?.crop ?? null;
+  return tracks[0]?.director?.viewport(time, v.videoWidth, v.videoHeight) ?? null;
 }
 
 function paintDriveFrame(ctx, time, { source = v, opacity = 1, preview = false, crop = zoomCropAt(time) } = {}) {
@@ -36,7 +93,7 @@ function paintDriveFrame(ctx, time, { source = v, opacity = 1, preview = false, 
   if (isAutoSelected()) {
     paintDriftSmoke(ctx, time, opacity);
   } else {
-    paintAfterimages(ctx, time, true, opacity);
+    paintAfterimages(ctx, time, opacity);
   }
   ctx.restore();
 }
@@ -72,23 +129,26 @@ function makeSmokeTexture(variant) {
 }
 
 function paintDriftSmoke(ctx, time, opacity) {
-  if (!driftSmoke || opacity <= 0) return;
-  for (const puff of driftSmoke.puffs) {
-    const age = time - puff.t;
-    if (age < 0 || age >= puff.life) continue;
-    const progress = age / puff.life;
-    const fade = (1 - progress) ** 1.5;
-    const rise = Math.min(1, age / .12);
-    const fadeIn = .32 + .68 * rise * rise * (3 - 2 * rise);
-    const alpha = puff.alpha * fade * fadeIn * opacity;
-    if (alpha <= .008) continue;
-    smokeTextures ??= Array.from({ length: 3 }, (_, variant) => makeSmokeTexture(variant));
-    const spread = puff.size + puff.growth * (1 - (1 - progress) ** 2);
-    const height = spread * .75;
-    const x = puff.x + puff.vx * age;
-    const y = puff.y + puff.vy * age;
-    ctx.globalAlpha = alpha;
-    ctx.drawImage(smokeTextures[puff.texture], x - spread / 2, y - height / 2, spread, height);
+  if (opacity <= 0) return;
+  for (const track of tracks) {
+    if (!track.smoke) continue;
+    for (const puff of track.smoke.puffs) {
+      const age = time - puff.t;
+      if (age < 0 || age >= puff.life) continue;
+      const progress = age / puff.life;
+      const fade = (1 - progress) ** 1.5;
+      const rise = Math.min(1, age / .12);
+      const fadeIn = .32 + .68 * rise * rise * (3 - 2 * rise);
+      const alpha = puff.alpha * fade * fadeIn * opacity;
+      if (alpha <= .008) continue;
+      smokeTextures ??= Array.from({ length: 3 }, (_, variant) => makeSmokeTexture(variant));
+      const spread = puff.size + puff.growth * (1 - (1 - progress) ** 2);
+      const height = spread * .75;
+      const x = puff.x + puff.vx * age;
+      const y = puff.y + puff.vy * age;
+      ctx.globalAlpha = alpha;
+      ctx.drawImage(smokeTextures[puff.texture], x - spread / 2, y - height / 2, spread, height);
+    }
   }
 }
 
@@ -100,7 +160,8 @@ function drawRecordedPreview(canvas) {
   o.restore();
 }
 
-function forEachAutoTrailSprite(time, opacity, visitSprite) {
+function forEachAutoTrailSprite(track, time, opacity, visitSprite) {
+  const { director: autoDirector, samples: data } = track;
   if (!autoDirector) return false;
   const { distance: trailDistance, alpha, since, ink } = autoDirector.frame(time);
   const maxDistance = trailDistance * opacity;
@@ -124,12 +185,12 @@ function forEachAutoTrailSprite(time, opacity, visitSprite) {
   return false;
 }
 
-function hasLongAutoTrail(time) {
-  const minimum = autoDirector.carLength * .45;
-  return forEachAutoTrailSprite(time, 1, (_sprite, alpha, distance) => distance >= minimum && alpha >= .08);
+function hasLongAutoTrail(track, time) {
+  const minimum = track.shape.length * .45;
+  return forEachAutoTrailSprite(track, time, 1, (_sprite, alpha, distance) => distance >= minimum && alpha >= .08);
 }
 
-function forEachFollower(samples, time, count, delay, drawFollower) {
+function forEachFollower(samples, time, count, delay, drawFollower, maxGap) {
   for (let car = count; car >= 1; car--) {
     const target = time - car * delay;
     const index = sampleIndexAtOrBefore(samples, target);
@@ -138,16 +199,17 @@ function forEachFollower(samples, time, count, delay, drawFollower) {
     const before = samples[index];
     const after = samples[index + 1];
     const closest = after && after.t <= time && after.t - target < target - before.t ? after : before;
-    drawFollower(closest);
+    if (Math.abs(closest.t - target) <= maxGap) drawFollower(closest);
   }
 }
 
 function drawFollowers(time, drawFollower) {
   const count = Number($('chaseCount').value);
   const delay = Number($('chaseDist').value) / 10;
-  forEachFollower(chaseSamples, time, count, delay, drawFollower);
+  const maxGap = tracks.length === 2 ? .18 : Infinity;
+  for (const track of tracks) forEachFollower(track.chase, time, count, delay, drawFollower, maxGap);
 }
-function trailLimit(){return Math.hypot(front.x-rear.x,front.y-rear.y)*+$('trailLen').value*.5}
+
 function sampleIndexAtOrBefore(samples, time) {
   let low = 0;
   let high = samples.length;
@@ -167,7 +229,6 @@ function nearestSampleIndex(samples, time) {
 }
 
 const strobeInterval = .25;
-const strobeTrack = { stamps: [], nextSlot: 1 };
 
 function collectStrobeStamps(track, samples, time, carLength) {
   const minMovement = Math.max(2, carLength * .025);
@@ -210,12 +271,22 @@ function isStrobeSelected() {
   return $('visualMode').value === 'strobe';
 }
 
+function updateStrobeTracks(time) {
+  for (const track of tracks) {
+    if (time >= track.strobe.nextSlot * strobeInterval) {
+      collectStrobeStamps(track.strobe, track.samples, time, track.shape.length);
+    }
+  }
+}
+
 function drawStrobe(time, drawStamp) {
-  const carLength = Math.hypot(front.x - rear.x, front.y - rear.y);
-  forEachStrobeStamp(strobeTrack.stamps, data, time, v.duration, {
-    lifetime: strobeLifetime(),
-    maxDistance: carLength * Number($('strobeLen').value),
-  }, drawStamp);
+  const lifetime = strobeLifetime();
+  const length = Number($('strobeLen').value);
+  for (const track of tracks) {
+    forEachStrobeStamp(track.strobe.stamps, track.samples, time, v.duration, {
+      lifetime, maxDistance: track.shape.length * length,
+    }, drawStamp);
+  }
 }
 
 function strobeLifetime() { return Number($('strobeTime').value); }
@@ -236,66 +307,30 @@ function strobeFinishOpacity(elapsed) {
 function draw(mediaTime, opacity = 1) {
   if (frameExportInProgress || !v.videoWidth) return;
   o.clearRect(0, 0, ov.width, ov.height);
-  if (!data.length || !front || !rear) {
-    if (roi && !isAnalyzing) {
-      const a = screen(roi);
-      const b = screen({ x: roi.x + roi.w, y: roi.y + roi.h });
-      o.strokeStyle = '#b7ff3c';
-      o.lineWidth = 2;
-      o.setLineDash([7, 5]);
-      o.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
-      o.setLineDash([]);
-    }
+  if (isAnalyzing) {
+    const time = typeof mediaTime === 'number' ? mediaTime : v.currentTime;
+    paintDriveFrame(o, time, { opacity, preview: true });
     return;
   }
 
-  const time = typeof mediaTime === 'number' ? mediaTime : v.currentTime;
-  const crop = zoomCropAt(time);
-  if (isAutoSelected() || crop) {
-    paintDriveFrame(o, time, { opacity, preview: true, crop });
-    return;
-  }
-  const view = ov.getBoundingClientRect();
-  const scaleX = view.width / v.videoWidth, scaleY = view.height / v.videoHeight;
-  if (isStrobeSelected()) {
-    drawStrobe(time, (sample, alpha) => ghost(sample, alpha * opacity, false, scaleX, scaleY));
-    return;
-  }
-  if ($('visualMode').value === 'chase') {
-    drawFollowers(time, sample => ghost(sample, .92, true, scaleX, scaleY));
-    return;
-  }
-  const index = nearestSampleIndex(data, v.currentTime);
-  const limit = trailLimit();
-  const step = 6 - Number($('trailDensity').value);
-  let covered = 0;
-  let seen = 0;
-  for (let i = index - 1; i >= 0; i--) {
-    covered += Math.hypot(data[i + 1].x - data[i].x, data[i + 1].y - data[i].y);
-    if (covered > limit) break;
-    if (data[i].sprite && ++seen % step === 0) {
-      ghost(data[i], .72 * (1 - covered / limit), false, scaleX, scaleY);
-    }
-  }
-}
-function ghost(row, alpha, last, scaleX, scaleY) {
-  const { sprite } = row;
-  o.save();
-  if (sprite) {
-    const width = sprite.w * scaleX, height = sprite.h * scaleY;
-    o.globalAlpha = last ? .92 : alpha;
-    o.drawImage(sprite.canvas, sprite.x * scaleX - width / 2, sprite.y * scaleY - height / 2, width, height);
-  } else {
-    const size = Math.max(10, Math.min(22, ov.clientWidth * .035));
-    o.translate(row.x * scaleX, row.y * scaleY);
-    o.rotate(row.heading);
-    o.globalAlpha = last ? 1 : .2;
-    o.strokeStyle = last ? '#fff' : '#ff5067';
+  for (let i = 0; i < Math.max(selectedCars.length, carSlot + 1); i++) {
+    const box = i === carSlot ? roi : selectedCars[i]?.box;
+    if (!box) continue;
+    const a = screen(box), b = screen({ x: box.x + box.w, y: box.y + box.h });
+    o.save();
+    o.strokeStyle = i === 0 ? '#b7ff3c' : '#45ebff';
     o.lineWidth = 2;
-    o.strokeRect(-size, -size * .48, size * 2, size * .96);
+    o.setLineDash(i === carSlot ? [7, 5] : []);
+    o.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
+    o.fillStyle = '#242722';
+    o.fillRect(a.x, a.y, 22, 20);
+    o.fillStyle = o.strokeStyle;
+    o.font = 'bold 14px system-ui, sans-serif';
+    o.fillText(String(i + 1), a.x + 6, a.y + 15);
+    o.restore();
   }
-  o.restore();
 }
+
 function angleColor(a){let n=Math.min(1,Math.abs(a||0)/65);return `hsl(${190-n*185} 95% 60%)`}
 let videoSelection;
 function waitForMedia(events, ready, begin, signal) {
@@ -352,12 +387,12 @@ $('file').onchange = async event => {
   v.pause();
   v.onended = null;
   releaseAnalysisImages();
-  data = [];
-  roi = color = front = rear = null;
-  manualBoxStart = selectedCarBox = selectedCarShape = null;
-  mode = null;
-  releaseSprite(introSprite);
-  introSprite = null;
+  tracks = [];
+  for (const car of selectedCars) releaseSprite(car.sprite);
+  selectedCars.length = 0;
+  carSlot = 0;
+  manualBoxStart = roi = null;
+  setMode(null);
   preparedMp4 = null;
   $('box').classList.remove('calibrate');
   $('box').classList.remove('manual-box');
@@ -394,24 +429,46 @@ new ResizeObserver(size).observe(v);
 v.addEventListener('timeupdate', () => {
   if (!isAnalyzing || !isAutoSelected()) draw();
 });
+v.addEventListener('seeked', () => {
+  if (!isAnalyzing) draw();
+});
 let manualBoxStart = null;
-let selectedCarBox = null;
-let selectedCarShape = null;
-
 function setMode(next) {
   mode = next;
   $('box').classList.toggle('calibrate', Boolean(next));
   $('box').classList.toggle('manual-box', next === 'box');
   $('boxBtn').disabled = !next || isAnalyzing;
   $('boxBtn').textContent = next === 'box' ? 'タップで指定' : '手動で囲む';
-  if (next === 'tap') state('車体の中央を1回タップしてください。');
-  if (next === 'box') state('ドラッグして車体全体を囲みます。');
+  if (next === 'tap') state(`${carSlot + 1}台目の中央を1回タップしてください。`);
+  if (next === 'box') state(`${carSlot + 1}台目の車体全体を囲んでください。`);
   ready();
 }
 
 function ready() {
-  $('analyze').disabled = isAnalyzing || mode !== 'tap' || !(roi && front && rear);
+  $('analyze').disabled = isAnalyzing || mode !== 'tap' || !selectedCars[carSlot];
+  $('firstCarBtn').hidden = !selectedCars[0] || carSlot === 0;
+  $('secondCarBtn').hidden = !selectedCars[0] || carSlot === 1;
+  $('secondCarBtn').textContent = selectedCars[1] ? '2台目を指定' : '2台目を追加';
+  $('removeCarBtn').hidden = !selectedCars[1] && carSlot !== 1;
+  $('removeCarBtn').textContent = selectedCars[1] ? '2台目を外す' : '2台目の指定をやめる';
+  for (const id of ['firstCarBtn', 'secondCarBtn', 'removeCarBtn']) $(id).disabled = isAnalyzing || !mode;
 }
+
+function selectCarSlot(index) {
+  carSlot = index;
+  roi = selectedCars[index]?.box ?? null;
+  manualBoxStart = null;
+  setMode('tap');
+  draw();
+}
+
+$('firstCarBtn').onclick = () => selectCarSlot(0);
+$('secondCarBtn').onclick = () => selectCarSlot(1);
+$('removeCarBtn').onclick = () => {
+  releaseSprite(selectedCars[1]?.sprite);
+  selectedCars.length = 1;
+  selectCarSlot(0);
+};
 
 function grabSelectionFrame() {
   const scale = Math.min(1, 360 / Math.max(v.videoWidth, v.videoHeight));
@@ -551,18 +608,27 @@ function captureSelectionSprite(frame, car) {
 }
 
 function confirmCar(box, heading, length, shape, sprite) {
-  selectedCarBox = { ...box };
-  selectedCarShape = { length, breadth: shape?.breadth ?? Math.min(box.w, box.h, length * .72) };
-  roi = { ...box };
-  const x = box.x + box.w / 2, y = box.y + box.h / 2;
-  const dx = Math.cos(heading) * length / 2, dy = Math.sin(heading) * length / 2;
-  front = { x: x + dx, y: y + dy };
-  rear = { x: x - dx, y: y - dy };
-  releaseSprite(introSprite);
-  introSprite = sprite;
-  spriteMaskState = null;
+  const other = selectedCars[1 - carSlot]?.box;
+  if (other) {
+    const overlapWidth = Math.max(0, Math.min(box.x + box.w, other.x + other.w) - Math.max(box.x, other.x));
+    const overlapHeight = Math.max(0, Math.min(box.y + box.h, other.y + other.h) - Math.max(box.y, other.y));
+    if (overlapWidth * overlapHeight >= .60 * Math.min(box.w * box.h, other.w * other.h)) {
+      releaseSprite(sprite);
+      roi = selectedCars[carSlot]?.box ?? null;
+      setMode('tap');
+      state('登録済みの車に重なっています。別の車をタップするか、車体を囲んでください。');
+      draw();
+      return;
+    }
+  }
+  releaseSprite(selectedCars[carSlot]?.sprite);
+  selectedCars[carSlot] = {
+    box: { ...box }, heading, sprite,
+    shape: { length, breadth: shape?.breadth ?? Math.min(box.w, box.h, length * .72) },
+  };
+  roi = selectedCars[carSlot].box;
   setMode('tap');
-  state('車体を認識しました。必要なら囲み直せます。');
+  state(`${carSlot + 1}台目を認識しました。`);
   draw();
 }
 
@@ -588,8 +654,6 @@ async function detectCarAt(tap) {
   const signal = videoSelection?.signal;
   const time = v.currentTime;
   setMode(null);
-  selectedCarBox = selectedCarShape = roi = front = rear = null;
-  data = [];
   state('前後のフレームから車体の輪郭を探しています…');
   draw();
   try {
@@ -633,8 +697,7 @@ async function detectCarAt(tap) {
 
 $('boxBtn').onclick = () => {
   manualBoxStart = null;
-  data = [];
-  roi = selectedCarBox && { ...selectedCarBox };
+  roi = selectedCars[carSlot]?.box ?? null;
   setMode(mode === 'box' ? 'tap' : 'box');
   draw();
 };
@@ -662,31 +725,29 @@ ov.onpointerup = event => {
   ov.onpointermove(event);
   manualBoxStart = null;
   if (!roi || roi.w < 5 || roi.h < 5) {
-    roi = selectedCarBox && { ...selectedCarBox };
+    roi = selectedCars[carSlot]?.box ?? null;
     draw();
     return;
   }
   try {
     const frame = grab();
     const center = { x: roi.x + roi.w / 2, y: roi.y + roi.h / 2 };
-    spriteMaskState = null;
-    const sprite = captureSprite(frame, center);
-    const detected = fitCarRectangle(sprite, spriteMaskState);
+    const capture = { box: roi };
+    const sprite = captureSprite(frame, center, undefined, capture);
+    const detected = fitCarRectangle(sprite, capture.mask);
     const rectangle = detected?.usable ? detected : null;
     const heading = rectangle?.heading ?? bodyAngle(frame, center, roi.w >= roi.h ? 0 : Math.PI / 2);
     confirmCar(roi, heading, rectangle?.length ?? Math.max(roi.w, roi.h) * .88, rectangle, sprite);
   } catch (error) {
     console.warn(error);
-    roi = selectedCarBox && { ...selectedCarBox };
+    roi = selectedCars[carSlot]?.box ?? null;
     draw();
     state('このフレームを読み取れませんでした。囲み直してください。');
-  } finally {
-    spriteMaskState = spriteWorkspace = null;
   }
 };
 ov.onpointercancel = () => {
   manualBoxStart = null;
-  roi = selectedCarBox && { ...selectedCarBox };
+  roi = selectedCars[carSlot]?.box ?? null;
   draw();
 };
 function grab(maxWidth = 640, source = v) {
@@ -698,8 +759,41 @@ function grab(maxWidth = 640, source = v) {
   cx.drawImage(source, 0, 0, W, H);
   return { W, H, p: cx.getImageData(0, 0, W, H).data, scale: W / v.videoWidth };
 }
-function motionCar(last,now,expect){if(!last)return null;let s=now.scale,rr={x:expect.x*s,y:expect.y*s,w:roi.w*s,h:roi.h*s},rad=Math.max(rr.w,rr.h)*2.6,sx=Math.max(1,Math.floor(rr.x-rad)),ex=Math.min(now.W-1,Math.ceil(rr.x+rad)),sy=Math.max(1,Math.floor(rr.y-rad)),ey=Math.min(now.H-1,Math.ceil(rr.y+rad)),sum=0,mx=0,my=0,n=0;for(let y=sy;y<ey;y+=2)for(let x=sx;x<ex;x+=2){let k=(y*now.W+x)*4,d=Math.abs(now.p[k]-last.p[k])+Math.abs(now.p[k+1]-last.p[k+1])+Math.abs(now.p[k+2]-last.p[k+2]);if(d>74){let near=Math.hypot(x-rr.x,y-rr.y),w=d*Math.max(.08,1-near/rad);sum+=w;mx+=x*w;my+=y*w;n++}}if(n<9||!sum)return null;return{x:mx/sum/s,y:my/sum/s,n}}
-function bodyAngle(frame,pos,fallback){let s=frame.scale,cx0=pos.x*s,cy0=pos.y*s,rx=roi.w*s*.72,ry=roi.h*s*.72,outerX=rx*1.45,outerY=ry*1.45,bg=[0,0,0],bn=0;for(let y=Math.max(0,Math.floor(cy0-outerY));y<Math.min(frame.H,Math.ceil(cy0+outerY));y+=4)for(let x=Math.max(0,Math.floor(cx0-outerX));x<Math.min(frame.W,Math.ceil(cx0+outerX));x+=4){if(Math.abs(x-cx0)<rx&&Math.abs(y-cy0)<ry)continue;let k=(y*frame.W+x)*4;bg[0]+=frame.p[k];bg[1]+=frame.p[k+1];bg[2]+=frame.p[k+2];bn++}if(!bn)return fallback;bg=bg.map(x=>x/bn);let pts=[];for(let y=Math.max(0,Math.floor(cy0-ry));y<Math.min(frame.H,Math.ceil(cy0+ry));y+=2)for(let x=Math.max(0,Math.floor(cx0-rx));x<Math.min(frame.W,Math.ceil(cx0+rx));x+=2){let k=(y*frame.W+x)*4,fromFloor=Math.hypot(frame.p[k]-bg[0],frame.p[k+1]-bg[1],frame.p[k+2]-bg[2]),fromColor=color?Math.hypot(frame.p[k]-color[0],frame.p[k+1]-color[1],frame.p[k+2]-color[2]):999;if(fromFloor>48||fromColor<+$('tol').value)pts.push([x,y])}if(pts.length<12)return fallback;let mx=0,my=0;pts.forEach(p=>{mx+=p[0];my+=p[1]});mx/=pts.length;my/=pts.length;let xx=0,xy=0,yy=0;pts.forEach(p=>{let x=p[0]-mx,y=p[1]-my;xx+=x*x;xy+=x*y;yy+=y*y});return .5*Math.atan2(2*xy,xx-yy)}
+function motionCar(last, frame, expected, box, rival) {
+  if (!last) return null;
+  const scale = frame.scale;
+  const centerX = expected.x * scale, centerY = expected.y * scale;
+  const radius = Math.max(box.w, box.h) * scale * (rival ? 1.65 : 2.6);
+  const left = Math.max(1, Math.floor(centerX - radius));
+  const right = Math.min(frame.W - 1, Math.ceil(centerX + radius));
+  const top = Math.max(1, Math.floor(centerY - radius));
+  const bottom = Math.min(frame.H - 1, Math.ceil(centerY + radius));
+  const otherX = rival ? rival.x * scale : centerX;
+  const otherY = rival ? rival.y * scale : centerY;
+  const splitX = (centerX + otherX) / 2, splitY = (centerY + otherY) / 2;
+  const normalX = otherX - centerX, normalY = otherY - centerY;
+  const background = rival && backgroundFrame?.W === frame.W && backgroundFrame?.H === frame.H
+    ? backgroundFrame.p : null;
+  let sum = 0, mx = 0, my = 0, n = 0;
+  for (let y = top; y < bottom; y += 2) {
+    for (let x = left; x < right; x += 2) {
+      if (rival && (x - splitX) * normalX + (y - splitY) * normalY > 0) continue;
+      const k = (y * frame.W + x) * 4;
+      const r = frame.p[k], g = frame.p[k + 1], b = frame.p[k + 2];
+      const change = Math.abs(r - last.p[k]) + Math.abs(g - last.p[k + 1]) + Math.abs(b - last.p[k + 2]);
+      if (change <= 74) continue;
+      if (background && Math.abs(r - background[k]) + Math.abs(g - background[k + 1]) + Math.abs(b - background[k + 2]) < 42) continue;
+      const near = Math.hypot(x - centerX, y - centerY);
+      const weight = change * Math.max(.08, 1 - near / radius);
+      sum += weight;
+      mx += x * weight;
+      my += y * weight;
+      n++;
+    }
+  }
+  return n < 9 || !sum ? null : { x: mx / sum / scale, y: my / sum / scale, n };
+}
+function bodyAngle(frame,pos,fallback){let s=frame.scale,cx0=pos.x*s,cy0=pos.y*s,rx=roi.w*s*.72,ry=roi.h*s*.72,outerX=rx*1.45,outerY=ry*1.45,bg=[0,0,0],bn=0;for(let y=Math.max(0,Math.floor(cy0-outerY));y<Math.min(frame.H,Math.ceil(cy0+outerY));y+=4)for(let x=Math.max(0,Math.floor(cx0-outerX));x<Math.min(frame.W,Math.ceil(cx0+outerX));x+=4){if(Math.abs(x-cx0)<rx&&Math.abs(y-cy0)<ry)continue;let k=(y*frame.W+x)*4;bg[0]+=frame.p[k];bg[1]+=frame.p[k+1];bg[2]+=frame.p[k+2];bn++}if(!bn)return fallback;bg=bg.map(x=>x/bn);let pts=[];for(let y=Math.max(0,Math.floor(cy0-ry));y<Math.min(frame.H,Math.ceil(cy0+ry));y+=2)for(let x=Math.max(0,Math.floor(cx0-rx));x<Math.min(frame.W,Math.ceil(cx0+rx));x+=2){let k=(y*frame.W+x)*4,fromFloor=Math.hypot(frame.p[k]-bg[0],frame.p[k+1]-bg[1],frame.p[k+2]-bg[2]);if(fromFloor>48)pts.push([x,y])}if(pts.length<12)return fallback;let mx=0,my=0;pts.forEach(p=>{mx+=p[0];my+=p[1]});mx/=pts.length;my/=pts.length;let xx=0,xy=0,yy=0;pts.forEach(p=>{let x=p[0]-mx,y=p[1]-my;xx+=x*x;xy+=x*y;yy+=y*y});return .5*Math.atan2(2*xy,xx-yy)}
 function fitCarRectangle(sprite, mask, expectedLength) {
   if (!sprite || !mask) return null;
   const { w, h, p, count, sumX, sumY, xx, xy, yy } = mask;
@@ -793,24 +887,28 @@ function measureTravel(samples, time, center, carLength) {
   return chosen.heading;
 }
 
-function spriteFootprint(heading) {
-  if (!selectedCarShape || !Number.isFinite(heading)) return roi;
-  const { length, breadth } = selectedCarShape;
+function spriteFootprint(heading, { shape, box }) {
+  if (!shape || !Number.isFinite(heading)) return box;
+  const { length, breadth } = shape;
   const x = Math.abs(Math.cos(heading));
   const y = Math.abs(Math.sin(heading));
   return { w: length * x + breadth * y, h: length * y + breadth * x };
 }
-let spriteWorkspace = null;
 const spriteOpacity = [0, 235, 165, 205, 235];
 
-function captureSprite(frame, pos, time) {
+function captureSprite(frame, pos, time, capture, rival) {
   const scale = frame.scale;
-  const footprint = spriteFootprint(pos.heading);
+  const footprint = spriteFootprint(pos.heading, capture);
   const w = Math.max(12, Math.round(footprint.w * scale * 1.25));
   const h = Math.max(12, Math.round(footprint.h * scale * 1.25));
   const left = Math.round(pos.x * scale - w / 2);
   const top = Math.round(pos.y * scale - h / 2);
   const pixels = frame.p;
+  const ownX = pos.x * scale, ownY = pos.y * scale;
+  const otherX = rival ? rival.x * scale : ownX;
+  const otherY = rival ? rival.y * scale : ownY;
+  const splitX = (ownX + otherX) / 2, splitY = (ownY + otherY) / 2;
+  const normalX = otherX - ownX, normalY = otherY - ownY;
   const background = [0, 0, 0];
   let backgroundCount = 0;
   for (let y = top - h * .3; y < top + h * 1.3; y += 4) {
@@ -828,11 +926,11 @@ function captureSprite(frame, pos, time) {
   const [bgR, bgG, bgB] = background.map(sum => sum / backgroundCount);
 
   const area = w * h;
-  const previousMask = spriteMaskState;
+  const previousMask = capture.mask;
   const prior = previousMask?.w === w && previousMask?.h === h ? previousMask.p : null;
-  if (!spriteWorkspace || spriteWorkspace.raw.length < area) {
-    const capacity = Math.max(area, Math.ceil((spriteWorkspace?.raw.length ?? 0) * 1.5));
-    spriteWorkspace = {
+  if (!capture.workspace || capture.workspace.raw.length < area) {
+    const capacity = Math.max(area, Math.ceil((capture.workspace?.raw.length ?? 0) * 1.5));
+    capture.workspace = {
       raw: new Uint8Array(capacity),
       mask: new Uint8Array(capacity),
       keepA: new Uint8Array(capacity),
@@ -841,7 +939,7 @@ function captureSprite(frame, pos, time) {
       image: null,
     };
   }
-  const { raw, mask, keepA, keepB, stack } = spriteWorkspace;
+  const { raw, mask, keepA, keepB, stack } = capture.workspace;
   raw.fill(0, 0, area);
   mask.fill(0, 0, area);
 
@@ -870,11 +968,11 @@ function captureSprite(frame, pos, time) {
   }
   const alignedPrior = shiftX === 0 && shiftY === 0 ? prior : null;
   const maskMargin = Math.max(1, Math.round(Math.min(w, h) * .06));
-  const colorThresholdSquared = (Number($('tol').value) * .58) ** 2;
   for (let y = 1; y < h - 1; y++) {
     for (let x = 1; x < w - 1; x++) {
       const sx = left + x, sy = top + y;
       if (sx < 0 || sy < 0 || sx >= frame.W || sy >= frame.H) continue;
+      if (rival && (sx - splitX) * normalX + (sy - splitY) * normalY > 0) continue;
       const k = (sy * frame.W + sx) * 4;
       const at = y * w + x;
       const r = pixels[k], g = pixels[k + 1], b = pixels[k + 2];
@@ -886,8 +984,7 @@ function captureSprite(frame, pos, time) {
       const thresholdSquared = threshold * threshold;
       if (distanceSquared > thresholdSquared || (prior?.[at] === 1 && distanceSquared > thresholdSquared * .52 ** 2)) {
         raw[at] = 1;
-      } else if (color && (r - color[0]) ** 2 + (g - color[1]) ** 2 + (b - color[2]) ** 2 < colorThresholdSquared) {
-        raw[at] = 1;
+
       }
     }
   }
@@ -919,12 +1016,12 @@ function captureSprite(frame, pos, time) {
     }
   }
   if (seed < 0) {
-    spriteMaskState = null;
+    capture.mask = null;
     return null;
   }
 
   // Keep the previous frame's mask readable while building the current one.
-  const keep = spriteMaskState?.p === keepA ? keepB : keepA;
+  const keep = capture.mask?.p === keepA ? keepB : keepA;
   keep.fill(0, 0, area);
   let stackSize = 1;
   stack[0] = seed;
@@ -951,7 +1048,7 @@ function captureSprite(frame, pos, time) {
       }
     }
   }
-  spriteMaskState = {
+  capture.mask = {
     w, h, p: keep, time, x: cropX, y: cropY, vx: velocityX, vy: velocityY,
     count, sumX, sumY, xx, xy, yy,
   };
@@ -960,11 +1057,11 @@ function captureSprite(frame, pos, time) {
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext('2d');
-  let image = spriteWorkspace.image;
+  let image = capture.workspace.image;
   if (image?.width === w && image.height === h) {
     image.data.fill(0);
   } else {
-    image = spriteWorkspace.image = ctx.createImageData(w, h);
+    image = capture.workspace.image = ctx.createImageData(w, h);
   }
   for (let y = 0; y < h; y++) {
     const sy = top + y;
@@ -984,6 +1081,7 @@ function captureSprite(frame, pos, time) {
         const previousAt = previousY * stride + previousX;
         const previousStrength = p[previousAt];
         const sx = left + x;
+        if (rival && (sx - splitX) * normalX + (sy - splitY) * normalY > 0) continue;
         if (!mask[at] && (previousStrength < 2 || sx < 0 || sy < 0 || sx >= frame.W || sy >= frame.H)) continue;
         const supported = previousStrength ||
           (previousX >= maskMargin && p[previousAt - maskMargin]) ||
@@ -1011,10 +1109,18 @@ function captureSprite(frame, pos, time) {
   return { canvas, x: pos.x, y: pos.y, w: w / scale, h: h / scale };
 }
 function waitFrame(){return new Promise(r=>v.requestVideoFrameCallback?r(v.requestVideoFrameCallback(()=>r())):setTimeout(r,10))}
-$('analyze').onclick=async()=>{let rate=+$('rate').value,dt=1/rate,total=Math.ceil(v.duration*rate),prev=null,lastFrame=null,origin={...roi},head0=Math.atan2(front.y-(roi.y+roi.h/2),front.x-(roi.x+roi.w/2));data=[];$('analyze').disabled=true;v.pause();for(let i=0;i<total;i++){v.currentTime=Math.min(v.duration-.001,i*dt);await new Promise(r=>v.onseeked=r);let frame=grab(),guess=prev?{x:prev.x+(prev.vx||0)*dt,y:prev.y+(prev.vy||0)*dt}:{x:origin.x+origin.w/2,y:origin.y+origin.h/2},c=motionCar(lastFrame,frame,guess);if(c){let raw=bodyAngle(frame,c,prev?.heading??head0),cands=[raw,raw+Math.PI],heading=cands.reduce((a,b)=>Math.abs(norm(b-(prev?.heading??head0)))<Math.abs(norm(a-(prev?.heading??head0)))?b:a),speed=0,travel=prev?.travel??heading,vx=0,vy=0;if(prev){vx=(c.x-prev.x)/dt;vy=(c.y-prev.y)/dt;speed=Math.hypot(vx,vy);if(speed>1.2)travel=Math.atan2(vy,vx)}let delta=prev?norm(heading-travel):0;if(delta>Math.PI/2)delta-=Math.PI;if(delta<-Math.PI/2)delta+=Math.PI;let row={t:i*dt,x:c.x,y:c.y,heading,travel,speed,drift:delta*180/Math.PI,quality:c.n,vx,vy};row.sprite=captureSprite(frame,c);data.push(row);roi={x:c.x-roi.w/2,y:c.y-roi.h/2,w:roi.w,h:roi.h};prev=row}lastFrame=frame;if(i%Math.max(3,Math.round(rate/3))===0){$('progress').textContent=`解析中… ${Math.round((i+1)/total*100)}% / ${data.length} フレーム`;draw();await new Promise(r=>setTimeout(r,0))}}$('progress').textContent=`完了：${data.length}/${total} フレームを追跡（差分方式・${rate} fps）`;$('analyze').disabled=false;$('csv').disabled=$('png').disabled=$('webm').disabled=!data.length;render();draw()};
-function render(){}
-function scaleKmh(pxPerSecond){if(!front||!rear)return 0;let pxPerMm=Math.hypot(front.x-rear.x,front.y-rear.y)/+$('carLen').value;return pxPerSecond/pxPerMm*28*.0036}
-$('csv').onclick=()=>{let s='time_s,x_px,y_px,heading_deg,travel_deg,drift_deg,speed_px_s,scale_speed_kmh,quality\n'+data.map(d=>[d.t,d.x,d.y,d.heading*180/Math.PI,d.travel*180/Math.PI,d.drift,d.speed,scaleKmh(d.speed),d.quality].map(n=>Number(n).toFixed(3)).join(',')).join('\n');download(new Blob([s],{type:'text/csv'}),'drift-dna.csv')};function download(b,n){if(b instanceof Promise){b.then(x=>download(x,n));return}let a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=n;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)}
+$('csv').onclick = () => {
+  const multipleCars = tracks.length > 1;
+  const header = 'time_s,x_px,y_px,heading_deg,travel_deg,drift_deg,speed_px_s,scale_speed_kmh,quality';
+  const rows = tracks.flatMap((track, index) => track.samples.map(row => {
+    const pxPerMm = track.shape.length / Number($('carLen').value);
+    const values = [row.t, row.x, row.y, row.heading * 180 / Math.PI, row.travel * 180 / Math.PI,
+      row.drift, row.speed, row.speed / pxPerMm * 28 * .0036, row.quality].map(value => Number(value).toFixed(3));
+    return multipleCars ? [index + 1, ...values].join(',') : values.join(',');
+  }));
+  download(new Blob([[multipleCars ? 'car,' + header : header, ...rows].join('\n')], { type: 'text/csv' }), 'drift-dna.csv');
+};
+function download(b,n){if(b instanceof Promise){b.then(x=>download(x,n));return}let a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=n;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)}
 async function saveVideo(blob, name) {
   const file = new File([blob], name, { type: 'video/mp4' });
   const share = { files: [file], title: 'DRIFT ECHO' };
@@ -1029,7 +1135,35 @@ async function saveVideo(blob, name) {
   download(blob, name);
   return 'downloaded';
 }
-function paintAfterimages(ctx,time,fadeTail=true,opacity=1,extent=1){if(isStrobeSelected()){drawStrobe(time,(sample,alpha)=>{const sprite=sample.sprite;ctx.save();ctx.globalAlpha=alpha*opacity;ctx.drawImage(sprite.canvas,sprite.x-sprite.w/2,sprite.y-sprite.h/2,sprite.w,sprite.h);ctx.restore()});return}let endFade=opacity;if($('visualMode').value==='chase'){drawFollowers(time,({sprite})=>{ctx.save();ctx.globalAlpha=.92*endFade;ctx.drawImage(sprite.canvas,sprite.x-sprite.w/2,sprite.y-sprite.h/2,sprite.w,sprite.h);ctx.restore()});return}let idx=nearestSampleIndex(data,time);let limit=trailLimit()*extent;if(limit<=0)return;let covered=0,seen=0,step=6-+$('trailDensity').value;for(let i=idx-1;i>=0;i--){covered+=Math.hypot(data[i+1].x-data[i].x,data[i+1].y-data[i].y);if(covered>limit)break;let d=data[i];if(!d.sprite||++seen%step)continue;ctx.save();ctx.globalAlpha=.72*(1-covered/limit)*endFade;ctx.drawImage(d.sprite.canvas,d.sprite.x-d.sprite.w/2,d.sprite.y-d.sprite.h/2,d.sprite.w,d.sprite.h);ctx.restore()}}
+function paintAfterimages(ctx, time, opacity = 1, extent = 1) {
+  const drawSprite = ({ sprite }, alpha) => {
+    ctx.globalAlpha = alpha;
+    ctx.drawImage(sprite.canvas, sprite.x - sprite.w / 2, sprite.y - sprite.h / 2, sprite.w, sprite.h);
+  };
+  ctx.save();
+  if (isStrobeSelected()) {
+    drawStrobe(time, (sample, alpha) => drawSprite(sample, alpha * opacity));
+  } else if ($('visualMode').value === 'chase') {
+    drawFollowers(time, sample => drawSprite(sample, .92 * opacity));
+  } else {
+    const step = 6 - Number($('trailDensity').value);
+    const multiplier = Number($('trailLen').value) * .5 * extent;
+    for (const track of tracks) {
+      const limit = track.shape.length * multiplier;
+      if (limit <= 0) continue;
+      const samples = track.samples;
+      const index = nearestSampleIndex(samples, time);
+      let covered = 0, seen = 0;
+      for (let i = index - 1; i >= 0; i--) {
+        covered += Math.hypot(samples[i + 1].x - samples[i].x, samples[i + 1].y - samples[i].y);
+        if (covered > limit) break;
+        if (samples[i].sprite && ++seen % step === 0) drawSprite(samples[i], .72 * (1 - covered / limit) * opacity);
+      }
+    }
+  }
+  ctx.restore();
+}
+
 function paintIntroOverlay(ctx, elapsed) {
   if (!introOverlay) return;
   const alpha = Math.max(0, 1 - (elapsed ?? (performance.now() - introOverlay.start)) / introOverlay.duration);
@@ -1073,6 +1207,18 @@ const smokeAmountLevels = [
 ];
 let smokeAmount = smokeAmountLevels[Number($('smokeAmount').value) - 1][1];
 
+const smokeSensitivityLevels = [
+  ['かなり出にくい', 23], ['出にくい', 19], ['標準', 14], ['出やすい', 10], ['かなり出やすい', 7],
+];
+const smokeSensitivity = $('smokeSensitivity');
+let smokeStartAngle = smokeSensitivityLevels[Number(smokeSensitivity.value) - 1][1];
+smokeSensitivity.oninput = () => {
+  const [label, startAngle] = smokeSensitivityLevels[Number(smokeSensitivity.value) - 1];
+  smokeStartAngle = startAngle;
+  smokeSensitivity.setAttribute('aria-valuetext', label);
+  $('smokeSensitivityVal').textContent = label;
+};
+
 const visualModes = ['auto', 'trail', 'strobe', 'chase'];
 function selectVisualMode(mode) {
   $('visualMode').value = mode;
@@ -1113,8 +1259,7 @@ $('strobeTime').oninput = event => {
   draw();
 };
 selectVisualMode($('visualMode').value);
-$('png').onclick=()=>{let c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;let z=c.getContext('2d');z.drawImage(v,0,0);paintAfterimages(z,v.currentTime,false);download(new Promise(r=>c.toBlob(r,'image/png')),'drift-afterimage.png')};
-$('webm').onclick=async()=>{let mp4Types=['video/mp4;codecs=avc1.42E01E','video/mp4'],type=mp4Types.find(t=>window.MediaRecorder&&MediaRecorder.isTypeSupported(t));if(!type){state('このブラウザはMP4書き出しに未対応です。Safariまたは最新版Chromeで開いてください。');return}let rate=+$('rate').value,c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;let z=c.getContext('2d'),stream=c.captureStream(rate),rec=new MediaRecorder(stream,{mimeType:type,videoBitsPerSecond:16000000}),chunks=[],oldRate=v.playbackRate;rec.ondataavailable=e=>e.data.size&&chunks.push(e.data);let done=new Promise(r=>rec.onstop=r),frame=(_,meta)=>{z.drawImage(v,0,0);paintAfterimages(z,meta?.mediaTime??v.currentTime);if(!v.paused&&!v.ended)v.requestVideoFrameCallback? v.requestVideoFrameCallback(frame):requestAnimationFrame(frame)};rec.start();$('webm').disabled=true;state(`${rate}fps・等速MP4を書き出し中…`);v.currentTime=0;v.playbackRate=1;await new Promise(r=>v.onseeked=r);v.onended=()=>{z.drawImage(v,0,0);paintAfterimages(z,v.duration);rec.stop()};await v.play();if(v.requestVideoFrameCallback)v.requestVideoFrameCallback(frame);else frame();await done;v.playbackRate=oldRate;download(new Blob(chunks,{type}),'drift-afterimage.mp4');$('webm').disabled=false;state('残像MP4を保存しました。')};
+$('png').onclick=()=>{let c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;let z=c.getContext('2d');z.drawImage(v,0,0);paintAfterimages(z,v.currentTime);download(new Promise(r=>c.toBlob(r,'image/png')),'drift-afterimage.png')};
 let preparedMp4 = null;
 
 $('webm').onclick = async () => {
@@ -1138,49 +1283,216 @@ $('webm').onclick = async () => {
     if (preparedMp4 === video) $('webm').disabled = false;
   }
 };
-function createDriveTracker(carLength, interval) {
-  const origin = { ...roi };
-  const initialHeading = Math.atan2(front.y - rear.y, front.x - rear.x);
-  let lastFront = { heading: initialHeading, t: 0, turnRate: 0 };
-  let previous = null;
+function carChroma(sprite) {
+  if (!sprite) return null;
+  const { canvas } = sprite;
+  const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+  let r = 0, g = 0, b = 0;
+  for (let i = 0; i < pixels.length; i += 4) {
+    if (!pixels[i + 3]) continue;
+    r += pixels[i];
+    g += pixels[i + 1];
+    b += pixels[i + 2];
+  }
+  const total = r + g + b;
+  return total ? [r / total, g / total, b / total] : null;
+}
+
+function findMovingComponents(last, frame, recovery) {
+  if (backgroundFrame?.W !== frame.W || backgroundFrame?.H !== frame.H) return [];
+  const stride = 3;
+  const width = Math.ceil(frame.W / stride), height = Math.ceil(frame.H / stride);
+  const area = width * height;
+  if (recovery.mask?.length !== area) {
+    recovery.mask = new Uint8Array(area);
+    recovery.queue = new Int32Array(area);
+  }
+  const { mask, queue } = recovery;
+  const bg = backgroundFrame.p, pixels = frame.p, previous = last.p;
+  for (let y = 0; y < height; y++) {
+    const offset = y * stride * frame.W * 4;
+    for (let x = 0; x < width; x++) {
+      const k = offset + x * stride * 4;
+      const r = pixels[k], g = pixels[k + 1], b = pixels[k + 2];
+      const change = Math.abs(r - bg[k]) + Math.abs(g - bg[k + 1]) + Math.abs(b - bg[k + 2]);
+      const moving = change >= 65 &&
+        Math.abs(r - previous[k]) + Math.abs(g - previous[k + 1]) + Math.abs(b - previous[k + 2]) >= 66;
+      mask[y * width + x] = change < 65 ? 0 : moving ? 2 : 1;
+    }
+  }
+
+  const result = [];
+  const offsets = [-1, 1, -width, width];
+  for (let start = 0; start < area; start++) {
+    if (!mask[start] || (mask[start] & 4)) continue;
+    let count = 1, changed = 0, sumX = 0, sumY = 0, r = 0, g = 0, b = 0;
+    let left = width, right = 0, top = height, bottom = 0;
+    queue[0] = start;
+    mask[start] |= 4;
+    for (let i = 0; i < count; i++) {
+      const at = queue[i], x = at % width, y = Math.floor(at / width);
+      if (mask[at] & 2) changed++;
+      sumX += x;
+      sumY += y;
+      left = Math.min(left, x);
+      right = Math.max(right, x);
+      top = Math.min(top, y);
+      bottom = Math.max(bottom, y);
+      const k = (y * frame.W + x) * stride * 4;
+      r += pixels[k]; g += pixels[k + 1]; b += pixels[k + 2];
+      for (let side = 0; side < 4; side++) {
+        if ((side === 0 && x === 0) || (side === 1 && x === width - 1) ||
+            (side === 2 && y === 0) || (side === 3 && y === height - 1)) continue;
+        const neighbor = at + offsets[side];
+        if (!mask[neighbor] || (mask[neighbor] & 4)) continue;
+        mask[neighbor] |= 4;
+        queue[count++] = neighbor;
+      }
+    }
+    if (count < 7 || changed < Math.max(3, count * .06)) continue;
+    const length = Math.max(right - left + 1, bottom - top + 1) * stride / frame.scale;
+    const breadth = Math.min(right - left + 1, bottom - top + 1) * stride / frame.scale;
+    const total = r + g + b;
+    result.push({
+      x: sumX / count * stride / frame.scale, y: sumY / count * stride / frame.scale,
+      n: changed, length, breadth, chroma: total ? [r / total, g / total, b / total] : null, recovered: true,
+    });
+  }
+  return result;
+}
+
+function recoverCarObservations(components, predicted, observations, stale, time, separation) {
+  const choices = tracks.map((track, i) => {
+    if (!stale[i]) return [{ car: observations[i], score: 0 }];
+    const guess = predicted[i], length = track.shape.length;
+    const since = time - (track.samples.at(-1)?.t ?? 0);
+    const radius = 1.7 + Math.min(4.5, since * 3.5);
+    const other = observations[1 - i];
+    const candidates = [];
+    for (const car of components) {
+      if (car.length < length * .28 || car.length > length * 1.65 || car.breadth < track.shape.breadth * .24) continue;
+      if (other && Math.hypot(car.x - other.x, car.y - other.y) < separation) continue;
+      const distance = Math.hypot(car.x - guess.x, car.y - guess.y) / length;
+      if (distance > radius) continue;
+      const a = track.chroma, b = car.chroma;
+      const difference = a && b ? Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) : 0;
+      if (difference > .23) continue;
+      const score = distance / radius + difference * 4 + Math.abs(car.length / length - 1) * .22;
+      if (score < 1.15) candidates.push({ car, score });
+    }
+    candidates.sort((a, b) => a.score - b.score);
+    return [...candidates.slice(0, 5), { car: null, score: 1.22 }];
+  });
+  const pairs = [];
+  for (const left of choices[0]) for (const right of choices[1]) {
+    if (left.car && right.car && Math.hypot(left.car.x - right.car.x, left.car.y - right.car.y) < separation) continue;
+    pairs.push({ left: left.car, right: right.car, score: left.score + right.score });
+  }
+  pairs.sort((a, b) => a.score - b.score);
+  const best = pairs[0];
+  if (!best) return observations;
+  const close = pairs.filter(pair => pair.score - best.score < .12);
+  return [close.every(pair => pair.left === best.left) ? best.left : null,
+    close.every(pair => pair.right === best.right) ? best.right : null];
+}
+
+function chooseCarObservations(lastFrame, frame, time, interval, recovery) {
+  const twoCars = tracks.length === 2;
+  const predicted = tracks.map(track => {
+    const last = track.samples.at(-1);
+    const { x, y, w, h } = track.box;
+    if (!last) return { x: x + w / 2, y: y + h / 2 };
+    const elapsed = twoCars ? Math.min(.65, time - last.t) : interval;
+    const vx = twoCars ? track.vx : last.vx;
+    const vy = twoCars ? track.vy : last.vy;
+    return { x: last.x + vx * elapsed, y: last.y + vy * elapsed };
+  });
+  const separation = twoCars ? Math.max(4, Math.min(tracks[0].shape.length, tracks[1].shape.length) * .62) : 0;
+  const overlapping = twoCars && tracks.every(track => track.samples.length > 1) &&
+    Math.hypot(predicted[0].x - predicted[1].x, predicted[0].y - predicted[1].y) < separation;
+  const ages = twoCars ? tracks.map(track => time - (track.samples.at(-1)?.t ?? 0)) : [];
+
+  const observations = overlapping ? [null, null] : tracks.map((track, i) => {
+    if (ages[i] > .32) return null;
+    const guess = predicted[i];
+    const observed = motionCar(lastFrame, frame, guess, track.box, predicted[1 - i]);
+    if (twoCars && observed && Math.hypot(observed.x - guess.x, observed.y - guess.y) > track.shape.length) return null;
+    return observed;
+  });
+  if (twoCars && observations.every(Boolean) &&
+      Math.hypot(observations[0].x - observations[1].x, observations[0].y - observations[1].y) < separation) {
+    observations.fill(null);
+  }
+  // Even if both predictions are stuck at the same point, inspect the image after a short gap.
+  const stale = twoCars && ages.map((age, i) => age > .18 && !observations[i]);
+  if (lastFrame && stale && stale.some(Boolean) && time >= recovery.nextAt) {
+    recovery.nextAt = time + .2;
+    return recoverCarObservations(findMovingComponents(lastFrame, frame, recovery), predicted, observations, stale, time, separation);
+  }
+  return observations;
+}
+
+function createDriveTracker(interval) {
+  const twoCars = selectedCars.length === 2;
+  dualZoom = twoCars ? { active: null, wideUntil: -Infinity } : null;
+  tracks = selectedCars.map(({ box, shape, heading, sprite }) => ({
+    box, shape, heading, samples: [], chase: [], strobe: { stamps: [], nextSlot: 1 },
+    chroma: twoCars ? carChroma(sprite) : null,
+    lastFront: { heading, t: 0, turnRate: 0 }, vx: 0, vy: 0,
+    director: new AutoDirector(shape.length, v.videoWidth, v.videoHeight), smoke: new DriftSmoke(),
+  }));
+  for (const track of tracks) track.hasLongTrail = time => hasLongAutoTrail(track, time);
+
   let lastFrame = null;
-  driftSmoke = new DriftSmoke();
+  const recovery = { nextAt: 0 };
   return (time, source) => {
     const frame = grab(640, source);
-    const guess = previous
-      ? { x: previous.x + (previous.vx || 0) * interval, y: previous.y + (previous.vy || 0) * interval }
-      : { x: origin.x + origin.w / 2, y: origin.y + origin.h / 2 };
-    const car = motionCar(lastFrame, frame, guess);
-    if (car) {
-      const priorHeading = previous?.heading ?? initialHeading;
-      const sprite = captureSprite(frame, { ...car, heading: priorHeading }, time);
-      const detected = fitCarRectangle(sprite, spriteMaskState, carLength);
+    const observations = chooseCarObservations(lastFrame, frame, time, interval, recovery);
+    for (const [i, track] of tracks.entries()) {
+      const car = observations[i];
+      if (!car) continue;
+      const carLength = track.shape.length;
+      const previous = track.samples.at(-1);
+      const priorHeading = previous?.heading ?? track.heading;
+      const rival = observations[1 - i];
+      const nearRival = rival && Math.hypot(car.x - rival.x, car.y - rival.y) < carLength * 1.45 ? rival : null;
+      const sprite = captureSprite(frame, { ...car, heading: priorHeading }, time, track, nearRival);
+      const detected = fitCarRectangle(sprite, track.mask, carLength);
+      if (twoCars && (!sprite || (car.recovered && !detected?.apparentLength))) {
+        releaseSprite(sprite);
+        track.mask = null;
+        continue;
+      }
       const rectangle = detected?.usable ? detected : null;
       const center = rectangle ?? car;
       const elapsed = previous ? time - previous.t : interval;
-      const measuredTravel = measureTravel(data, time, center, carLength);
-      const pose = followCarRectangle(rectangle, lastFront, time);
+      const interrupted = twoCars && (car.recovered || elapsed > .18);
+      const measuredTravel = interrupted ? undefined : measureTravel(track.samples, time, center, carLength);
+      const pose = followCarRectangle(rectangle, track.lastFront, time);
       const heading = measuredTravel === undefined ? pose.heading
         : headingAlongTravel(detected?.heading ?? pose.heading, measuredTravel, pose.heading);
-      if (pose.reliable) lastFront = { heading, t: time, turnRate: pose.turnRate };
-      const dx = previous ? center.x - previous.x : 0;
-      const dy = previous ? center.y - previous.y : 0;
+      if (pose.reliable) track.lastFront = { heading, t: time, turnRate: pose.turnRate };
+      const dx = previous && !interrupted ? center.x - previous.x : 0;
+      const dy = previous && !interrupted ? center.y - previous.y : 0;
       const vx = dx / elapsed, vy = dy / elapsed;
       const speed = Math.hypot(vx, vy);
       const travel = measuredTravel ?? previous?.travel ?? heading;
       const drift = measuredTravel === undefined ? 0
         : Math.max(-90, Math.min(90, norm(heading - measuredTravel) * 180 / Math.PI));
       const pathDistance = (previous?.pathDistance ?? 0) + Math.hypot(dx, dy);
-      previous = { t: time, x: center.x, y: center.y, heading, travel, speed, pathDistance, drift,
-        quality: car.n, vx, vy, sprite };
-      data.push(previous);
       const trackingValid = sprite !== null && measuredTravel !== undefined;
-      autoDirector.update(previous, trackingValid,
-        isAutoZoomEnabled() ? hasLongAutoTrail : null, detected?.apparentLength);
-      driftSmoke.update(data, autoDirector.zoomAngle, autoDirector.zoomCarLength, trackingValid,
-        isAutoSelected() && autoDirector.driveStartedAt !== null, smokeAmount);
-      if (previous.sprite) chaseSamples.push(previous);
-      roi = { ...roi, x: center.x - roi.w / 2, y: center.y - roi.h / 2 };
+      const sample = { t: time, x: center.x, y: center.y, heading, travel, speed, pathDistance, drift,
+        quality: car.n, vx, vy, sprite, zoomValid: !interrupted && detected?.apparentLength !== undefined };
+      track.samples.push(sample);
+      if (twoCars) {
+        track.vx = interrupted ? 0 : track.vx + (vx - track.vx) * .55;
+        track.vy = interrupted ? 0 : track.vy + (vy - track.vy) * .55;
+      }
+      const { director, smoke } = track;
+      director.update(sample, trackingValid, isAutoZoomEnabled() ? track.hasLongTrail : null, detected?.apparentLength);
+      smoke.update(track.samples, director.zoomAngle, director.zoomCarLength, trackingValid,
+        isAutoSelected() && director.driveStartedAt !== null, smokeAmount, smokeStartAngle);
+      if (sprite) track.chase.push(sample);
     }
     lastFrame = frame;
   };
@@ -1229,9 +1541,7 @@ async function exportFrameByFrame(originalFile) {
     v.pause();
     frameExportInProgress = true;
     const ctx = canvas.getContext('2d');
-    const carLength = Math.hypot(front.x - rear.x, front.y - rear.y);
-    let trackDriveFrame = createDriveTracker(carLength, 1 / rate);
-    autoDirector = new AutoDirector(carLength, v.videoWidth, v.videoHeight);
+    let trackDriveFrame = createDriveTracker(1 / rate);
     const paceFrame = createFramePacer(rate);
     const labelWidths = new Map();
     let outputIndex = 0;
@@ -1266,9 +1576,8 @@ async function exportFrameByFrame(originalFile) {
         trackDriveFrame(time, source);
         sourceTime = sample.timestamp;
       }
-      if (time >= strobeTrack.nextSlot * strobeInterval) {
-        collectStrobeStamps(strobeTrack, data, time, carLength);
-      }
+      updateStrobeTracks(time);
+      updateDualZoom(time);
       const crop = zoomCropAt(time);
       paintDriveFrame(ctx, time, { source, crop });
       if (time + .0001 >= nextPreviewAt || Boolean(crop) !== hadZoomCrop) {
@@ -1323,9 +1632,7 @@ async function analyzeAndExport(originalFile) {
     preparedMp4 = null;
     releaseAnalysisImages();
     backgroundFrame = savedBackground;
-    data = [];
-    spriteMaskState = null;
-    roi = { ...selectedCarBox };
+    tracks = [];
   }
   await exportInRealTime(originalFile);
 }
@@ -1333,9 +1640,7 @@ async function analyzeAndExport(originalFile) {
 async function exportInRealTime(originalFile) {
   const rate = Number($('rate').value);
   const interval = 1 / rate;
-  const carLength = Math.hypot(front.x - rear.x, front.y - rear.y);
-  autoDirector = new AutoDirector(carLength, v.videoWidth, v.videoHeight);
-  let trackDriveFrame = createDriveTracker(carLength, interval);
+  let trackDriveFrame = createDriveTracker(interval);
   const type = ['video/mp4;codecs=avc1.42E01E', 'video/mp4'].find(
     mimeType => window.MediaRecorder?.isTypeSupported(mimeType)
   );
@@ -1420,13 +1725,12 @@ async function exportInRealTime(originalFile) {
             trackDriveFrame(time, v);
             lastSample = time;
             if (time >= nextProgressAt) {
-              progress.textContent = `等速解析中… ${Math.round(time / v.duration * 100)}% / ${data.length} フレーム`;
+              progress.textContent = `等速解析中… ${Math.round(time / v.duration * 100)}% / ${tracks.reduce((count, track) => count + track.samples.length, 0)} 検出`;
               nextProgressAt = time + .2;
             }
           }
-          if (time >= strobeTrack.nextSlot * strobeInterval) {
-            collectStrobeStamps(strobeTrack, data, time, carLength);
-          }
+          updateStrobeTracks(time);
+          updateDualZoom(time);
           let previewPainted = false;
           const crop = zoomCropAt(time);
           const zoomChanged = Boolean(crop) !== hadZoomCrop;
@@ -1499,8 +1803,7 @@ async function exportInRealTime(originalFile) {
       await animateFrames(strobeFinishDuration(), rate, elapsed => draw(v.duration, strobeFinishOpacity(elapsed)));
     }
     $('progress').textContent = message;
-    $('csv').disabled = $('png').disabled = !data.length;
-    render();
+    $('csv').disabled = $('png').disabled = !tracks.some(track => track.samples.length);
     draw();
   } finally {
     removeListeners();
@@ -1528,19 +1831,19 @@ function releaseSprite(sprite) {
 }
 
 function releaseAnalysisImages() {
-  autoDirector = null;
-  driftSmoke = null;
+  dualZoom = null;
+  for (const track of tracks) {
+    track.director = track.smoke = track.mask = track.workspace = track.hasLongTrail = null;
+    track.chase.length = track.strobe.stamps.length = 0;
+    for (const row of track.samples) {
+      releaseSprite(row.sprite);
+      row.sprite = null;
+    }
+  }
   smokeTextures?.forEach(releaseCanvas);
   smokeTextures = null;
-  chaseSamples.length = 0;
-  strobeTrack.stamps.length = 0;
-  strobeTrack.nextSlot = 1;
-  for (const row of data) {
-    releaseSprite(row.sprite);
-    row.sprite = null;
-  }
   releaseCanvas(backgroundSurface);
-  backgroundFrame = backgroundSurface = spriteMaskState = spriteWorkspace = null;
+  backgroundFrame = backgroundSurface = null;
   releaseCanvas(cv);
 }
 function medianByte(values, buckets) {
@@ -1637,10 +1940,10 @@ async function fadeTrailOut(canvas, rate, { source = v, animate = animateFrames,
       ctx.drawImage(lead, 0, 0);
       if (isStrobeSelected()) {
         const opacity = strobeFinishOpacity(elapsed);
-        paintAfterimages(ctx, v.duration, false, opacity);
+        paintAfterimages(ctx, v.duration, opacity);
         if (preview) draw(v.duration, opacity);
       } else {
-        paintAfterimages(ctx, v.duration, false, 1, 1 - Math.min(1, elapsed / 900));
+        paintAfterimages(ctx, v.duration, 1, 1 - Math.min(1, elapsed / 900));
       }
     });
   } finally { releaseCanvas(lead); }
@@ -1710,11 +2013,14 @@ function endTrail(canvas) {
   trail.height = canvas.height;
   const ctx = trail.getContext('2d');
   ctx.globalCompositeOperation = 'multiply';
-  for (let i = 0; i < data.length; i += 3) {
-    const { sprite } = data[i];
-    if (!sprite) continue;
-    ctx.globalAlpha = .15 + .24 * i / data.length;
-    ctx.drawImage(sprite.canvas, sprite.x - sprite.w / 2, sprite.y - sprite.h / 2, sprite.w, sprite.h);
+  for (const track of tracks) {
+    const { samples } = track;
+    for (let i = 0; i < samples.length; i += 3) {
+      const { sprite } = samples[i];
+      if (!sprite) continue;
+      ctx.globalAlpha = .15 + .24 * i / samples.length;
+      ctx.drawImage(sprite.canvas, sprite.x - sprite.w / 2, sprite.y - sprite.h / 2, sprite.w, sprite.h);
+    }
   }
   return trail;
 }
@@ -1761,7 +2067,38 @@ async function appendEndCard(canvas, animate = animateFrames) {
     releaseCanvas(last);
   }
 }
-function introCard(canvas){let W=canvas.width,H=canvas.height,card=document.createElement('canvas');card.width=W;card.height=H;let x=card.getContext('2d'),sprite=introSprite,heading=Math.atan2(front.y-rear.y,front.x-rear.x),w=Math.min(W*.42,(sprite?.w||roi.w)*2.3),h=(sprite?.h||roi.h)*w/(sprite?.w||roi.w),cx=W/2,cy=H*.47;x.fillStyle='#fdfcf8';x.fillRect(0,0,W,H);let glow=x.createRadialGradient(cx,cy,0,cx,cy,Math.max(W,H)*.6);glow.addColorStop(0,'#fff');glow.addColorStop(1,'#f0eee5');x.fillStyle=glow;x.fillRect(0,0,W,H);if(sprite){for(let i=3;i>0;i--){x.save();x.globalAlpha=.1*i;x.globalCompositeOperation='multiply';x.drawImage(sprite.canvas,cx-w/2-Math.cos(heading)*w*.13*i,cy-h/2-Math.sin(heading)*h*.13*i,w,h);x.restore()}x.drawImage(sprite.canvas,cx-w/2,cy-h/2,w,h)}handTitle(x,W,H*.84,true);return card}
+function introCard(canvas) {
+  const { width, height } = canvas;
+  const card = document.createElement('canvas');
+  card.width = width;
+  card.height = height;
+  const ctx = card.getContext('2d');
+  ctx.fillStyle = '#fdfcf8';
+  ctx.fillRect(0, 0, width, height);
+  const cy = height * .47;
+  const glow = ctx.createRadialGradient(width / 2, cy, 0, width / 2, cy, Math.max(width, height) * .6);
+  glow.addColorStop(0, '#fff');
+  glow.addColorStop(1, '#f0eee5');
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, width, height);
+  for (const [index, { sprite, heading }] of selectedCars.entries()) {
+    if (!sprite) continue;
+    const cx = width * (selectedCars.length === 1 ? .5 : .3 + index * .4);
+    const w = Math.min(width * (selectedCars.length === 1 ? .42 : .30), sprite.w * 2.3);
+    const h = sprite.h * w / sprite.w;
+    for (let i = 3; i > 0; i--) {
+      ctx.save();
+      ctx.globalAlpha = .1 * i;
+      ctx.globalCompositeOperation = 'multiply';
+      ctx.drawImage(sprite.canvas, cx - w / 2 - Math.cos(heading) * w * .13 * i,
+        cy - h / 2 - Math.sin(heading) * w * .13 * i, w, h);
+      ctx.restore();
+    }
+    ctx.drawImage(sprite.canvas, cx - w / 2, cy - h / 2, w, h);
+  }
+  handTitle(ctx, width, height * .84, true);
+  return card;
+}
 function appendIntro(canvas, card, animate = animateFrames) {
   const ctx = canvas.getContext('2d');
   return animate(900, 30, () => ctx.drawImage(card, 0, 0));
@@ -1770,17 +2107,16 @@ $('analyze').onclick = async () => {
   if (isAnalyzing) return;
   const fileInput = $('file');
   const originalFile = fileInput.files[0];
-  if (!originalFile || !roi || !front || !rear) return;
+  if (!originalFile || !selectedCars[0]) return;
 
   $('analyze').disabled = $('webm').disabled = fileInput.disabled = true;
   $('boxBtn').disabled = true;
-  roi = { ...selectedCarBox };
   $('saveStatus').textContent = '';
   preparedMp4 = null;
-  spriteMaskState = null;
   introOverlay = null;
-  data = [];
+  tracks = [];
   isAnalyzing = true;
+  ready();
   $('box').classList.remove('calibrate');
   clearPendingVideoFrames();
   try {
@@ -1799,7 +2135,8 @@ $('analyze').onclick = async () => {
     releaseCanvas(introOverlay?.card);
     introOverlay = null;
     isAnalyzing = false;
-    roi = selectedCarBox && { ...selectedCarBox };
+    roi = selectedCars[carSlot]?.box ?? null;
+    if (v.currentTime > .02) v.currentTime = Math.min(.01, v.duration / 2);
     draw();
     $('boxBtn').disabled = false;
     if (mode === 'tap') $('box').classList.add('calibrate');

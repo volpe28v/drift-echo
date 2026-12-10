@@ -252,7 +252,7 @@ class DriftSmoke {
     return this.seed / 4294967296;
   }
 
-  update(samples, angle, length, tracked, enabled, amount = 1) {
+  update(samples, angle, length, tracked, enabled, amount = 1, startAngle = 14) {
     const { t, vx, vy, speed } = samples.at(-1);
     const elapsed = this.lastTime === null ? 0 : t - this.lastTime;
     this.lastTime = t;
@@ -265,14 +265,14 @@ class DriftSmoke {
     if (elapsed > .18) this.density = 0;
     const moving = tracked && elapsed > 0 && elapsed <= .18 &&
       speed > Math.max(9, length * .45) && speed * elapsed <= length * Math.max(.55, 15 * elapsed);
-    const angleWeight = Math.max(0, Math.min(1, (angle - 23) / 21));
-    const target = enabled && moving ? angleWeight : 0;
+    const slip = Math.max(0, Math.min(1, (angle - startAngle) / (48 - startAngle)));
+    const target = enabled && moving ? slip * slip * (3 - 2 * slip) : 0;
     this.density += (target - this.density) * (1 - Math.exp(-Math.max(0, elapsed) / .13));
-    if (target === 0 || this.density < .14 || t < this.nextPuffAt) return;
+    if (target === 0 || this.density < .05 || t < this.nextPuffAt) return;
 
     const origin = smokeOrigin(samples, length);
     if (!origin) return;
-    this.nextPuffAt = t + .075 - .031 * this.density;
+    this.nextPuffAt = t + .12 - .076 * this.density;
     const { x, y, forwardX, forwardY } = origin;
     const drag = Math.min(.075, length * .42 / speed);
     for (const side of [-1, 1]) {
@@ -284,8 +284,8 @@ class DriftSmoke {
         vy: vy * drag - forwardY * length * .14 + forwardX * spread,
         life: (1.18 + this.random() * .27) * (1 + (amount - 1) * .18),
         size: length * (.28 + this.random() * .16),
-        growth: length * (.65 + this.random() * .28) * (1 + (amount - 1) * .24),
-        alpha: Math.min(.95, (.29 + .43 * this.density) * (.8 + this.random() * .2) * amount),
+        growth: length * (.65 + this.random() * .28) * (1 + (amount - 1) * .24) * (.70 + .30 * this.density),
+        alpha: Math.min(.95, (.12 + .60 * this.density) * (.8 + this.random() * .2) * amount),
         texture: Math.floor(this.random() * 3),
       });
     }
