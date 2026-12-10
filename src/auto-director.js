@@ -275,19 +275,21 @@ class DriftSmoke {
     }
     this.puffs.length = remaining;
 
-    if (elapsed > .18) this.density = 0;
     const moving = tracked && elapsed > 0 && elapsed <= .18 &&
       speed > Math.max(9, length * .45) && speed * elapsed <= length * Math.max(.55, 15 * elapsed);
     const slip = Math.max(0, Math.min(1, (angle - startAngle) / (48 - startAngle)));
     const target = enabled && moving ? slip * slip * (3 - 2 * slip) : 0;
-    this.density += (target - this.density) * (1 - Math.exp(-Math.max(0, elapsed) / .13));
-    if (target === 0 || this.density < .05 || t < this.nextPuffAt) return;
+    // Let emission trail off across dips in drift angle while the car is still moving.
+    const fadeTime = target > this.density ? .13 : .42;
+    this.density += (target - this.density) * (1 - Math.exp(-Math.max(0, elapsed) / fadeTime));
+    if (!enabled || !moving || this.density < .015 || t < this.nextPuffAt) return;
 
     const origin = smokeOrigin(samples, length);
     if (!origin) return;
     this.nextPuffAt = t + .12 - .076 * this.density;
     const { x, y, forwardX, forwardY } = origin;
     const drag = Math.min(.075, length * .42 / speed);
+    const opacity = (.12 + .60 * this.density) * Math.min(1, this.density / .20);
     for (const side of [-1, 1]) {
       if (this.puffs.length >= 48) break;
       const spread = length * (.08 + this.random() * .12) * side;
@@ -298,7 +300,7 @@ class DriftSmoke {
         life: (1.18 + this.random() * .27) * (1 + (amount - 1) * .18),
         size: length * (.28 + this.random() * .16),
         growth: length * (.65 + this.random() * .28) * (1 + (amount - 1) * .24) * (.70 + .30 * this.density),
-        alpha: Math.min(.95, (.12 + .60 * this.density) * (.8 + this.random() * .2) * amount),
+        alpha: Math.min(.95, opacity * (.8 + this.random() * .2) * amount),
         texture: Math.floor(this.random() * 3),
       });
     }
