@@ -13,6 +13,8 @@ for (let i = 0; i < background.length; i += 4) background.set([198, 200, 196, 25
 
 const directorSource = readFileSync(new URL('../src/auto-director.js', import.meta.url), 'utf8');
 const trackingSource = readFileSync(new URL('../src/car-tracking.js', import.meta.url), 'utf8');
+const spriteSource = readFileSync(new URL('../src/car-sprite.js', import.meta.url), 'utf8');
+const selectionSource = readFileSync(new URL('../src/car-selection.js', import.meta.url), 'utf8');
 const appSource = readFileSync(new URL('../src/drift-dna.js', import.meta.url), 'utf8');
 
 function createApp({ autoZoom = true } = {}) {
@@ -53,6 +55,9 @@ function createApp({ autoZoom = true } = {}) {
   const context = createContext({
     document: { getElementById: element, createElement: createCanvas },
     window: { addEventListener() {} }, ResizeObserver: class { observe() {} },
+    ImageData: class {
+      constructor(data, width, height) { Object.assign(this, { data, width, height }); }
+    },
     devicePixelRatio: 1, console,
   });
   // Expose the real tracker and camera loop without starting playback or requiring a browser codec.
@@ -80,7 +85,7 @@ function createApp({ autoZoom = true } = {}) {
       DriftSmoke,
     };
   `;
-  runInContext(trackingSource + '\n' + directorSource + '\nMath.random = () => 0;\n' +
+  runInContext([selectionSource, trackingSource, spriteSource, directorSource, 'Math.random = () => 0;'].join('\n') + '\n' +
     appSource.replace(/\}\)\(\);\s*$/, hooks + '\n})();'), context);
   return { ...context.app, video: element('video'), overlay: element('overlay'), element, reads: () => reads };
 }
@@ -117,6 +122,229 @@ function start(app, cars = 2) {
   }
   return app.begin({ W: width, H: height, p: background, scale: 1 });
 }
+
+function occludedSpriteScene() {
+  const W = 160, H = 96;
+  const floor = new Uint8ClampedArray(W * H * 4);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      floor.set(x >= 74 && x < 80 ? [242, 239, 232, 255] : [198, 200, 196, 255], (y * W + x) * 4);
+    }
+  }
+  function frame(withOcclusion) {
+    const p = floor.slice();
+    for (let y = 39; y < 57; y++) {
+      for (let x = 55; x < 107; x++) {
+        if (!withOcclusion || x < 74 || x >= 80) p.set(colors[0], (y * W + x) * 4);
+      }
+    }
+    return { W, H, p, scale: 1 };
+  }
+  return { floor: { W, H, p: floor, scale: 1 }, frame };
+}
+
+test('tap selection rejects a scene cut and finds the full moving car around the tap', () => {
+  const createCarSelection = runInContext(selectionSource + '\ncreateCarSelection', createContext({}));
+  const { floor, frame } = occludedSpriteScene();
+  const reference = frame(false);
+  const cut = { ...reference, p: new Uint8ClampedArray(reference.p.length) };
+  const selection = createCarSelection(reference, { x: 81, y: 48 });
+  selection.compare(cut);
+  assert.equal(selection.find(), null);
+  selection.compare(floor);
+  selection.compare(floor);
+  const car = selection.find();
+  assert.ok(car && Math.abs(car.w - 52) < 2 && Math.abs(car.h - 18) < 2);
+  assert.ok(Math.abs(car.heading) < .01);
+  const awayFromCar = createCarSelection(reference, { x: 25, y: 75 });
+  awayFromCar.compare(floor);
+  assert.equal(awayFromCar.find(), null);
+});
+
+test('tap selection excludes positions occupied only in comparison frames', () => {
+  const createCarSelection = runInContext(selectionSource + '\ncreateCarSelection', createContext({}));
+  for (const { patterned, offsets } of [
+    { patterned: true, offsets: [18, 22, -28, -50, 64, 70] },
+    { patterned: false, offsets: [18, 18] },
+  ]) {
+    const W = 200, H = 100, left = 60, top = 42, w = 52, h = 18;
+    const floor = new Uint8ClampedArray(W * H * 4);
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const shade = patterned && Math.floor(y / 10) % 2 ? 128 : 212;
+        floor.set([shade, shade, shade, 255], (y * W + x) * 4);
+      }
+    }
+    function frame(offset) {
+      const p = floor.slice();
+      for (let y = top; y < top + h; y++) {
+        for (let x = left + offset; x < left + offset + w; x++) {
+          p.set(offset && !patterned ? colors[1] : colors[0], (y * W + x) * 4);
+        }
+      }
+      return { W, H, p, scale: 1 };
+    }
+    const selection = createCarSelection(frame(0), { x: left + w / 2, y: top + h / 2 });
+    for (const offset of offsets) selection.compare(frame(offset));
+    const car = selection.find();
+    const box = car && { left: car.left, width: car.w, height: car.h };
+    assert.ok(car && car.left >= left - 1 && car.left + car.w <= left + w + 1,
+      `patterned=${patterned}, box=${JSON.stringify(box)}`);
+    assert.ok(car.w >= w - 2 && car.h >= h - 2);
+  }
+});
+
+test('tap selection preserves a real car that occupies most of the frame width', () => {
+  const createCarSelection = runInContext(selectionSource + '\ncreateCarSelection', createContext({}));
+  const W = 200, H = 100;
+  const floor = new Uint8ClampedArray(W * H * 4);
+  for (let index = 0; index < floor.length; index += 4) floor.set([212, 212, 212, 255], index);
+  const p = floor.slice();
+  for (let y = 37; y < 63; y++) {
+    for (let x = 25; x < 175; x++) p.set([184, 189, 190, 255], (y * W + x) * 4);
+  }
+  const selection = createCarSelection({ W, H, p, scale: 1 }, { x: 100, y: 50 });
+  for (let i = 0; i < 4; i++) selection.compare({ W, H, p: floor, scale: 1 });
+  const car = selection.find();
+  assert.ok(car && car.left === 25 && car.w === 150 && car.h === 26);
+});
+
+test('tap selection isolates the car on a textured course even when the camera shifts', () => {
+  const createCarSelection = runInContext(selectionSource + '\ncreateCarSelection', createContext({}));
+  const W = 180, H = 112, carLeft = 48, carTop = 46, carWidth = 48, carHeight = 20;
+  const texture = new Uint8Array((W + 16) * (H + 16));
+  let random = 15213;
+  for (let i = 0; i < texture.length; i++) {
+    random = (Math.imul(random, 1664525) + 1013904223) >>> 0;
+    texture[i] = 84 + (random >>> 25);
+  }
+  function shot(dx, dy, carOffset) {
+    const pixels = new Uint8ClampedArray(W * H * 4);
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const sceneX = x - dx, sceneY = y - dy;
+        const shade = texture[(sceneY + 8) * (W + 16) + sceneX + 8];
+        const onCar = sceneX >= carLeft + carOffset && sceneX < carLeft + carOffset + carWidth &&
+          sceneY >= carTop && sceneY < carTop + carHeight;
+        pixels.set(onCar ? colors[0] : [shade, shade, shade, 255], (y * W + x) * 4);
+      }
+    }
+    return { W, H, p: pixels, scale: 1 };
+  }
+
+  const reference = shot(0, 0, 0);
+  const tap = { x: 72, y: 56 };
+  const stationary = createCarSelection(reference, tap);
+  stationary.compare(shot(3, 2, 0));
+  stationary.compare(shot(-2, 1, 0));
+  assert.equal(stationary.find(), null);
+
+  const moving = createCarSelection(reference, tap);
+  moving.compare(shot(3, 2, 0));
+  moving.compare(shot(-3, 2, 68));
+  moving.compare(shot(2, -3, 72));
+  moving.compare(shot(-2, -1, -45));
+  const car = moving.find();
+  assert.ok(car && Math.abs(car.left - carLeft) <= 2 && Math.abs(car.top - carTop) <= 2);
+  assert.ok(Math.abs(car.w - carWidth) <= 3 && Math.abs(car.h - carHeight) <= 3);
+});
+
+test('tap selection refuses a nearly full-frame region even when the border is unchanged', () => {
+  const createCarSelection = runInContext(selectionSource + '\ncreateCarSelection', createContext({}));
+  const W = 180, H = 130;
+  const p = new Uint8ClampedArray(W * H * 4).fill(185);
+  const changed = p.slice();
+  for (let y = 11; y < H - 11; y++) {
+    for (let x = 10; x < W - 10; x++) changed.set([74, 74, 74, 255], (y * W + x) * 4);
+  }
+  const selection = createCarSelection({ W, H, p, scale: 1 }, { x: 90, y: 65 });
+  selection.compare({ W, H, p: changed, scale: 1 });
+  selection.compare({ W, H, p: changed, scale: 1 });
+  assert.equal(selection.find(), null);
+});
+
+test('two nearby cars connected by a narrow difference band can be selected separately', () => {
+  const createCarSelection = runInContext(selectionSource + '\ncreateCarSelection', createContext({}));
+  const W = 188, H = 118;
+  const floor = new Uint8ClampedArray(W * H * 4);
+  let random = 23;
+  for (let i = 0; i < floor.length; i += 4) {
+    random = (Math.imul(random, 1664525) + 1013904223) >>> 0;
+    const shade = 120 + (random >>> 25);
+    floor.set([shade, shade, shade, 255], i);
+  }
+  const both = floor.slice();
+  for (let y = 29; y < 50; y++) for (let x = 76; x < 123; x++) both.set(colors[0], (y * W + x) * 4);
+  for (let y = 56; y < 84; y++) for (let x = 53; x < 115; x++) both.set(colors[1], (y * W + x) * 4);
+  for (let y = 50; y < 56; y++) for (let x = 94; x < 97; x++) both.set(colors[0], (y * W + x) * 4);
+  for (const { tap, top, bottom } of [
+    { tap: { x: 96, y: 39 }, top: 29, bottom: 50 },
+    { tap: { x: 84, y: 69 }, top: 56, bottom: 84 },
+  ]) {
+    const selection = createCarSelection({ W, H, p: both, scale: 1 }, tap);
+    selection.compare({ W, H, p: floor, scale: 1 });
+    selection.compare({ W, H, p: floor, scale: 1 });
+    const car = selection.find();
+    assert.ok(car && Math.abs(car.top - top) <= 2 && Math.abs(car.top + car.h - bottom) <= 2,
+      `tap=${tap.y}, extent=${car?.top}–${car && car.top + car.h}`);
+  }
+});
+
+test('tap selection can recover between changed edges when the center does not change', () => {
+  const createCarSelection = runInContext(selectionSource + '\ncreateCarSelection', createContext({}));
+  const W = 160, H = 100;
+  const p = new Uint8ClampedArray(W * H * 4);
+  for (let i = 0; i < p.length; i += 4) p.set([200, 200, 200, 255], i);
+  const reference = p.slice();
+  for (let y = 38; y < 60; y++) for (let x = 51; x < 108; x++) {
+    reference.set(x < 54 || x >= 105 || y < 41 || y >= 57
+      ? colors[0] : [194, 193, 194, 255], (y * W + x) * 4);
+  }
+  const selection = createCarSelection({ W, H, p: reference, scale: 1 }, { x: 80, y: 49 });
+  selection.compare({ W, H, p, scale: 1 });
+  selection.compare({ W, H, p, scale: 1 });
+  const car = selection.find();
+  assert.ok(car && Math.abs(car.left - 51) <= 1 && Math.abs(car.w - 57) <= 2 && Math.abs(car.h - 22) <= 2);
+});
+
+test('tap search widens in stages and avoids duplicate or out-of-range seeks', () => {
+  const selectionSearchStages = runInContext(selectionSource + '\nselectionSearchStages', createContext({}));
+  const [near, far] = selectionSearchStages(10, 20);
+  assert.ok(near.some(time => time > 10) && near.some(time => time < 10));
+  assert.ok(far.some(time => time >= 17) && far.some(time => time <= 3));
+
+  const edge = selectionSearchStages(.02, .7).flat();
+  assert.equal(edge.length, new Set(edge).size);
+  assert.ok(edge.length > 0 && edge.every(time => time >= 0 && time < .7));
+  assert.ok(edge.every(time => Math.abs(time - .02) >= .04));
+});
+
+test('sprite capture restores the far side of a car without painting over the occluding leg', () => {
+  const { captureSpritePixels, fitCarRectangle } = runInContext(
+    spriteSource + '\n({ captureSpritePixels, fitCarRectangle })', createContext({}));
+  const { floor, frame } = occludedSpriteScene();
+  const background = { backgroundFrame: floor };
+  const position = { x: 73, y: 48, heading: 0 };
+  const capture = { box: { w: 58, h: 30 } };
+  const first = captureSpritePixels(frame(false), position, 0, capture, background);
+  const firstMask = capture.mask.p;
+  const rectangle = fitCarRectangle(first, capture.mask, 52);
+  assert.ok(rectangle.usable && Math.abs(rectangle.heading) < .01);
+  assert.ok(Math.abs(rectangle.length - 52) < 2);
+
+  const isolated = captureSpritePixels(frame(true), position, .03, { box: capture.box }, background);
+  const recovered = captureSpritePixels(frame(true), position, .03, capture, background);
+  assert.notEqual(capture.mask.p, firstMask);
+  assert.equal(recovered.image.data, first.image.data, 'the pixel buffer is reused for the same crop size');
+  const alphaAt = ({ image }, x, y) => {
+    const left = Math.round(position.x - image.width / 2);
+    const top = Math.round(position.y - image.height / 2);
+    return image.data[((y - top) * image.width + x - left) * 4 + 3];
+  };
+  assert.equal(alphaAt(isolated, 97, 48), 0);
+  assert.ok(alphaAt(recovered, 97, 48) > 0);
+  assert.equal(alphaAt(recovered, 77, 48), 0);
+});
 
 test('car observers keep their previous frame independently of video playback', () => {
   const createObserver = runInContext(trackingSource + '\ncreateCarObserver', createContext({}));

@@ -473,115 +473,6 @@ function grabSelectionFrame() {
   return grab(Math.max(1, Math.round(v.videoWidth * scale)));
 }
 
-function addSelectionComparison(reference, comparison, votes) {
-  const { W, H, p } = reference;
-  const changes = new Uint8Array(W * H);
-  let changed = 0;
-  let border = 0;
-  let changedBorder = 0;
-  const rim = Math.max(2, Math.round(Math.min(W, H) * .06));
-  for (let y = 0, at = 0; y < H; y++) {
-    for (let x = 0; x < W; x++, at++) {
-      const k = at * 4;
-      const diff = Math.abs(p[k] - comparison.p[k]) + Math.abs(p[k + 1] - comparison.p[k + 1])
-        + Math.abs(p[k + 2] - comparison.p[k + 2]);
-      const different = diff > 62;
-      if (different) { changes[at] = 1; changed++; }
-      if (x < rim || x >= W - rim || y < rim || y >= H - rim) {
-        border++;
-        if (different) changedBorder++;
-      }
-    }
-  }
-  // Broad movement at the frame edges is often a camera move or a cut.
-  if (changed > W * H * .26 && changedBorder > border * .52) return false;
-  for (let i = 0; i < votes.length; i++) votes[i] += changes[i];
-  return true;
-}
-
-function selectConnectedCar(frame, votes, comparisons, tap) {
-  if (!comparisons) return null;
-  const { W, H, scale } = frame;
-  const majority = Math.min(2, comparisons);
-  const dilated = new Uint8Array(votes.length);
-  const mask = new Uint8Array(votes.length);
-  // Close narrow gaps in the silhouette without merging distant motion.
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const i = y * W + x;
-    if (votes[i] < majority) continue;
-    dilated[i] = 1;
-    if (x) dilated[i - 1] = 1;
-    if (x + 1 < W) dilated[i + 1] = 1;
-    if (y) dilated[i - W] = 1;
-    if (y + 1 < H) dilated[i + W] = 1;
-  }
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const i = y * W + x;
-    if (dilated[i] && (!x || dilated[i - 1]) && (x + 1 === W || dilated[i + 1])
-      && (!y || dilated[i - W]) && (y + 1 === H || dilated[i + W])) mask[i] = 1;
-  }
-
-  const tapX = Math.max(0, Math.min(W - 1, Math.round(tap.x * scale)));
-  const tapY = Math.max(0, Math.min(H - 1, Math.round(tap.y * scale)));
-  const tolerance = Math.max(2, Math.round(Math.min(W, H) * .04));
-  let nearest = -1;
-  let minDistance = tolerance * tolerance + 1;
-  for (let y = Math.max(0, tapY - tolerance); y <= Math.min(H - 1, tapY + tolerance); y++) {
-    for (let x = Math.max(0, tapX - tolerance); x <= Math.min(W - 1, tapX + tolerance); x++) {
-      const d = (x - tapX) ** 2 + (y - tapY) ** 2;
-      if (mask[y * W + x] && d < minDistance) {
-        nearest = y * W + x;
-        minDistance = d;
-      }
-    }
-  }
-  if (nearest < 0) return null;
-
-  const pixels = new Int32Array(mask.length);
-  let count = 1;
-  pixels[0] = nearest;
-  mask[nearest] = 0;
-  let left = W, top = H, right = 0, bottom = 0;
-  let sumX = 0, sumY = 0, xx = 0, xy = 0, yy = 0;
-  for (let n = 0; n < count; n++) {
-    const i = pixels[n];
-    const x = i % W;
-    const y = Math.floor(i / W);
-    left = Math.min(left, x);
-    right = Math.max(right, x + 1);
-    top = Math.min(top, y);
-    bottom = Math.max(bottom, y + 1);
-    sumX += x; sumY += y; xx += x * x; xy += x * y; yy += y * y;
-    for (let row = Math.max(0, y - 1); row <= Math.min(H - 1, y + 1); row++) {
-      for (let col = Math.max(0, x - 1); col <= Math.min(W - 1, x + 1); col++) {
-        const neighbor = row * W + col;
-        if (mask[neighbor]) {
-          mask[neighbor] = 0;
-          pixels[count++] = neighbor;
-        }
-      }
-    }
-  }
-  const w = right - left;
-  const h = bottom - top;
-  if (w < 5 || h < 5 || count < 24 || count > mask.length * .76 || count < w * h * .22) return null;
-
-  const heading = .5 * Math.atan2(2 * (xy - sumX * sumY / count), xx - yy - (sumX ** 2 - sumY ** 2) / count);
-  const c = Math.cos(heading), s = Math.sin(heading);
-  let alongMin = Infinity, acrossMin = Infinity, alongMax = -Infinity, acrossMax = -Infinity;
-  for (let i = 0; i < count; i++) {
-    const x = pixels[i] % W, y = Math.floor(pixels[i] / W);
-    const along = c * x + s * y, across = -s * x + c * y;
-    alongMin = Math.min(alongMin, along); alongMax = Math.max(alongMax, along);
-    acrossMin = Math.min(acrossMin, across); acrossMax = Math.max(acrossMax, across);
-  }
-  return {
-    pixels: pixels.subarray(0, count), left, top, w, h, heading,
-    length: (alongMax - alongMin + 1) / scale,
-    breadth: (acrossMax - acrossMin + 1) / scale,
-  };
-}
-
 function captureSelectionSprite(frame, car) {
   const canvas = document.createElement('canvas');
   canvas.width = car.w;
@@ -630,24 +521,6 @@ function confirmCar(box, heading, length, shape, sprite) {
   draw();
 }
 
-function selectionSearchStages(time, duration) {
-  const lastFrame = Math.max(0, duration - .001);
-  const seen = new Set();
-  return [
-    [.15, .32, .58, .88, 1.25, 1.8, -.25, -.65],
-    [2.4, 3.2, 4.2, 5.4, 6.7, 8, -1.3, -2.4, -3.6, -5, -6.5, -8],
-  ].map(offsets => {
-    const times = [];
-    for (const offset of offsets) {
-      const target = Math.max(0, Math.min(lastFrame, time + offset));
-      if (seen.has(target) || Math.abs(target - time) < .04) continue;
-      seen.add(target);
-      times.push(target);
-    }
-    return times;
-  });
-}
-
 async function detectCarAt(tap) {
   const signal = videoSelection?.signal;
   const time = v.currentTime;
@@ -656,8 +529,7 @@ async function detectCarAt(tap) {
   draw();
   try {
     const reference = grabSelectionFrame();
-    const votes = new Uint8Array(reference.W * reference.H);
-    let compared = 0;
+    const selection = createCarSelection(reference, tap);
     let car = null;
     const stages = selectionSearchStages(time, v.duration);
     for (const [stage, times] of stages.entries()) {
@@ -665,9 +537,9 @@ async function detectCarAt(tap) {
       if (stage > 0) state('探索範囲を広げて車体の輪郭を探しています…');
       for (const target of times) {
         await seekVideo(target, signal);
-        if (addSelectionComparison(reference, grabSelectionFrame(), votes)) compared++;
+        selection.compare(grabSelectionFrame());
       }
-      car = selectConnectedCar(reference, votes, compared, tap);
+      car = selection.find();
       if (car) break;
     }
     await seekVideo(time, signal);
@@ -678,7 +550,7 @@ async function detectCarAt(tap) {
       return;
     }
     const s = reference.scale;
-    const padX = Math.max(2, car.w * .09), padY = Math.max(2, car.h * .09);
+    const padX = Math.max(2, car.w * .045), padY = Math.max(2, car.h * .045);
     const x = Math.max(0, (car.left - padX) / s);
     const y = Math.max(0, (car.top - padY) / s);
     const w = Math.min(v.videoWidth, (car.left + car.w + padX) / s) - x;
@@ -758,42 +630,6 @@ function grab(maxWidth = 640, source = v) {
   return { W, H, p: cx.getImageData(0, 0, W, H).data, scale: W / v.videoWidth };
 }
 function bodyAngle(frame,pos,fallback){let s=frame.scale,cx0=pos.x*s,cy0=pos.y*s,rx=roi.w*s*.72,ry=roi.h*s*.72,outerX=rx*1.45,outerY=ry*1.45,bg=[0,0,0],bn=0;for(let y=Math.max(0,Math.floor(cy0-outerY));y<Math.min(frame.H,Math.ceil(cy0+outerY));y+=4)for(let x=Math.max(0,Math.floor(cx0-outerX));x<Math.min(frame.W,Math.ceil(cx0+outerX));x+=4){if(Math.abs(x-cx0)<rx&&Math.abs(y-cy0)<ry)continue;let k=(y*frame.W+x)*4;bg[0]+=frame.p[k];bg[1]+=frame.p[k+1];bg[2]+=frame.p[k+2];bn++}if(!bn)return fallback;bg=bg.map(x=>x/bn);let pts=[];for(let y=Math.max(0,Math.floor(cy0-ry));y<Math.min(frame.H,Math.ceil(cy0+ry));y+=2)for(let x=Math.max(0,Math.floor(cx0-rx));x<Math.min(frame.W,Math.ceil(cx0+rx));x+=2){let k=(y*frame.W+x)*4,fromFloor=Math.hypot(frame.p[k]-bg[0],frame.p[k+1]-bg[1],frame.p[k+2]-bg[2]);if(fromFloor>48)pts.push([x,y])}if(pts.length<12)return fallback;let mx=0,my=0;pts.forEach(p=>{mx+=p[0];my+=p[1]});mx/=pts.length;my/=pts.length;let xx=0,xy=0,yy=0;pts.forEach(p=>{let x=p[0]-mx,y=p[1]-my;xx+=x*x;xy+=x*y;yy+=y*y});return .5*Math.atan2(2*xy,xx-yy)}
-function fitCarRectangle(sprite, mask, expectedLength) {
-  if (!sprite || !mask) return null;
-  const { w, h, p, count, sumX, sumY, xx, xy, yy } = mask;
-  if (count < 16) return null;
-  const area = w * h;
-  const a = xx - sumX ** 2 / count, b = yy - sumY ** 2 / count;
-  const c = 2 * (xy - sumX * sumY / count);
-  const elongated = Math.hypot(a - b, c) >= (a + b) * .23;
-
-  const heading = .5 * Math.atan2(c, a - b);
-  const cos = Math.cos(heading), sin = Math.sin(heading);
-  let alongMin = Infinity, alongMax = -Infinity, acrossMin = Infinity, acrossMax = -Infinity;
-  for (let i = 0; i < area; i++) {
-    if (p[i] !== 1) continue;
-    const x = i % w, y = Math.floor(i / w);
-    const along = cos * x + sin * y, across = -sin * x + cos * y;
-    alongMin = Math.min(alongMin, along);
-    alongMax = Math.max(alongMax, along);
-    acrossMin = Math.min(acrossMin, across);
-    acrossMax = Math.max(acrossMax, across);
-  }
-  const scale = sprite.w / w;
-  const length = (alongMax - alongMin + 1) * scale;
-  const breadth = (acrossMax - acrossMin + 1) * scale;
-  const expectedSize = !expectedLength || (length >= .5 * expectedLength && length <= 1.65 * expectedLength);
-  const carShape = elongated && length >= 1.18 * breadth;
-
-  const along = (alongMin + alongMax) / 2, across = (acrossMin + acrossMax) / 2;
-  return {
-    x: sprite.x - sprite.w / 2 + (along * cos - across * sin + .5) * scale,
-    y: sprite.y - sprite.h / 2 + (along * sin + across * cos + .5) * scale,
-    heading, length, breadth, usable: carShape && expectedSize,
-    apparentLength: carShape && length >= .3 * expectedLength && length <= 1.65 * expectedLength ? length : undefined,
-  };
-}
-
 function followCarRectangle(rectangle, lastFront, time) {
   const elapsed = Math.max(0, time - lastFront.t);
   const rotation = Math.max(-.60, Math.min(.60, lastFront.turnRate * Math.min(elapsed, .10)));
@@ -851,227 +687,17 @@ function measureTravel(samples, time, center, carLength) {
   return chosen.heading;
 }
 
-function spriteFootprint(heading, { shape, box }) {
-  if (!shape || !Number.isFinite(heading)) return box;
-  const { length, breadth } = shape;
-  const x = Math.abs(Math.cos(heading));
-  const y = Math.abs(Math.sin(heading));
-  return { w: length * x + breadth * y, h: length * y + breadth * x };
-}
-const spriteOpacity = [0, 235, 165, 205, 235];
-
-function captureSprite(frame, pos, time, capture, rival) {
-  const scale = frame.scale;
-  const footprint = spriteFootprint(pos.heading, capture);
-  const w = Math.max(12, Math.round(footprint.w * scale * 1.25));
-  const h = Math.max(12, Math.round(footprint.h * scale * 1.25));
-  const left = Math.round(pos.x * scale - w / 2);
-  const top = Math.round(pos.y * scale - h / 2);
-  const pixels = frame.p;
-  const ownX = pos.x * scale, ownY = pos.y * scale;
-  const otherX = rival ? rival.x * scale : ownX;
-  const otherY = rival ? rival.y * scale : ownY;
-  const splitX = (ownX + otherX) / 2, splitY = (ownY + otherY) / 2;
-  const normalX = otherX - ownX, normalY = otherY - ownY;
-  const background = [0, 0, 0];
-  let backgroundCount = 0;
-  for (let y = top - h * .3; y < top + h * 1.3; y += 4) {
-    for (let x = left - w * .3; x < left + w * 1.3; x += 4) {
-      if (x >= left && x < left + w && y >= top && y < top + h) continue;
-      if (x < 0 || y < 0 || x >= frame.W || y >= frame.H) continue;
-      const k = (Math.floor(y) * frame.W + Math.floor(x)) * 4;
-      background[0] += pixels[k];
-      background[1] += pixels[k + 1];
-      background[2] += pixels[k + 2];
-      backgroundCount++;
-    }
-  }
-  if (!backgroundCount) return null;
-  const [bgR, bgG, bgB] = background.map(sum => sum / backgroundCount);
-
-  const area = w * h;
-  const previousMask = capture.mask;
-  const prior = previousMask?.w === w && previousMask?.h === h ? previousMask.p : null;
-  if (!capture.workspace || capture.workspace.raw.length < area) {
-    const capacity = Math.max(area, Math.ceil((capture.workspace?.raw.length ?? 0) * 1.5));
-    capture.workspace = {
-      raw: new Uint8Array(capacity),
-      mask: new Uint8Array(capacity),
-      keepA: new Uint8Array(capacity),
-      keepB: new Uint8Array(capacity),
-      stack: new Int32Array(capacity),
-      image: null,
-    };
-  }
-  const { raw, mask, keepA, keepB, stack } = capture.workspace;
-  raw.fill(0, 0, area);
-  mask.fill(0, 0, area);
-
-  const reference = backgroundFrame?.W === frame.W && backgroundFrame?.H === frame.H ? backgroundFrame.p : null;
-  const noise = backgroundFrame?.noise;
-  const scaleX = previousMask?.w / w, scaleY = previousMask?.h / h;
-  const elapsed = time - previousMask?.time;
-  const canRecover = reference && elapsed > 0 && elapsed <= .18 &&
-    scaleX >= .8 && scaleX <= 1.2 && scaleY >= .8 && scaleY <= 1.2;
-  const cropX = left + w / 2, cropY = top + h / 2;
-  let shiftX = 0, shiftY = 0;
-  let velocityX = null, velocityY = null;
-  if (canRecover) {
-    const dx = cropX - previousMask.x, dy = cropY - previousMask.y;
-    const vx = previousMask.vx ?? dx / elapsed;
-    const vy = previousMask.vy ?? dy / elapsed;
-    // Account for small jumps of the crop around the moving car before comparing masks.
-    const limit = Math.min(w, h) * .25;
-    const residualX = Math.max(-limit, Math.min(limit, dx - vx * elapsed));
-    const residualY = Math.max(-limit, Math.min(limit, dy - vy * elapsed));
-    shiftX = Math.round(residualX * scaleX);
-    shiftY = Math.round(residualY * scaleY);
-    const follow = (1 - Math.exp(-elapsed / .12)) / elapsed;
-    velocityX = vx + residualX * follow;
-    velocityY = vy + residualY * follow;
-  }
-  const alignedPrior = shiftX === 0 && shiftY === 0 ? prior : null;
-  const maskMargin = Math.max(1, Math.round(Math.min(w, h) * .06));
-  for (let y = 1; y < h - 1; y++) {
-    for (let x = 1; x < w - 1; x++) {
-      const sx = left + x, sy = top + y;
-      if (sx < 0 || sy < 0 || sx >= frame.W || sy >= frame.H) continue;
-      if (rival && (sx - splitX) * normalX + (sy - splitY) * normalY > 0) continue;
-      const k = (sy * frame.W + sx) * 4;
-      const at = y * w + x;
-      const r = pixels[k], g = pixels[k + 1], b = pixels[k + 2];
-      const dr = r - (reference ? reference[k] : bgR);
-      const dg = g - (reference ? reference[k + 1] : bgG);
-      const db = b - (reference ? reference[k + 2] : bgB);
-      const distanceSquared = dr * dr + dg * dg + db * db;
-      const threshold = reference ? Math.max(38, 30 + (noise?.[k / 4] || 0) * 3) : 58;
-      const thresholdSquared = threshold * threshold;
-      if (distanceSquared > thresholdSquared || (prior?.[at] === 1 && distanceSquared > thresholdSquared * .52 ** 2)) {
-        raw[at] = 1;
-
-      }
-    }
-  }
-  for (let y = 1; y < h - 1; y++) {
-    for (let x = 1; x < w - 1; x++) {
-      const at = y * w + x;
-      if (!raw[at]) continue;
-      let neighbors = 0;
-      for (let dy = -1; dy <= 1; dy++) {
-        for (let dx = -1; dx <= 1; dx++) neighbors += raw[at + dy * w + dx];
-      }
-      if (neighbors >= 4) mask[at] = 1;
-    }
-  }
-
-  const centerY = Math.floor(h / 2), centerX = Math.floor(w / 2);
-  let seed = centerY * w + centerX;
-  if (!mask[seed]) {
-    seed = -1;
-    for (let radius = 1; radius < Math.min(w, h) / 2 && seed < 0; radius++) {
-      for (let y = Math.max(0, centerY - radius); y <= Math.min(h - 1, centerY + radius) && seed < 0; y++) {
-        for (let x = Math.max(0, centerX - radius); x <= Math.min(w - 1, centerX + radius); x++) {
-          if (mask[y * w + x]) {
-            seed = y * w + x;
-            break;
-          }
-        }
-      }
-    }
-  }
-  if (seed < 0) {
-    capture.mask = null;
-    return null;
-  }
-
-  // Keep the previous frame's mask readable while building the current one.
-  const keep = capture.mask?.p === keepA ? keepB : keepA;
-  keep.fill(0, 0, area);
-  let stackSize = 1;
-  stack[0] = seed;
-  keep[seed] = 1;
-  let count = 0, sumX = 0, sumY = 0, xx = 0, xy = 0, yy = 0;
-  while (stackSize) {
-    const at = stack[--stackSize];
-    const x = at % w, y = Math.floor(at / w);
-    // Measure the connected car while visiting it. Recovered fragments are added later.
-    count++;
-    sumX += x;
-    sumY += y;
-    xx += x * x;
-    xy += x * y;
-    yy += y * y;
-    for (let dy = -1; dy <= 1; dy++) {
-      for (let dx = -1; dx <= 1; dx++) {
-        const nx = x + dx, ny = y + dy;
-        const neighbor = ny * w + nx;
-        if (nx > 0 && ny > 0 && nx < w - 1 && ny < h - 1 && mask[neighbor] && !keep[neighbor]) {
-          keep[neighbor] = 1;
-          stack[stackSize++] = neighbor;
-        }
-      }
-    }
-  }
-  capture.mask = {
-    w, h, p: keep, time, x: cropX, y: cropY, vx: velocityX, vy: velocityY,
-    count, sumX, sumY, xx, xy, yy,
-  };
-
+function captureSprite(frame, position, time, capture, rival) {
+  const pixels = captureSpritePixels(frame, position, time, capture, { backgroundFrame, rival });
+  if (!pixels) return null;
+  const { image: { data, width, height }, ...geometry } = pixels;
   const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d');
-  let image = capture.workspace.image;
-  if (image?.width === w && image.height === h) {
-    image.data.fill(0);
-  } else {
-    image = capture.workspace.image = ctx.createImageData(w, h);
-  }
-  for (let y = 0; y < h; y++) {
-    const sy = top + y;
-    const row = y * w;
-    const pixelRow = (sy * frame.W + left) * 4;
-    const previousY = Math.floor((y + .5) * scaleY) + shiftY;
-    const recoverRow = canRecover && previousY >= 0 && previousY < previousMask.h;
-    for (let x = 0; x < w; x++) {
-      const at = row + x;
-      let strength = keep[at];
-      const k = pixelRow + x * 4;
-      if (!strength) {
-        if (!recoverRow || (!mask[at] && alignedPrior && alignedPrior[at] < 2)) continue;
-        const previousX = Math.floor((x + .5) * scaleX) + shiftX;
-        const { w: stride, h: rows, p } = previousMask;
-        if (previousX < 0 || previousX >= stride) continue;
-        const previousAt = previousY * stride + previousX;
-        const previousStrength = p[previousAt];
-        const sx = left + x;
-        if (rival && (sx - splitX) * normalX + (sy - splitY) * normalY > 0) continue;
-        if (!mask[at] && (previousStrength < 2 || sx < 0 || sy < 0 || sx >= frame.W || sy >= frame.H)) continue;
-        const supported = previousStrength ||
-          (previousX >= maskMargin && p[previousAt - maskMargin]) ||
-          (previousX + maskMargin < stride && p[previousAt + maskMargin]) ||
-          (previousY >= maskMargin && p[previousAt - stride * maskMargin]) ||
-          (previousY + maskMargin < rows && p[previousAt + stride * maskMargin]);
-        if (!supported) continue;
-
-        // Copy a visible fragment only if it differs from the stationary background.
-        const dr = pixels[k] - reference[k], dg = pixels[k + 1] - reference[k + 1];
-        const db = pixels[k + 2] - reference[k + 2];
-        // Hold an existing fragment through weak contrast, but drop matching background immediately.
-        const threshold = Math.max(38, 30 + (noise?.[k / 4] || 0) * 3) * (previousStrength >= 2 ? .8 : 1);
-        if (dr * dr + dg * dg + db * db <= threshold * threshold) continue;
-        // Keep opacity stable across a split, and fade in pixels first seen at its edges.
-        strength = keep[at] = previousStrength === 0 ? 2 : previousStrength === 2 ? 3 : 4;
-      }
-      image.data[at * 4] = pixels[k];
-      image.data[at * 4 + 1] = pixels[k + 1];
-      image.data[at * 4 + 2] = pixels[k + 2];
-      image.data[at * 4 + 3] = spriteOpacity[strength];
-    }
-  }
-  ctx.putImageData(image, 0, 0);
-  return { canvas, x: pos.x, y: pos.y, w: w / scale, h: h / scale };
+  canvas.width = width;
+  canvas.height = height;
+  canvas.getContext('2d').putImageData(new ImageData(data, width, height), 0, 0);
+  return { canvas, ...geometry };
 }
+
 function waitFrame(){return new Promise(r=>v.requestVideoFrameCallback?r(v.requestVideoFrameCallback(()=>r())):setTimeout(r,10))}
 $('csv').onclick = () => {
   const multipleCars = tracks.length > 1;
