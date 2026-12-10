@@ -1,8 +1,14 @@
-(()=>{const $=id=>document.getElementById(id),v=$('video'),ov=$('overlay'),o=ov.getContext('2d'),cv=document.createElement('canvas'),cx=cv.getContext('2d',{willReadFrequently:true}),pendingVideoFrames=new Set(),nativeVideoFrameCallback=v.requestVideoFrameCallback?.bind(v);if(nativeVideoFrameCallback)v.requestVideoFrameCallback=callback=>{let id=nativeVideoFrameCallback((...args)=>{pendingVideoFrames.delete(id);callback(...args)});pendingVideoFrames.add(id);return id};const clearPendingVideoFrames=()=>{pendingVideoFrames.forEach(id=>v.cancelVideoFrameCallback?.(id));pendingVideoFrames.clear()};let roi=null,mode=null,objectURL=null,backgroundFrame=null,backgroundSurface=null,isAnalyzing=false,introOverlay=null;
+(()=>{const $=id=>document.getElementById(id),v=$('video'),ov=$('overlay'),o=ov.getContext('2d'),cv=document.createElement('canvas'),cx=cv.getContext('2d',{willReadFrequently:true}),pendingVideoFrames=new Set(),nativeVideoFrameCallback=v.requestVideoFrameCallback?.bind(v);if(nativeVideoFrameCallback)v.requestVideoFrameCallback=callback=>{let id=nativeVideoFrameCallback((...args)=>{pendingVideoFrames.delete(id);callback(...args)});pendingVideoFrames.add(id);return id};const clearPendingVideoFrames=()=>{pendingVideoFrames.forEach(id=>v.cancelVideoFrameCallback?.(id));pendingVideoFrames.clear()};let roi=null,mode=null,backgroundFrame=null,backgroundSurface=null,introOverlay=null;
 const state=t=>$('setupStatus').textContent=t;
 function size(){let r=v.getBoundingClientRect(),box=$('box').getBoundingClientRect();ov.width=Math.round(r.width*devicePixelRatio);ov.height=Math.round(r.height*devicePixelRatio);ov.style.width=r.width+'px';ov.style.height=r.height+'px';ov.style.left=(r.left-box.left)+'px';ov.style.top=(r.top-box.top)+'px';ov.style.right='auto';ov.style.bottom='auto';o.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);draw()}
 function pt(e){let r=ov.getBoundingClientRect();return{x:(e.clientX-r.left)/r.width*v.videoWidth,y:(e.clientY-r.top)/r.height*v.videoHeight}}
 function screen(p){let r=ov.getBoundingClientRect();return{x:p.x/v.videoWidth*r.width,y:p.y/v.videoHeight*r.height}}
+const videoSource = createVideoSource(v);
+let workspacePhase = 'empty';
+let preparedMp4 = null;
+let savingVideo = null;
+const isExporting = () => workspacePhase === 'exporting';
+const canSelectCar = () => workspacePhase === 'ready' || workspacePhase === 'complete' || workspacePhase === 'failed';
 const selectedCars = [];
 let carSlot = 0;
 let tracks = [];
@@ -294,7 +300,7 @@ function strobeFinishOpacity(elapsed) {
 function draw(mediaTime, opacity = 1) {
   if (frameExportInProgress || !v.videoWidth) return;
   o.clearRect(0, 0, ov.width, ov.height);
-  if (isAnalyzing) {
+  if (isExporting()) {
     const time = typeof mediaTime === 'number' ? mediaTime : v.currentTime;
     paintDriveFrame(o, time, { opacity, preview: true });
     return;
@@ -319,92 +325,38 @@ function draw(mediaTime, opacity = 1) {
 }
 
 function angleColor(a){let n=Math.min(1,Math.abs(a||0)/65);return `hsl(${190-n*185} 95% 60%)`}
-let videoSelection;
-function waitForMedia(events, ready, begin, signal) {
-  return new Promise((resolve, reject) => {
-    const cleanup = () => {
-      clearTimeout(timer);
-      for (const event of events) v.removeEventListener(event, check);
-      v.removeEventListener('error', failed);
-      signal?.removeEventListener('abort', cancelled);
-    };
-    const stop = error => { cleanup(); reject(error); };
-    const failed = () => stop(new Error(v.error?.message || 'Video could not be loaded'));
-    const cancelled = () => stop(new DOMException('Video selection changed', 'AbortError'));
-    const check = () => {
-      if (ready()) { cleanup(); resolve(); }
-    };
-    const timer = setTimeout(() => stop(new Error('Video load or seek timed out')), 15000);
-    if (signal?.aborted) { cancelled(); return; }
-    for (const event of events) v.addEventListener(event, check);
-    v.addEventListener('error', failed);
-    signal?.addEventListener('abort', cancelled, { once: true });
-    try {
-      begin();
-      if (v.error) failed();
-      else check();
-    } catch (error) { stop(error); }
-  });
-}
-
-async function loadSelectedVideo(url, signal) {
-  await waitForMedia(['loadedmetadata'], () => v.readyState >= 1, () => {
-    v.src = url;
-    v.load();
-  }, signal);
-  if (!v.videoWidth || !Number.isFinite(v.duration) || v.duration <= 0) {
-    throw new Error('No usable video track');
-  }
-  await seekVideo(Math.min(.01, v.duration / 2), signal);
-}
-
-function seekVideo(time, signal = videoSelection?.signal) {
-  const samePosition = Math.abs(v.currentTime - time) < .0001;
-  return waitForMedia(['seeked', 'loadeddata', 'canplay'], () => !v.seeking && v.readyState >= 2, () => {
-    if (!samePosition || v.readyState < 2) v.currentTime = time;
-  }, signal);
-}
-
 $('file').onchange = async event => {
   const fileInput = event.target;
   const file = fileInput.files[0];
-  if (!file || isAnalyzing) return;
-  videoSelection?.abort();
-  const selection = videoSelection = new AbortController();
-  v.pause();
-  v.onended = null;
+  if (!file || isExporting()) return;
+  workspacePhase = 'loading';
   releaseAnalysisImages();
   tracks = [];
   for (const car of selectedCars) releaseSprite(car.sprite);
   selectedCars.length = 0;
   carSlot = 0;
   manualBoxStart = roi = null;
-  setMode(null);
   preparedMp4 = null;
-  $('box').classList.remove('calibrate');
-  $('box').classList.remove('manual-box');
-  $('boxBtn').hidden = true;
+  savingVideo = null;
+  setMode(null);
   $('saveStatus').textContent = $('progress').textContent = '';
-  for (const id of ['analyze', 'webm', 'csv', 'png', 'boxBtn']) $(id).disabled = true;
-  if (objectURL) URL.revokeObjectURL(objectURL);
-  const url = objectURL = URL.createObjectURL(file);
   $('fileName').textContent = file.name + ' / ' + (file.size / 1048576).toFixed(1) + ' MB';
   $('empty').classList.add('hidden');
   v.classList.remove('hidden');
   state('動画を読み込み中…');
+  const loading = videoSource.open(file);
+  const signal = videoSource.signal;
   try {
-    await loadSelectedVideo(url, selection.signal);
-    if (selection.signal.aborted) return;
+    await loading;
+    if (signal?.aborted) return;
     size();
-    $('boxBtn').hidden = false;
+    workspacePhase = 'ready';
     setMode('tap');
   } catch (error) {
-    if (selection.signal.aborted) return;
+    if (signal?.aborted) return;
     console.warn(error);
-    v.removeAttribute('src');
-    v.load();
-    URL.revokeObjectURL(url);
-    objectURL = null;
+    workspacePhase = 'empty';
+    ready();
     fileInput.value = '';
     $('empty').classList.remove('hidden');
     v.classList.add('hidden');
@@ -414,17 +366,14 @@ $('file').onchange = async event => {
 window.addEventListener('resize', size);
 new ResizeObserver(size).observe(v);
 v.addEventListener('timeupdate', () => {
-  if (!isAnalyzing || !isAutoSelected()) draw();
+  if (!isExporting() || !isAutoSelected()) draw();
 });
 v.addEventListener('seeked', () => {
-  if (!isAnalyzing) draw();
+  if (!isExporting()) draw();
 });
 let manualBoxStart = null;
 function setMode(next) {
   mode = next;
-  $('box').classList.toggle('calibrate', Boolean(next));
-  $('box').classList.toggle('manual-box', next === 'box');
-  $('boxBtn').disabled = !next || isAnalyzing;
   $('boxBtn').textContent = next === 'box' ? 'タップで指定' : '手動で囲む';
   if (next === 'tap') state(`${carSlot + 1}台目の中央を1回タップしてください。`);
   if (next === 'box') state(`${carSlot + 1}台目の車体全体を囲んでください。`);
@@ -432,13 +381,21 @@ function setMode(next) {
 }
 
 function ready() {
-  $('analyze').disabled = isAnalyzing || mode !== 'tap' || !selectedCars[carSlot];
+  const selectable = canSelectCar() && Boolean(mode);
+  $('box').classList.toggle('calibrate', selectable);
+  $('box').classList.toggle('manual-box', selectable && mode === 'box');
+  $('boxBtn').hidden = workspacePhase === 'empty' || workspacePhase === 'loading';
+  $('boxBtn').disabled = !selectable;
+  $('file').disabled = isExporting();
+  $('analyze').disabled = !selectable || mode !== 'tap' || !selectedCars[carSlot];
+  $('webm').disabled = !preparedMp4 || isExporting() || savingVideo === preparedMp4;
+  $('png').disabled = $('csv').disabled = !selectable || !tracks.some(track => track.samples.length);
   $('firstCarBtn').hidden = !selectedCars[0] || carSlot === 0;
   $('secondCarBtn').hidden = !selectedCars[0] || carSlot === 1;
   $('secondCarBtn').textContent = selectedCars[1] ? '2台目を指定' : '2台目を追加';
   $('removeCarBtn').hidden = !selectedCars[1] && carSlot !== 1;
   $('removeCarBtn').textContent = selectedCars[1] ? '2台目を外す' : '2台目の指定をやめる';
-  for (const id of ['firstCarBtn', 'secondCarBtn', 'removeCarBtn']) $(id).disabled = isAnalyzing || !mode;
+  for (const id of ['firstCarBtn', 'secondCarBtn', 'removeCarBtn']) $(id).disabled = !selectable;
 }
 
 function selectCarSlot(index) {
@@ -511,28 +468,32 @@ function confirmCar(box, heading, length, shape, sprite) {
 }
 
 async function detectCarAt(tap) {
-  const signal = videoSelection?.signal;
+  const signal = videoSource.signal;
   const time = v.currentTime;
+  const priorPhase = workspacePhase;
+  workspacePhase = 'detecting';
   setMode(null);
   state('前後のフレームから車体の輪郭を探しています…');
   draw();
   try {
     const reference = grabSelectionFrame();
     const selection = createCarSelection(reference, tap);
-    let car = null;
-    const stages = selectionSearchStages(time, v.duration);
-    for (const [stage, times] of stages.entries()) {
-      if (!times.length) continue;
-      if (stage > 0) state('探索範囲を広げて車体の輪郭を探しています…');
-      for (const target of times) {
-        await seekVideo(target, signal);
-        selection.compare(grabSelectionFrame());
+    const car = await videoSource.withRestoredPosition(async seek => {
+      const stages = selectionSearchStages(time, v.duration);
+      for (const [stage, times] of stages.entries()) {
+        if (!times.length) continue;
+        if (stage > 0) state('探索範囲を広げて車体の輪郭を探しています…');
+        for (const target of times) {
+          await seek(target);
+          selection.compare(grabSelectionFrame());
+        }
+        const found = selection.find();
+        if (found) return found;
       }
-      car = selection.find();
-      if (car) break;
-    }
-    await seekVideo(time, signal);
+      return null;
+    }, signal);
     if (signal?.aborted) return;
+    workspacePhase = priorPhase;
     if (!car) {
       setMode('tap');
       state('輪郭を見つけられませんでした。車体をタップし直すか、手動で囲んでください。');
@@ -549,6 +510,7 @@ async function detectCarAt(tap) {
   } catch (error) {
     if (signal?.aborted) return;
     console.warn(error);
+    workspacePhase = priorPhase;
     setMode('tap');
     state('前後の画像を読み込めませんでした。車体をタップし直すか、手動で囲んでください。');
   }
@@ -561,7 +523,7 @@ $('boxBtn').onclick = () => {
   draw();
 };
 ov.onpointerdown = event => {
-  if (isAnalyzing || !event.isPrimary) return;
+  if (!canSelectCar() || !event.isPrimary) return;
   const point = pt(event);
   if (mode === 'tap') {
     void detectCarAt(point);
@@ -786,13 +748,12 @@ $('strobeTime').oninput = event => {
 };
 selectVisualMode($('visualMode').value);
 $('png').onclick=()=>{let c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;let z=c.getContext('2d');z.drawImage(v,0,0);paintAfterimages(z,v.currentTime);download(new Promise(r=>c.toBlob(r,'image/png')),'drift-afterimage.png')};
-let preparedMp4 = null;
-
 $('webm').onclick = async () => {
   const video = preparedMp4;
   if (!video || $('webm').disabled) return;
   const status = $('saveStatus');
-  $('webm').disabled = true;
+  savingVideo = video;
+  ready();
   status.textContent = '';
   try {
     const result = await saveVideo(video, 'drift-afterimage.mp4');
@@ -806,7 +767,8 @@ $('webm').onclick = async () => {
     console.warn(error);
     if (preparedMp4 === video) status.textContent = '動画を保存できませんでした。もう一度お試しください。';
   } finally {
-    if (preparedMp4 === video) $('webm').disabled = false;
+    if (savingVideo === video) savingVideo = null;
+    ready();
   }
 };
 function carChroma(sprite) {
@@ -1134,7 +1096,7 @@ async function exportInRealTime(originalFile) {
   );
 
   v.pause();
-  await seekVideo(0);
+  await videoSource.seek(0);
   v.playbackRate = 1;
 
   let exporter;
@@ -1244,7 +1206,6 @@ async function exportInRealTime(originalFile) {
       await animateFrames(strobeFinishDuration(), rate, elapsed => draw(v.duration, strobeFinishOpacity(elapsed)));
     }
     $('progress').textContent = message;
-    $('csv').disabled = $('png').disabled = !tracks.some(track => track.samples.length);
     draw();
   } finally {
     removeListeners();
@@ -1325,18 +1286,17 @@ function combineBackgroundFrames(frames) {
 }
 
 async function buildBackground() {
-  const origin = v.currentTime;
-  const frames = [];
-  const count = 15;
-  for (let i = 0; i < count; i++) {
-    await seekVideo(Math.min(v.duration - .001, v.duration * (i + .5) / count));
-    frames.push(grab());
-    $('progress').textContent = `背景を生成中… ${i + 1}/${count}`;
-    await new Promise(resolve => setTimeout(resolve, 0));
-  }
-  const background = combineBackgroundFrames(frames);
-  await seekVideo(origin);
-  return background;
+  return videoSource.withRestoredPosition(async seek => {
+    const frames = [];
+    const count = 15;
+    for (let i = 0; i < count; i++) {
+      await seek(Math.min(v.duration - .001, v.duration * (i + .5) / count));
+      frames.push(grab());
+      $('progress').textContent = `背景を生成中… ${i + 1}/${count}`;
+      await new Promise(resolve => setTimeout(resolve, 0));
+    }
+    return combineBackgroundFrames(frames);
+  });
 }
 function drawCleanBackground(ctx,width,height){if(!backgroundFrame)return false;if(!backgroundSurface){backgroundSurface=document.createElement('canvas');backgroundSurface.width=backgroundFrame.W;backgroundSurface.height=backgroundFrame.H;let image=backgroundSurface.getContext('2d').createImageData(backgroundFrame.W,backgroundFrame.H);image.data.set(backgroundFrame.p);backgroundSurface.getContext('2d').putImageData(image,0,0)}ctx.drawImage(backgroundSurface,0,0,width,height);return true}
 function animateFrames(duration, fps, paint) {
@@ -1381,12 +1341,6 @@ async function fadeTrailOut(canvas, rate, { source = v, animate = animateFrames,
       }
     });
   } finally { releaseCanvas(lead); }
-}
-async function resetVideoForAnalysis() {
-  v.pause();
-  v.removeAttribute('src');
-  v.load();
-  await loadSelectedVideo(objectURL, videoSelection?.signal);
 }
 function paintModeLabel(ctx, labelWidths) {
   const label = $('visualMode').selectedOptions[0]?.label;
@@ -1538,44 +1492,48 @@ function appendIntro(canvas, card, animate = animateFrames) {
   return animate(900, 30, () => ctx.drawImage(card, 0, 0));
 }
 $('analyze').onclick = async () => {
-  if (isAnalyzing) return;
+  if (!canSelectCar() || $('analyze').disabled) return;
   const fileInput = $('file');
   const originalFile = fileInput.files[0];
   if (!originalFile || !selectedCars[0]) return;
 
-  $('analyze').disabled = $('webm').disabled = fileInput.disabled = true;
-  $('boxBtn').disabled = true;
   $('saveStatus').textContent = '';
   preparedMp4 = null;
+  savingVideo = null;
   releaseIntroOverlay();
   tracks = [];
-  isAnalyzing = true;
+  workspacePhase = 'exporting';
   ready();
-  $('box').classList.remove('calibrate');
   clearPendingVideoFrames();
+  let finishedPhase = 'ready';
   try {
     state('動画を初期状態へ戻しています…');
-    await resetVideoForAnalysis();
+    await videoSource.reset();
     state('動画から背景を生成中…');
     backgroundFrame = await buildBackground();
     await analyzeAndExport(originalFile);
+    if (preparedMp4) finishedPhase = 'complete';
     if (preparedMp4) state('完了しました。');
   } catch (error) {
     console.error(error);
+    preparedMp4 = null;
+    finishedPhase = 'failed';
     state('書き出しに失敗しました。もう一度お試しください。');
     $('progress').textContent = '';
   } finally {
     releaseAnalysisImages();
     releaseIntroOverlay();
-    isAnalyzing = false;
     roi = selectedCars[carSlot]?.box ?? null;
-    if (v.currentTime > .02) v.currentTime = Math.min(.01, v.duration / 2);
-    draw();
-    $('boxBtn').disabled = false;
-    if (mode === 'tap') $('box').classList.add('calibrate');
-    fileInput.disabled = false;
-    $('webm').disabled = !preparedMp4;
+    if (v.currentTime > .02) {
+      try {
+        await videoSource.seek(Math.min(.01, v.duration / 2));
+      } catch (error) {
+        if (error.name !== 'AbortError') console.warn(error);
+      }
+    }
+    workspacePhase = finishedPhase;
     ready();
+    draw();
   }
 };
 })();

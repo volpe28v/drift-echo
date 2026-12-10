@@ -15,9 +15,10 @@ const directorSource = readFileSync(new URL('../src/auto-director.js', import.me
 const trackingSource = readFileSync(new URL('../src/car-tracking.js', import.meta.url), 'utf8');
 const spriteSource = readFileSync(new URL('../src/car-sprite.js', import.meta.url), 'utf8');
 const selectionSource = readFileSync(new URL('../src/car-selection.js', import.meta.url), 'utf8');
+const videoSourceScript = readFileSync(new URL('../src/video-source.js', import.meta.url), 'utf8');
 const appSource = readFileSync(new URL('../src/drift-dna.js', import.meta.url), 'utf8');
 
-function createApp({ autoZoom = true, Recorder, warn = console.warn } = {}) {
+function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSource } = {}) {
   const video = {
     videoWidth: width, videoHeight: height, duration: 20, currentTime: 0, ended: false,
     addEventListener() {}, pause() {},
@@ -49,6 +50,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn } = {}) {
     ...(id === 'video' ? video : id === 'overlay' ? createCanvas() : {}),
     checked: id === 'autoZoom' ? autoZoom : true, value: values[id], max: limits[id],
     selectedOptions: [{ label: '煙' }],
+    style: {},
     classList: { add() {}, remove() {}, toggle() {} },
     setAttribute() {}, getBoundingClientRect: () => ({ width, height }),
   };
@@ -58,24 +60,36 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn } = {}) {
     ImageData: class {
       constructor(data, width, height) { Object.assign(this, { data, width, height }); }
     },
-    devicePixelRatio: 1, console: { ...console, warn },
-    MediaRecorder: Recorder, Blob, performance, setTimeout, clearTimeout,
+    devicePixelRatio: 1, console: { ...console, warn, error: warn },
+    MediaRecorder: Recorder, Blob, performance, setTimeout, clearTimeout, mockVideoSource,
   });
   // Expose the real tracker and camera loop without starting playback or requiring a browser codec.
   const hooks = `
     globalThis.app = {
       addCar(index, box, shape, heading, sprite) {
+        workspacePhase = 'ready';
         selectCarSlot(index);
         confirmCar(box, heading, shape.length, shape, sprite);
       },
       begin(frame) {
-        isAnalyzing = true;
+        workspacePhase = 'exporting';
         backgroundFrame = frame;
         return createDriveTracker(1 / 30);
       },
       tracks: () => tracks,
       analysisBackground: () => backgroundFrame,
       preparedVideo: () => preparedMp4,
+      async analyzeWith(exporter) {
+        const previousExport = analyzeAndExport, previousBackground = buildBackground;
+        analyzeAndExport = async () => { preparedMp4 = await exporter(); };
+        buildBackground = async () => ({});
+        try {
+          await $('analyze').onclick();
+        } finally {
+          analyzeAndExport = previousExport;
+          buildBackground = previousBackground;
+        }
+      },
       async exportWith(primary, fallback) {
         const previousPrimary = exportFrameByFrame, previousFallback = exportInRealTime;
         exportFrameByFrame = primary;
@@ -99,7 +113,8 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn } = {}) {
       DriftSmoke, openRealtimeRecorder,
     };
   `;
-  runInContext([selectionSource, trackingSource, spriteSource, directorSource, 'Math.random = () => 0;'].join('\n') + '\n' +
+  runInContext([videoSourceScript, selectionSource, trackingSource, spriteSource, directorSource,
+    'Math.random = () => 0;', 'if (mockVideoSource) createVideoSource = () => mockVideoSource;'].join('\n') + '\n' +
     appSource.replace(/\}\)\(\);\s*$/, hooks + '\n})();'), context);
   return { ...context.app, video: element('video'), overlay: element('overlay'), element, reads: () => reads };
 }
@@ -749,4 +764,42 @@ test('real-time recording returns its last chunk and cleanup can be called twice
   assert.equal(recorderStops, 1);
   assert.equal(streamStops, 1);
   assert.equal(canvas.width, 0);
+});
+
+test('export controls recover after a failed repeat and a replacement clears the old result', async () => {
+  const mockVideoSource = { async open() {}, async reset() {}, async seek() {} };
+  const app = createApp({ mockVideoSource, warn() {} });
+  const file = app.element('file');
+  file.files = [{ name: 'first.mp4', size: 20 }];
+  await file.onchange({ target: file });
+  const analyze = app.element('analyze'), save = app.element('webm');
+  assert.equal(analyze.disabled, true);
+  assert.equal(save.disabled, true);
+  app.addCar(0, { x: 40, y: 40, w: 60, h: 30 }, shape, heading, null);
+
+  const first = new Blob(['first result']);
+  await app.analyzeWith(async () => {
+    assert.equal(file.disabled, true);
+    assert.equal(analyze.disabled, true);
+    assert.equal(save.disabled, true);
+    return first;
+  });
+  assert.equal(save.disabled, false);
+  assert.equal(app.preparedVideo(), first);
+
+  await app.analyzeWith(async () => { throw new Error('export failed'); });
+  assert.equal(file.disabled, false);
+  assert.equal(analyze.disabled, false);
+  assert.equal(save.disabled, true);
+  assert.equal(app.preparedVideo(), null);
+
+  await app.analyzeWith(async () => new Blob(['retry result']));
+  assert.equal(save.disabled, false);
+  file.files = [{ name: 'second.mp4', size: 24 }];
+  await file.onchange({ target: file });
+  assert.equal(app.preparedVideo(), null);
+  assert.equal(analyze.disabled, true);
+  assert.equal(save.disabled, true);
+  assert.equal(file.disabled, false);
+  assert.equal(app.element('boxBtn').disabled, false);
 });
