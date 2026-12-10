@@ -17,7 +17,7 @@ const spriteSource = readFileSync(new URL('../src/car-sprite.js', import.meta.ur
 const selectionSource = readFileSync(new URL('../src/car-selection.js', import.meta.url), 'utf8');
 const appSource = readFileSync(new URL('../src/drift-dna.js', import.meta.url), 'utf8');
 
-function createApp({ autoZoom = true } = {}) {
+function createApp({ autoZoom = true, Recorder, warn = console.warn } = {}) {
   const video = {
     videoWidth: width, videoHeight: height, duration: 20, currentTime: 0, ended: false,
     addEventListener() {}, pause() {},
@@ -58,7 +58,8 @@ function createApp({ autoZoom = true } = {}) {
     ImageData: class {
       constructor(data, width, height) { Object.assign(this, { data, width, height }); }
     },
-    devicePixelRatio: 1, console,
+    devicePixelRatio: 1, console: { ...console, warn },
+    MediaRecorder: Recorder, Blob, performance, setTimeout, clearTimeout,
   });
   // Expose the real tracker and camera loop without starting playback or requiring a browser codec.
   const hooks = `
@@ -73,6 +74,19 @@ function createApp({ autoZoom = true } = {}) {
         return createDriveTracker(1 / 30);
       },
       tracks: () => tracks,
+      analysisBackground: () => backgroundFrame,
+      preparedVideo: () => preparedMp4,
+      async exportWith(primary, fallback) {
+        const previousPrimary = exportFrameByFrame, previousFallback = exportInRealTime;
+        exportFrameByFrame = primary;
+        exportInRealTime = fallback;
+        try {
+          await analyzeAndExport({});
+        } finally {
+          exportFrameByFrame = previousPrimary;
+          exportInRealTime = previousFallback;
+        }
+      },
       updateDualZoom, zoomCropAt, createDriveFrameRenderer, drawFollowers, drawStrobe,
       setIntro(card) { introOverlay = { card, duration: 1000 }; },
       activeTrack: () => dualZoom.active?.track,
@@ -82,7 +96,7 @@ function createApp({ autoZoom = true } = {}) {
         updateCarEffects(track, sample);
         if (sample.sprite) track.chase.push(sample);
       },
-      DriftSmoke,
+      DriftSmoke, openRealtimeRecorder,
     };
   `;
   runInContext([selectionSource, trackingSource, spriteSource, directorSource, 'Math.random = () => 0;'].join('\n') + '\n' +
@@ -359,6 +373,40 @@ test('car observers keep their previous frame independently of video playback', 
   assert.equal(second(makeFrame(1), 1 / 30)[0], null);
 });
 
+test('the car front follows a full turn across the rectangle axis wrap', () => {
+  const { followCarRectangle, headingAlongTravel } = runInContext(
+    trackingSource + '\n({ followCarRectangle, headingAlongTravel })', createContext({}));
+  let front = { heading: 0, t: 0, turnRate: 0 };
+  for (let index = 1; index <= 128; index++) {
+    const turn = index * Math.PI / 64;
+    const axis = ((turn + Math.PI / 2) % Math.PI) - Math.PI / 2;
+    const t = index / 30;
+    const pose = followCarRectangle({ heading: axis }, front, t);
+    assert.ok(pose.reliable);
+    assert.ok(Math.cos(pose.heading - turn) > .999);
+    assert.ok(Math.cos(headingAlongTravel(axis, turn - .45, pose.heading) - turn) > .999);
+    front = { ...pose, t };
+  }
+});
+
+test('travel uses current movement and ignores stale history after a stop or tracking gap', () => {
+  const measureTravel = runInContext(trackingSource + '\nmeasureTravel', createContext({}));
+  const samples = Array.from({ length: 9 }, (_, index) => ({ t: index / 30, x: index * 3, y: 16 }));
+  assert.equal(measureTravel(samples, 9 / 30, { x: 27, y: 16 }, 55), 0);
+  const stopped = [...samples, { t: .3, x: 24, y: 16 }, { t: 10 / 30, x: 24, y: 16 }];
+  assert.equal(measureTravel(stopped, 11 / 30, { x: 24, y: 16 }, 55), undefined);
+  assert.equal(measureTravel(samples, .7, { x: 68, y: 20 }, 55), undefined);
+});
+
+test('manual selection estimates the body axis and falls back to box orientation on a plain frame', () => {
+  const estimateBodyAxis = runInContext(trackingSource + '\nestimateBodyAxis', createContext({}));
+  const [x, y] = carPosition(0, 0);
+  const frame = { W: width, H: height, scale: 1, p: scene(0, 1).pixels };
+  const axis = estimateBodyAxis(frame, { x, y }, { w: 62, h: 50 });
+  assert.ok(Math.abs(axis - heading) < .08);
+  assert.equal(estimateBodyAxis({ ...frame, p: background }, { x, y }, { w: 22, h: 50 }), Math.PI / 2);
+});
+
 test('crossing cars keep separate tracks and smoke with zoom off and one read per input frame', () => {
   const app = createApp({ autoZoom: false });
   const trackFrame = start(app);
@@ -633,4 +681,72 @@ test('an old image within the maximum afterimage distance stays available', () =
   }
   assert.equal(track.samples[1].sprite.canvas, earlierImage);
   assert.equal(earlierImage.width, 32);
+});
+
+test('switching exporters after a failure disposes the first attempt and preserves its background', async () => {
+  const warnings = [];
+  const app = createApp({ autoZoom: false, warn: (...args) => warnings.push(args) });
+  start(app, 1);
+  const [track] = app.tracks();
+  const renderer = app.createDriveFrameRenderer();
+  const image = recordSpriteFrame(app, renderer, track, 0, 50, 0);
+  const background = app.analysisBackground();
+  let fellBack = false;
+  await app.exportWith(async () => {
+    throw new Error('simulated decoder failure');
+  }, async () => {
+    fellBack = true;
+    assert.equal(app.analysisBackground(), background);
+    assert.equal(app.tracks().length, 0);
+    assert.equal(app.preparedVideo(), null);
+    assert.equal(image.width, 0);
+    assert.equal(track.samples[0].sprite, null);
+  });
+  assert.ok(fellBack);
+  assert.equal(warnings.length, 1);
+});
+
+test('real-time recording releases its stream and canvas even if recorder startup throws', () => {
+  let streamStops = 0;
+  class Recorder {
+    state = 'inactive';
+    start() { throw new Error('start failed'); }
+  }
+  const app = createApp({ Recorder });
+  const canvas = {
+    width: 640, height: 240, getContext: () => ({}),
+    captureStream: () => ({ getTracks: () => [{ stop() { streamStops++; } }] }),
+  };
+  assert.throws(() => app.openRealtimeRecorder(canvas, 'video/mp4', 30), /start failed/);
+  assert.equal(streamStops, 1);
+  assert.equal(canvas.width, 0);
+  assert.equal(canvas.height, 0);
+});
+
+test('real-time recording returns its last chunk and cleanup can be called twice', async () => {
+  let streamStops = 0, recorderStops = 0;
+  class Recorder {
+    state = 'inactive';
+    start() { this.state = 'recording'; }
+    stop() {
+      this.state = 'inactive';
+      recorderStops++;
+      this.ondataavailable?.({ data: new Blob(['test video']) });
+      this.onstop?.();
+    }
+  }
+  const app = createApp({ Recorder });
+  const canvas = {
+    width: 640, height: 240, getContext: () => ({}),
+    captureStream: () => ({ getTracks: () => [{ stop() { streamStops++; } }] }),
+  };
+  const recording = app.openRealtimeRecorder(canvas, 'video/mp4', 30);
+  const output = await recording.finish();
+  assert.equal(output.type, 'video/mp4');
+  assert.equal(await output.text(), 'test video');
+  recording.close();
+  recording.close();
+  assert.equal(recorderStops, 1);
+  assert.equal(streamStops, 1);
+  assert.equal(canvas.width, 0);
 });

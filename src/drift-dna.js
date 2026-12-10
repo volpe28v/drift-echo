@@ -1,5 +1,5 @@
 (()=>{const $=id=>document.getElementById(id),v=$('video'),ov=$('overlay'),o=ov.getContext('2d'),cv=document.createElement('canvas'),cx=cv.getContext('2d',{willReadFrequently:true}),pendingVideoFrames=new Set(),nativeVideoFrameCallback=v.requestVideoFrameCallback?.bind(v);if(nativeVideoFrameCallback)v.requestVideoFrameCallback=callback=>{let id=nativeVideoFrameCallback((...args)=>{pendingVideoFrames.delete(id);callback(...args)});pendingVideoFrames.add(id);return id};const clearPendingVideoFrames=()=>{pendingVideoFrames.forEach(id=>v.cancelVideoFrameCallback?.(id));pendingVideoFrames.clear()};let roi=null,mode=null,objectURL=null,backgroundFrame=null,backgroundSurface=null,isAnalyzing=false,introOverlay=null;
-const state=t=>$('setupStatus').textContent=t; const norm=a=>Math.atan2(Math.sin(a),Math.cos(a));
+const state=t=>$('setupStatus').textContent=t;
 function size(){let r=v.getBoundingClientRect(),box=$('box').getBoundingClientRect();ov.width=Math.round(r.width*devicePixelRatio);ov.height=Math.round(r.height*devicePixelRatio);ov.style.width=r.width+'px';ov.style.height=r.height+'px';ov.style.left=(r.left-box.left)+'px';ov.style.top=(r.top-box.top)+'px';ov.style.right='auto';ov.style.bottom='auto';o.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);draw()}
 function pt(e){let r=ov.getBoundingClientRect();return{x:(e.clientX-r.left)/r.width*v.videoWidth,y:(e.clientY-r.top)/r.height*v.videoHeight}}
 function screen(p){let r=ov.getBoundingClientRect();return{x:p.x/v.videoWidth*r.width,y:p.y/v.videoHeight*r.height}}
@@ -172,17 +172,6 @@ function drawFollowers(time, drawFollower) {
   const delay = Number($('chaseDist').value) / 10;
   const maxGap = tracks.length === 2 ? .18 : Infinity;
   for (const track of tracks) forEachFollower(track.chase, time, count, delay, drawFollower, maxGap);
-}
-
-function sampleIndexAtOrBefore(samples, time) {
-  let low = 0;
-  let high = samples.length;
-  while (low < high) {
-    const mid = Math.floor((low + high) / 2);
-    if (samples[mid].t <= time) low = mid + 1;
-    else high = mid;
-  }
-  return low - 1;
 }
 
 function nearestSampleIndex(samples, time) {
@@ -606,7 +595,7 @@ ov.onpointerup = event => {
     const sprite = captureSprite(frame, center, undefined, capture);
     const detected = fitCarRectangle(sprite, capture.mask);
     const rectangle = detected?.usable ? detected : null;
-    const heading = rectangle?.heading ?? bodyAngle(frame, center, roi.w >= roi.h ? 0 : Math.PI / 2);
+    const heading = rectangle?.heading ?? estimateBodyAxis(frame, center, roi);
     confirmCar(roi, heading, rectangle?.length ?? Math.max(roi.w, roi.h) * .88, rectangle, sprite);
   } catch (error) {
     console.warn(error);
@@ -629,64 +618,6 @@ function grab(maxWidth = 640, source = v) {
   cx.drawImage(source, 0, 0, W, H);
   return { W, H, p: cx.getImageData(0, 0, W, H).data, scale: W / v.videoWidth };
 }
-function bodyAngle(frame,pos,fallback){let s=frame.scale,cx0=pos.x*s,cy0=pos.y*s,rx=roi.w*s*.72,ry=roi.h*s*.72,outerX=rx*1.45,outerY=ry*1.45,bg=[0,0,0],bn=0;for(let y=Math.max(0,Math.floor(cy0-outerY));y<Math.min(frame.H,Math.ceil(cy0+outerY));y+=4)for(let x=Math.max(0,Math.floor(cx0-outerX));x<Math.min(frame.W,Math.ceil(cx0+outerX));x+=4){if(Math.abs(x-cx0)<rx&&Math.abs(y-cy0)<ry)continue;let k=(y*frame.W+x)*4;bg[0]+=frame.p[k];bg[1]+=frame.p[k+1];bg[2]+=frame.p[k+2];bn++}if(!bn)return fallback;bg=bg.map(x=>x/bn);let pts=[];for(let y=Math.max(0,Math.floor(cy0-ry));y<Math.min(frame.H,Math.ceil(cy0+ry));y+=2)for(let x=Math.max(0,Math.floor(cx0-rx));x<Math.min(frame.W,Math.ceil(cx0+rx));x+=2){let k=(y*frame.W+x)*4,fromFloor=Math.hypot(frame.p[k]-bg[0],frame.p[k+1]-bg[1],frame.p[k+2]-bg[2]);if(fromFloor>48)pts.push([x,y])}if(pts.length<12)return fallback;let mx=0,my=0;pts.forEach(p=>{mx+=p[0];my+=p[1]});mx/=pts.length;my/=pts.length;let xx=0,xy=0,yy=0;pts.forEach(p=>{let x=p[0]-mx,y=p[1]-my;xx+=x*x;xy+=x*y;yy+=y*y});return .5*Math.atan2(2*xy,xx-yy)}
-function followCarRectangle(rectangle, lastFront, time) {
-  const elapsed = Math.max(0, time - lastFront.t);
-  const rotation = Math.max(-.60, Math.min(.60, lastFront.turnRate * Math.min(elapsed, .10)));
-  const prediction = norm(lastFront.heading + rotation);
-  if (!rectangle) return { heading: prediction, reliable: false };
-
-  // Project the previous front through the turn, then choose the nearest end of this rectangle.
-  const offset = .5 * norm(2 * (rectangle.heading - prediction));
-  if (Math.abs(offset) > Math.min(.62, .17 + 6 * elapsed)) {
-    return { heading: prediction, reliable: false };
-  }
-
-  const heading = norm(prediction + offset);
-  const rate = elapsed > 0 && elapsed <= .18 ? norm(heading - lastFront.heading) / elapsed : 0;
-  const turnRate = .55 * lastFront.turnRate + .45 * Math.max(-8, Math.min(8, rate));
-  return { heading, turnRate, reliable: true };
-}
-
-function headingAlongTravel(axis, travel, fallbackHeading) {
-  const projection = Math.cos(axis - travel);
-  const side = Math.abs(projection) < 1e-9 ? Math.cos(axis - fallbackHeading) : projection;
-  return norm(axis + (side < 0 ? Math.PI : 0));
-}
-
-function measureTravel(samples, time, center, carLength) {
-  if (!samples.length) return undefined;
-
-  function movement(end, endTime, span) {
-    const index = Math.max(0, sampleIndexAtOrBefore(samples, endTime - span));
-    const start = samples[index];
-    const elapsed = endTime - start.t;
-    if (elapsed < .04 || elapsed > .18) return null;
-    const dx = end.x - start.x, dy = end.y - start.y;
-    return { start, elapsed, distance: Math.hypot(dx, dy), heading: Math.atan2(dy, dx) };
-  }
-
-  // Use the short segment to distinguish current movement from stale motion before a stop.
-  const recent = movement(center, time, .048);
-  if (!recent || recent.distance < Math.max(.55, carLength * .008)) return undefined;
-
-  let chosen = movement(center, time, .09) ?? recent;
-  const clearMovement = Math.max(2.5, carLength * .055);
-  if (recent.distance >= clearMovement) {
-    const earlier = movement(recent.start, recent.start.t, .048);
-    if (earlier && earlier.distance >= clearMovement &&
-        Math.abs(norm(recent.heading - earlier.heading)) >= .16) {
-      chosen = recent;
-    }
-  } else {
-    const longer = movement(center, time, .14);
-    if (longer && Math.cos(longer.heading - recent.heading) > 0) chosen = longer;
-  }
-
-  if (chosen.distance < Math.max(1.5, carLength * .2 * chosen.elapsed)) return undefined;
-  return chosen.heading;
-}
-
 function captureSprite(frame, position, time, capture, rival) {
   const pixels = captureSpritePixels(frame, position, time, capture, { backgroundFrame, rival });
   if (!pixels) return null;
@@ -759,14 +690,18 @@ function paintIntroOverlay(ctx, elapsed) {
   if (!introOverlay) return;
   const alpha = Math.max(0, 1 - (elapsed ?? (performance.now() - introOverlay.start)) / introOverlay.duration);
   if (!alpha) {
-    releaseCanvas(introOverlay.card);
-    introOverlay = null;
+    releaseIntroOverlay();
     return;
   }
   ctx.save();
   ctx.globalAlpha = alpha;
   ctx.drawImage(introOverlay.card, 0, 0);
   ctx.restore();
+}
+
+function releaseIntroOverlay() {
+  releaseCanvas(introOverlay?.card);
+  introOverlay = null;
 }
 $('trailLen').oninput = event => {
   $('trailLenVal').textContent = `車体 ${event.target.value} 台分`;
@@ -947,7 +882,7 @@ function createDriveTracker(interval) {
       const speed = Math.hypot(vx, vy);
       const travel = measuredTravel ?? previous?.travel ?? heading;
       const drift = measuredTravel === undefined ? 0
-        : Math.max(-90, Math.min(90, norm(heading - measuredTravel) * 180 / Math.PI));
+        : Math.max(-90, Math.min(90, normalizeAngle(heading - measuredTravel) * 180 / Math.PI));
       const pathDistance = (previous?.pathDistance ?? 0) + Math.hypot(dx, dy);
       const trackingValid = sprite !== null && measuredTravel !== undefined;
       const sample = { index: track.samples.length, t: time, x: center.x, y: center.y, heading, travel, speed, pathDistance, drift,
@@ -1099,12 +1034,11 @@ async function exportFrameByFrame(originalFile) {
     if (index !== frameCount) throw new Error('Input ended before all output frames were written');
     trackDriveFrame = null;
 
-    releaseCanvas(introOverlay?.card);
-    introOverlay = null;
+    releaseIntroOverlay();
     await fadeTrailOut(canvas, rate, { source, animate, preview: false });
     releaseCanvas(source);
     await appendEndCard(canvas, animate);
-    releaseAnalysisImages();
+    releaseAnalysisImages({ keepBackground: true });
     preparedMp4 = await session.finish();
     const sourceStart = session.sourceStart;
     await session.close();
@@ -1114,8 +1048,7 @@ async function exportFrameByFrame(originalFile) {
     return true;
   } finally {
     frameExportInProgress = false;
-    releaseCanvas(introOverlay?.card);
-    introOverlay = null;
+    releaseIntroOverlay();
     try {
       await session?.close();
     } finally {
@@ -1125,17 +1058,71 @@ async function exportFrameByFrame(originalFile) {
 }
 
 async function analyzeAndExport(originalFile) {
-  const savedBackground = backgroundFrame;
   try {
     if (await exportFrameByFrame(originalFile)) return;
   } catch (error) {
     console.warn('Frame export failed, falling back to real-time recording:', error);
     preparedMp4 = null;
-    releaseAnalysisImages();
-    backgroundFrame = savedBackground;
+    releaseAnalysisImages({ keepBackground: true });
     tracks = [];
   }
   await exportInRealTime(originalFile);
+}
+
+function openRealtimeRecorder(canvas, type, rate) {
+  let stream, recorder;
+  const chunks = [];
+  function close() {
+    try {
+      if (recorder) {
+        recorder.ondataavailable = recorder.onstop = recorder.onerror = null;
+        if (recorder.state !== 'inactive') recorder.stop();
+      }
+    } finally {
+      recorder = null;
+      stream?.getTracks().forEach(track => track.stop());
+      stream = null;
+      chunks.length = 0;
+      releaseCanvas(canvas);
+    }
+  }
+
+  try {
+    const ctx = canvas.getContext('2d');
+    stream = canvas.captureStream(rate);
+    recorder = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 16000000 });
+    recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
+    const done = new Promise(resolve => {
+      recorder.onstop = () => {
+        const result = new Blob(chunks, { type: 'video/mp4' });
+        chunks.length = 0;
+        resolve(result);
+      };
+      recorder.onerror = () => resolve(null);
+    });
+    const startedAt = performance.now();
+    recorder.start();
+    return {
+      canvas, ctx, startedAt, close,
+      async finish() {
+        if (recorder.state !== 'inactive') recorder.stop();
+        let timeout;
+        try {
+          return await Promise.race([
+            done,
+            new Promise((_, reject) => {
+              timeout = setTimeout(() => reject(new Error('MP4 recorder did not finish')), 15000);
+            }),
+          ]);
+        } finally {
+          clearTimeout(timeout);
+        }
+      },
+    };
+  } catch (error) {
+    close();
+    throw error;
+  }
 }
 
 async function exportInRealTime(originalFile) {
@@ -1151,7 +1138,6 @@ async function exportInRealTime(originalFile) {
   v.playbackRate = 1;
 
   let exporter;
-  let recordStart;
   let driveStart;
   let lastSample = -Infinity;
   let nextProgressAt = 0;
@@ -1166,25 +1152,9 @@ async function exportInRealTime(originalFile) {
       const canvas = document.createElement('canvas');
       canvas.width = v.videoWidth;
       canvas.height = v.videoHeight;
-      const ctx = canvas.getContext('2d');
       const card = introCard(canvas);
-      const stream = canvas.captureStream(rate);
-      exporter = { canvas, ctx, stream };
-      const recorder = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: 16000000 });
-      exporter.recorder = recorder;
-      const chunks = exporter.chunks = [];
-      recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
-      exporter.done = new Promise(resolve => {
-        recorder.onstop = () => {
-          const result = new Blob(chunks, { type: 'video/mp4' });
-          chunks.length = 0;
-          resolve(result);
-        };
-        recorder.onerror = () => resolve(null);
-      });
-      recordStart = performance.now();
-      recorder.start();
       introOverlay = { card, start: null, duration: 1000 };
+      exporter = openRealtimeRecorder(canvas, type, rate);
       await appendIntro(canvas, card);
     }
 
@@ -1238,7 +1208,7 @@ async function exportInRealTime(originalFile) {
             const now = performance.now();
             if (driveStart === undefined) {
               // Map source time zero onto the recorded canvas timeline.
-              driveStart = Math.max(0, (now - recordStart) / 1000 - time);
+              driveStart = Math.max(0, (now - exporter.startedAt) / 1000 - time);
               introOverlay.start = now;
             }
             previewPainted = renderer.paintRecording(exporter.ctx, frame, { copyPreview: Boolean(crop) });
@@ -1262,25 +1232,12 @@ async function exportInRealTime(originalFile) {
 
     let message = 'このブラウザではMP4を書き出せません。';
     if (exporter) {
-      releaseCanvas(introOverlay?.card);
-      introOverlay = null;
+      releaseIntroOverlay();
       await fadeTrailOut(exporter.canvas, rate);
       await appendEndCard(exporter.canvas);
       releaseAnalysisImages();
-      if (exporter.recorder.state !== 'inactive') exporter.recorder.stop();
-      let finishTimer;
-      try {
-        preparedMp4 = await Promise.race([
-          exporter.done,
-          new Promise((_, reject) => {
-            finishTimer = setTimeout(() => reject(new Error('MP4 recorder did not finish')), 15000);
-          }),
-        ]);
-      } finally {
-        clearTimeout(finishTimer);
-      }
-      exporter.stream.getTracks().forEach(track => track.stop());
-      releaseCanvas(exporter.canvas);
+      preparedMp4 = await exporter.finish();
+      exporter.close();
       message = await completeVideoExport(originalFile, driveStart);
     }
     if (!exporter && isStrobeSelected()) {
@@ -1294,16 +1251,8 @@ async function exportInRealTime(originalFile) {
     cancelAnimationFrame(animationFrame);
     clearPendingVideoFrames();
     v.pause();
-    if (exporter) {
-      const { recorder, stream, canvas, chunks } = exporter;
-      if (recorder) {
-        recorder.ondataavailable = recorder.onstop = recorder.onerror = null;
-        if (recorder.state !== 'inactive') recorder.stop();
-      }
-      stream.getTracks().forEach(track => track.stop());
-      if (chunks) chunks.length = 0;
-      releaseCanvas(canvas);
-    }
+    releaseIntroOverlay();
+    exporter?.close();
   }
 }
 function releaseCanvas(canvas) {
@@ -1314,7 +1263,7 @@ function releaseSprite(sprite) {
   releaseCanvas(sprite?.canvas);
 }
 
-function releaseAnalysisImages() {
+function releaseAnalysisImages({ keepBackground = false } = {}) {
   dualZoom = null;
   for (const track of tracks) {
     track.motion = track.director = track.smoke = track.mask = track.workspace = null;
@@ -1327,7 +1276,8 @@ function releaseAnalysisImages() {
   smokeTextures?.forEach(releaseCanvas);
   smokeTextures = null;
   releaseCanvas(backgroundSurface);
-  backgroundFrame = backgroundSurface = null;
+  backgroundSurface = null;
+  if (!keepBackground) backgroundFrame = null;
   releaseCanvas(cv);
 }
 function medianByte(values, buckets) {
@@ -1597,7 +1547,7 @@ $('analyze').onclick = async () => {
   $('boxBtn').disabled = true;
   $('saveStatus').textContent = '';
   preparedMp4 = null;
-  introOverlay = null;
+  releaseIntroOverlay();
   tracks = [];
   isAnalyzing = true;
   ready();
@@ -1616,8 +1566,7 @@ $('analyze').onclick = async () => {
     $('progress').textContent = '';
   } finally {
     releaseAnalysisImages();
-    releaseCanvas(introOverlay?.card);
-    introOverlay = null;
+    releaseIntroOverlay();
     isAnalyzing = false;
     roi = selectedCars[carSlot]?.box ?? null;
     if (v.currentTime > .02) v.currentTime = Math.min(.01, v.duration / 2);

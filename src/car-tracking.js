@@ -177,3 +177,118 @@ function chooseCarObservations(tracks, lastFrame, frame, time, interval, recover
   }
   return observations;
 }
+
+function sampleIndexAtOrBefore(samples, time) {
+  let low = 0;
+  let high = samples.length;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (samples[mid].t <= time) low = mid + 1;
+    else high = mid;
+  }
+  return low - 1;
+}
+
+function normalizeAngle(angle) {
+  return Math.atan2(Math.sin(angle), Math.cos(angle));
+}
+
+function followCarRectangle(rectangle, lastFront, time) {
+  const elapsed = Math.max(0, time - lastFront.t);
+  const rotation = Math.max(-.60, Math.min(.60, lastFront.turnRate * Math.min(elapsed, .10)));
+  const prediction = normalizeAngle(lastFront.heading + rotation);
+  if (!rectangle) return { heading: prediction, reliable: false };
+
+  // Project the previous front through the turn, then choose the nearest end of this rectangle.
+  const offset = .5 * normalizeAngle(2 * (rectangle.heading - prediction));
+  if (Math.abs(offset) > Math.min(.62, .17 + 6 * elapsed)) {
+    return { heading: prediction, reliable: false };
+  }
+
+  const heading = normalizeAngle(prediction + offset);
+  const rate = elapsed > 0 && elapsed <= .18 ? normalizeAngle(heading - lastFront.heading) / elapsed : 0;
+  const turnRate = .55 * lastFront.turnRate + .45 * Math.max(-8, Math.min(8, rate));
+  return { heading, turnRate, reliable: true };
+}
+
+function headingAlongTravel(axis, travel, fallbackHeading) {
+  const projection = Math.cos(axis - travel);
+  const side = Math.abs(projection) < 1e-9 ? Math.cos(axis - fallbackHeading) : projection;
+  return normalizeAngle(axis + (side < 0 ? Math.PI : 0));
+}
+
+function estimateBodyAxis({ W, H, p, scale }, center, box) {
+  const fallback = box.w >= box.h ? 0 : Math.PI / 2;
+  const centerX = center.x * scale, centerY = center.y * scale;
+  const radiusX = box.w * scale * .72, radiusY = box.h * scale * .72;
+  const outerX = radiusX * 1.45, outerY = radiusY * 1.45;
+  let red = 0, green = 0, blue = 0, count = 0;
+  for (let y = Math.max(0, Math.floor(centerY - outerY)); y < Math.min(H, Math.ceil(centerY + outerY)); y += 4) {
+    for (let x = Math.max(0, Math.floor(centerX - outerX)); x < Math.min(W, Math.ceil(centerX + outerX)); x += 4) {
+      if (Math.abs(x - centerX) < radiusX && Math.abs(y - centerY) < radiusY) continue;
+      const offset = (y * W + x) * 4;
+      red += p[offset];
+      green += p[offset + 1];
+      blue += p[offset + 2];
+      count++;
+    }
+  }
+  if (!count) return fallback;
+  const bgR = red / count, bgG = green / count, bgB = blue / count;
+
+  const points = [];
+  let sumX = 0, sumY = 0;
+  for (let y = Math.max(0, Math.floor(centerY - radiusY)); y < Math.min(H, Math.ceil(centerY + radiusY)); y += 2) {
+    for (let x = Math.max(0, Math.floor(centerX - radiusX)); x < Math.min(W, Math.ceil(centerX + radiusX)); x += 2) {
+      const offset = (y * W + x) * 4;
+      const fromFloor = Math.hypot(p[offset] - bgR, p[offset + 1] - bgG, p[offset + 2] - bgB);
+      if (fromFloor <= 48) continue;
+      points.push([x, y]);
+      sumX += x;
+      sumY += y;
+    }
+  }
+  if (points.length < 12) return fallback;
+  const meanX = sumX / points.length, meanY = sumY / points.length;
+  let xx = 0, xy = 0, yy = 0;
+  for (const [x, y] of points) {
+    const dx = x - meanX, dy = y - meanY;
+    xx += dx * dx;
+    xy += dx * dy;
+    yy += dy * dy;
+  }
+  return .5 * Math.atan2(2 * xy, xx - yy);
+}
+
+function measureTravel(samples, time, center, carLength) {
+  if (!samples.length) return undefined;
+
+  function movement(end, endTime, span) {
+    const index = Math.max(0, sampleIndexAtOrBefore(samples, endTime - span));
+    const start = samples[index];
+    const elapsed = endTime - start.t;
+    if (elapsed < .04 || elapsed > .18) return null;
+    const dx = end.x - start.x, dy = end.y - start.y;
+    return { start, elapsed, distance: Math.hypot(dx, dy), heading: Math.atan2(dy, dx) };
+  }
+
+  // Use the short segment to distinguish current movement from stale motion before a stop.
+  const recent = movement(center, time, .048);
+  if (!recent || recent.distance < Math.max(.55, carLength * .008)) return undefined;
+
+  let chosen = movement(center, time, .09) ?? recent;
+  const clearMovement = Math.max(2.5, carLength * .055);
+  if (recent.distance >= clearMovement) {
+    const earlier = movement(recent.start, recent.start.t, .048);
+    if (earlier && earlier.distance >= clearMovement &&
+        Math.abs(normalizeAngle(recent.heading - earlier.heading)) >= .16) {
+      chosen = recent;
+    }
+  } else {
+    const longer = movement(center, time, .14);
+    if (longer && Math.cos(longer.heading - recent.heading) > 0) chosen = longer;
+  }
+
+  if (chosen.distance < Math.max(1.5, carLength * .2 * chosen.elapsed)) return undefined;
+  return chosen.heading;
+}
