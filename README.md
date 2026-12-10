@@ -32,6 +32,8 @@ npm ci
 npm run build
 ```
 
+`npm test` で、2台の追跡、ズームの維持時間、煙の減衰を合成フレームで確認できます。
+
 音声合成には [Mediabunny 1.66.5（MPL-2.0）](https://www.npmjs.com/package/mediabunny/v/1.66.5) を同梱しています。
 
 生成先：

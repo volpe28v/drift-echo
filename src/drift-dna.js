@@ -55,7 +55,7 @@ function updateDualZoom(time) {
   for (const track of tracks) {
     const at = track.director.zoomProposalAt;
     if (at === null || at < dualZoom.wideUntil || time - at > .075) continue;
-    if (!chosen || track.director.zoomAngle > chosen.director.zoomAngle) chosen = track;
+    if (!chosen || track.motion.angle > chosen.motion.angle) chosen = track;
   }
   if (!chosen) return;
 
@@ -154,36 +154,6 @@ function drawRecordedPreview(canvas) {
   o.restore();
 }
 
-function forEachAutoTrailSprite(track, time, opacity, visitSprite) {
-  const { director: autoDirector, samples: data } = track;
-  if (!autoDirector) return false;
-  const { distance: trailDistance, alpha, since, ink } = autoDirector.frame(time);
-  const maxDistance = trailDistance * opacity;
-  const spacing = autoDirector.carLength * .2;
-  const index = sampleIndexAtOrBefore(data, time);
-  if (alpha * opacity <= .015 || maxDistance <= spacing || index < 1) return false;
-
-  const distanceNow = data[index].pathDistance;
-  let lastDistance = 0;
-  for (let i = index - 1; i >= 0; i--) {
-    const { t, pathDistance, sprite } = data[i];
-    const distance = distanceNow - pathDistance;
-    // Bound the history even when the car has barely moved, and skip tracking gaps.
-    if (t < since || time - t > 9 || data[i + 1].t - t > .18 || distance >= maxDistance) break;
-    if (!sprite || distance - lastDistance < spacing) continue;
-    lastDistance = distance;
-    const fade = 1 - distance / maxDistance;
-    const toned = .68 * (1 - ink) + .98 * (.44 + .56 * fade) * ink;
-    if (visitSprite(sprite, toned * alpha * opacity * fade, distance)) return true;
-  }
-  return false;
-}
-
-function hasLongAutoTrail(track, time) {
-  const minimum = track.shape.length * .45;
-  return forEachAutoTrailSprite(track, time, 1, (_sprite, alpha, distance) => distance >= minimum && alpha >= .08);
-}
-
 function forEachFollower(samples, time, count, delay, drawFollower, maxGap) {
   for (let car = count; car >= 1; car--) {
     const target = time - car * delay;
@@ -223,6 +193,7 @@ function nearestSampleIndex(samples, time) {
 }
 
 const strobeInterval = .25;
+const endTrailStride = 3;
 
 function collectStrobeStamps(track, samples, time, carLength) {
   const minMovement = Math.max(2, carLength * .025);
@@ -240,6 +211,7 @@ function collectStrobeStamps(track, samples, time, carLength) {
     // Keep the frame cadence, skipping positions too close to the last actual stamp.
     const previous = track.stamps[track.stamps.length - 1]?.sample;
     if (previous && Math.hypot(sample.x - previous.x, sample.y - previous.y) < minSpacing) continue;
+    sample.strobeAt = stampTime;
     track.stamps.push({ t: stampTime, sample });
   }
 }
@@ -270,6 +242,38 @@ function updateStrobeTracks(time) {
     if (time >= track.strobe.nextSlot * strobeInterval) {
       collectStrobeStamps(track.strobe, track.samples, time, track.shape.length);
     }
+  }
+}
+
+function releaseExpiredTrackImages(track, time, { recentSeconds, strobeSeconds, trailLengths }) {
+  const { samples, chase, strobe, shape } = track;
+  const current = samples.at(-1);
+  if (!current) return;
+
+  const recentCutoff = time - recentSeconds;
+  // Single-car follow can reuse the last available image before its requested time.
+  const chaseAnchor = chase[sampleIndexAtOrBefore(chase, recentCutoff)];
+  const strobeCutoff = time - strobeSeconds;
+  const trailDistance = shape.length * trailLengths;
+
+  // Keep all observations for the final trail's spacing and opacity.
+  while (track.spriteReleaseIndex < samples.length - 1) {
+    const index = track.spriteReleaseIndex;
+    const sample = samples[index];
+    if (sample.t >= recentCutoff || sample === chaseAnchor ||
+        current.pathDistance - sample.pathDistance <= trailDistance) break;
+    track.spriteReleaseIndex++;
+    if (index % endTrailStride === 0 || sample.strobeAt > strobeCutoff) continue;
+    releaseSprite(sample.sprite);
+    sample.sprite = null;
+  }
+
+  // A stamp can outlive the frame's use in other modes.
+  while (strobe.expiredCount < strobe.stamps.length && strobe.stamps[strobe.expiredCount].t <= strobeCutoff) {
+    const { sample } = strobe.stamps[strobe.expiredCount++];
+    if (sample.index >= track.spriteReleaseIndex || sample.index % endTrailStride === 0) continue;
+    releaseSprite(sample.sprite);
+    sample.sprite = null;
   }
 }
 
@@ -753,40 +757,6 @@ function grab(maxWidth = 640, source = v) {
   cx.drawImage(source, 0, 0, W, H);
   return { W, H, p: cx.getImageData(0, 0, W, H).data, scale: W / v.videoWidth };
 }
-function motionCar(last, frame, expected, box, rival) {
-  if (!last) return null;
-  const scale = frame.scale;
-  const centerX = expected.x * scale, centerY = expected.y * scale;
-  const radius = Math.max(box.w, box.h) * scale * (rival ? 1.65 : 2.6);
-  const left = Math.max(1, Math.floor(centerX - radius));
-  const right = Math.min(frame.W - 1, Math.ceil(centerX + radius));
-  const top = Math.max(1, Math.floor(centerY - radius));
-  const bottom = Math.min(frame.H - 1, Math.ceil(centerY + radius));
-  const otherX = rival ? rival.x * scale : centerX;
-  const otherY = rival ? rival.y * scale : centerY;
-  const splitX = (centerX + otherX) / 2, splitY = (centerY + otherY) / 2;
-  const normalX = otherX - centerX, normalY = otherY - centerY;
-  const background = rival && backgroundFrame?.W === frame.W && backgroundFrame?.H === frame.H
-    ? backgroundFrame.p : null;
-  let sum = 0, mx = 0, my = 0, n = 0;
-  for (let y = top; y < bottom; y += 2) {
-    for (let x = left; x < right; x += 2) {
-      if (rival && (x - splitX) * normalX + (y - splitY) * normalY > 0) continue;
-      const k = (y * frame.W + x) * 4;
-      const r = frame.p[k], g = frame.p[k + 1], b = frame.p[k + 2];
-      const change = Math.abs(r - last.p[k]) + Math.abs(g - last.p[k + 1]) + Math.abs(b - last.p[k + 2]);
-      if (change <= 74) continue;
-      if (background && Math.abs(r - background[k]) + Math.abs(g - background[k + 1]) + Math.abs(b - background[k + 2]) < 42) continue;
-      const near = Math.hypot(x - centerX, y - centerY);
-      const weight = change * Math.max(.08, 1 - near / radius);
-      sum += weight;
-      mx += x * weight;
-      my += y * weight;
-      n++;
-    }
-  }
-  return n < 9 || !sum ? null : { x: mx / sum / scale, y: my / sum / scale, n };
-}
 function bodyAngle(frame,pos,fallback){let s=frame.scale,cx0=pos.x*s,cy0=pos.y*s,rx=roi.w*s*.72,ry=roi.h*s*.72,outerX=rx*1.45,outerY=ry*1.45,bg=[0,0,0],bn=0;for(let y=Math.max(0,Math.floor(cy0-outerY));y<Math.min(frame.H,Math.ceil(cy0+outerY));y+=4)for(let x=Math.max(0,Math.floor(cx0-outerX));x<Math.min(frame.W,Math.ceil(cx0+outerX));x+=4){if(Math.abs(x-cx0)<rx&&Math.abs(y-cy0)<ry)continue;let k=(y*frame.W+x)*4;bg[0]+=frame.p[k];bg[1]+=frame.p[k+1];bg[2]+=frame.p[k+2];bn++}if(!bn)return fallback;bg=bg.map(x=>x/bn);let pts=[];for(let y=Math.max(0,Math.floor(cy0-ry));y<Math.min(frame.H,Math.ceil(cy0+ry));y+=2)for(let x=Math.max(0,Math.floor(cx0-rx));x<Math.min(frame.W,Math.ceil(cx0+rx));x+=2){let k=(y*frame.W+x)*4,fromFloor=Math.hypot(frame.p[k]-bg[0],frame.p[k+1]-bg[1],frame.p[k+2]-bg[2]);if(fromFloor>48)pts.push([x,y])}if(pts.length<12)return fallback;let mx=0,my=0;pts.forEach(p=>{mx+=p[0];my+=p[1]});mx/=pts.length;my/=pts.length;let xx=0,xy=0,yy=0;pts.forEach(p=>{let x=p[0]-mx,y=p[1]-my;xx+=x*x;xy+=x*y;yy+=y*y});return .5*Math.atan2(2*xy,xx-yy)}
 function fitCarRectangle(sprite, mask, expectedLength) {
   if (!sprite || !mask) return null;
@@ -1131,6 +1101,7 @@ async function saveVideo(blob, name) {
 }
 function paintAfterimages(ctx, time, opacity = 1, extent = 1) {
   const drawSprite = ({ sprite }, alpha) => {
+    if (!sprite) return;
     ctx.globalAlpha = alpha;
     ctx.drawImage(sprite.canvas, sprite.x - sprite.w / 2, sprite.y - sprite.h / 2, sprite.w, sprite.h);
   };
@@ -1292,157 +1263,35 @@ function carChroma(sprite) {
   return total ? [r / total, g / total, b / total] : null;
 }
 
-function findMovingComponents(last, frame, recovery) {
-  if (backgroundFrame?.W !== frame.W || backgroundFrame?.H !== frame.H) return [];
-  const stride = 3;
-  const width = Math.ceil(frame.W / stride), height = Math.ceil(frame.H / stride);
-  const area = width * height;
-  if (recovery.mask?.length !== area) {
-    recovery.mask = new Uint8Array(area);
-    recovery.queue = new Int32Array(area);
-  }
-  const { mask, queue } = recovery;
-  const bg = backgroundFrame.p, pixels = frame.p, previous = last.p;
-  for (let y = 0; y < height; y++) {
-    const offset = y * stride * frame.W * 4;
-    for (let x = 0; x < width; x++) {
-      const k = offset + x * stride * 4;
-      const r = pixels[k], g = pixels[k + 1], b = pixels[k + 2];
-      const change = Math.abs(r - bg[k]) + Math.abs(g - bg[k + 1]) + Math.abs(b - bg[k + 2]);
-      const moving = change >= 65 &&
-        Math.abs(r - previous[k]) + Math.abs(g - previous[k + 1]) + Math.abs(b - previous[k + 2]) >= 66;
-      mask[y * width + x] = change < 65 ? 0 : moving ? 2 : 1;
-    }
-  }
-
-  const result = [];
-  const offsets = [-1, 1, -width, width];
-  for (let start = 0; start < area; start++) {
-    if (!mask[start] || (mask[start] & 4)) continue;
-    let count = 1, changed = 0, sumX = 0, sumY = 0, r = 0, g = 0, b = 0;
-    let left = width, right = 0, top = height, bottom = 0;
-    queue[0] = start;
-    mask[start] |= 4;
-    for (let i = 0; i < count; i++) {
-      const at = queue[i], x = at % width, y = Math.floor(at / width);
-      if (mask[at] & 2) changed++;
-      sumX += x;
-      sumY += y;
-      left = Math.min(left, x);
-      right = Math.max(right, x);
-      top = Math.min(top, y);
-      bottom = Math.max(bottom, y);
-      const k = (y * frame.W + x) * stride * 4;
-      r += pixels[k]; g += pixels[k + 1]; b += pixels[k + 2];
-      for (let side = 0; side < 4; side++) {
-        if ((side === 0 && x === 0) || (side === 1 && x === width - 1) ||
-            (side === 2 && y === 0) || (side === 3 && y === height - 1)) continue;
-        const neighbor = at + offsets[side];
-        if (!mask[neighbor] || (mask[neighbor] & 4)) continue;
-        mask[neighbor] |= 4;
-        queue[count++] = neighbor;
-      }
-    }
-    if (count < 7 || changed < Math.max(3, count * .06)) continue;
-    const length = Math.max(right - left + 1, bottom - top + 1) * stride / frame.scale;
-    const breadth = Math.min(right - left + 1, bottom - top + 1) * stride / frame.scale;
-    const total = r + g + b;
-    result.push({
-      x: sumX / count * stride / frame.scale, y: sumY / count * stride / frame.scale,
-      n: changed, length, breadth, chroma: total ? [r / total, g / total, b / total] : null, recovered: true,
-    });
-  }
-  return result;
-}
-
-function recoverCarObservations(components, predicted, observations, stale, time, separation) {
-  const choices = tracks.map((track, i) => {
-    if (!stale[i]) return [{ car: observations[i], score: 0 }];
-    const guess = predicted[i], length = track.shape.length;
-    const since = time - (track.samples.at(-1)?.t ?? 0);
-    const radius = 1.7 + Math.min(4.5, since * 3.5);
-    const other = observations[1 - i];
-    const candidates = [];
-    for (const car of components) {
-      if (car.length < length * .28 || car.length > length * 1.65 || car.breadth < track.shape.breadth * .24) continue;
-      if (other && Math.hypot(car.x - other.x, car.y - other.y) < separation) continue;
-      const distance = Math.hypot(car.x - guess.x, car.y - guess.y) / length;
-      if (distance > radius) continue;
-      const a = track.chroma, b = car.chroma;
-      const difference = a && b ? Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) : 0;
-      if (difference > .23) continue;
-      const score = distance / radius + difference * 4 + Math.abs(car.length / length - 1) * .22;
-      if (score < 1.15) candidates.push({ car, score });
-    }
-    candidates.sort((a, b) => a.score - b.score);
-    return [...candidates.slice(0, 5), { car: null, score: 1.22 }];
+function updateCarEffects(track, sample) {
+  const { motion, director, smoke, samples } = track;
+  motion.update(sample, sample.trackingValid);
+  director.update(sample, motion, samples, {
+    zoomEnabled: isAutoZoomEnabled(),
+    canStartZoom: hasTimeForZoom(sample.t),
   });
-  const pairs = [];
-  for (const left of choices[0]) for (const right of choices[1]) {
-    if (left.car && right.car && Math.hypot(left.car.x - right.car.x, left.car.y - right.car.y) < separation) continue;
-    pairs.push({ left: left.car, right: right.car, score: left.score + right.score });
-  }
-  pairs.sort((a, b) => a.score - b.score);
-  const best = pairs[0];
-  if (!best) return observations;
-  const close = pairs.filter(pair => pair.score - best.score < .12);
-  return [close.every(pair => pair.left === best.left) ? best.left : null,
-    close.every(pair => pair.right === best.right) ? best.right : null];
-}
-
-function chooseCarObservations(lastFrame, frame, time, interval, recovery) {
-  const twoCars = tracks.length === 2;
-  const predicted = tracks.map(track => {
-    const last = track.samples.at(-1);
-    const { x, y, w, h } = track.box;
-    if (!last) return { x: x + w / 2, y: y + h / 2 };
-    const elapsed = twoCars ? Math.min(.65, time - last.t) : interval;
-    const vx = twoCars ? track.vx : last.vx;
-    const vy = twoCars ? track.vy : last.vy;
-    return { x: last.x + vx * elapsed, y: last.y + vy * elapsed };
-  });
-  const separation = twoCars ? Math.max(4, Math.min(tracks[0].shape.length, tracks[1].shape.length) * .62) : 0;
-  const overlapping = twoCars && tracks.every(track => track.samples.length > 1) &&
-    Math.hypot(predicted[0].x - predicted[1].x, predicted[0].y - predicted[1].y) < separation;
-  const ages = twoCars ? tracks.map(track => time - (track.samples.at(-1)?.t ?? 0)) : [];
-
-  const observations = overlapping ? [null, null] : tracks.map((track, i) => {
-    if (ages[i] > .32) return null;
-    const guess = predicted[i];
-    const observed = motionCar(lastFrame, frame, guess, track.box, predicted[1 - i]);
-    if (twoCars && observed && Math.hypot(observed.x - guess.x, observed.y - guess.y) > track.shape.length) return null;
-    return observed;
-  });
-  if (twoCars && observations.every(Boolean) &&
-      Math.hypot(observations[0].x - observations[1].x, observations[0].y - observations[1].y) < separation) {
-    observations.fill(null);
-  }
-  // Even if both predictions are stuck at the same point, inspect the image after a short gap.
-  const stale = twoCars && ages.map((age, i) => age > .18 && !observations[i]);
-  if (lastFrame && stale && stale.some(Boolean) && time >= recovery.nextAt) {
-    recovery.nextAt = time + .2;
-    return recoverCarObservations(findMovingComponents(lastFrame, frame, recovery), predicted, observations, stale, time, separation);
-  }
-  return observations;
+  smoke.update(samples, motion.angle, motion.length, sample.trackingValid,
+    isAutoSelected() && motion.driveStartedAt !== null, smokeAmount, smokeStartAngle);
 }
 
 function createDriveTracker(interval) {
   const twoCars = selectedCars.length === 2;
   dualZoom = twoCars ? { active: null, wideUntil: -Infinity } : null;
-  tracks = selectedCars.map(({ box, shape, heading, sprite }) => ({
-    box, shape, heading, samples: [], chase: [], strobe: { stamps: [], nextSlot: 1 },
+  const driveTracks = selectedCars.map(({ box, shape, heading, sprite }) => ({
+    box, shape, heading, samples: [], chase: [], spriteReleaseIndex: 0,
+    strobe: { stamps: [], nextSlot: 1, expiredCount: 0 },
     chroma: twoCars ? carChroma(sprite) : null,
     lastFront: { heading, t: 0, turnRate: 0 }, vx: 0, vy: 0,
+    motion: new DriftMotion(shape.length),
     director: new AutoDirector(shape.length, v.videoWidth, v.videoHeight, twoCars), smoke: new DriftSmoke(),
   }));
-  for (const track of tracks) track.hasLongTrail = time => hasLongAutoTrail(track, time);
+  tracks = driveTracks;
+  const observeCars = createCarObserver(driveTracks, interval, backgroundFrame);
 
-  let lastFrame = null;
-  const recovery = { nextAt: 0 };
   return (time, source) => {
     const frame = grab(640, source);
-    const observations = chooseCarObservations(lastFrame, frame, time, interval, recovery);
-    for (const [i, track] of tracks.entries()) {
+    const observations = observeCars(frame, time);
+    for (const [i, track] of driveTracks.entries()) {
       const car = observations[i];
       if (!car) continue;
       const carLength = track.shape.length;
@@ -1475,22 +1324,18 @@ function createDriveTracker(interval) {
         : Math.max(-90, Math.min(90, norm(heading - measuredTravel) * 180 / Math.PI));
       const pathDistance = (previous?.pathDistance ?? 0) + Math.hypot(dx, dy);
       const trackingValid = sprite !== null && measuredTravel !== undefined;
-      const sample = { t: time, x: center.x, y: center.y, heading, travel, speed, pathDistance, drift,
-        quality: car.n, vx, vy, sprite, zoomValid: !interrupted && detected?.apparentLength !== undefined &&
+      const sample = { index: track.samples.length, t: time, x: center.x, y: center.y, heading, travel, speed, pathDistance, drift,
+        quality: car.n, vx, vy, sprite, trackingValid, apparentLength: detected?.apparentLength,
+        zoomValid: !interrupted && detected?.apparentLength !== undefined &&
           center.x >= 0 && center.x < v.videoWidth && center.y >= 0 && center.y < v.videoHeight };
       track.samples.push(sample);
       if (twoCars) {
         track.vx = interrupted ? 0 : track.vx + (vx - track.vx) * .55;
         track.vy = interrupted ? 0 : track.vy + (vy - track.vy) * .55;
       }
-      const { director, smoke } = track;
-      director.update(sample, trackingValid, isAutoZoomEnabled() ? track.hasLongTrail : null,
-        detected?.apparentLength, hasTimeForZoom(time));
-      smoke.update(track.samples, director.zoomAngle, director.zoomCarLength, trackingValid,
-        isAutoSelected() && director.driveStartedAt !== null, smokeAmount, smokeStartAngle);
+      updateCarEffects(track, sample);
       if (sprite) track.chase.push(sample);
     }
-    lastFrame = frame;
   };
 }
 
@@ -1525,6 +1370,50 @@ function createFramePacer(rate) {
   };
 }
 
+function createDriveFrameRenderer() {
+  const labelWidths = new Map();
+  const maxChaseDelay = Number($('chaseCount').max) * Number($('chaseDist').max) / 10;
+  // The live preview can render just behind the frame being written.
+  const imageRetention = {
+    recentSeconds: Math.max(autoTrailHistorySeconds, maxChaseDelay) + strobeInterval,
+    strobeSeconds: Number($('strobeTime').max) + strobeInterval,
+    trailLengths: Number($('trailLen').max) * .5,
+  };
+  let nextPreviewAt = 0;
+  let hadZoomCrop = false;
+
+  return {
+    prepare(time) {
+      updateStrobeTracks(time);
+      updateDualZoom(time);
+      for (const track of tracks) releaseExpiredTrackImages(track, time, imageRetention);
+      const crop = zoomCropAt(time);
+      const hasZoomCrop = Boolean(crop);
+      const zoomChanged = hasZoomCrop !== hadZoomCrop;
+      hadZoomCrop = hasZoomCrop;
+      return { time, crop, zoomChanged, previewDue: zoomChanged || time + .0001 >= nextPreviewAt };
+    },
+
+    paintRecording(ctx, { time, crop, previewDue }, { source = v, copyPreview, introElapsed }) {
+      paintDriveFrame(ctx, time, { source, crop });
+      const previewPainted = copyPreview && previewDue;
+      if (previewPainted) {
+        // The recorded title and mode label stay off the live preview.
+        drawRecordedPreview(ctx.canvas);
+        nextPreviewAt = time + 1 / 15;
+      }
+      paintIntroOverlay(ctx, introElapsed);
+      if (!introOverlay) paintModeLabel(ctx, labelWidths);
+      return previewPainted;
+    },
+
+    paintLivePreview(time) {
+      draw(time);
+      nextPreviewAt = time + 1 / 15;
+    },
+  };
+}
+
 async function exportFrameByFrame(originalFile) {
   const rate = Number($('rate').value);
   const canvas = document.createElement('canvas');
@@ -1539,7 +1428,7 @@ async function exportFrameByFrame(originalFile) {
     const ctx = canvas.getContext('2d');
     let trackDriveFrame = createDriveTracker(1 / rate);
     const paceFrame = createFramePacer(rate);
-    const labelWidths = new Map();
+    const renderer = createDriveFrameRenderer();
     let outputIndex = 0;
     const animate = async (duration, _fps, paint) => {
       const frames = Math.ceil(duration * rate / 1000);
@@ -1555,8 +1444,7 @@ async function exportFrameByFrame(originalFile) {
     await appendIntro(canvas, introOverlay.card, animate);
     const driveStart = outputIndex / rate;
     const frameCount = Math.max(1, Math.ceil(v.duration * rate - .000001));
-    let index = 0, nextPreviewAt = 0, nextProgressAt = 0;
-    let hadZoomCrop = false;
+    let index = 0, nextProgressAt = 0;
     let source = null;
     let sourceTime;
     const progress = $('progress');
@@ -1572,17 +1460,8 @@ async function exportFrameByFrame(originalFile) {
         trackDriveFrame(time, source);
         sourceTime = sample.timestamp;
       }
-      updateStrobeTracks(time);
-      updateDualZoom(time);
-      const crop = zoomCropAt(time);
-      paintDriveFrame(ctx, time, { source, crop });
-      if (time + .0001 >= nextPreviewAt || Boolean(crop) !== hadZoomCrop) {
-        drawRecordedPreview(canvas);
-        nextPreviewAt = time + 1 / 15;
-      }
-      hadZoomCrop = Boolean(crop);
-      paintIntroOverlay(ctx, time * 1000);
-      if (!introOverlay) paintModeLabel(ctx, labelWidths);
+      const frame = renderer.prepare(time);
+      renderer.paintRecording(ctx, frame, { source, copyPreview: true, introElapsed: time * 1000 });
       await session.addFrame(outputIndex++);
       index++;
       if (time >= nextProgressAt) {
@@ -1651,10 +1530,8 @@ async function exportInRealTime(originalFile) {
   let lastSample = -Infinity;
   let nextProgressAt = 0;
   const progress = $('progress');
-  const labelWidths = new Map();
+  const renderer = createDriveFrameRenderer();
   let lastExportSlot = -1;
-  let hadZoomCrop = false;
-  let nextPreviewAt = 0;
   let animationFrame;
   let removeListeners = () => {};
 
@@ -1725,12 +1602,9 @@ async function exportInRealTime(originalFile) {
               nextProgressAt = time + .2;
             }
           }
-          updateStrobeTracks(time);
-          updateDualZoom(time);
+          const frame = renderer.prepare(time);
+          const { crop, zoomChanged, previewDue } = frame;
           let previewPainted = false;
-          const crop = zoomCropAt(time);
-          const zoomChanged = Boolean(crop) !== hadZoomCrop;
-          const previewDue = time + .0001 >= nextPreviewAt || zoomChanged;
           // Multiple source frames can fall in the same recording slot (for example, 60 fps input).
           const exportSlot = Math.floor((time + .0001) * rate);
           if (exporter && exportSlot > lastExportSlot) {
@@ -1741,24 +1615,12 @@ async function exportInRealTime(originalFile) {
               driveStart = Math.max(0, (now - recordStart) / 1000 - time);
               introOverlay.start = now;
             }
-            paintDriveFrame(exporter.ctx, time, { crop });
-            if (crop && previewDue) {
-              // Copy the finished scene before adding the recording-only title and mode label.
-              drawRecordedPreview(exporter.canvas);
-              previewPainted = true;
-            }
-            paintIntroOverlay(exporter.ctx);
-            if (!introOverlay) paintModeLabel(exporter.ctx, labelWidths);
+            previewPainted = renderer.paintRecording(exporter.ctx, frame, { copyPreview: Boolean(crop) });
           }
           if (!previewPainted && previewDue &&
               (shouldTrack || isStrobeSelected() || isAutoSelected() || crop || zoomChanged)) {
-            draw(time);
-            previewPainted = true;
+            renderer.paintLivePreview(time);
           }
-          if (previewPainted) {
-            nextPreviewAt = time + 1 / 15;
-          }
-          hadZoomCrop = Boolean(crop);
           nextFrame();
         } catch (error) {
           reject(error);
@@ -1829,7 +1691,7 @@ function releaseSprite(sprite) {
 function releaseAnalysisImages() {
   dualZoom = null;
   for (const track of tracks) {
-    track.director = track.smoke = track.mask = track.workspace = track.hasLongTrail = null;
+    track.motion = track.director = track.smoke = track.mask = track.workspace = null;
     track.chase.length = track.strobe.stamps.length = 0;
     for (const row of track.samples) {
       releaseSprite(row.sprite);
@@ -2011,7 +1873,7 @@ function endTrail(canvas) {
   ctx.globalCompositeOperation = 'multiply';
   for (const track of tracks) {
     const { samples } = track;
-    for (let i = 0; i < samples.length; i += 3) {
+    for (let i = 0; i < samples.length; i += endTrailStride) {
       const { sprite } = samples[i];
       if (!sprite) continue;
       ctx.globalAlpha = .15 + .24 * i / samples.length;

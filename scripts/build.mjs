@@ -7,12 +7,14 @@ const outputDir = new URL('../outputs/', import.meta.url);
 const pagesDir = new URL('../docs/', import.meta.url);
 
 const previewOnly = process.argv.includes('--preview-only');
-const [html, css, autoDirector, js] = await Promise.all([
+const [html, css] = await Promise.all([
   readFile(new URL('index.html', sourceDir), 'utf8'),
   readFile(new URL('style.css', sourceDir), 'utf8'),
-  readFile(new URL('auto-director.js', sourceDir), 'utf8'),
-  readFile(new URL('drift-dna.js', sourceDir), 'utf8'),
 ]);
+const scriptBlock = html.match(/(?:<script src="[\w-]+\.js"><\/script>\s*)+/)?.[0];
+if (!scriptBlock) throw new Error('Missing application scripts in src/index.html');
+const appScripts = await Promise.all(Array.from(scriptBlock.matchAll(/src="([^"]+)"/g), ([, path]) =>
+  readFile(new URL(path, sourceDir), 'utf8')));
 
 const { outputFiles } = await build({
   entryPoints: [fileURLToPath(new URL('audio-mux.mjs', sourceDir))],
@@ -30,8 +32,7 @@ const audioMux = outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
 
 const standalone = html
   .replace('<link rel="stylesheet" href="style.css">', `<style>\n${css}</style>`)
-  .replace('<script src="auto-director.js"></script><script src="drift-dna.js"></script>',
-    () => `<script>\n${audioMux}\n${autoDirector}\n${js}</script>`);
+  .replace(scriptBlock, () => `<script>\n${audioMux}\n${appScripts.join('\n')}</script>`);
 
 await mkdir(outputDir, { recursive: true });
 await writeFile(new URL('drift-dna.html', outputDir), standalone);
