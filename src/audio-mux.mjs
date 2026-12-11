@@ -1,7 +1,38 @@
 import {
-  BlobSource, BufferTarget, CanvasSink, CanvasSource, canEncodeVideo, EncodedAudioPacketSource, EncodedPacketSink,
+  BlobSource, BufferTarget, CanvasSink, CanvasSource, canEncodeVideo, Conversion, EncodedAudioPacketSource, EncodedPacketSink,
   EncodedVideoPacketSource, Input, MP4, Mp4OutputFormat, Output, QTFF,
 } from 'mediabunny';
+
+export async function addVideoCover(video, image, signal) {
+  const input = new Input({ source: new BlobSource(video), formats: [MP4, QTFF] });
+  const target = new BufferTarget();
+  const output = new Output({ target, format: new Mp4OutputFormat({ fastStart: 'in-memory' }) });
+  let conversion;
+  const cancel = () => { void conversion.cancel().catch(console.warn); };
+  try {
+    const data = new Uint8Array(await image.arrayBuffer());
+    signal.throwIfAborted();
+    conversion = await Conversion.init({
+      input,
+      output,
+      copy: { mode: 'forced' },
+      tags: tags => ({ ...tags, images: [{ data, mimeType: image.type, kind: 'coverFront' }] }),
+      showWarnings: false,
+    });
+    signal.throwIfAborted();
+    if (!conversion.isValid || conversion.discardedTracks.length) {
+      throw new Error('Could not preserve all tracks when adding the cover');
+    }
+    signal.addEventListener('abort', cancel, { once: true });
+    await conversion.execute();
+    signal.throwIfAborted();
+    return new Blob([target.buffer], { type: 'video/mp4' });
+  } finally {
+    signal.removeEventListener('abort', cancel);
+    if (conversion?.state === 'executing') await conversion.cancel();
+    input.dispose();
+  }
+}
 
 export async function addOriginalAudio(video, original, driveStart, sourceDuration, sourceStart = 0) {
   const source = new Input({ source: new BlobSource(original), formats: [MP4, QTFF] });

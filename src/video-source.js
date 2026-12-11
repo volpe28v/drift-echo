@@ -63,15 +63,20 @@ function createVideoSource(video, timeoutMs = 15000) {
     video.load();
   }
 
+  function close() {
+    if (!selected) return;
+    selected.controller.abort();
+    unload();
+    URL.revokeObjectURL(selected.url);
+    selected = null;
+  }
+
   return {
     get signal() { return selected?.controller.signal; },
+    close,
     async open(file) {
+      close();
       const entry = { url: URL.createObjectURL(file), controller: new AbortController() };
-      if (selected) {
-        selected.controller.abort();
-        unload();
-        URL.revokeObjectURL(selected.url);
-      }
       selected = entry;
       try {
         await load(entry);

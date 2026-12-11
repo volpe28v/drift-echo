@@ -7,6 +7,26 @@ const videoSource = createVideoSource(v);
 let workspacePhase = 'empty';
 let preparedMp4 = null;
 let savingVideo = null;
+let coverExport = null;
+let driveOutputStart = 0;
+const coverPicker = createCoverPicker({
+  section: $('coverPicker'),
+  video: $('coverVideo'),
+  slider: $('coverTime'),
+  timeValue: $('coverTimeValue'),
+  onChange(invalidate = true) {
+    if (invalidate && coverExport) {
+      coverExport.taggedVideo = null;
+      coverExport.skipCover = false;
+      $('saveStatus').textContent = '';
+    }
+    ready();
+  },
+  onError(error) {
+    console.warn(error);
+    $('saveStatus').textContent = 'カバーのプレビューを表示できませんでした。カバーを付けずに動画を保存できます。';
+  },
+});
 const isExporting = () => workspacePhase === 'exporting';
 const canSelectCar = () => workspacePhase === 'ready' || workspacePhase === 'complete' || workspacePhase === 'failed';
 const selectedCars = [];
@@ -375,7 +395,7 @@ $('file').onchange = async event => {
   carSlot = 0;
   manualBoxStart = roi = null;
   preparedMp4 = null;
-  savingVideo = null;
+  resetCoverExport();
   setMode(null);
   $('saveStatus').textContent = $('progress').textContent = '';
   $('fileName').textContent = file.name + ' / ' + (file.size / 1048576).toFixed(1) + ' MB';
@@ -426,7 +446,13 @@ function ready() {
   $('boxBtn').disabled = !selectable;
   $('file').disabled = isExporting();
   $('analyze').disabled = !selectable || mode !== 'tap' || !selectedCars[carSlot];
-  $('webm').disabled = !preparedMp4 || isExporting() || savingVideo === preparedMp4;
+  const saving = savingVideo !== null;
+  coverPicker.locked = saving;
+  $('webm').disabled = !preparedMp4 || isExporting() || saving || coverPicker.pending;
+  $('webm').textContent = (coverExport?.skipCover || (coverExport && !coverPicker.pending && !coverPicker.hasFrame))
+    ? 'カバーなしで動画を保存' : '動画を保存';
+  $('saveCover').hidden = !coverPicker.visible;
+  $('saveCover').disabled = saving || !coverPicker.hasFrame;
   $('png').disabled = $('csv').disabled = !selectable || !tracks.some(track => track.samples.length);
   $('firstCarBtn').hidden = !selectedCars[0] || carSlot === 0;
   $('secondCarBtn').hidden = !selectedCars[0] || carSlot === 1;
@@ -646,6 +672,7 @@ async function saveVideo(blob, name) {
   const file = new File([blob], name, { type: 'video/mp4' });
   const share = { files: [file], title: 'DRIFT ECHO' };
   if (navigator.share && navigator.canShare?.(share)) {
+    if (navigator.userActivation?.isActive === false) return 'ready';
     try {
       await navigator.share(share);
       return 'shared';
@@ -786,20 +813,65 @@ $('strobeTime').oninput = event => {
 };
 selectVisualMode($('visualMode').value);
 $('png').onclick=()=>{let c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;let z=c.getContext('2d');z.drawImage(v,0,0);paintAfterimages(z,v.currentTime);download(new Promise(r=>c.toBlob(r,'image/png')),'drift-afterimage.png')};
+function resetCoverExport() {
+  coverExport?.controller.abort();
+  coverExport = null;
+  coverPicker.close();
+  savingVideo = null;
+}
+
+$('saveCover').onclick = async () => {
+  const selection = coverExport;
+  if (!selection || $('saveCover').disabled) return;
+  savingVideo = preparedMp4;
+  ready();
+  try {
+    const image = await coverPicker.image();
+    if (coverExport !== selection) return;
+    download(image, 'drift-echo-cover.jpg');
+    $('saveStatus').textContent = 'カバー画像のダウンロードを開始しました。';
+  } catch (error) {
+    console.warn(error);
+    if (coverExport === selection) $('saveStatus').textContent = 'カバー画像を保存できませんでした。';
+  } finally {
+    if (coverExport === selection) {
+      savingVideo = null;
+      ready();
+    }
+  }
+};
+
 $('webm').onclick = async () => {
   const video = preparedMp4;
+  const selection = coverExport;
   if (!video || $('webm').disabled) return;
   const status = $('saveStatus');
   savingVideo = video;
   ready();
   status.textContent = '';
   try {
-    const result = await saveVideo(video, 'drift-afterimage.mp4');
+    if (selection && coverPicker.hasFrame && !selection.skipCover && !selection.taggedVideo) {
+      status.textContent = '選んだカバーを動画に追加中…';
+      try {
+        const image = await coverPicker.image();
+        selection.taggedVideo = await DriftAudio.addVideoCover(video, image, selection.controller.signal);
+      } catch (error) {
+        if (selection.controller.signal.aborted) return;
+        console.warn(error);
+        selection.skipCover = true;
+        status.textContent = '動画にカバーを追加できませんでした。カバー画像は別に保存できます。';
+        return;
+      }
+    }
     if (preparedMp4 !== video) return;
+    const result = await saveVideo(selection?.taggedVideo ?? video, 'drift-afterimage.mp4');
+    if (preparedMp4 !== video) return;
+    if (selection && result !== 'ready') selection.taggedVideo = null;
     status.textContent = {
       shared: '保存先への受け渡しが完了しました。',
       downloaded: 'ダウンロードを開始しました。',
       cancelled: '保存をキャンセルしました。',
+      ready: '動画の準備ができました。もう一度「動画を保存」を押して保存先を選んでください。',
     }[result];
   } catch (error) {
     console.warn(error);
@@ -907,6 +979,7 @@ async function completeVideoExport(originalFile, driveStart, sourceStart = 0) {
     preparedMp4 = null;
     throw new Error('No recording of the source video');
   }
+  driveOutputStart = driveStart;
   // Keep the video available even if the source audio format is unsupported.
   $('progress').textContent = '元の音声を合成中…';
   try {
@@ -938,6 +1011,10 @@ function resetCameraTimeline() {
   section.open = false;
   section.querySelector('.cameraTimelineBar').replaceChildren();
   section.querySelector('.cameraTimelineDetail').textContent = '';
+}
+
+function selectCoverFromTimeline(time) {
+  void coverPicker.select(driveOutputStart + time);
 }
 
 function createDriveFrameRenderer(timeline = null) {
@@ -999,7 +1076,7 @@ async function exportFrameByFrame(originalFile) {
     const ctx = canvas.getContext('2d');
     let trackDriveFrame = createDriveTracker(1 / rate);
     const paceFrame = createFramePacer(rate);
-    const timeline = createCameraTimeline($('cameraTimeline'), v.duration, autoZoomFollow);
+    const timeline = createCameraTimeline($('cameraTimeline'), v.duration, autoZoomFollow, selectCoverFromTimeline);
     const renderer = createDriveFrameRenderer(timeline);
     let outputIndex = 0;
     const animate = async (duration, _fps, paint) => {
@@ -1156,7 +1233,7 @@ async function exportInRealTime(originalFile) {
   let lastSample = -Infinity;
   let nextProgressAt = 0;
   const progress = $('progress');
-  const timeline = type ? createCameraTimeline($('cameraTimeline'), v.duration, autoZoomFollow) : null;
+  const timeline = type ? createCameraTimeline($('cameraTimeline'), v.duration, autoZoomFollow, selectCoverFromTimeline) : null;
   const renderer = createDriveFrameRenderer(timeline);
   let lastExportSlot = -1;
   let animationFrame;
@@ -1560,7 +1637,7 @@ $('analyze').onclick = async () => {
   $('saveStatus').textContent = '';
   resetCameraTimeline();
   preparedMp4 = null;
-  savingVideo = null;
+  resetCoverExport();
   releaseIntroOverlay();
   tracks = [];
   workspacePhase = 'exporting';
@@ -1596,6 +1673,10 @@ $('analyze').onclick = async () => {
     workspacePhase = finishedPhase;
     const timeline = $('cameraTimeline');
     timeline.hidden = finishedPhase !== 'complete' || !timeline.querySelector('.cameraTimelineBar').firstElementChild;
+    if (preparedMp4) {
+      coverExport = { controller: new AbortController(), taggedVideo: null, skipCover: false };
+      void coverPicker.open(preparedMp4, driveOutputStart + v.duration * .25, 1 / Number($('rate').value));
+    }
     ready();
     draw();
   }

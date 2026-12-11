@@ -18,6 +18,7 @@ const selectionSource = readFileSync(new URL('../src/car-selection.js', import.m
 const videoSourceScript = readFileSync(new URL('../src/video-source.js', import.meta.url), 'utf8');
 const cameraTimelineSource = readFileSync(new URL('../src/camera-timeline.js', import.meta.url), 'utf8');
 const introCardSource = readFileSync(new URL('../src/intro-card.js', import.meta.url), 'utf8');
+const coverPickerSource = readFileSync(new URL('../src/cover-picker.js', import.meta.url), 'utf8');
 const appSource = readFileSync(new URL('../src/drift-dna.js', import.meta.url), 'utf8');
 
 function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSource, onCanvasDraw } = {}) {
@@ -73,6 +74,16 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
     style: {},
     classList: { add() {}, remove() {}, toggle() {} },
     setAttribute() {}, getBoundingClientRect: () => ({ width, height }),
+    get valueAsNumber() { return Number(this.value); },
+  };
+  const mockCoverSource = {
+    async open() {
+      this.controller = new AbortController();
+      Object.assign(element('coverVideo'), { duration: 24, readyState: 2, seeking: false });
+    },
+    async seek(time) { element('coverVideo').currentTime = time; },
+    close() { this.controller?.abort(); },
+    get signal() { return this.controller?.signal; },
   };
   const context = createContext({
     document: { getElementById: element, createElement: createCanvas },
@@ -81,7 +92,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
       constructor(data, width, height) { Object.assign(this, { data, width, height }); }
     },
     devicePixelRatio: 1, console: { ...console, warn, error: warn },
-    MediaRecorder: Recorder, Blob, performance, setTimeout, clearTimeout, mockVideoSource,
+    MediaRecorder: Recorder, Blob, performance, setTimeout, clearTimeout, AbortController, mockVideoSource, mockCoverSource,
   });
   // Expose the real tracker and camera loop without starting playback or requiring a browser codec.
   const hooks = `
@@ -122,6 +133,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
         }
       },
       updateCameraWork, zoomCropAt, createDriveFrameRenderer, createCameraTimeline, drawFollowers, drawStrobe,
+      selectCoverFromTimeline,
       appendIntro, appendEndCard,
       setIntro(card) { introOverlay = { card, duration: 1000 }; },
       activeTrack: () => dualZoom.active?.track,
@@ -135,7 +147,10 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
     };
   `;
   runInContext([videoSourceScript, selectionSource, trackingSource, spriteSource, directorSource, cameraTimelineSource, introCardSource,
-    'Math.random = () => 0;', 'if (mockVideoSource) createVideoSource = () => mockVideoSource;'].join('\n') + '\n' +
+    coverPickerSource, 'Math.random = () => 0;',
+    `const originalVideoSource = createVideoSource;
+     createVideoSource = video => video === document.getElementById('coverVideo')
+       ? mockCoverSource : mockVideoSource ?? originalVideoSource(video);`].join('\n') + '\n' +
     appSource.replace(/\}\)\(\);\s*$/, hooks + '\n})();'), context);
   return { ...context.app, video: element('video'), overlay: element('overlay'), element, timelineChildren, reads: () => reads };
 }
@@ -1061,8 +1076,9 @@ test('export controls recover after a failed repeat and a replacement clears the
 
   const first = new Blob(['first result']);
   function recordTimeline() {
-    const timeline = app.createCameraTimeline(panel, 20, 1.2);
+    const timeline = app.createCameraTimeline(panel, 20, 1.2, app.selectCoverFromTimeline);
     timeline.record(0, null);
+    timeline.record(8, { zoom: 1.6 });
     timeline.finish();
     assert.equal(panel.hidden, true, 'the timeline stays hidden while writing');
   }
@@ -1073,10 +1089,20 @@ test('export controls recover after a failed repeat and a replacement clears the
     recordTimeline();
     return first;
   });
+  await new Promise(setImmediate);
   assert.equal(save.disabled, false);
   assert.equal(app.preparedVideo(), first);
   assert.equal(panel.hidden, false);
   assert.equal(panel.open, false);
+  assert.equal(app.element('coverVideo').currentTime, 5);
+  app.timelineChildren[1].onclick();
+  await Promise.resolve();
+  assert.equal(app.element('coverVideo').currentTime, 14);
+  assert.equal(app.element('coverTimeValue').textContent, '0:14.0');
+  app.element('coverTime').value = '10.25';
+  app.element('coverTime').oninput();
+  await Promise.resolve();
+  assert.equal(app.element('coverVideo').currentTime, 10.25);
   panel.open = true;
 
   await app.analyzeWith(async () => { throw new Error('export failed'); });
@@ -1091,6 +1117,7 @@ test('export controls recover after a failed repeat and a replacement clears the
     recordTimeline();
     return new Blob(['retry result']);
   });
+  await new Promise(setImmediate);
   assert.equal(save.disabled, false);
   assert.equal(panel.hidden, false);
   file.files = [{ name: 'second.mp4', size: 24 }];
@@ -1102,4 +1129,5 @@ test('export controls recover after a failed repeat and a replacement clears the
   assert.equal(app.element('boxBtn').disabled, false);
   assert.equal(panel.hidden, true);
   assert.equal(app.timelineChildren.length, 0);
+  assert.equal(app.element('coverPicker').hidden, true);
 });
