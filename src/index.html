@@ -9,7 +9,7 @@
 <header class="masthead">
   <h1 class="brandTitle">DRIFT <b>ECHO</b></h1>
   <p>走った軌跡を、あなただけの作品に。</p>
-  <small class="version">v0.0.24</small>
+  <small class="version">v0.0.23</small>
 </header>
 <main class="app"><aside class="panel controls">
 <div class="step"><h2>01 / 動画</h2><label class="fileLabel">動画ファイルを選択<input id="file" type="file" accept="video/mp4,video/quicktime,video/*"></label><p id="fileName">動画はまだ読み込まれていません。</p></div>
@@ -19,15 +19,51 @@
 <p class="status" id="setupStatus" role="status">動画を選ぶと、車体をタップできます。</p>
 <div class="selectionActions">
   <button id="boxBtn" type="button" hidden>手動で囲む</button>
-  <button id="firstCarBtn" type="button" hidden>1台目を指定</button>
-  <button id="secondCarBtn" type="button" hidden>2台目を追加</button>
-  <button id="removeCarBtn" type="button" hidden>2台目を外す</button>
+</div>
+<div class="groundSetup">
+  <div class="setting">
+    <label for="groundAngle">真上からの傾き</label>
+    <input id="groundAngle" type="range" min="0" max="75" step="1" value="0" aria-valuetext="0度（補正なし）" disabled>
+    <span id="groundAngleValue" class="value">0°</span>
+  </div>
+  <p>緑の矩形が車体に沿うように調整します。黄色は床のガイドです。0°は補正なしです。</p>
 </div>
 <div id="box" class="videoBox">
   <div id="empty" class="empty">動画を読み込むと、ここに走りの軌跡が現れます。</div>
   <video id="video" playsinline preload="auto"></video>
   <canvas id="overlay"></canvas>
 </div>
+<div id="liveTrackingVectors" hidden>
+  <label class="vectorOption"><input id="showVectors" type="checkbox" checked> 矩形と方向を表示</label>
+  <ul class="cameraTimelineLegend vectorLegend" aria-label="車体の診断表示">
+    <li class="detectedRectangle">検出矩形（破線は向きの推定対象外）</li>
+    <li class="frontVector">前方</li>
+    <li class="travelVector">進行方向</li>
+  </ul>
+</div>
+<details id="cameraTimeline" class="cameraTimeline" hidden>
+  <summary>走行の診断</summary>
+  <div class="cameraTimelineBar" role="group" aria-label="画角の区間"></div>
+  <div class="cameraTimelineScale"><span>0:00</span><span class="cameraTimelineDuration"></span></div>
+  <ul class="cameraTimelineLegend" role="list">
+    <li class="wide">全景 <span>1.0倍</span></li>
+    <li class="follow">追従 <span>1.2倍</span></li>
+    <li class="close">寄り <span>1.5〜2.0倍</span></li>
+  </ul>
+  <p class="cameraTimelineDetail"></p>
+  <div class="trackingTimeline" hidden>
+    <p class="trackingTime"></p>
+    <ul class="cameraTimelineLegend trackingLegend" aria-label="車体の検出状況">
+      <li class="positionDetected">位置あり</li>
+      <li class="bodyDetected">車体のみ</li>
+      <li class="notDetected">未検出</li>
+    </ul>
+    <div class="trackingCar">
+      <p class="trackingValue"></p>
+      <div class="trackingPlots"><canvas class="detectionPlot" aria-hidden="true"></canvas><canvas class="anglePlot" aria-hidden="true"></canvas></div>
+    </div>
+  </div>
+</details>
 </div>
 <div class="step">
 <h2>03 / 演出</h2>
@@ -62,24 +98,11 @@
 </div>
 <div class="step">
 <h2>04 / 出力</h2>
-<div id="coverPicker" class="coverPicker" hidden>
-  <div class="videoBox"><video id="coverVideo" playsinline muted preload="auto" aria-label="書き出した動画のカバー確認"></video></div>
-  <div class="coverLabel"><label for="coverTime">カバーにするシーン</label><span id="coverTimeValue" class="value"></span></div>
-  <input id="coverTime" type="range" min="0" max="0" step="0.01" value="0" disabled>
-  <p>シークバーで選んだ場面を動画のカバーにします。SNSの投稿画面でカバーを選ぶときは、同じ時刻の場面を指定してください。</p>
+<div id="outputPreview" hidden>
+  <div class="videoBox"><video id="outputVideo" controls playsinline preload="metadata" aria-label="完成した動画"></video></div>
+  <div id="outputPreviewStatus" class="status" role="status"></div>
 </div>
-<details id="cameraTimeline" class="cameraTimeline" hidden>
-  <summary>画角の内訳 <span>走行部分</span></summary>
-  <div class="cameraTimelineBar" role="group" aria-label="画角の区間"></div>
-  <div class="cameraTimelineScale"><span>0:00</span><span class="cameraTimelineDuration"></span></div>
-  <ul class="cameraTimelineLegend" role="list">
-    <li class="wide">全景 <span>1.0倍</span></li>
-    <li class="follow">追従 <span>1.2倍</span></li>
-    <li class="close">寄り <span>1.5〜2.0倍</span></li>
-  </ul>
-  <p class="cameraTimelineDetail"></p>
-</details>
-<div class="row saveActions"><button id="webm" disabled>動画を保存</button><button id="saveCover" type="button" hidden disabled>カバー画像を保存</button><span hidden><button id="csv" disabled>CSV</button><button id="png" disabled>PNG</button></span></div>
+<div class="row saveActions"><button id="webm" disabled>動画を保存</button><span hidden><button id="csv" disabled>CSV</button><button id="png" disabled>PNG</button></span></div>
 <div id="saveStatus" class="status" role="status"></div>
 <p>動画の最後に、走行の軌跡を表示します。</p>
 </div>
@@ -88,12 +111,11 @@
 <section class="releaseHistory" aria-labelledby="releaseHistoryTitle">
   <h2 id="releaseHistoryTitle">更新履歴</h2>
   <ul role="list">
-    <li><strong>v0.0.24</strong> 動画のカバーを選び、MP4に埋め込んだりJPEGで保存したりできるようにしました。</li>
+    <li><strong>v0.0.23</strong> 自動カメラと開始・終了演出を改善し、1台の車体追跡に傾き補正を追加しました。書き出し後も走行の診断を確認でき、完成動画を再生してから保存できます。</li>
   </ul>
   <details>
     <summary>過去の更新履歴</summary>
     <ul role="list">
-        <li><strong>v0.0.23</strong> 自動カメラと開始・終了演出を改善し、書き出し後に画角の内訳を確認できるようにしました。</li>
         <li><strong>v0.0.22</strong> 動画の差し替えや書き出しの再試行を安定させ、車体検出後は元の再生位置へ戻るようにしました。</li>
         <li><strong>v0.0.21</strong> タップ時の車体検出と近接する2台の分離を改善し、ズームの維持と煙の減衰を調整しました。</li>
         <li><strong>v0.0.20</strong> 2台の車体追跡と煙の出やすさ調整に対応し、自動拡大を安定させました。</li>
@@ -120,4 +142,4 @@
   </details>
 </section>
 </main>
-<script src="video-source.js"></script><script src="car-selection.js"></script><script src="car-tracking.js"></script><script src="car-sprite.js"></script><script src="auto-director.js"></script><script src="camera-timeline.js"></script><script src="intro-card.js"></script><script src="cover-picker.js"></script><script src="drift-dna.js"></script></body></html>
+<script src="video-source.js"></script><script src="car-selection.js"></script><script src="car-tracking.js"></script><script src="car-sprite.js"></script><script src="perspective.js"></script><script src="auto-director.js"></script><script src="camera-timeline.js"></script><script src="intro-card.js"></script><script src="drift-dna.js"></script></body></html>

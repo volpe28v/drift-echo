@@ -43,7 +43,7 @@ function spriteFootprint(heading, { shape, box }) {
 }
 const spriteOpacity = [0, 235, 165, 205, 235];
 
-function captureSpritePixels(frame, pos, time, capture, { backgroundFrame, rival }) {
+function captureSpritePixels(frame, pos, time, capture, { backgroundFrame }) {
   const scale = frame.scale;
   const footprint = spriteFootprint(pos.heading, capture);
   const w = Math.max(12, Math.round(footprint.w * scale * 1.25));
@@ -51,11 +51,6 @@ function captureSpritePixels(frame, pos, time, capture, { backgroundFrame, rival
   const left = Math.round(pos.x * scale - w / 2);
   const top = Math.round(pos.y * scale - h / 2);
   const pixels = frame.p;
-  const ownX = pos.x * scale, ownY = pos.y * scale;
-  const otherX = rival ? rival.x * scale : ownX;
-  const otherY = rival ? rival.y * scale : ownY;
-  const splitX = (ownX + otherX) / 2, splitY = (ownY + otherY) / 2;
-  const normalX = otherX - ownX, normalY = otherY - ownY;
   const background = [0, 0, 0];
   let backgroundCount = 0;
   for (let y = top - h * .3; y < top + h * 1.3; y += 4) {
@@ -119,7 +114,6 @@ function captureSpritePixels(frame, pos, time, capture, { backgroundFrame, rival
     for (let x = 1; x < w - 1; x++) {
       const sx = left + x, sy = top + y;
       if (sx < 0 || sy < 0 || sx >= frame.W || sy >= frame.H) continue;
-      if (rival && (sx - splitX) * normalX + (sy - splitY) * normalY > 0) continue;
       const k = (sy * frame.W + sx) * 4;
       const at = y * w + x;
       const r = pixels[k], g = pixels[k + 1], b = pixels[k + 2];
@@ -224,7 +218,6 @@ function captureSpritePixels(frame, pos, time, capture, { backgroundFrame, rival
         const previousAt = previousY * stride + previousX;
         const previousStrength = p[previousAt];
         const sx = left + x;
-        if (rival && (sx - splitX) * normalX + (sy - splitY) * normalY > 0) continue;
         if (!mask[at] && (previousStrength < 2 || sx < 0 || sy < 0 || sx >= frame.W || sy >= frame.H)) continue;
         const supported = previousStrength ||
           (previousX >= maskMargin && p[previousAt - maskMargin]) ||

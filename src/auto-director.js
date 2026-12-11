@@ -5,6 +5,7 @@ const autoZoomFollow = 1.2;
 const autoZoomMin = 1.5;
 const autoZoomMax = 2;
 const autoCameraResponse = 8;
+const autoCameraLostAfter = .7;
 const autoTrailHistorySeconds = 9;
 
 class CameraSchedule {
@@ -85,7 +86,7 @@ class DriftMotion {
       this.length += (apparentLength - this.length) * (1 - Math.exp(-dt / .22));
     }
     this.movingWithConfidence = this.tracked && distance > Math.max(9, this.length * .45) * dt;
-    this.degrees = this.movingWithConfidence ? Math.abs(drift) : 0;
+    this.degrees = this.movingWithConfidence && Number.isFinite(drift) ? Math.abs(drift) : 0;
     this.angle += (this.degrees - this.angle) * (1 - Math.exp(-dt / .065));
 
     if (this.movement && t - this.movement.lastAt > .14) this.movement = null;
@@ -101,11 +102,10 @@ class DriftMotion {
 }
 
 class AutoDirector {
-  constructor(carLength, videoWidth, videoHeight, sharedCamera = false) {
+  constructor(carLength, videoWidth, videoHeight) {
     this.carLength = Math.max(1, carLength);
     this.videoWidth = videoWidth;
     this.videoHeight = videoHeight;
-    this.sharedCamera = sharedCamera;
     this.angle = 0;
     this.trail = 0;
     this.length = 0;
@@ -117,13 +117,12 @@ class AutoDirector {
     this.lastZoomAt = -Infinity;
     this.zoomShot = null;
     this.followShot = null;
-    this.zoomProposalAt = null;
   }
 
   update(sample, motion, samples, options) {
     const { t, drift } = sample;
     const { elapsed: dt, moving } = motion;
-    this.zoomProposalAt = null;
+    this.updateFraming(sample, dt <= .18 && motion.tracked, options.zoomEnabled);
     if (dt > .18) {
       this.angle = this.trail = this.length = this.ink = 0;
       this.candidateSince = null;
@@ -136,7 +135,7 @@ class AutoDirector {
     if (dt <= 0) return;
 
     // Use the angle magnitude so the folded axis stays continuous around 90 degrees.
-    const degrees = moving ? Math.abs(drift) : 0;
+    const degrees = moving && Number.isFinite(drift) ? Math.abs(drift) : 0;
     this.angle += (degrees - this.angle) * (1 - Math.exp(-dt / .065));
     if (this.trailStart === null) {
       if (moving && this.angle >= 24) {
@@ -166,25 +165,29 @@ class AutoDirector {
     this.updateZoom(sample, motion, samples, options);
   }
 
-  updateZoom({ t, x, y, drift, zoomValid }, motion, samples, { zoomEnabled, canStartZoom }) {
-    const cameraTracked = motion.tracked && (!this.sharedCamera || zoomValid);
-    const shot = this.zoomShot;
-    if (zoomEnabled && shot && t < shot.t + autoZoomHold) {
-      if (cameraTracked) this.updateCameraShot(shot, t, x, y, .07);
-    } else {
-      this.zoomShot = null;
-    }
-    // Follow at the gentler zoom in parallel so its framing is ready when the close shot ends.
-    const followTracked = motion.tracked && x >= 0 && x < this.videoWidth && y >= 0 && y < this.videoHeight;
-    if (zoomEnabled && followTracked && this.followShot) this.updateCameraShot(this.followShot, t, x, y, .02);
+  updateFraming({ t, x, y, zoomValid }, motionTracked, enabled) {
+    if (!enabled || (this.zoomShot && t >= this.zoomShot.t + autoZoomHold)) this.zoomShot = null;
+    if (!enabled || !(zoomValid || motionTracked) ||
+        x < 0 || x >= this.videoWidth || y < 0 || y >= this.videoHeight) return;
+    if (this.zoomShot) this.updateCameraShot(this.zoomShot, t, x, y, .07);
 
+    const follow = this.followShot;
+    if (follow) {
+      // A confirmed position can reframe the car even while its drift angle is still unknown.
+      if (t - follow.targetAt > autoCameraLostAfter) this.startFollow(t, x, y);
+      else this.updateCameraShot(follow, t, x, y, .02);
+    }
+  }
+
+  updateZoom({ t, x, y, drift, zoomValid }, motion, samples, { zoomEnabled, canStartZoom }) {
     if (this.zoomCandidate && (t - this.zoomCandidate.lastAt > .18 || motion.angle < 19)) {
       this.zoomCandidate = null;
     }
     const parkedInView = zoomValid && !motion.moving;
-    this.updateDriftCut(t, drift, (cameraTracked && motion.movingWithConfidence) || parkedInView);
+    const angleKnown = Number.isFinite(drift);
+    this.updateDriftCut(t, parkedInView ? 0 : drift, parkedInView || (angleKnown && motion.movingWithConfidence));
     const distant = motion.length < this.carLength * .72;
-    if (this.zoomedDrift || !motion.movingWithConfidence || !zoomEnabled || !motion.movement?.confirmed ||
+    if (this.zoomedDrift || !angleKnown || !motion.movingWithConfidence || !zoomEnabled || !motion.movement?.confirmed ||
         motion.angle < (distant ? 23 : 25)) return;
     const candidate = this.zoomCandidate ??= { t, lastAt: t, wait: .04 + Math.random() * .12 };
     candidate.lastAt = t;
@@ -195,11 +198,7 @@ class AutoDirector {
       motion.degrees >= (distant ? 22 : 24);
     if (!steady && !(t - candidate.t >= candidate.wait && this.hasLongTrail(samples))) return;
 
-    if (this.sharedCamera) {
-      if (cameraTracked) this.zoomProposalAt = t;
-    } else {
-      this.startZoom(t, x, y, t, drift);
-    }
+    this.startZoom(t, x, y, t, drift);
   }
 
   updateDriftCut(t, angle, reliable) {
@@ -236,7 +235,7 @@ class AutoDirector {
     const zoom = autoZoomMin + Math.random() * (autoZoomMax - autoZoomMin);
     this.zoomShot = this.createCameraShot(t, x, y, zoom, targetAt);
     this.startFollow(t, x, y, targetAt);
-    this.zoomProposalAt = this.zoomCandidate = null;
+    this.zoomCandidate = null;
     this.lastZoomAt = t;
     this.zoomedDrift = { side: Math.sign(drift), neutralSince: null, lastNeutralAt: -Infinity, reverseSince: null };
   }

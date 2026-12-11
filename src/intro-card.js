@@ -20,11 +20,34 @@ function cardPaperGradient(ctx, width, height) {
   return paper;
 }
 
-function createIntroCard({ width, height }, cars) {
+function captureIntroSprite(source, sprite, left, top) {
+  if (!sprite || Math.max(sprite.w, sprite.h) <= Math.max(sprite.canvas.width, sprite.canvas.height)) return null;
+  // Keep only the crop and use the detected silhouette as an alpha mask over the original pixels.
+  const scale = Math.min(1, 1024 / Math.max(sprite.w, sprite.h));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(sprite.w * scale));
+  canvas.height = Math.max(1, Math.round(sprite.h * scale));
+  try {
+    const ctx = canvas.getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(source, left, top, sprite.w, sprite.h, 0, 0, canvas.width, canvas.height);
+    ctx.globalCompositeOperation = 'destination-in';
+    ctx.imageSmoothingQuality = 'low';
+    ctx.drawImage(sprite.canvas, 0, 0, canvas.width, canvas.height);
+    return { ...sprite, canvas };
+  } catch (error) {
+    canvas.width = canvas.height = 0;
+    console.warn('Opening car crop could not be captured:', error);
+    return null;
+  }
+}
+
+function createIntroCard({ width, height }, car) {
   const card = document.createElement('canvas');
   card.width = width;
   card.height = height;
   const ctx = card.getContext('2d');
+  ctx.imageSmoothingQuality = 'high';
   const portrait = height >= width;
   const size = Math.min(width, height);
   const carX = width * (portrait ? .54 : .73);
@@ -55,17 +78,12 @@ function createIntroCard({ width, height }, cars) {
     alpha: .035 + random() * .19,
   }));
 
-  const visibleCars = cars.filter(({ sprite }) => sprite?.canvas.width && sprite.canvas.height);
-  const subjects = visibleCars.map(({ sprite, heading }, index) => {
-    const second = index === 1;
-    const fraction = second ? .72 : 1;
-    const w = Math.min(width * (portrait ? .70 : .43) * fraction, height * .45 * sprite.w / sprite.h);
-    return {
-      sprite, heading, w, h: w * sprite.h / sprite.w,
-      x: carX + (second ? width * (portrait ? -.20 : .095) : 0),
-      y: carY - (second ? height * (portrait ? .12 : .16) : 0),
-    };
-  }).reverse();
+  const sprite = car?.introSprite ?? car?.sprite;
+  const subject = sprite?.canvas.width && sprite.canvas.height ? {
+    sprite, heading: car.heading, x: carX, y: carY,
+    w: Math.min(width * (portrait ? .70 : .43), height * .45 * sprite.w / sprite.h),
+  } : null;
+  if (subject) subject.h = subject.w * sprite.h / sprite.w;
 
   function paintInk(elapsed) {
     const progress = introEase(elapsed, 0, 560);
@@ -91,33 +109,34 @@ function createIntroCard({ width, height }, cars) {
   }
 
   function paintSubject({ sprite, heading, x, y, w, h }, elapsed) {
-    const entrance = introEase(elapsed, 100, 510);
-    const dx = Math.cos(heading) * w;
-    const dy = Math.sin(heading) * w;
-    const baseX = x - w / 2 - dx * .14 * (1 - entrance);
-    const baseY = y - h / 2 - dy * .14 * (1 - entrance);
+    const trail = introEase(elapsed, 100, 510);
+    const baseX = x - w / 2;
+    const baseY = y - h / 2;
     ctx.save();
-    ctx.globalCompositeOperation = 'multiply';
-    for (let i = 2; i >= 1; i--) {
-      ctx.globalAlpha = entrance * (.17 - .045 * i);
-      ctx.drawImage(sprite.canvas, baseX - dx * .13 * i, baseY - dy * .13 * i, w, h);
+    if (trail > 0) {
+      const dx = Math.cos(heading) * w * .13;
+      const dy = Math.sin(heading) * w * .13;
+      ctx.globalCompositeOperation = 'multiply';
+      for (let i = 2; i >= 1; i--) {
+        ctx.globalAlpha = trail * (.17 - .045 * i);
+        ctx.drawImage(sprite.canvas, baseX - dx * i, baseY - dy * i, w, h);
+      }
     }
     ctx.globalCompositeOperation = 'source-over';
-    ctx.globalAlpha = entrance;
+    ctx.globalAlpha = 1;
     ctx.drawImage(sprite.canvas, baseX, baseY, w, h);
     ctx.restore();
   }
 
-  function paintTitle(elapsed) {
-    const reveal = introEase(elapsed, 210, 635);
+  function paintTitle() {
     const fontSize = Math.min(width * (portrait ? .205 : .136), height * (portrait ? .19 : .28));
     const x = width * (portrait ? .11 : .087);
     const y = height * (portrait ? .263 : .45);
     const maxWidth = width * (portrait ? .79 : .43);
     ctx.save();
-    ctx.translate(x - size * .022 * (1 - reveal), y);
+    ctx.translate(x, y);
     ctx.rotate(-.075);
-    ctx.globalAlpha = reveal;
+    ctx.globalAlpha = 1;
     ctx.textBaseline = 'alphabetic';
     ctx.textAlign = 'left';
     ctx.font = handTitleFont(fontSize);
@@ -139,8 +158,8 @@ function createIntroCard({ width, height }, cars) {
         ctx.fillRect(0, 0, width, height);
       }
       paintInk(elapsed);
-      for (const subject of subjects) paintSubject(subject, elapsed);
-      paintTitle(elapsed);
+      if (subject) paintSubject(subject, elapsed);
+      paintTitle();
     },
   };
 }
