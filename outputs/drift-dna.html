@@ -2088,6 +2088,153 @@ function createCameraTimeline(section, duration, followZoom) {
   };
 }
 
+const introDuration = 900;
+
+function handTitleFont(fontSize) {
+  return `italic 700 ${fontSize}px "Bradley Hand", "Comic Sans MS", cursive`;
+}
+
+function introEase(elapsed, start, end) {
+  const t = Math.max(0, Math.min(1, (elapsed - start) / (end - start)));
+  return t * t * (3 - 2 * t);
+}
+
+function cardPaperGradient(ctx, width, height) {
+  const portrait = height >= width;
+  const glowX = width * (portrait ? .54 : .73);
+  const glowY = height * (portrait ? .69 : .51);
+  const paper = ctx.createRadialGradient(glowX, glowY, 0, width * .56, height * .46, Math.max(width, height) * .68);
+  paper.addColorStop(0, '#fffcf5');
+  paper.addColorStop(.56, '#f3ead9');
+  paper.addColorStop(1, '#ddd0ba');
+  return paper;
+}
+
+function createIntroCard({ width, height }, cars) {
+  const card = document.createElement('canvas');
+  card.width = width;
+  card.height = height;
+  const ctx = card.getContext('2d');
+  const portrait = height >= width;
+  const size = Math.min(width, height);
+  const carX = width * (portrait ? .54 : .73);
+  const carY = height * (portrait ? .69 : .51);
+  const paper = cardPaperGradient(ctx, width, height);
+
+  const ink = ctx.createLinearGradient(0, 0, width, height);
+  ink.addColorStop(0, '#5e6b68');
+  ink.addColorStop(.55, '#253b3a');
+  ink.addColorStop(1, '#19292c');
+
+  const grain = document.createElement('canvas');
+  grain.width = grain.height = 96;
+  const grainContext = grain.getContext('2d');
+  let seed = 43207;
+  function random() {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  }
+  for (let i = 0; i < 1100; i++) {
+    grainContext.fillStyle = i % 3 ? 'rgba(61,43,29,.07)' : 'rgba(255,255,255,.36)';
+    grainContext.fillRect(random() * 96, random() * 96, 1 + random(), 1);
+  }
+  const texture = ctx.createPattern(grain, 'repeat');
+  const brushStrands = Array.from({ length: 14 }, (_, index) => ({
+    offset: (index / 13 - .5) * size * .18,
+    width: size * (.001 + random() * .010),
+    alpha: .035 + random() * .19,
+  }));
+
+  const visibleCars = cars.filter(({ sprite }) => sprite?.canvas.width && sprite.canvas.height);
+  const subjects = visibleCars.map(({ sprite, heading }, index) => {
+    const second = index === 1;
+    const fraction = second ? .72 : 1;
+    const w = Math.min(width * (portrait ? .70 : .43) * fraction, height * .45 * sprite.w / sprite.h);
+    return {
+      sprite, heading, w, h: w * sprite.h / sprite.w,
+      x: carX + (second ? width * (portrait ? -.20 : .095) : 0),
+      y: carY - (second ? height * (portrait ? .12 : .16) : 0),
+    };
+  }).reverse();
+
+  function paintInk(elapsed) {
+    const progress = introEase(elapsed, 0, 560);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, width * progress, height);
+    ctx.clip();
+    ctx.strokeStyle = ink;
+    ctx.lineCap = 'round';
+    for (const strand of brushStrands) {
+      const offset = strand.offset;
+      ctx.lineWidth = strand.width;
+      ctx.globalAlpha = strand.alpha;
+      ctx.beginPath();
+      ctx.moveTo(-width * .06, height * (portrait ? .91 : .87) + offset * .1);
+      ctx.bezierCurveTo(width * .24, height * (portrait ? .94 : .89) + offset,
+        width * .23, height * .61 + offset, carX - width * .09, carY + offset);
+      ctx.bezierCurveTo(carX + width * .13, carY + offset * .45,
+        width * .86, height * (portrait ? .48 : .34) + offset * .28, width * 1.05, height * (portrait ? .47 : .26));
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function paintSubject({ sprite, heading, x, y, w, h }, elapsed) {
+    const entrance = introEase(elapsed, 100, 510);
+    const dx = Math.cos(heading) * w;
+    const dy = Math.sin(heading) * w;
+    const baseX = x - w / 2 - dx * .14 * (1 - entrance);
+    const baseY = y - h / 2 - dy * .14 * (1 - entrance);
+    ctx.save();
+    ctx.globalCompositeOperation = 'multiply';
+    for (let i = 2; i >= 1; i--) {
+      ctx.globalAlpha = entrance * (.17 - .045 * i);
+      ctx.drawImage(sprite.canvas, baseX - dx * .13 * i, baseY - dy * .13 * i, w, h);
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = entrance;
+    ctx.drawImage(sprite.canvas, baseX, baseY, w, h);
+    ctx.restore();
+  }
+
+  function paintTitle(elapsed) {
+    const reveal = introEase(elapsed, 210, 635);
+    const fontSize = Math.min(width * (portrait ? .205 : .136), height * (portrait ? .19 : .28));
+    const x = width * (portrait ? .11 : .087);
+    const y = height * (portrait ? .263 : .45);
+    const maxWidth = width * (portrait ? .79 : .43);
+    ctx.save();
+    ctx.translate(x - size * .022 * (1 - reveal), y);
+    ctx.rotate(-.075);
+    ctx.globalAlpha = reveal;
+    ctx.textBaseline = 'alphabetic';
+    ctx.textAlign = 'left';
+    ctx.font = handTitleFont(fontSize);
+    ctx.fillStyle = '#17282a';
+    ctx.fillText('DRIFT', 0, 0, maxWidth);
+    ctx.fillStyle = '#8e382f';
+    ctx.fillText('ECHO', fontSize * .23, fontSize * .82, maxWidth - fontSize * .23);
+    ctx.fillRect(fontSize * .26, fontSize * 1.01, fontSize * .71, Math.max(1, size * .004));
+    ctx.restore();
+  }
+
+  return {
+    card,
+    paint(elapsed) {
+      ctx.fillStyle = paper;
+      ctx.fillRect(0, 0, width, height);
+      if (texture) {
+        ctx.fillStyle = texture;
+        ctx.fillRect(0, 0, width, height);
+      }
+      paintInk(elapsed);
+      for (const subject of subjects) paintSubject(subject, elapsed);
+      paintTitle(elapsed);
+    },
+  };
+}
+
 (()=>{const $=id=>document.getElementById(id),v=$('video'),ov=$('overlay'),o=ov.getContext('2d'),cv=document.createElement('canvas'),cx=cv.getContext('2d',{willReadFrequently:true}),pendingVideoFrames=new Set(),nativeVideoFrameCallback=v.requestVideoFrameCallback?.bind(v);if(nativeVideoFrameCallback)v.requestVideoFrameCallback=callback=>{let id=nativeVideoFrameCallback((...args)=>{pendingVideoFrames.delete(id);callback(...args)});pendingVideoFrames.add(id);return id};const clearPendingVideoFrames=()=>{pendingVideoFrames.forEach(id=>v.cancelVideoFrameCallback?.(id));pendingVideoFrames.clear()};let roi=null,mode=null,backgroundFrame=null,backgroundSurface=null,introOverlay=null;
 const state=t=>$('setupStatus').textContent=t;
 function size(){let r=v.getBoundingClientRect(),box=$('box').getBoundingClientRect();ov.width=Math.round(r.width*devicePixelRatio);ov.height=Math.round(r.height*devicePixelRatio);ov.style.width=r.width+'px';ov.style.height=r.height+'px';ov.style.left=(r.left-box.left)+'px';ov.style.top=(r.top-box.top)+'px';ov.style.right='auto';ov.style.bottom='auto';o.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);draw()}
@@ -3102,8 +3249,9 @@ async function exportFrameByFrame(originalFile) {
     };
 
     state('フレーム単位で書き出し中…');
-    introOverlay = { card: introCard(canvas), duration: 1000 };
-    await appendIntro(canvas, introOverlay.card, animate);
+    const intro = createIntroCard(canvas, selectedCars);
+    introOverlay = { card: intro.card, duration: 1000 };
+    await appendIntro(canvas, intro, animate);
     const driveStart = outputIndex / rate;
     const frameCount = Math.max(1, Math.ceil(v.duration * rate - .000001));
     let index = 0, nextProgressAt = 0;
@@ -3256,10 +3404,10 @@ async function exportInRealTime(originalFile) {
       const canvas = document.createElement('canvas');
       canvas.width = v.videoWidth;
       canvas.height = v.videoHeight;
-      const card = introCard(canvas);
-      introOverlay = { card, start: null, duration: 1000 };
+      const intro = createIntroCard(canvas, selectedCars);
+      introOverlay = { card: intro.card, start: null, duration: 1000 };
       exporter = openRealtimeRecorder(canvas, type, rate);
-      await appendIntro(canvas, card);
+      await appendIntro(canvas, intro);
     }
 
     state('等速解析とMP4準備中…');
@@ -3518,7 +3666,7 @@ function handTitle(ctx, width, y, whiteBackdrop = false) {
   ctx.translate(width / 2, y);
   ctx.rotate(-.028);
   ctx.textAlign = 'center';
-  ctx.font = `italic 700 ${fontSize}px "Bradley Hand", "Comic Sans MS", cursive`;
+  ctx.font = handTitleFont(fontSize);
   if (whiteBackdrop) {
     const radiusX = Math.max(width * .17, ctx.measureText('DRIFT ECHO').width * .76);
     ctx.save();
@@ -3539,42 +3687,76 @@ function handTitle(ctx, width, y, whiteBackdrop = false) {
   ctx.fillText('DRIFT ECHO', 1.4, -.8);
   ctx.restore();
 }
-function endTrail(canvas) {
+function createEndTrail(canvas) {
   const trail = document.createElement('canvas');
   trail.width = canvas.width;
   trail.height = canvas.height;
   const ctx = trail.getContext('2d');
   ctx.globalCompositeOperation = 'multiply';
-  for (const track of tracks) {
-    const { samples } = track;
-    for (let i = 0; i < samples.length; i += endTrailStride) {
-      const { sprite } = samples[i];
-      if (!sprite) continue;
-      ctx.globalAlpha = .15 + .24 * i / samples.length;
-      ctx.drawImage(sprite.canvas, sprite.x - sprite.w / 2, sprite.y - sprite.h / 2, sprite.w, sprite.h);
+
+  function skipMissing(cursor) {
+    while (cursor.index < cursor.samples.length && !cursor.samples[cursor.index]?.sprite) {
+      cursor.index += endTrailStride;
     }
   }
-  return trail;
+  const cursors = tracks.map(({ samples }) => ({ samples, index: 0 }));
+  let firstTime = Infinity, lastTime = -Infinity;
+  for (const cursor of cursors) {
+    skipMissing(cursor);
+    const { samples, index } = cursor;
+    if (index >= samples.length) continue;
+    firstTime = Math.min(firstTime, samples[index].t);
+    for (let i = Math.floor((samples.length - 1) / endTrailStride) * endTrailStride; i >= index; i -= endTrailStride) {
+      if (!samples[i].sprite) continue;
+      lastTime = Math.max(lastTime, samples[i].t);
+      break;
+    }
+  }
+
+  return {
+    canvas: trail,
+    paint(progress) {
+      if (!Number.isFinite(firstTime)) return;
+      const time = progress >= 1 ? lastTime : firstTime + (lastTime - firstTime) * progress;
+      // Merge the tracks by time and stamp each image into the same canvas once.
+      for (;;) {
+        let next = null;
+        let nextTime = Infinity;
+        for (const cursor of cursors) {
+          const sample = cursor.samples[cursor.index];
+          if (!sample || sample.t > time || sample.t >= nextTime) continue;
+          next = cursor;
+          nextTime = sample.t;
+        }
+        if (!next) return;
+        const { sprite } = next.samples[next.index];
+        ctx.globalAlpha = .15 + .24 * next.index / next.samples.length;
+        ctx.drawImage(sprite.canvas, sprite.x - sprite.w / 2, sprite.y - sprite.h / 2, sprite.w, sprite.h);
+        next.index += endTrailStride;
+        skipMissing(next);
+      }
+    },
+  };
 }
 
 async function appendEndCard(canvas, animate = animateFrames) {
   const { width, height } = canvas;
-  const trail = endTrail(canvas);
+  const trail = createEndTrail(canvas);
   const last = document.createElement('canvas');
   last.width = width;
   last.height = height;
   try {
     last.getContext('2d').drawImage(canvas, 0, 0);
     const ctx = canvas.getContext('2d');
-    const paper = ctx.createRadialGradient(width * .5, height * .45, 0,
-      width * .5, height * .45, Math.max(width, height) * .72);
-    paper.addColorStop(0, '#fff');
-    paper.addColorStop(1, '#f3f0e7');
+    const paper = cardPaperGradient(ctx, width, height);
     const fade = (elapsed, start, duration) => {
       const progress = Math.max(0, Math.min(1, (elapsed - start) / duration));
       return progress * progress * (3 - 2 * progress);
     };
     await animate(3400, 30, elapsed => {
+      const revealStart = 320;
+      const revealDuration = 1500;
+      if (elapsed >= revealStart) trail.paint(Math.min(1, (elapsed - revealStart) / revealDuration));
       // Let the trail come into focus while the room can still be recognized.
       const paperOpacity = fade(elapsed, 420, 1950);
       if (paperOpacity < 1) ctx.drawImage(last, 0, 0);
@@ -3584,7 +3766,7 @@ async function appendEndCard(canvas, animate = animateFrames) {
       ctx.fillRect(0, 0, width, height);
       ctx.globalAlpha = fade(elapsed, 120, 1000);
       ctx.globalCompositeOperation = 'multiply';
-      ctx.drawImage(trail, 0, 0);
+      ctx.drawImage(trail.canvas, 0, 0);
       ctx.restore();
 
       if (elapsed > 2400) {
@@ -3595,45 +3777,16 @@ async function appendEndCard(canvas, animate = animateFrames) {
       }
     });
   } finally {
-    releaseCanvas(trail);
+    releaseCanvas(trail.canvas);
     releaseCanvas(last);
   }
 }
-function introCard(canvas) {
-  const { width, height } = canvas;
-  const card = document.createElement('canvas');
-  card.width = width;
-  card.height = height;
-  const ctx = card.getContext('2d');
-  ctx.fillStyle = '#fdfcf8';
-  ctx.fillRect(0, 0, width, height);
-  const cy = height * .47;
-  const glow = ctx.createRadialGradient(width / 2, cy, 0, width / 2, cy, Math.max(width, height) * .6);
-  glow.addColorStop(0, '#fff');
-  glow.addColorStop(1, '#f0eee5');
-  ctx.fillStyle = glow;
-  ctx.fillRect(0, 0, width, height);
-  for (const [index, { sprite, heading }] of selectedCars.entries()) {
-    if (!sprite) continue;
-    const cx = width * (selectedCars.length === 1 ? .5 : .3 + index * .4);
-    const w = Math.min(width * (selectedCars.length === 1 ? .42 : .30), sprite.w * 2.3);
-    const h = sprite.h * w / sprite.w;
-    for (let i = 3; i > 0; i--) {
-      ctx.save();
-      ctx.globalAlpha = .1 * i;
-      ctx.globalCompositeOperation = 'multiply';
-      ctx.drawImage(sprite.canvas, cx - w / 2 - Math.cos(heading) * w * .13 * i,
-        cy - h / 2 - Math.sin(heading) * w * .13 * i, w, h);
-      ctx.restore();
-    }
-    ctx.drawImage(sprite.canvas, cx - w / 2, cy - h / 2, w, h);
-  }
-  handTitle(ctx, width, height * .84, true);
-  return card;
-}
-function appendIntro(canvas, card, animate = animateFrames) {
+function appendIntro(canvas, intro, animate = animateFrames) {
   const ctx = canvas.getContext('2d');
-  return animate(900, 30, () => ctx.drawImage(card, 0, 0));
+  return animate(introDuration, 30, elapsed => {
+    intro.paint(elapsed);
+    ctx.drawImage(intro.card, 0, 0);
+  });
 }
 $('analyze').onclick = async () => {
   if (!canSelectCar() || $('analyze').disabled) return;

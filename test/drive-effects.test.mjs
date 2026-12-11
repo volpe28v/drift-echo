@@ -17,9 +17,10 @@ const spriteSource = readFileSync(new URL('../src/car-sprite.js', import.meta.ur
 const selectionSource = readFileSync(new URL('../src/car-selection.js', import.meta.url), 'utf8');
 const videoSourceScript = readFileSync(new URL('../src/video-source.js', import.meta.url), 'utf8');
 const cameraTimelineSource = readFileSync(new URL('../src/camera-timeline.js', import.meta.url), 'utf8');
+const introCardSource = readFileSync(new URL('../src/intro-card.js', import.meta.url), 'utf8');
 const appSource = readFileSync(new URL('../src/drift-dna.js', import.meta.url), 'utf8');
 
-function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSource } = {}) {
+function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSource, onCanvasDraw } = {}) {
   const video = {
     videoWidth: width, videoHeight: height, duration: 20, currentTime: 0, ended: false,
     addEventListener() {}, pause() {},
@@ -55,7 +56,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
     const canvas = { width: 0, height: 0 };
     const context = {
       canvas,
-      drawImage(source) { image = source; },
+      drawImage(source) { image = source; onCanvasDraw?.(canvas, source); },
       getImageData() { reads++; return { data: image.pixels }; },
       createImageData(w, h) { return { data: new Uint8ClampedArray(w * h * 4), width: w, height: h }; },
       putImageData(data) { canvas.pixels = data.data.slice(); },
@@ -121,6 +122,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
         }
       },
       updateCameraWork, zoomCropAt, createDriveFrameRenderer, createCameraTimeline, drawFollowers, drawStrobe,
+      appendIntro, appendEndCard,
       setIntro(card) { introOverlay = { card, duration: 1000 }; },
       activeTrack: () => dualZoom.active?.track,
       observe(track, sample) {
@@ -132,7 +134,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
       DriftSmoke, openRealtimeRecorder,
     };
   `;
-  runInContext([videoSourceScript, selectionSource, trackingSource, spriteSource, directorSource, cameraTimelineSource,
+  runInContext([videoSourceScript, selectionSource, trackingSource, spriteSource, directorSource, cameraTimelineSource, introCardSource,
     'Math.random = () => 0;', 'if (mockVideoSource) createVideoSource = () => mockVideoSource;'].join('\n') + '\n' +
     appSource.replace(/\}\)\(\);\s*$/, hooks + '\n})();'), context);
   return { ...context.app, video: element('video'), overlay: element('overlay'), element, timelineChildren, reads: () => reads };
@@ -818,6 +820,88 @@ test('the preview is copied before recording-only titles and labels are painted'
   events.length = 0;
   renderer.paintRecording(ctx, renderer.prepare(1), { source, copyPreview: true, introElapsed: 1000 });
   assert.deepEqual(events, ['source', 'preview', '煙']);
+});
+
+test('the animated intro keeps the 900 ms driving and audio offset', async () => {
+  const app = createApp();
+  const frames = [];
+  const card = {};
+  let paintedAt;
+  const canvas = { getContext: () => ({ drawImage(drawn) { frames.push({ drawn, elapsed: paintedAt }); } }) };
+  await app.appendIntro(canvas, { card, paint(elapsed) { paintedAt = elapsed; } }, async (duration, fps, paint) => {
+    assert.equal(duration, 900);
+    assert.equal(fps, 30);
+    for (const elapsed of [0, 450, 900]) paint(elapsed);
+  });
+  assert.deepEqual(frames, [0, 450, 900].map(elapsed => ({ drawn: card, elapsed })));
+});
+
+test('the end card reveals stamps from both cars in drive order and paints each stamp once', async () => {
+  const stamped = [];
+  let trailCanvas;
+  const app = createApp({ onCanvasDraw(canvas, source) {
+    if (!source?.stamp) return;
+    stamped.push(source.stamp);
+    trailCanvas = canvas;
+  } });
+  start(app);
+  const [first, second] = app.tracks();
+  const sprite = stamp => ({ canvas: { stamp }, x: 200, y: 100, w: 40, h: 25 });
+  for (let i = 0; i < 7; i++) {
+    first.samples.push({ t: 4 + i * 7, sprite: sprite(`first-${i}`) });
+    second.samples.push({ t: 7 + i * 9, sprite: i === 3 ? null : sprite(`second-${i}`) });
+  }
+  const ctx = {
+    createRadialGradient: () => ({ addColorStop() {} }),
+    drawImage() {}, save() {}, restore() {}, fillRect() {}, translate() {}, rotate() {}, scale() {}, fillText() {},
+    measureText: () => ({ width: 100 }),
+  };
+  await app.appendEndCard({ width, height, getContext: () => ctx }, async (duration, fps, paint) => {
+    assert.equal(duration, 3400);
+    assert.equal(fps, 30);
+    paint(319);
+    assert.deepEqual(stamped, []);
+    paint(320);
+    assert.deepEqual(stamped, ['first-0']);
+    paint(1070);
+    assert.deepEqual(stamped, ['first-0', 'second-0', 'first-3']);
+    paint(1820);
+    assert.deepEqual(stamped, ['first-0', 'second-0', 'first-3', 'first-6', 'second-6']);
+    paint(3400);
+    assert.equal(stamped.length, 5);
+  });
+  assert.equal(trailCanvas.width, 0);
+});
+
+test('intro artwork animates the title and fits two car cutouts in either orientation', () => {
+  const images = [], letters = [];
+  const gradient = { addColorStop() {} };
+  function createCanvas() {
+    const ctx = {
+      globalAlpha: 1,
+      createRadialGradient: () => gradient, createLinearGradient: () => gradient, createPattern: () => null,
+      save() {}, restore() {}, beginPath() {}, rect() {}, clip() {}, moveTo() {}, bezierCurveTo() {}, stroke() {},
+      translate() {}, rotate() {}, fillRect() {},
+      drawImage(image, x, y, w, h) { images.push({ image, x, y, w, h, alpha: this.globalAlpha }); },
+      fillText(text) { letters.push({ text, alpha: this.globalAlpha }); },
+    };
+    return { getContext: () => ctx };
+  }
+  const createIntroCard = runInContext(introCardSource + '\ncreateIntroCard', createContext({
+    document: { createElement: createCanvas },
+  }));
+  const sprite = { w: 64, h: 40, canvas: { width: 64, height: 40 } };
+  for (const [width, height] of [[1280, 720], [720, 1280]]) {
+    const intro = createIntroCard({ width, height }, [{ sprite, heading: .5 }, { sprite, heading: -1 }]);
+    intro.paint(0);
+    assert.deepEqual(letters.splice(0).map(letter => letter.alpha), [0, 0]);
+    assert.equal(images.splice(0).filter(image => image.alpha > 0).length, 0);
+    intro.paint(900);
+    assert.deepEqual(letters.splice(0), [{ text: 'DRIFT', alpha: 1 }, { text: 'ECHO', alpha: 1 }]);
+    const cars = images.splice(0).filter(image => image.alpha === 1);
+    assert.equal(cars.length, 2);
+    assert.ok(cars.every(({ x, y, w, h }) => x >= 0 && y >= 0 && x + w <= width && y + h <= height));
+  }
 });
 
 function recordSpriteFrame(app, renderer, track, t, x, pathDistance) {

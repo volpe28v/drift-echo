@@ -1012,8 +1012,9 @@ async function exportFrameByFrame(originalFile) {
     };
 
     state('フレーム単位で書き出し中…');
-    introOverlay = { card: introCard(canvas), duration: 1000 };
-    await appendIntro(canvas, introOverlay.card, animate);
+    const intro = createIntroCard(canvas, selectedCars);
+    introOverlay = { card: intro.card, duration: 1000 };
+    await appendIntro(canvas, intro, animate);
     const driveStart = outputIndex / rate;
     const frameCount = Math.max(1, Math.ceil(v.duration * rate - .000001));
     let index = 0, nextProgressAt = 0;
@@ -1166,10 +1167,10 @@ async function exportInRealTime(originalFile) {
       const canvas = document.createElement('canvas');
       canvas.width = v.videoWidth;
       canvas.height = v.videoHeight;
-      const card = introCard(canvas);
-      introOverlay = { card, start: null, duration: 1000 };
+      const intro = createIntroCard(canvas, selectedCars);
+      introOverlay = { card: intro.card, start: null, duration: 1000 };
       exporter = openRealtimeRecorder(canvas, type, rate);
-      await appendIntro(canvas, card);
+      await appendIntro(canvas, intro);
     }
 
     state('等速解析とMP4準備中…');
@@ -1428,7 +1429,7 @@ function handTitle(ctx, width, y, whiteBackdrop = false) {
   ctx.translate(width / 2, y);
   ctx.rotate(-.028);
   ctx.textAlign = 'center';
-  ctx.font = `italic 700 ${fontSize}px "Bradley Hand", "Comic Sans MS", cursive`;
+  ctx.font = handTitleFont(fontSize);
   if (whiteBackdrop) {
     const radiusX = Math.max(width * .17, ctx.measureText('DRIFT ECHO').width * .76);
     ctx.save();
@@ -1449,42 +1450,76 @@ function handTitle(ctx, width, y, whiteBackdrop = false) {
   ctx.fillText('DRIFT ECHO', 1.4, -.8);
   ctx.restore();
 }
-function endTrail(canvas) {
+function createEndTrail(canvas) {
   const trail = document.createElement('canvas');
   trail.width = canvas.width;
   trail.height = canvas.height;
   const ctx = trail.getContext('2d');
   ctx.globalCompositeOperation = 'multiply';
-  for (const track of tracks) {
-    const { samples } = track;
-    for (let i = 0; i < samples.length; i += endTrailStride) {
-      const { sprite } = samples[i];
-      if (!sprite) continue;
-      ctx.globalAlpha = .15 + .24 * i / samples.length;
-      ctx.drawImage(sprite.canvas, sprite.x - sprite.w / 2, sprite.y - sprite.h / 2, sprite.w, sprite.h);
+
+  function skipMissing(cursor) {
+    while (cursor.index < cursor.samples.length && !cursor.samples[cursor.index]?.sprite) {
+      cursor.index += endTrailStride;
     }
   }
-  return trail;
+  const cursors = tracks.map(({ samples }) => ({ samples, index: 0 }));
+  let firstTime = Infinity, lastTime = -Infinity;
+  for (const cursor of cursors) {
+    skipMissing(cursor);
+    const { samples, index } = cursor;
+    if (index >= samples.length) continue;
+    firstTime = Math.min(firstTime, samples[index].t);
+    for (let i = Math.floor((samples.length - 1) / endTrailStride) * endTrailStride; i >= index; i -= endTrailStride) {
+      if (!samples[i].sprite) continue;
+      lastTime = Math.max(lastTime, samples[i].t);
+      break;
+    }
+  }
+
+  return {
+    canvas: trail,
+    paint(progress) {
+      if (!Number.isFinite(firstTime)) return;
+      const time = progress >= 1 ? lastTime : firstTime + (lastTime - firstTime) * progress;
+      // Merge the tracks by time and stamp each image into the same canvas once.
+      for (;;) {
+        let next = null;
+        let nextTime = Infinity;
+        for (const cursor of cursors) {
+          const sample = cursor.samples[cursor.index];
+          if (!sample || sample.t > time || sample.t >= nextTime) continue;
+          next = cursor;
+          nextTime = sample.t;
+        }
+        if (!next) return;
+        const { sprite } = next.samples[next.index];
+        ctx.globalAlpha = .15 + .24 * next.index / next.samples.length;
+        ctx.drawImage(sprite.canvas, sprite.x - sprite.w / 2, sprite.y - sprite.h / 2, sprite.w, sprite.h);
+        next.index += endTrailStride;
+        skipMissing(next);
+      }
+    },
+  };
 }
 
 async function appendEndCard(canvas, animate = animateFrames) {
   const { width, height } = canvas;
-  const trail = endTrail(canvas);
+  const trail = createEndTrail(canvas);
   const last = document.createElement('canvas');
   last.width = width;
   last.height = height;
   try {
     last.getContext('2d').drawImage(canvas, 0, 0);
     const ctx = canvas.getContext('2d');
-    const paper = ctx.createRadialGradient(width * .5, height * .45, 0,
-      width * .5, height * .45, Math.max(width, height) * .72);
-    paper.addColorStop(0, '#fff');
-    paper.addColorStop(1, '#f3f0e7');
+    const paper = cardPaperGradient(ctx, width, height);
     const fade = (elapsed, start, duration) => {
       const progress = Math.max(0, Math.min(1, (elapsed - start) / duration));
       return progress * progress * (3 - 2 * progress);
     };
     await animate(3400, 30, elapsed => {
+      const revealStart = 320;
+      const revealDuration = 1500;
+      if (elapsed >= revealStart) trail.paint(Math.min(1, (elapsed - revealStart) / revealDuration));
       // Let the trail come into focus while the room can still be recognized.
       const paperOpacity = fade(elapsed, 420, 1950);
       if (paperOpacity < 1) ctx.drawImage(last, 0, 0);
@@ -1494,7 +1529,7 @@ async function appendEndCard(canvas, animate = animateFrames) {
       ctx.fillRect(0, 0, width, height);
       ctx.globalAlpha = fade(elapsed, 120, 1000);
       ctx.globalCompositeOperation = 'multiply';
-      ctx.drawImage(trail, 0, 0);
+      ctx.drawImage(trail.canvas, 0, 0);
       ctx.restore();
 
       if (elapsed > 2400) {
@@ -1505,45 +1540,16 @@ async function appendEndCard(canvas, animate = animateFrames) {
       }
     });
   } finally {
-    releaseCanvas(trail);
+    releaseCanvas(trail.canvas);
     releaseCanvas(last);
   }
 }
-function introCard(canvas) {
-  const { width, height } = canvas;
-  const card = document.createElement('canvas');
-  card.width = width;
-  card.height = height;
-  const ctx = card.getContext('2d');
-  ctx.fillStyle = '#fdfcf8';
-  ctx.fillRect(0, 0, width, height);
-  const cy = height * .47;
-  const glow = ctx.createRadialGradient(width / 2, cy, 0, width / 2, cy, Math.max(width, height) * .6);
-  glow.addColorStop(0, '#fff');
-  glow.addColorStop(1, '#f0eee5');
-  ctx.fillStyle = glow;
-  ctx.fillRect(0, 0, width, height);
-  for (const [index, { sprite, heading }] of selectedCars.entries()) {
-    if (!sprite) continue;
-    const cx = width * (selectedCars.length === 1 ? .5 : .3 + index * .4);
-    const w = Math.min(width * (selectedCars.length === 1 ? .42 : .30), sprite.w * 2.3);
-    const h = sprite.h * w / sprite.w;
-    for (let i = 3; i > 0; i--) {
-      ctx.save();
-      ctx.globalAlpha = .1 * i;
-      ctx.globalCompositeOperation = 'multiply';
-      ctx.drawImage(sprite.canvas, cx - w / 2 - Math.cos(heading) * w * .13 * i,
-        cy - h / 2 - Math.sin(heading) * w * .13 * i, w, h);
-      ctx.restore();
-    }
-    ctx.drawImage(sprite.canvas, cx - w / 2, cy - h / 2, w, h);
-  }
-  handTitle(ctx, width, height * .84, true);
-  return card;
-}
-function appendIntro(canvas, card, animate = animateFrames) {
+function appendIntro(canvas, intro, animate = animateFrames) {
   const ctx = canvas.getContext('2d');
-  return animate(900, 30, () => ctx.drawImage(card, 0, 0));
+  return animate(introDuration, 30, elapsed => {
+    intro.paint(elapsed);
+    ctx.drawImage(intro.card, 0, 0);
+  });
 }
 $('analyze').onclick = async () => {
   if (!canSelectCar() || $('analyze').disabled) return;
