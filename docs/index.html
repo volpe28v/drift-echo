@@ -197,6 +197,42 @@ video { display: block; max-width: 100%; max-height: 68vh; width: auto; height: 
 .videoBox.manual-box #overlay { touch-action: none; }
 .selectionActions { display: flex; flex-wrap: wrap; gap: 6px; }
 .selectionActions button { min-height: 40px; margin: 6px 0; }
+.cameraTimeline {
+  --wide-shot: #b9ae99;
+  --follow-shot: #517a79;
+  --close-shot: #a04433;
+  margin-top: 14px;
+}
+.cameraTimeline summary { width: fit-content; padding-block: 6px; cursor: pointer; font: 700 14px/1.4 var(--serif); }
+.cameraTimeline summary span { margin-left: 6px; color: var(--soft-ink); font: 400 11px/1.4 system-ui, sans-serif; }
+.cameraTimeline summary:focus-visible { outline: 2px solid var(--stamp); outline-offset: 2px; }
+.cameraTimeline[open] summary { margin-bottom: 6px; }
+.cameraTimelineBar { position: relative; height: 26px; border-radius: 3px; background: #eae4d9; }
+.cameraTimeline .wide { --shot-color: var(--wide-shot); }
+.cameraTimeline .follow { --shot-color: var(--follow-shot); }
+.cameraTimeline .close { --shot-color: var(--close-shot); }
+.cameraTimelineBar > .cameraTimelineSegment {
+  position: absolute;
+  inset-block: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--shot-color);
+  touch-action: manipulation;
+}
+.cameraTimelineBar > .cameraTimelineSegment:not(:disabled):hover { background: var(--shot-color); filter: brightness(1.12); }
+.cameraTimelineSegment:focus-visible { z-index: 1; }
+.cameraTimelineScale { display: flex; justify-content: space-between; margin-top: 4px; }
+.cameraTimelineScale, .cameraTimelineLegend, .step .cameraTimelineDetail {
+  color: var(--soft-ink);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.cameraTimelineLegend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 8px 0 0; padding: 0; list-style: none; }
+.cameraTimelineLegend li { display: flex; align-items: center; gap: 4px; }
+.cameraTimelineLegend li::before { content: ""; width: 10px; height: 8px; border-radius: 2px; background: var(--shot-color); }
+.step .cameraTimelineDetail { min-height: 1.5em; margin: 4px 0 0; color: var(--ink); }
 .empty { padding: 32px 16px; color: var(--soft-ink); text-align: center; font-size: 14px; }
 .empty:not(.hidden) + video { display: none; }
 .status, .step p.status { margin: 8px 0 0; color: #625138; font-size: 13px; }
@@ -244,7 +280,7 @@ video { display: block; max-width: 100%; max-height: 68vh; width: auto; height: 
 <header class="masthead">
   <h1 class="brandTitle">DRIFT <b>ECHO</b></h1>
   <p>走った軌跡を、あなただけの作品に。</p>
-  <small class="version">v0.0.22</small>
+  <small class="version">v0.0.23</small>
 </header>
 <main class="app"><aside class="panel controls">
 <div class="step"><h2>01 / 動画</h2><label class="fileLabel">動画ファイルを選択<input id="file" type="file" accept="video/mp4,video/quicktime,video/*"></label><p id="fileName">動画はまだ読み込まれていません。</p></div>
@@ -295,17 +331,34 @@ video { display: block; max-width: 100%; max-height: 68vh; width: auto; height: 
 <div class="row"><button id="analyze" class="primary" disabled>走りを描く</button></div>
 <div id="progress" class="status" role="status"></div>
 </div>
-<div class="step"><h2>04 / 出力</h2><div class="row"><button id="webm" disabled>動画を保存</button><span hidden><button id="csv" disabled>CSV</button><button id="png" disabled>PNG</button></span></div><div id="saveStatus" class="status" role="status"></div><p>動画の最後に、走行の軌跡を表示します。</p></div>
+<div class="step">
+<h2>04 / 出力</h2>
+<div class="row"><button id="webm" disabled>動画を保存</button><span hidden><button id="csv" disabled>CSV</button><button id="png" disabled>PNG</button></span></div>
+<div id="saveStatus" class="status" role="status"></div>
+<details id="cameraTimeline" class="cameraTimeline" hidden>
+  <summary>画角の内訳 <span>走行部分</span></summary>
+  <div class="cameraTimelineBar" role="group" aria-label="画角の区間"></div>
+  <div class="cameraTimelineScale"><span>0:00</span><span class="cameraTimelineDuration"></span></div>
+  <ul class="cameraTimelineLegend" role="list">
+    <li class="wide">全景 <span>1.0倍</span></li>
+    <li class="follow">追従 <span>1.2倍</span></li>
+    <li class="close">寄り <span>1.5〜2.0倍</span></li>
+  </ul>
+  <p class="cameraTimelineDetail"></p>
+</details>
+<p>動画の最後に、走行の軌跡を表示します。</p>
+</div>
 </aside>
 <p class="localNote">● 端末内で処理・外部送信なし</p>
 <section class="releaseHistory" aria-labelledby="releaseHistoryTitle">
   <h2 id="releaseHistoryTitle">更新履歴</h2>
   <ul role="list">
-    <li><strong>v0.0.22</strong> 動画の差し替えや書き出しの再試行を安定させ、車体検出後は元の再生位置へ戻るようにしました。</li>
+    <li><strong>v0.0.23</strong> 自動カメラと開始・終了演出を改善し、書き出し後に画角の内訳を確認できるようにしました。</li>
   </ul>
   <details>
     <summary>過去の更新履歴</summary>
     <ul role="list">
+        <li><strong>v0.0.22</strong> 動画の差し替えや書き出しの再試行を安定させ、車体検出後は元の再生位置へ戻るようにしました。</li>
         <li><strong>v0.0.21</strong> タップ時の車体検出と近接する2台の分離を改善し、ズームの維持と煙の減衰を調整しました。</li>
         <li><strong>v0.0.20</strong> 2台の車体追跡と煙の出やすさ調整に対応し、自動拡大を安定させました。</li>
         <li><strong>v0.0.19</strong> 煙モードを追加し、煙の量と自動拡大を調整できるようにしました。</li>
@@ -1574,12 +1627,28 @@ function captureSpritePixels(frame, pos, time, capture, { backgroundFrame, rival
 
 const autoZoomHold = 2;
 const autoZoomOpeningHold = 8;
-const autoZoomWideHold = 2;
-const autoZoomRepeatInterval = 7;
+const autoZoomBetweenCuts = 2;
+const autoZoomFollow = 1.2;
 const autoZoomMin = 1.5;
 const autoZoomMax = 2;
 const autoCameraResponse = 8;
 const autoTrailHistorySeconds = 9;
+
+class CameraSchedule {
+  constructor(duration) {
+    const shortClipMargin = duration / 5;
+    this.openingUntil = Math.min(autoZoomOpeningHold, shortClipMargin);
+    this.endingFrom = duration - Math.min(2, shortClipMargin);
+  }
+
+  isWide(time) {
+    return time < this.openingUntil || time >= this.endingFrom;
+  }
+
+  canStartClose(time) {
+    return !this.isWide(time) && time + autoZoomHold <= this.endingFrom;
+  }
+}
 
 function zoomCameraAt(shot, time) {
   // Keep position and velocity continuous when a new tracking sample changes the target.
@@ -1596,11 +1665,11 @@ function zoomCameraAt(shot, time) {
   };
 }
 
-function followCameraAxis(center, velocity, car, carVelocity, size, zoom, carLength) {
+function followCameraAxis(center, velocity, car, carVelocity, size, zoom, carLength, deadZone) {
   const view = size / zoom;
   const lead = Math.max(-carLength * .7, Math.min(carLength * .7, carVelocity * .13));
   const offset = car + lead - center;
-  const distance = Math.max(0, Math.abs(offset) - view * .07);
+  const distance = Math.max(0, Math.abs(offset) - view * deadZone);
   // Ease out of the central area so small tracking changes do not move the camera.
   const softness = view * .09;
   const shift = (distance < softness ? distance ** 2 / (2 * softness) : distance - softness / 2) * Math.sign(offset);
@@ -1671,9 +1740,10 @@ class AutoDirector {
     this.candidateSince = null;
     this.trailStart = null;
     this.zoomCandidate = null;
-    this.zoomCutsThisDrift = 0;
+    this.zoomedDrift = null;
     this.lastZoomAt = -Infinity;
     this.zoomShot = null;
+    this.followShot = null;
     this.zoomProposalAt = null;
   }
 
@@ -1686,7 +1756,7 @@ class AutoDirector {
       this.candidateSince = null;
       this.trailStart = null;
       this.zoomCandidate = null;
-      this.zoomCutsThisDrift = 0;
+      this.updateDriftCut(t, drift, false);
       return;
     }
 
@@ -1723,81 +1793,127 @@ class AutoDirector {
     this.updateZoom(sample, motion, samples, options);
   }
 
-  updateZoom({ t, x, y, zoomValid }, motion, samples, { zoomEnabled, canStartZoom }) {
+  updateZoom({ t, x, y, drift, zoomValid }, motion, samples, { zoomEnabled, canStartZoom }) {
     const cameraTracked = motion.tracked && (!this.sharedCamera || zoomValid);
     const shot = this.zoomShot;
     if (zoomEnabled && shot && t < shot.t + autoZoomHold) {
-      const elapsed = t - shot.targetAt;
-      const maxStep = this.carLength * Math.min(1.25, Math.max(.55, 15 * elapsed));
-      const reacquiring = elapsed > .18;
-      if (cameraTracked && elapsed > 0 &&
-          (reacquiring || Math.hypot(x - shot.targetX, y - shot.targetY) <= maxStep)) {
-        Object.assign(shot, zoomCameraAt(shot, t));
-        shot.cameraAt = t;
-        const weight = 1 - Math.exp(-elapsed / .12);
-        const vx = reacquiring ? 0 : (x - shot.targetX) / elapsed;
-        const vy = reacquiring ? 0 : (y - shot.targetY) / elapsed;
-        shot.targetVx += (vx - shot.targetVx) * weight;
-        shot.targetVy += (vy - shot.targetVy) * weight;
-        shot.centerX = followCameraAxis(shot.x, shot.vx, x, shot.targetVx, this.videoWidth, shot.zoom, this.carLength);
-        shot.centerY = followCameraAxis(shot.y, shot.vy, y, shot.targetVy, this.videoHeight, shot.zoom, this.carLength);
-        shot.targetX = x;
-        shot.targetY = y;
-        shot.targetAt = t;
-      }
+      if (cameraTracked) this.updateCameraShot(shot, t, x, y, .07);
     } else {
       this.zoomShot = null;
     }
+    // Follow at the gentler zoom in parallel so its framing is ready when the close shot ends.
+    const followTracked = motion.tracked && x >= 0 && x < this.videoWidth && y >= 0 && y < this.videoHeight;
+    if (zoomEnabled && followTracked && this.followShot) this.updateCameraShot(this.followShot, t, x, y, .02);
 
     if (this.zoomCandidate && (t - this.zoomCandidate.lastAt > .18 || motion.angle < 19)) {
       this.zoomCandidate = null;
-      this.zoomCutsThisDrift = 0;
     }
+    const parkedInView = zoomValid && !motion.moving;
+    this.updateDriftCut(t, drift, (cameraTracked && motion.movingWithConfidence) || parkedInView);
     const distant = motion.length < this.carLength * .72;
-    if (!motion.movingWithConfidence || !zoomEnabled || !motion.movement?.confirmed ||
+    if (this.zoomedDrift || !motion.movingWithConfidence || !zoomEnabled || !motion.movement?.confirmed ||
         motion.angle < (distant ? 23 : 25)) return;
     const candidate = this.zoomCandidate ??= { t, lastAt: t, wait: .04 + Math.random() * .12 };
     candidate.lastAt = t;
     const sinceZoom = t - this.lastZoomAt;
-    if (!canStartZoom || t - motion.driveStartedAt < autoZoomOpeningHold ||
-        sinceZoom < autoZoomHold + autoZoomWideHold) return;
-    if (this.zoomCutsThisDrift >= 2) return;
+    if (!canStartZoom || sinceZoom < autoZoomHold + autoZoomBetweenCuts) return;
     // A steady drift can earn a cut before the trail has stretched far enough in screen pixels.
     const steady = t - candidate.t >= candidate.wait + (distant ? .10 : .20) &&
       motion.degrees >= (distant ? 22 : 24);
-    const firstCut = this.zoomCutsThisDrift === 0 &&
-      (steady || (t - candidate.t >= candidate.wait && this.hasLongTrail(samples)));
-    const repeatCut = this.zoomCutsThisDrift === 1 && sinceZoom >= autoZoomRepeatInterval &&
-      steady && motion.angle >= 28;
-    if (!firstCut && !repeatCut) return;
+    if (!steady && !(t - candidate.t >= candidate.wait && this.hasLongTrail(samples))) return;
 
     if (this.sharedCamera) {
       if (cameraTracked) this.zoomProposalAt = t;
     } else {
-      this.startZoom(t, x, y);
+      this.startZoom(t, x, y, t, drift);
     }
   }
 
-  startZoom(t, x, y, targetAt = t) {
+  updateDriftCut(t, angle, reliable) {
+    const drift = this.zoomedDrift;
+    if (!drift) return;
+    if (!reliable) {
+      drift.neutralSince = drift.reverseSince = null;
+      drift.lastNeutralAt = -Infinity;
+      return;
+    }
+
+    const magnitude = Math.abs(angle);
+    if (magnitude <= 17) {
+      drift.neutralSince ??= t;
+      drift.lastNeutralAt = t;
+      drift.reverseSince = null;
+      if (t - drift.neutralSince < .35) return;
+    } else {
+      drift.neutralSince = null;
+      // A reversal needs a brief neutral moment so an axis flip cannot earn a new close shot.
+      const reversing = drift.side && Math.sign(angle) === -drift.side && magnitude >= 26 &&
+        (drift.reverseSince !== null || t - drift.lastNeutralAt <= .35);
+      if (!reversing) {
+        drift.reverseSince = null;
+        return;
+      }
+      drift.reverseSince ??= t;
+      if (t - drift.reverseSince < .22) return;
+    }
+    this.zoomedDrift = this.zoomCandidate = null;
+  }
+
+  startZoom(t, x, y, targetAt = t, drift = 0) {
+    const zoom = autoZoomMin + Math.random() * (autoZoomMax - autoZoomMin);
+    this.zoomShot = this.createCameraShot(t, x, y, zoom, targetAt);
+    this.startFollow(t, x, y, targetAt);
+    this.zoomProposalAt = this.zoomCandidate = null;
+    this.lastZoomAt = t;
+    this.zoomedDrift = { side: Math.sign(drift), neutralSince: null, lastNeutralAt: -Infinity, reverseSince: null };
+  }
+
+  startFollow(t, x, y, targetAt = t) {
+    this.followShot = this.createCameraShot(t, x, y, autoZoomFollow, targetAt);
+  }
+
+  createCameraShot(t, x, y, zoom, targetAt) {
     const cropCenter = (position, size, zoom) => {
       const half = size / (2 * zoom);
       return Math.max(half, Math.min(size - half, position));
     };
-    const zoom = autoZoomMin + Math.random() * (autoZoomMax - autoZoomMin);
     const centerX = cropCenter(x, this.videoWidth, zoom);
     const centerY = cropCenter(y, this.videoHeight, zoom);
-    this.zoomShot = {
+    return {
       t, zoom, x: centerX, y: centerY, centerX, centerY, vx: 0, vy: 0,
       cameraAt: t, targetX: x, targetY: y, targetAt, targetVx: 0, targetVy: 0,
     };
-    this.zoomProposalAt = null;
-    this.lastZoomAt = t;
-    this.zoomCutsThisDrift++;
+  }
+
+  updateCameraShot(shot, t, x, y, deadZone) {
+    const elapsed = t - shot.targetAt;
+    if (elapsed <= 0) return;
+    const maxStep = this.carLength * Math.min(1.25, Math.max(.55, 15 * elapsed));
+    const reacquiring = elapsed > .18;
+    if (!reacquiring && Math.hypot(x - shot.targetX, y - shot.targetY) > maxStep) return;
+
+    Object.assign(shot, zoomCameraAt(shot, t));
+    shot.cameraAt = t;
+    const weight = 1 - Math.exp(-elapsed / .12);
+    const vx = reacquiring ? 0 : (x - shot.targetX) / elapsed;
+    const vy = reacquiring ? 0 : (y - shot.targetY) / elapsed;
+    shot.targetVx += (vx - shot.targetVx) * weight;
+    shot.targetVy += (vy - shot.targetVy) * weight;
+    shot.centerX = followCameraAxis(shot.x, shot.vx, x, shot.targetVx, this.videoWidth, shot.zoom, this.carLength, deadZone);
+    shot.centerY = followCameraAxis(shot.y, shot.vy, y, shot.targetVy, this.videoHeight, shot.zoom, this.carLength, deadZone);
+    shot.targetX = x;
+    shot.targetY = y;
+    shot.targetAt = t;
   }
 
   viewport(time, width, height) {
     const shot = this.zoomShot;
-    if (!shot || time < shot.t || time >= shot.t + autoZoomHold) return null;
+    if (!shot || time >= shot.t + autoZoomHold) return null;
+    return this.cameraViewport(shot, time, width, height);
+  }
+
+  cameraViewport(shot, time, width, height) {
+    if (!shot || time < shot.t) return null;
     const { zoom } = shot;
     const cropWidth = width / zoom, cropHeight = height / zoom;
     const camera = zoomCameraAt(shot, time);
@@ -1910,6 +2026,216 @@ class DriftSmoke {
   }
 }
 
+function formatTimelineTime(seconds) {
+  const tenths = Math.round(seconds * 10);
+  const minutes = Math.floor(tenths / 600);
+  const withinMinute = ((tenths % 600) / 10).toFixed(1).padStart(4, '0');
+  return `${minutes}:${withinMinute}`;
+}
+
+function createCameraTimeline(section, duration, followZoom) {
+  const bar = section.querySelector('.cameraTimelineBar');
+  const detail = section.querySelector('.cameraTimelineDetail');
+  section.querySelector('.cameraTimelineDuration').textContent = formatTimelineTime(duration);
+  let current = null;
+  let inspected = null;
+  let lastTime = -Infinity;
+  let nextPaintAt = 0;
+
+  function show(segment) {
+    detail.textContent = segment.button.title;
+  }
+
+  function paint(segment, end) {
+    const { start, zoom, label, button } = segment;
+    button.style.width = `${(end - start) / duration * 100}%`;
+    const magnification = zoom.toFixed(2).replace(/0$/, '');
+    button.title = `${formatTimelineTime(start)}〜${formatTimelineTime(end)}　${label} ${magnification}倍`;
+    button.setAttribute('aria-label', button.title);
+    if (!inspected || inspected === segment) show(segment);
+  }
+
+  return {
+    record(time, crop) {
+      if (time <= lastTime || time >= duration) return;
+      lastTime = time;
+      const zoom = crop?.zoom ?? 1;
+      if (current && current.zoom === zoom) {
+        if (time >= nextPaintAt) {
+          paint(current, time);
+          nextPaintAt = time + .2;
+        }
+        return;
+      }
+
+      if (current) paint(current, time);
+      const start = current ? time : 0;
+      const kind = zoom === 1 ? 'wide' : zoom === followZoom ? 'follow' : 'close';
+      const label = { wide: '全景', follow: '追従', close: '寄り' }[kind];
+      const button = section.ownerDocument.createElement('button');
+      button.type = 'button';
+      button.className = `cameraTimelineSegment ${kind}`;
+      button.style.left = `${start / duration * 100}%`;
+      const segment = current = { start, zoom, label, button };
+      button.onfocus = button.onclick = () => { inspected = segment; show(segment); };
+      bar.append(button);
+      paint(current, time);
+      nextPaintAt = time + .2;
+    },
+
+    finish() {
+      if (current) paint(current, duration);
+    },
+  };
+}
+
+const introDuration = 900;
+
+function handTitleFont(fontSize) {
+  return `italic 700 ${fontSize}px "Bradley Hand", "Comic Sans MS", cursive`;
+}
+
+function introEase(elapsed, start, end) {
+  const t = Math.max(0, Math.min(1, (elapsed - start) / (end - start)));
+  return t * t * (3 - 2 * t);
+}
+
+function cardPaperGradient(ctx, width, height) {
+  const portrait = height >= width;
+  const glowX = width * (portrait ? .54 : .73);
+  const glowY = height * (portrait ? .69 : .51);
+  const paper = ctx.createRadialGradient(glowX, glowY, 0, width * .56, height * .46, Math.max(width, height) * .68);
+  paper.addColorStop(0, '#fffcf5');
+  paper.addColorStop(.56, '#f3ead9');
+  paper.addColorStop(1, '#ddd0ba');
+  return paper;
+}
+
+function createIntroCard({ width, height }, cars) {
+  const card = document.createElement('canvas');
+  card.width = width;
+  card.height = height;
+  const ctx = card.getContext('2d');
+  const portrait = height >= width;
+  const size = Math.min(width, height);
+  const carX = width * (portrait ? .54 : .73);
+  const carY = height * (portrait ? .69 : .51);
+  const paper = cardPaperGradient(ctx, width, height);
+
+  const ink = ctx.createLinearGradient(0, 0, width, height);
+  ink.addColorStop(0, '#5e6b68');
+  ink.addColorStop(.55, '#253b3a');
+  ink.addColorStop(1, '#19292c');
+
+  const grain = document.createElement('canvas');
+  grain.width = grain.height = 96;
+  const grainContext = grain.getContext('2d');
+  let seed = 43207;
+  function random() {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  }
+  for (let i = 0; i < 1100; i++) {
+    grainContext.fillStyle = i % 3 ? 'rgba(61,43,29,.07)' : 'rgba(255,255,255,.36)';
+    grainContext.fillRect(random() * 96, random() * 96, 1 + random(), 1);
+  }
+  const texture = ctx.createPattern(grain, 'repeat');
+  const brushStrands = Array.from({ length: 14 }, (_, index) => ({
+    offset: (index / 13 - .5) * size * .18,
+    width: size * (.001 + random() * .010),
+    alpha: .035 + random() * .19,
+  }));
+
+  const visibleCars = cars.filter(({ sprite }) => sprite?.canvas.width && sprite.canvas.height);
+  const subjects = visibleCars.map(({ sprite, heading }, index) => {
+    const second = index === 1;
+    const fraction = second ? .72 : 1;
+    const w = Math.min(width * (portrait ? .70 : .43) * fraction, height * .45 * sprite.w / sprite.h);
+    return {
+      sprite, heading, w, h: w * sprite.h / sprite.w,
+      x: carX + (second ? width * (portrait ? -.20 : .095) : 0),
+      y: carY - (second ? height * (portrait ? .12 : .16) : 0),
+    };
+  }).reverse();
+
+  function paintInk(elapsed) {
+    const progress = introEase(elapsed, 0, 560);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, width * progress, height);
+    ctx.clip();
+    ctx.strokeStyle = ink;
+    ctx.lineCap = 'round';
+    for (const strand of brushStrands) {
+      const offset = strand.offset;
+      ctx.lineWidth = strand.width;
+      ctx.globalAlpha = strand.alpha;
+      ctx.beginPath();
+      ctx.moveTo(-width * .06, height * (portrait ? .91 : .87) + offset * .1);
+      ctx.bezierCurveTo(width * .24, height * (portrait ? .94 : .89) + offset,
+        width * .23, height * .61 + offset, carX - width * .09, carY + offset);
+      ctx.bezierCurveTo(carX + width * .13, carY + offset * .45,
+        width * .86, height * (portrait ? .48 : .34) + offset * .28, width * 1.05, height * (portrait ? .47 : .26));
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function paintSubject({ sprite, heading, x, y, w, h }, elapsed) {
+    const entrance = introEase(elapsed, 100, 510);
+    const dx = Math.cos(heading) * w;
+    const dy = Math.sin(heading) * w;
+    const baseX = x - w / 2 - dx * .14 * (1 - entrance);
+    const baseY = y - h / 2 - dy * .14 * (1 - entrance);
+    ctx.save();
+    ctx.globalCompositeOperation = 'multiply';
+    for (let i = 2; i >= 1; i--) {
+      ctx.globalAlpha = entrance * (.17 - .045 * i);
+      ctx.drawImage(sprite.canvas, baseX - dx * .13 * i, baseY - dy * .13 * i, w, h);
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = entrance;
+    ctx.drawImage(sprite.canvas, baseX, baseY, w, h);
+    ctx.restore();
+  }
+
+  function paintTitle(elapsed) {
+    const reveal = introEase(elapsed, 210, 635);
+    const fontSize = Math.min(width * (portrait ? .205 : .136), height * (portrait ? .19 : .28));
+    const x = width * (portrait ? .11 : .087);
+    const y = height * (portrait ? .263 : .45);
+    const maxWidth = width * (portrait ? .79 : .43);
+    ctx.save();
+    ctx.translate(x - size * .022 * (1 - reveal), y);
+    ctx.rotate(-.075);
+    ctx.globalAlpha = reveal;
+    ctx.textBaseline = 'alphabetic';
+    ctx.textAlign = 'left';
+    ctx.font = handTitleFont(fontSize);
+    ctx.fillStyle = '#17282a';
+    ctx.fillText('DRIFT', 0, 0, maxWidth);
+    ctx.fillStyle = '#8e382f';
+    ctx.fillText('ECHO', fontSize * .23, fontSize * .82, maxWidth - fontSize * .23);
+    ctx.fillRect(fontSize * .26, fontSize * 1.01, fontSize * .71, Math.max(1, size * .004));
+    ctx.restore();
+  }
+
+  return {
+    card,
+    paint(elapsed) {
+      ctx.fillStyle = paper;
+      ctx.fillRect(0, 0, width, height);
+      if (texture) {
+        ctx.fillStyle = texture;
+        ctx.fillRect(0, 0, width, height);
+      }
+      paintInk(elapsed);
+      for (const subject of subjects) paintSubject(subject, elapsed);
+      paintTitle(elapsed);
+    },
+  };
+}
+
 (()=>{const $=id=>document.getElementById(id),v=$('video'),ov=$('overlay'),o=ov.getContext('2d'),cv=document.createElement('canvas'),cx=cv.getContext('2d',{willReadFrequently:true}),pendingVideoFrames=new Set(),nativeVideoFrameCallback=v.requestVideoFrameCallback?.bind(v);if(nativeVideoFrameCallback)v.requestVideoFrameCallback=callback=>{let id=nativeVideoFrameCallback((...args)=>{pendingVideoFrames.delete(id);callback(...args)});pendingVideoFrames.add(id);return id};const clearPendingVideoFrames=()=>{pendingVideoFrames.forEach(id=>v.cancelVideoFrameCallback?.(id));pendingVideoFrames.clear()};let roi=null,mode=null,backgroundFrame=null,backgroundSurface=null,introOverlay=null;
 const state=t=>$('setupStatus').textContent=t;
 function size(){let r=v.getBoundingClientRect(),box=$('box').getBoundingClientRect();ov.width=Math.round(r.width*devicePixelRatio);ov.height=Math.round(r.height*devicePixelRatio);ov.style.width=r.width+'px';ov.style.height=r.height+'px';ov.style.left=(r.left-box.left)+'px';ov.style.top=(r.top-box.top)+'px';ov.style.right='auto';ov.style.bottom='auto';o.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);draw()}
@@ -1925,6 +2251,7 @@ const selectedCars = [];
 let carSlot = 0;
 let tracks = [];
 let dualZoom = null;
+let cameraSchedule = null;
 let frameExportInProgress = false;
 let smokeTextures = null;
 
@@ -1934,10 +2261,6 @@ function isAutoSelected() {
 
 function isAutoZoomEnabled() {
   return $('autoZoom').checked;
-}
-
-function hasTimeForZoom(time) {
-  return time + autoZoomHold <= v.duration;
 }
 
 function frameZoomSubject(crop, { targetX, targetY }, breadth) {
@@ -1965,30 +2288,70 @@ function updateDualZoom(time) {
     }
     dualZoom.active = null;
     director.zoomShot = null;
-    dualZoom.wideUntil = time + autoZoomWideHold;
+    dualZoom.nextZoomAt = time + autoZoomBetweenCuts;
   }
-  if (!enabled || time < dualZoom.wideUntil || !hasTimeForZoom(time)) return;
+  if (!enabled || time < dualZoom.nextZoomAt || !cameraSchedule?.canStartClose(time)) return;
 
   let chosen;
   for (const track of tracks) {
     const at = track.director.zoomProposalAt;
-    if (at === null || at < dualZoom.wideUntil || time - at > .075) continue;
+    if (at === null || at < dualZoom.nextZoomAt || time - at > .075) continue;
     if (!chosen || track.motion.angle > chosen.motion.angle) chosen = track;
   }
   if (!chosen) return;
 
-  // Only a cut shown on screen consumes the chosen car's cooldown and drift cut count.
-  const { x, y, t } = chosen.samples.at(-1);
+  // Only a cut shown on screen consumes the chosen car's zoom opportunity.
+  const { x, y, t, drift } = chosen.samples.at(-1);
   const { director, shape } = chosen;
-  director.startZoom(time, x, y, t);
+  director.startZoom(time, x, y, t, drift);
   const crop = director.viewport(time, v.videoWidth, v.videoHeight);
   dualZoom.active = { track: chosen, crop: frameZoomSubject(crop, director.zoomShot, shape.breadth) };
+  dualZoom.followTrack = chosen;
+}
+
+function cameraTrack() {
+  return dualZoom ? dualZoom.followTrack : tracks[0];
+}
+
+function updateCameraWork(time) {
+  if (!cameraSchedule) return;
+  updateDualZoom(time);
+  if (!isAutoZoomEnabled() || v.ended || cameraSchedule.isWide(time) || cameraTrack()?.director.followShot) return;
+
+  // Start the follow shot on time. The registered box can frame it before tracking locks on.
+  let subject = tracks[0];
+  let anchor = null;
+  for (const track of tracks) {
+    const { samples } = track;
+    for (let i = samples.length - 1; i >= 0 && time - samples[i].t <= .4; i--) {
+      const sample = samples[i];
+      if (sample.t > time || !(sample.zoomValid || sample.trackingValid) ||
+          sample.x < 0 || sample.x >= v.videoWidth || sample.y < 0 || sample.y >= v.videoHeight) continue;
+      if (!anchor || sample.t > anchor.t) {
+        subject = track;
+        anchor = sample;
+      }
+      break;
+    }
+  }
+  if (!subject) return;
+  const { box } = subject;
+  const { x, y, t } = anchor ?? { x: box.x + box.w / 2, y: box.y + box.h / 2, t: time };
+  subject.director.startFollow(time, x, y, t);
+  if (dualZoom) dualZoom.followTrack = subject;
 }
 
 function zoomCropAt(time) {
-  if (v.ended || !isAutoZoomEnabled()) return null;
-  if (dualZoom) return dualZoom.active?.crop ?? null;
-  return tracks[0]?.director?.viewport(time, v.videoWidth, v.videoHeight) ?? null;
+  if (v.ended || !isAutoZoomEnabled() || cameraSchedule?.isWide(time)) return null;
+  if (dualZoom?.active) return dualZoom.active.crop;
+  const track = cameraTrack();
+  if (!track?.director) return null;
+  const { director, shape } = track;
+  const closeCrop = director.viewport(time, v.videoWidth, v.videoHeight);
+  if (closeCrop) return closeCrop;
+  const shot = director.followShot;
+  const followCrop = director.cameraViewport(shot, time, v.videoWidth, v.videoHeight);
+  return followCrop ? frameZoomSubject(followCrop, shot, shape.breadth) : null;
 }
 
 function paintDriveFrame(ctx, time, { source = v, opacity = 1, preview = false, crop = zoomCropAt(time) } = {}) {
@@ -2242,6 +2605,7 @@ $('file').onchange = async event => {
   const file = fileInput.files[0];
   if (!file || isExporting()) return;
   workspacePhase = 'loading';
+  resetCameraTimeline();
   releaseAnalysisImages();
   tracks = [];
   for (const car of selectedCars) releaseSprite(car.sprite);
@@ -2703,7 +3067,7 @@ function updateCarEffects(track, sample) {
   motion.update(sample, sample.trackingValid);
   director.update(sample, motion, samples, {
     zoomEnabled: isAutoZoomEnabled(),
-    canStartZoom: hasTimeForZoom(sample.t),
+    canStartZoom: cameraSchedule?.canStartClose(sample.t),
   });
   smoke.update(samples, motion.angle, motion.length, sample.trackingValid,
     isAutoSelected() && motion.driveStartedAt !== null, smokeAmount, smokeStartAngle);
@@ -2711,7 +3075,8 @@ function updateCarEffects(track, sample) {
 
 function createDriveTracker(interval) {
   const twoCars = selectedCars.length === 2;
-  dualZoom = twoCars ? { active: null, wideUntil: -Infinity } : null;
+  cameraSchedule = new CameraSchedule(v.duration);
+  dualZoom = twoCars ? { active: null, followTrack: null, nextZoomAt: -Infinity } : null;
   const driveTracks = selectedCars.map(({ box, shape, heading, sprite }) => ({
     box, shape, heading, samples: [], chase: [], spriteReleaseIndex: 0,
     strobe: { stamps: [], nextSlot: 1, expiredCount: 0 },
@@ -2805,7 +3170,15 @@ function createFramePacer(rate) {
   };
 }
 
-function createDriveFrameRenderer() {
+function resetCameraTimeline() {
+  const section = $('cameraTimeline');
+  section.hidden = true;
+  section.open = false;
+  section.querySelector('.cameraTimelineBar').replaceChildren();
+  section.querySelector('.cameraTimelineDetail').textContent = '';
+}
+
+function createDriveFrameRenderer(timeline = null) {
   const labelWidths = new Map();
   const maxChaseDelay = Number($('chaseCount').max) * Number($('chaseDist').max) / 10;
   // The live preview can render just behind the frame being written.
@@ -2815,17 +3188,17 @@ function createDriveFrameRenderer() {
     trailLengths: Number($('trailLen').max) * .5,
   };
   let nextPreviewAt = 0;
-  let hadZoomCrop = false;
+  let previousZoom = 1;
 
   return {
     prepare(time) {
       updateStrobeTracks(time);
-      updateDualZoom(time);
+      updateCameraWork(time);
       for (const track of tracks) releaseExpiredTrackImages(track, time, imageRetention);
       const crop = zoomCropAt(time);
-      const hasZoomCrop = Boolean(crop);
-      const zoomChanged = hasZoomCrop !== hadZoomCrop;
-      hadZoomCrop = hasZoomCrop;
+      const zoom = crop?.zoom ?? 1;
+      const zoomChanged = zoom !== previousZoom;
+      previousZoom = zoom;
       return { time, crop, zoomChanged, previewDue: zoomChanged || time + .0001 >= nextPreviewAt };
     },
 
@@ -2839,6 +3212,7 @@ function createDriveFrameRenderer() {
       }
       paintIntroOverlay(ctx, introElapsed);
       if (!introOverlay) paintModeLabel(ctx, labelWidths);
+      timeline?.record(time, crop);
       return previewPainted;
     },
 
@@ -2863,7 +3237,8 @@ async function exportFrameByFrame(originalFile) {
     const ctx = canvas.getContext('2d');
     let trackDriveFrame = createDriveTracker(1 / rate);
     const paceFrame = createFramePacer(rate);
-    const renderer = createDriveFrameRenderer();
+    const timeline = createCameraTimeline($('cameraTimeline'), v.duration, autoZoomFollow);
+    const renderer = createDriveFrameRenderer(timeline);
     let outputIndex = 0;
     const animate = async (duration, _fps, paint) => {
       const frames = Math.ceil(duration * rate / 1000);
@@ -2875,8 +3250,9 @@ async function exportFrameByFrame(originalFile) {
     };
 
     state('フレーム単位で書き出し中…');
-    introOverlay = { card: introCard(canvas), duration: 1000 };
-    await appendIntro(canvas, introOverlay.card, animate);
+    const intro = createIntroCard(canvas, selectedCars);
+    introOverlay = { card: intro.card, duration: 1000 };
+    await appendIntro(canvas, intro, animate);
     const driveStart = outputIndex / rate;
     const frameCount = Math.max(1, Math.ceil(v.duration * rate - .000001));
     let index = 0, nextProgressAt = 0;
@@ -2906,6 +3282,7 @@ async function exportFrameByFrame(originalFile) {
       }
     }
     if (index !== frameCount) throw new Error('Input ended before all output frames were written');
+    timeline.finish();
     trackDriveFrame = null;
 
     releaseIntroOverlay();
@@ -2937,6 +3314,7 @@ async function analyzeAndExport(originalFile) {
   } catch (error) {
     console.warn('Frame export failed, falling back to real-time recording:', error);
     preparedMp4 = null;
+    resetCameraTimeline();
     releaseAnalysisImages({ keepBackground: true });
     tracks = [];
   }
@@ -3016,7 +3394,8 @@ async function exportInRealTime(originalFile) {
   let lastSample = -Infinity;
   let nextProgressAt = 0;
   const progress = $('progress');
-  const renderer = createDriveFrameRenderer();
+  const timeline = type ? createCameraTimeline($('cameraTimeline'), v.duration, autoZoomFollow) : null;
+  const renderer = createDriveFrameRenderer(timeline);
   let lastExportSlot = -1;
   let animationFrame;
   let removeListeners = () => {};
@@ -3026,10 +3405,10 @@ async function exportInRealTime(originalFile) {
       const canvas = document.createElement('canvas');
       canvas.width = v.videoWidth;
       canvas.height = v.videoHeight;
-      const card = introCard(canvas);
-      introOverlay = { card, start: null, duration: 1000 };
+      const intro = createIntroCard(canvas, selectedCars);
+      introOverlay = { card: intro.card, start: null, duration: 1000 };
       exporter = openRealtimeRecorder(canvas, type, rate);
-      await appendIntro(canvas, card);
+      await appendIntro(canvas, intro);
     }
 
     state('等速解析とMP4準備中…');
@@ -3103,6 +3482,7 @@ async function exportInRealTime(originalFile) {
     });
     removeListeners();
     trackDriveFrame = null;
+    timeline?.finish();
 
     let message = 'このブラウザではMP4を書き出せません。';
     if (exporter) {
@@ -3138,6 +3518,7 @@ function releaseSprite(sprite) {
 
 function releaseAnalysisImages({ keepBackground = false } = {}) {
   dualZoom = null;
+  cameraSchedule = null;
   for (const track of tracks) {
     track.motion = track.director = track.smoke = track.mask = track.workspace = null;
     track.chase.length = track.strobe.stamps.length = 0;
@@ -3286,7 +3667,7 @@ function handTitle(ctx, width, y, whiteBackdrop = false) {
   ctx.translate(width / 2, y);
   ctx.rotate(-.028);
   ctx.textAlign = 'center';
-  ctx.font = `italic 700 ${fontSize}px "Bradley Hand", "Comic Sans MS", cursive`;
+  ctx.font = handTitleFont(fontSize);
   if (whiteBackdrop) {
     const radiusX = Math.max(width * .17, ctx.measureText('DRIFT ECHO').width * .76);
     ctx.save();
@@ -3307,42 +3688,76 @@ function handTitle(ctx, width, y, whiteBackdrop = false) {
   ctx.fillText('DRIFT ECHO', 1.4, -.8);
   ctx.restore();
 }
-function endTrail(canvas) {
+function createEndTrail(canvas) {
   const trail = document.createElement('canvas');
   trail.width = canvas.width;
   trail.height = canvas.height;
   const ctx = trail.getContext('2d');
   ctx.globalCompositeOperation = 'multiply';
-  for (const track of tracks) {
-    const { samples } = track;
-    for (let i = 0; i < samples.length; i += endTrailStride) {
-      const { sprite } = samples[i];
-      if (!sprite) continue;
-      ctx.globalAlpha = .15 + .24 * i / samples.length;
-      ctx.drawImage(sprite.canvas, sprite.x - sprite.w / 2, sprite.y - sprite.h / 2, sprite.w, sprite.h);
+
+  function skipMissing(cursor) {
+    while (cursor.index < cursor.samples.length && !cursor.samples[cursor.index]?.sprite) {
+      cursor.index += endTrailStride;
     }
   }
-  return trail;
+  const cursors = tracks.map(({ samples }) => ({ samples, index: 0 }));
+  let firstTime = Infinity, lastTime = -Infinity;
+  for (const cursor of cursors) {
+    skipMissing(cursor);
+    const { samples, index } = cursor;
+    if (index >= samples.length) continue;
+    firstTime = Math.min(firstTime, samples[index].t);
+    for (let i = Math.floor((samples.length - 1) / endTrailStride) * endTrailStride; i >= index; i -= endTrailStride) {
+      if (!samples[i].sprite) continue;
+      lastTime = Math.max(lastTime, samples[i].t);
+      break;
+    }
+  }
+
+  return {
+    canvas: trail,
+    paint(progress) {
+      if (!Number.isFinite(firstTime)) return;
+      const time = progress >= 1 ? lastTime : firstTime + (lastTime - firstTime) * progress;
+      // Merge the tracks by time and stamp each image into the same canvas once.
+      for (;;) {
+        let next = null;
+        let nextTime = Infinity;
+        for (const cursor of cursors) {
+          const sample = cursor.samples[cursor.index];
+          if (!sample || sample.t > time || sample.t >= nextTime) continue;
+          next = cursor;
+          nextTime = sample.t;
+        }
+        if (!next) return;
+        const { sprite } = next.samples[next.index];
+        ctx.globalAlpha = .15 + .24 * next.index / next.samples.length;
+        ctx.drawImage(sprite.canvas, sprite.x - sprite.w / 2, sprite.y - sprite.h / 2, sprite.w, sprite.h);
+        next.index += endTrailStride;
+        skipMissing(next);
+      }
+    },
+  };
 }
 
 async function appendEndCard(canvas, animate = animateFrames) {
   const { width, height } = canvas;
-  const trail = endTrail(canvas);
+  const trail = createEndTrail(canvas);
   const last = document.createElement('canvas');
   last.width = width;
   last.height = height;
   try {
     last.getContext('2d').drawImage(canvas, 0, 0);
     const ctx = canvas.getContext('2d');
-    const paper = ctx.createRadialGradient(width * .5, height * .45, 0,
-      width * .5, height * .45, Math.max(width, height) * .72);
-    paper.addColorStop(0, '#fff');
-    paper.addColorStop(1, '#f3f0e7');
+    const paper = cardPaperGradient(ctx, width, height);
     const fade = (elapsed, start, duration) => {
       const progress = Math.max(0, Math.min(1, (elapsed - start) / duration));
       return progress * progress * (3 - 2 * progress);
     };
     await animate(3400, 30, elapsed => {
+      const revealStart = 320;
+      const revealDuration = 1500;
+      if (elapsed >= revealStart) trail.paint(Math.min(1, (elapsed - revealStart) / revealDuration));
       // Let the trail come into focus while the room can still be recognized.
       const paperOpacity = fade(elapsed, 420, 1950);
       if (paperOpacity < 1) ctx.drawImage(last, 0, 0);
@@ -3352,7 +3767,7 @@ async function appendEndCard(canvas, animate = animateFrames) {
       ctx.fillRect(0, 0, width, height);
       ctx.globalAlpha = fade(elapsed, 120, 1000);
       ctx.globalCompositeOperation = 'multiply';
-      ctx.drawImage(trail, 0, 0);
+      ctx.drawImage(trail.canvas, 0, 0);
       ctx.restore();
 
       if (elapsed > 2400) {
@@ -3363,45 +3778,16 @@ async function appendEndCard(canvas, animate = animateFrames) {
       }
     });
   } finally {
-    releaseCanvas(trail);
+    releaseCanvas(trail.canvas);
     releaseCanvas(last);
   }
 }
-function introCard(canvas) {
-  const { width, height } = canvas;
-  const card = document.createElement('canvas');
-  card.width = width;
-  card.height = height;
-  const ctx = card.getContext('2d');
-  ctx.fillStyle = '#fdfcf8';
-  ctx.fillRect(0, 0, width, height);
-  const cy = height * .47;
-  const glow = ctx.createRadialGradient(width / 2, cy, 0, width / 2, cy, Math.max(width, height) * .6);
-  glow.addColorStop(0, '#fff');
-  glow.addColorStop(1, '#f0eee5');
-  ctx.fillStyle = glow;
-  ctx.fillRect(0, 0, width, height);
-  for (const [index, { sprite, heading }] of selectedCars.entries()) {
-    if (!sprite) continue;
-    const cx = width * (selectedCars.length === 1 ? .5 : .3 + index * .4);
-    const w = Math.min(width * (selectedCars.length === 1 ? .42 : .30), sprite.w * 2.3);
-    const h = sprite.h * w / sprite.w;
-    for (let i = 3; i > 0; i--) {
-      ctx.save();
-      ctx.globalAlpha = .1 * i;
-      ctx.globalCompositeOperation = 'multiply';
-      ctx.drawImage(sprite.canvas, cx - w / 2 - Math.cos(heading) * w * .13 * i,
-        cy - h / 2 - Math.sin(heading) * w * .13 * i, w, h);
-      ctx.restore();
-    }
-    ctx.drawImage(sprite.canvas, cx - w / 2, cy - h / 2, w, h);
-  }
-  handTitle(ctx, width, height * .84, true);
-  return card;
-}
-function appendIntro(canvas, card, animate = animateFrames) {
+function appendIntro(canvas, intro, animate = animateFrames) {
   const ctx = canvas.getContext('2d');
-  return animate(900, 30, () => ctx.drawImage(card, 0, 0));
+  return animate(introDuration, 30, elapsed => {
+    intro.paint(elapsed);
+    ctx.drawImage(intro.card, 0, 0);
+  });
 }
 $('analyze').onclick = async () => {
   if (!canSelectCar() || $('analyze').disabled) return;
@@ -3410,6 +3796,7 @@ $('analyze').onclick = async () => {
   if (!originalFile || !selectedCars[0]) return;
 
   $('saveStatus').textContent = '';
+  resetCameraTimeline();
   preparedMp4 = null;
   savingVideo = null;
   releaseIntroOverlay();
@@ -3429,6 +3816,7 @@ $('analyze').onclick = async () => {
   } catch (error) {
     console.error(error);
     preparedMp4 = null;
+    resetCameraTimeline();
     finishedPhase = 'failed';
     state('書き出しに失敗しました。もう一度お試しください。');
     $('progress').textContent = '';
@@ -3444,6 +3832,8 @@ $('analyze').onclick = async () => {
       }
     }
     workspacePhase = finishedPhase;
+    const timeline = $('cameraTimeline');
+    timeline.hidden = finishedPhase !== 'complete' || !timeline.querySelector('.cameraTimelineBar').firstElementChild;
     ready();
     draw();
   }
