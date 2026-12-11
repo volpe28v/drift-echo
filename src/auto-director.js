@@ -1,11 +1,27 @@
 const autoZoomHold = 2;
 const autoZoomOpeningHold = 8;
-const autoZoomWideHold = 2;
-const autoZoomRepeatInterval = 7;
+const autoZoomBetweenCuts = 2;
+const autoZoomFollow = 1.2;
 const autoZoomMin = 1.5;
 const autoZoomMax = 2;
 const autoCameraResponse = 8;
 const autoTrailHistorySeconds = 9;
+
+class CameraSchedule {
+  constructor(duration) {
+    const shortClipMargin = duration / 5;
+    this.openingUntil = Math.min(autoZoomOpeningHold, shortClipMargin);
+    this.endingFrom = duration - Math.min(2, shortClipMargin);
+  }
+
+  isWide(time) {
+    return time < this.openingUntil || time >= this.endingFrom;
+  }
+
+  canStartClose(time) {
+    return !this.isWide(time) && time + autoZoomHold <= this.endingFrom;
+  }
+}
 
 function zoomCameraAt(shot, time) {
   // Keep position and velocity continuous when a new tracking sample changes the target.
@@ -22,11 +38,11 @@ function zoomCameraAt(shot, time) {
   };
 }
 
-function followCameraAxis(center, velocity, car, carVelocity, size, zoom, carLength) {
+function followCameraAxis(center, velocity, car, carVelocity, size, zoom, carLength, deadZone) {
   const view = size / zoom;
   const lead = Math.max(-carLength * .7, Math.min(carLength * .7, carVelocity * .13));
   const offset = car + lead - center;
-  const distance = Math.max(0, Math.abs(offset) - view * .07);
+  const distance = Math.max(0, Math.abs(offset) - view * deadZone);
   // Ease out of the central area so small tracking changes do not move the camera.
   const softness = view * .09;
   const shift = (distance < softness ? distance ** 2 / (2 * softness) : distance - softness / 2) * Math.sign(offset);
@@ -97,9 +113,10 @@ class AutoDirector {
     this.candidateSince = null;
     this.trailStart = null;
     this.zoomCandidate = null;
-    this.zoomCutsThisDrift = 0;
+    this.zoomedDrift = null;
     this.lastZoomAt = -Infinity;
     this.zoomShot = null;
+    this.followShot = null;
     this.zoomProposalAt = null;
   }
 
@@ -112,7 +129,7 @@ class AutoDirector {
       this.candidateSince = null;
       this.trailStart = null;
       this.zoomCandidate = null;
-      this.zoomCutsThisDrift = 0;
+      this.updateDriftCut(t, drift, false);
       return;
     }
 
@@ -149,81 +166,127 @@ class AutoDirector {
     this.updateZoom(sample, motion, samples, options);
   }
 
-  updateZoom({ t, x, y, zoomValid }, motion, samples, { zoomEnabled, canStartZoom }) {
+  updateZoom({ t, x, y, drift, zoomValid }, motion, samples, { zoomEnabled, canStartZoom }) {
     const cameraTracked = motion.tracked && (!this.sharedCamera || zoomValid);
     const shot = this.zoomShot;
     if (zoomEnabled && shot && t < shot.t + autoZoomHold) {
-      const elapsed = t - shot.targetAt;
-      const maxStep = this.carLength * Math.min(1.25, Math.max(.55, 15 * elapsed));
-      const reacquiring = elapsed > .18;
-      if (cameraTracked && elapsed > 0 &&
-          (reacquiring || Math.hypot(x - shot.targetX, y - shot.targetY) <= maxStep)) {
-        Object.assign(shot, zoomCameraAt(shot, t));
-        shot.cameraAt = t;
-        const weight = 1 - Math.exp(-elapsed / .12);
-        const vx = reacquiring ? 0 : (x - shot.targetX) / elapsed;
-        const vy = reacquiring ? 0 : (y - shot.targetY) / elapsed;
-        shot.targetVx += (vx - shot.targetVx) * weight;
-        shot.targetVy += (vy - shot.targetVy) * weight;
-        shot.centerX = followCameraAxis(shot.x, shot.vx, x, shot.targetVx, this.videoWidth, shot.zoom, this.carLength);
-        shot.centerY = followCameraAxis(shot.y, shot.vy, y, shot.targetVy, this.videoHeight, shot.zoom, this.carLength);
-        shot.targetX = x;
-        shot.targetY = y;
-        shot.targetAt = t;
-      }
+      if (cameraTracked) this.updateCameraShot(shot, t, x, y, .07);
     } else {
       this.zoomShot = null;
     }
+    // Follow at the gentler zoom in parallel so its framing is ready when the close shot ends.
+    const followTracked = motion.tracked && x >= 0 && x < this.videoWidth && y >= 0 && y < this.videoHeight;
+    if (zoomEnabled && followTracked && this.followShot) this.updateCameraShot(this.followShot, t, x, y, .02);
 
     if (this.zoomCandidate && (t - this.zoomCandidate.lastAt > .18 || motion.angle < 19)) {
       this.zoomCandidate = null;
-      this.zoomCutsThisDrift = 0;
     }
+    const parkedInView = zoomValid && !motion.moving;
+    this.updateDriftCut(t, drift, (cameraTracked && motion.movingWithConfidence) || parkedInView);
     const distant = motion.length < this.carLength * .72;
-    if (!motion.movingWithConfidence || !zoomEnabled || !motion.movement?.confirmed ||
+    if (this.zoomedDrift || !motion.movingWithConfidence || !zoomEnabled || !motion.movement?.confirmed ||
         motion.angle < (distant ? 23 : 25)) return;
     const candidate = this.zoomCandidate ??= { t, lastAt: t, wait: .04 + Math.random() * .12 };
     candidate.lastAt = t;
     const sinceZoom = t - this.lastZoomAt;
-    if (!canStartZoom || t - motion.driveStartedAt < autoZoomOpeningHold ||
-        sinceZoom < autoZoomHold + autoZoomWideHold) return;
-    if (this.zoomCutsThisDrift >= 2) return;
+    if (!canStartZoom || sinceZoom < autoZoomHold + autoZoomBetweenCuts) return;
     // A steady drift can earn a cut before the trail has stretched far enough in screen pixels.
     const steady = t - candidate.t >= candidate.wait + (distant ? .10 : .20) &&
       motion.degrees >= (distant ? 22 : 24);
-    const firstCut = this.zoomCutsThisDrift === 0 &&
-      (steady || (t - candidate.t >= candidate.wait && this.hasLongTrail(samples)));
-    const repeatCut = this.zoomCutsThisDrift === 1 && sinceZoom >= autoZoomRepeatInterval &&
-      steady && motion.angle >= 28;
-    if (!firstCut && !repeatCut) return;
+    if (!steady && !(t - candidate.t >= candidate.wait && this.hasLongTrail(samples))) return;
 
     if (this.sharedCamera) {
       if (cameraTracked) this.zoomProposalAt = t;
     } else {
-      this.startZoom(t, x, y);
+      this.startZoom(t, x, y, t, drift);
     }
   }
 
-  startZoom(t, x, y, targetAt = t) {
+  updateDriftCut(t, angle, reliable) {
+    const drift = this.zoomedDrift;
+    if (!drift) return;
+    if (!reliable) {
+      drift.neutralSince = drift.reverseSince = null;
+      drift.lastNeutralAt = -Infinity;
+      return;
+    }
+
+    const magnitude = Math.abs(angle);
+    if (magnitude <= 17) {
+      drift.neutralSince ??= t;
+      drift.lastNeutralAt = t;
+      drift.reverseSince = null;
+      if (t - drift.neutralSince < .35) return;
+    } else {
+      drift.neutralSince = null;
+      // A reversal needs a brief neutral moment so an axis flip cannot earn a new close shot.
+      const reversing = drift.side && Math.sign(angle) === -drift.side && magnitude >= 26 &&
+        (drift.reverseSince !== null || t - drift.lastNeutralAt <= .35);
+      if (!reversing) {
+        drift.reverseSince = null;
+        return;
+      }
+      drift.reverseSince ??= t;
+      if (t - drift.reverseSince < .22) return;
+    }
+    this.zoomedDrift = this.zoomCandidate = null;
+  }
+
+  startZoom(t, x, y, targetAt = t, drift = 0) {
+    const zoom = autoZoomMin + Math.random() * (autoZoomMax - autoZoomMin);
+    this.zoomShot = this.createCameraShot(t, x, y, zoom, targetAt);
+    this.startFollow(t, x, y, targetAt);
+    this.zoomProposalAt = this.zoomCandidate = null;
+    this.lastZoomAt = t;
+    this.zoomedDrift = { side: Math.sign(drift), neutralSince: null, lastNeutralAt: -Infinity, reverseSince: null };
+  }
+
+  startFollow(t, x, y, targetAt = t) {
+    this.followShot = this.createCameraShot(t, x, y, autoZoomFollow, targetAt);
+  }
+
+  createCameraShot(t, x, y, zoom, targetAt) {
     const cropCenter = (position, size, zoom) => {
       const half = size / (2 * zoom);
       return Math.max(half, Math.min(size - half, position));
     };
-    const zoom = autoZoomMin + Math.random() * (autoZoomMax - autoZoomMin);
     const centerX = cropCenter(x, this.videoWidth, zoom);
     const centerY = cropCenter(y, this.videoHeight, zoom);
-    this.zoomShot = {
+    return {
       t, zoom, x: centerX, y: centerY, centerX, centerY, vx: 0, vy: 0,
       cameraAt: t, targetX: x, targetY: y, targetAt, targetVx: 0, targetVy: 0,
     };
-    this.zoomProposalAt = null;
-    this.lastZoomAt = t;
-    this.zoomCutsThisDrift++;
+  }
+
+  updateCameraShot(shot, t, x, y, deadZone) {
+    const elapsed = t - shot.targetAt;
+    if (elapsed <= 0) return;
+    const maxStep = this.carLength * Math.min(1.25, Math.max(.55, 15 * elapsed));
+    const reacquiring = elapsed > .18;
+    if (!reacquiring && Math.hypot(x - shot.targetX, y - shot.targetY) > maxStep) return;
+
+    Object.assign(shot, zoomCameraAt(shot, t));
+    shot.cameraAt = t;
+    const weight = 1 - Math.exp(-elapsed / .12);
+    const vx = reacquiring ? 0 : (x - shot.targetX) / elapsed;
+    const vy = reacquiring ? 0 : (y - shot.targetY) / elapsed;
+    shot.targetVx += (vx - shot.targetVx) * weight;
+    shot.targetVy += (vy - shot.targetVy) * weight;
+    shot.centerX = followCameraAxis(shot.x, shot.vx, x, shot.targetVx, this.videoWidth, shot.zoom, this.carLength, deadZone);
+    shot.centerY = followCameraAxis(shot.y, shot.vy, y, shot.targetVy, this.videoHeight, shot.zoom, this.carLength, deadZone);
+    shot.targetX = x;
+    shot.targetY = y;
+    shot.targetAt = t;
   }
 
   viewport(time, width, height) {
     const shot = this.zoomShot;
-    if (!shot || time < shot.t || time >= shot.t + autoZoomHold) return null;
+    if (!shot || time >= shot.t + autoZoomHold) return null;
+    return this.cameraViewport(shot, time, width, height);
+  }
+
+  cameraViewport(shot, time, width, height) {
+    if (!shot || time < shot.t) return null;
     const { zoom } = shot;
     const cropWidth = width / zoom, cropHeight = height / zoom;
     const camera = zoomCameraAt(shot, time);

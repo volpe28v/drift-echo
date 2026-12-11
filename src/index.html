@@ -60,7 +60,23 @@
 <div class="row"><button id="analyze" class="primary" disabled>走りを描く</button></div>
 <div id="progress" class="status" role="status"></div>
 </div>
-<div class="step"><h2>04 / 出力</h2><div class="row"><button id="webm" disabled>動画を保存</button><span hidden><button id="csv" disabled>CSV</button><button id="png" disabled>PNG</button></span></div><div id="saveStatus" class="status" role="status"></div><p>動画の最後に、走行の軌跡を表示します。</p></div>
+<div class="step">
+<h2>04 / 出力</h2>
+<div class="row"><button id="webm" disabled>動画を保存</button><span hidden><button id="csv" disabled>CSV</button><button id="png" disabled>PNG</button></span></div>
+<div id="saveStatus" class="status" role="status"></div>
+<details id="cameraTimeline" class="cameraTimeline" hidden>
+  <summary>画角の内訳 <span>走行部分</span></summary>
+  <div class="cameraTimelineBar" role="group" aria-label="画角の区間"></div>
+  <div class="cameraTimelineScale"><span>0:00</span><span class="cameraTimelineDuration"></span></div>
+  <ul class="cameraTimelineLegend" role="list">
+    <li class="wide">全景 <span>1.0倍</span></li>
+    <li class="follow">追従 <span>1.2倍</span></li>
+    <li class="close">寄り <span>1.5〜2.0倍</span></li>
+  </ul>
+  <p class="cameraTimelineDetail"></p>
+</details>
+<p>動画の最後に、走行の軌跡を表示します。</p>
+</div>
 </aside>
 <p class="localNote">● 端末内で処理・外部送信なし</p>
 <section class="releaseHistory" aria-labelledby="releaseHistoryTitle">
@@ -96,4 +112,4 @@
   </details>
 </section>
 </main>
-<script src="video-source.js"></script><script src="car-selection.js"></script><script src="car-tracking.js"></script><script src="car-sprite.js"></script><script src="auto-director.js"></script><script src="drift-dna.js"></script></body></html>
+<script src="video-source.js"></script><script src="car-selection.js"></script><script src="car-tracking.js"></script><script src="car-sprite.js"></script><script src="auto-director.js"></script><script src="camera-timeline.js"></script><script src="drift-dna.js"></script></body></html>

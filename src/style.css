@@ -191,6 +191,42 @@ video { display: block; max-width: 100%; max-height: 68vh; width: auto; height: 
 .videoBox.manual-box #overlay { touch-action: none; }
 .selectionActions { display: flex; flex-wrap: wrap; gap: 6px; }
 .selectionActions button { min-height: 40px; margin: 6px 0; }
+.cameraTimeline {
+  --wide-shot: #b9ae99;
+  --follow-shot: #517a79;
+  --close-shot: #a04433;
+  margin-top: 14px;
+}
+.cameraTimeline summary { width: fit-content; padding-block: 6px; cursor: pointer; font: 700 14px/1.4 var(--serif); }
+.cameraTimeline summary span { margin-left: 6px; color: var(--soft-ink); font: 400 11px/1.4 system-ui, sans-serif; }
+.cameraTimeline summary:focus-visible { outline: 2px solid var(--stamp); outline-offset: 2px; }
+.cameraTimeline[open] summary { margin-bottom: 6px; }
+.cameraTimelineBar { position: relative; height: 26px; border-radius: 3px; background: #eae4d9; }
+.cameraTimeline .wide { --shot-color: var(--wide-shot); }
+.cameraTimeline .follow { --shot-color: var(--follow-shot); }
+.cameraTimeline .close { --shot-color: var(--close-shot); }
+.cameraTimelineBar > .cameraTimelineSegment {
+  position: absolute;
+  inset-block: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--shot-color);
+  touch-action: manipulation;
+}
+.cameraTimelineBar > .cameraTimelineSegment:not(:disabled):hover { background: var(--shot-color); filter: brightness(1.12); }
+.cameraTimelineSegment:focus-visible { z-index: 1; }
+.cameraTimelineScale { display: flex; justify-content: space-between; margin-top: 4px; }
+.cameraTimelineScale, .cameraTimelineLegend, .step .cameraTimelineDetail {
+  color: var(--soft-ink);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.cameraTimelineLegend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 8px 0 0; padding: 0; list-style: none; }
+.cameraTimelineLegend li { display: flex; align-items: center; gap: 4px; }
+.cameraTimelineLegend li::before { content: ""; width: 10px; height: 8px; border-radius: 2px; background: var(--shot-color); }
+.step .cameraTimelineDetail { min-height: 1.5em; margin: 4px 0 0; color: var(--ink); }
 .empty { padding: 32px 16px; color: var(--soft-ink); text-align: center; font-size: 14px; }
 .empty:not(.hidden) + video { display: none; }
 .status, .step p.status { margin: 8px 0 0; color: #625138; font-size: 13px; }

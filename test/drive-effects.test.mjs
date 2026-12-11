@@ -16,6 +16,7 @@ const trackingSource = readFileSync(new URL('../src/car-tracking.js', import.met
 const spriteSource = readFileSync(new URL('../src/car-sprite.js', import.meta.url), 'utf8');
 const selectionSource = readFileSync(new URL('../src/car-selection.js', import.meta.url), 'utf8');
 const videoSourceScript = readFileSync(new URL('../src/video-source.js', import.meta.url), 'utf8');
+const cameraTimelineSource = readFileSync(new URL('../src/camera-timeline.js', import.meta.url), 'utf8');
 const appSource = readFileSync(new URL('../src/drift-dna.js', import.meta.url), 'utf8');
 
 function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSource } = {}) {
@@ -30,6 +31,24 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
   };
   const limits = { chaseCount: '8', chaseDist: '8', trailLen: '8', strobeTime: '30' };
   const elements = {};
+  const timelineChildren = [];
+  const timelineParts = new Map();
+  const timelineSection = {
+    hidden: true,
+    open: false,
+    ownerDocument: { createElement: () => ({ style: {}, setAttribute() {} }) },
+    querySelector(selector) {
+      if (!timelineParts.has(selector)) {
+        timelineParts.set(selector, {
+          textContent: '',
+          get firstElementChild() { return timelineChildren[0] ?? null; },
+          append(child) { timelineChildren.push(child); },
+          replaceChildren() { timelineChildren.length = 0; },
+        });
+      }
+      return timelineParts.get(selector);
+    },
+  };
   let reads = 0;
   function createCanvas() {
     let image;
@@ -47,7 +66,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
     return canvas;
   }
   const element = id => elements[id] ??= {
-    ...(id === 'video' ? video : id === 'overlay' ? createCanvas() : {}),
+    ...(id === 'video' ? video : id === 'overlay' ? createCanvas() : id === 'cameraTimeline' ? timelineSection : {}),
     checked: id === 'autoZoom' ? autoZoom : true, value: values[id], max: limits[id],
     selectedOptions: [{ label: '煙' }],
     style: {},
@@ -101,7 +120,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
           exportInRealTime = previousFallback;
         }
       },
-      updateDualZoom, zoomCropAt, createDriveFrameRenderer, drawFollowers, drawStrobe,
+      updateCameraWork, zoomCropAt, createDriveFrameRenderer, createCameraTimeline, drawFollowers, drawStrobe,
       setIntro(card) { introOverlay = { card, duration: 1000 }; },
       activeTrack: () => dualZoom.active?.track,
       observe(track, sample) {
@@ -113,10 +132,10 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
       DriftSmoke, openRealtimeRecorder,
     };
   `;
-  runInContext([videoSourceScript, selectionSource, trackingSource, spriteSource, directorSource,
+  runInContext([videoSourceScript, selectionSource, trackingSource, spriteSource, directorSource, cameraTimelineSource,
     'Math.random = () => 0;', 'if (mockVideoSource) createVideoSource = () => mockVideoSource;'].join('\n') + '\n' +
     appSource.replace(/\}\)\(\);\s*$/, hooks + '\n})();'), context);
-  return { ...context.app, video: element('video'), overlay: element('overlay'), element, reads: () => reads };
+  return { ...context.app, video: element('video'), overlay: element('overlay'), element, timelineChildren, reads: () => reads };
 }
 
 function carPosition(frame, index) {
@@ -499,42 +518,181 @@ test('the shared zoom holds the chosen car for two seconds through tracking loss
     const t = frame / 30;
     app.observe(first, driftSample(first, t, 33));
     app.observe(rival, driftSample(rival, t, 0));
-    app.updateDualZoom(t);
-    if (app.zoomCropAt(t)) { startAt = t; break; }
+    app.updateCameraWork(t);
+    if (app.zoomCropAt(t)?.zoom >= 1.5) { startAt = t; break; }
   }
-  assert.ok(startAt >= 8 && startAt < 10);
+  assert.ok(startAt >= 4 && startAt < 5);
   assert.equal(app.activeTrack(), first);
   for (let frame = 1; frame < 60; frame++) {
     const t = startAt + frame / 30;
     app.observe(rival, driftSample(rival, t, 60));
-    app.updateDualZoom(t);
-    assert.ok(app.zoomCropAt(t));
+    app.updateCameraWork(t);
+    assert.ok(app.zoomCropAt(t).zoom >= 1.5);
     assert.equal(app.activeTrack(), first);
   }
-  app.updateDualZoom(startAt + 2);
-  assert.equal(app.zoomCropAt(startAt + 2), null);
-  const afterWideHold = startAt + 4.1;
-  app.observe(rival, driftSample(rival, afterWideHold - 1 / 30, 60));
+  app.updateCameraWork(startAt + 2);
+  const follow = app.zoomCropAt(startAt + 2);
+  assert.equal(follow.zoom, 1.2);
+  assert.equal(app.activeTrack(), undefined);
+  app.updateCameraWork(startAt + 3);
+  assert.deepEqual(app.zoomCropAt(startAt + 3), follow, 'losing the chosen car does not pan to the other car');
+  const afterGap = startAt + 4.1;
+  app.observe(rival, driftSample(rival, afterGap - 1 / 30, 60));
   for (let frame = 0; frame < 30 && !app.activeTrack(); frame++) {
-    const t = afterWideHold + frame / 30;
+    const t = afterGap + frame / 30;
     app.observe(rival, driftSample(rival, t, 60));
-    app.updateDualZoom(t);
+    app.updateCameraWork(t);
   }
   assert.equal(app.activeTrack(), rival, 'a hidden proposal must not consume a zoom opportunity');
 });
 
-test('a new zoom cannot start with less than two seconds of footage left', () => {
+test('auto zoom begins at full frame and pans at 1.2x between close shots', () => {
+  const app = createApp();
+  start(app, 1);
+  const [track] = app.tracks();
+  for (let frame = 0; frame < 120; frame++) {
+    const t = frame / 30;
+    app.observe(track, driftSample(track, t, 0));
+    app.updateCameraWork(t);
+    assert.equal(app.zoomCropAt(t), null);
+  }
+  app.observe(track, driftSample(track, 4, 0));
+  app.updateCameraWork(4);
+  assert.equal(app.zoomCropAt(4).zoom, 1.2);
+
+  track.director.startZoom(4.2, 310, 110);
+  for (let frame = 0; frame < 60; frame++) {
+    const t = 4.2 + frame / 30;
+    app.observe(track, { ...driftSample(track, t, 0), x: 310 + frame * .2 });
+    assert.ok(app.zoomCropAt(t).zoom >= 1.5);
+  }
+
+  const startAt = 6.2;
+  const previous = app.zoomCropAt(startAt);
+  assert.equal(previous.zoom, 1.2);
+  let last = previous;
+  for (let frame = 0; frame <= 44; frame++) {
+    const t = startAt + frame / 30;
+    app.observe(track, { ...driftSample(track, t, 0), x: 322 + frame * 2 });
+    const crop = app.zoomCropAt(t);
+    assert.equal(crop.zoom, 1.2);
+    assert.ok(Math.abs(crop.x - last.x) < 6, 'the wide follow camera moves smoothly');
+    last = crop;
+  }
+  assert.ok(last.x > previous.x + 40);
+  app.element('autoZoom').checked = false;
+  assert.equal(app.zoomCropAt(7.7), null);
+  app.element('autoZoom').checked = true;
+  app.video.ended = true;
+  assert.equal(app.zoomCropAt(7.7), null);
+});
+
+test('a new close crop cannot take time away from the final wide shot', () => {
   for (const cars of [1, 2]) {
     const app = createApp();
-    app.video.duration = 9.5;
+    app.video.duration = 2.5;
     start(app, cars);
     const [track] = app.tracks();
-    for (let frame = 0; frame < 9.5 * 30; frame++) {
+    for (let frame = 0; frame < 2.5 * 30; frame++) {
       const t = frame / 30;
       app.observe(track, driftSample(track, t, 48));
-      app.updateDualZoom(t);
-      assert.equal(app.zoomCropAt(t), null);
+      app.updateCameraWork(t);
+      const crop = app.zoomCropAt(t);
+      assert.ok(!crop || crop.zoom === 1.2);
+      if (t >= 2) assert.equal(crop, null);
     }
+  }
+});
+
+test('the camera schedule caps the opening and reserves wide footage only at the ends', () => {
+  const CameraSchedule = runInContext(directorSource + '\nCameraSchedule', createContext({}));
+  const long = new CameraSchedule(60);
+  assert.equal(long.openingUntil, 8);
+  const schedule = new CameraSchedule(29);
+  assert.ok(Math.abs(schedule.openingUntil - 5.8) < .001);
+  assert.equal(schedule.endingFrom, 27);
+  assert.equal(schedule.canStartClose(25), true);
+  assert.equal(schedule.canStartClose(25.01), false);
+
+  assert.equal(schedule.isWide(5.7), true);
+  for (let t = 5.81; t < 27; t += .11) assert.equal(schedule.isWide(t), false);
+  assert.equal(schedule.isWide(27), true);
+});
+
+test('the opening wide can end with a visible car before its movement is confirmed', () => {
+  for (const cars of [1, 2]) {
+    const app = createApp();
+    app.video.duration = 29;
+    start(app, cars);
+    const [track] = app.tracks();
+    for (let frame = 160; frame <= 174; frame++) {
+      const t = frame / 30;
+      app.observe(track, { ...driftSample(track, t, 0), x: 110, speed: 0, trackingValid: false });
+      app.updateCameraWork(t);
+      if (frame < 174) assert.equal(app.zoomCropAt(t), null);
+    }
+    assert.equal(track.motion.driveStartedAt, null);
+    assert.equal(app.zoomCropAt(174 / 30)?.zoom, 1.2);
+    app.updateCameraWork(26);
+    assert.equal(app.zoomCropAt(26)?.zoom, 1.2);
+    app.updateCameraWork(27);
+    assert.equal(app.zoomCropAt(27), null);
+  }
+});
+
+test('opening ends at 20 percent even if there is no recent rectangle fit', () => {
+  for (const hasTrack of [false, true]) {
+    const app = createApp();
+    app.video.duration = 38.7;
+    start(app, 2);
+    const [track] = app.tracks();
+    const limit = app.video.duration / 5;
+    if (hasTrack) {
+      app.observe(track, { ...driftSample(track, limit - .06, 0), x: 280, zoomValid: false });
+      app.observe(track, { ...driftSample(track, limit - .02, 0), zoomValid: false, trackingValid: false });
+    }
+    app.updateCameraWork(limit - .01);
+    assert.equal(app.zoomCropAt(limit - .01), null);
+    app.updateCameraWork(limit);
+    assert.equal(app.zoomCropAt(limit)?.zoom, 1.2);
+    assert.equal(track.director.followShot.targetX, hasTrack ? 280 : track.box.x + track.box.w / 2);
+  }
+});
+
+test('a continuous drift gets one close cut even through tracking loss and a sign flip', () => {
+  const app = createApp();
+  app.video.videoWidth = 2000;
+  start(app, 1);
+  const [track] = app.tracks();
+  const cuts = new Set();
+  for (let frame = 0; frame < 20 * 30; frame++) {
+    const t = frame / 30;
+    if (t < 9 || t > 9.23) app.observe(track, driftSample(track, t, t < 11 ? 39 : -39));
+    app.updateCameraWork(t);
+    if (app.zoomCropAt(t)?.zoom >= 1.5) cuts.add(track.director.lastZoomAt);
+    if (t > 4.3 && t < 18) assert.ok(app.zoomCropAt(t));
+  }
+  assert.equal(cuts.size, 1);
+  assert.ok([...cuts][0] < 4.3, 'a single lap can get its close cut near the first good drift');
+});
+
+test('a sustained straight or a confirmed switchback opens another close cut', () => {
+  for (const isSwitchback of [false, true]) {
+    const app = createApp();
+    app.video.videoWidth = 2000;
+    start(app, 1);
+    const [track] = app.tracks();
+    const cuts = new Set();
+    const neutralUntil = isSwitchback ? 10.16 : 10.6;
+    for (let frame = 0; frame < 20 * 30; frame++) {
+      const t = frame / 30;
+      const angle = t < 10 ? 38 : t < neutralUntil ? 4 : isSwitchback ? -38 : 38;
+      app.observe(track, driftSample(track, t, angle));
+      app.updateCameraWork(t);
+      if (app.zoomCropAt(t)?.zoom >= 1.5) cuts.add(track.director.lastZoomAt);
+    }
+    assert.equal(cuts.size, 2);
+    assert.ok([...cuts][1] > neutralUntil && [...cuts][1] < 12);
   }
 });
 
@@ -590,9 +748,48 @@ test('preview stays capped at 15 fps but updates immediately on a zoom cut', () 
   assert.ok(renderer.prepare(8.12).previewDue);
 
   renderer.paintLivePreview(10.04);
-  const wide = renderer.prepare(10.05);
-  assert.ok(wide.previewDue && wide.zoomChanged);
-  assert.equal(wide.crop, null);
+  const follow = renderer.prepare(10.05);
+  assert.ok(follow.previewDue && follow.zoomChanged);
+  assert.equal(follow.crop.zoom, 1.2);
+});
+
+test('camera timeline merges recorded runs and shows the time and actual magnification of each cut', () => {
+  const app = createApp();
+  start(app, 1);
+  const [track] = app.tracks();
+  const panel = app.element('cameraTimeline');
+  const timeline = app.createCameraTimeline(panel, 20, 1.2);
+  const renderer = app.createDriveFrameRenderer(timeline);
+  const ctx = {
+    canvas: { width, height },
+    save() {}, restore() {}, scale() {}, translate() {}, drawImage() {},
+    measureText() { return { width: 20 }; }, fillRect() {}, fillText() {},
+  };
+  const record = time => renderer.paintRecording(ctx, renderer.prepare(time), {});
+  renderer.prepare(0);
+  assert.equal(panel.hidden, true, 'preview preparation is not part of the recorded timeline');
+  record(0);
+  record(4);
+  track.director.startZoom(8, 210, 110);
+  record(8);
+  record(9);
+  record(10);
+  record(12);
+  record(18);
+  record(19);
+  timeline.finish();
+
+  const [wide, firstFollow, close, follow, ending] = app.timelineChildren;
+  assert.equal(app.timelineChildren.length, 5);
+  assert.deepEqual(app.timelineChildren.map(button => button.style.width), ['20%', '20%', '10%', '40%', '10%']);
+  assert.deepEqual(app.timelineChildren.map(button => button.style.left), ['0%', '20%', '40%', '50%', '90%']);
+  assert.match(wide.title, /0:00\.0〜0:04\.0　全景 1\.0倍/);
+  assert.match(firstFollow.title, /0:04\.0〜0:08\.0　追従 1\.2倍/);
+  assert.match(close.title, /0:08\.0〜0:10\.0　寄り 1\.5倍/);
+  assert.match(follow.title, /0:10\.0〜0:18\.0　追従 1\.2倍/);
+  assert.match(ending.title, /0:18\.0〜0:20\.0　全景 1\.0倍/);
+  close.onclick();
+  assert.equal(panel.querySelector('.cameraTimelineDetail').textContent, close.title);
 });
 
 test('the preview is copied before recording-only titles and labels are painted', () => {
@@ -773,28 +970,45 @@ test('export controls recover after a failed repeat and a replacement clears the
   file.files = [{ name: 'first.mp4', size: 20 }];
   await file.onchange({ target: file });
   const analyze = app.element('analyze'), save = app.element('webm');
+  const panel = app.element('cameraTimeline');
   assert.equal(analyze.disabled, true);
   assert.equal(save.disabled, true);
   app.addCar(0, { x: 40, y: 40, w: 60, h: 30 }, shape, heading, null);
 
   const first = new Blob(['first result']);
+  function recordTimeline() {
+    const timeline = app.createCameraTimeline(panel, 20, 1.2);
+    timeline.record(0, null);
+    timeline.finish();
+    assert.equal(panel.hidden, true, 'the timeline stays hidden while writing');
+  }
   await app.analyzeWith(async () => {
     assert.equal(file.disabled, true);
     assert.equal(analyze.disabled, true);
     assert.equal(save.disabled, true);
+    recordTimeline();
     return first;
   });
   assert.equal(save.disabled, false);
   assert.equal(app.preparedVideo(), first);
+  assert.equal(panel.hidden, false);
+  assert.equal(panel.open, false);
+  panel.open = true;
 
   await app.analyzeWith(async () => { throw new Error('export failed'); });
   assert.equal(file.disabled, false);
   assert.equal(analyze.disabled, false);
   assert.equal(save.disabled, true);
   assert.equal(app.preparedVideo(), null);
+  assert.equal(panel.hidden, true);
+  assert.equal(panel.open, false);
 
-  await app.analyzeWith(async () => new Blob(['retry result']));
+  await app.analyzeWith(async () => {
+    recordTimeline();
+    return new Blob(['retry result']);
+  });
   assert.equal(save.disabled, false);
+  assert.equal(panel.hidden, false);
   file.files = [{ name: 'second.mp4', size: 24 }];
   await file.onchange({ target: file });
   assert.equal(app.preparedVideo(), null);
@@ -802,4 +1016,6 @@ test('export controls recover after a failed repeat and a replacement clears the
   assert.equal(save.disabled, true);
   assert.equal(file.disabled, false);
   assert.equal(app.element('boxBtn').disabled, false);
+  assert.equal(panel.hidden, true);
+  assert.equal(app.timelineChildren.length, 0);
 });

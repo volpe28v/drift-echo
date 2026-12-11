@@ -13,6 +13,7 @@ const selectedCars = [];
 let carSlot = 0;
 let tracks = [];
 let dualZoom = null;
+let cameraSchedule = null;
 let frameExportInProgress = false;
 let smokeTextures = null;
 
@@ -22,10 +23,6 @@ function isAutoSelected() {
 
 function isAutoZoomEnabled() {
   return $('autoZoom').checked;
-}
-
-function hasTimeForZoom(time) {
-  return time + autoZoomHold <= v.duration;
 }
 
 function frameZoomSubject(crop, { targetX, targetY }, breadth) {
@@ -53,30 +50,70 @@ function updateDualZoom(time) {
     }
     dualZoom.active = null;
     director.zoomShot = null;
-    dualZoom.wideUntil = time + autoZoomWideHold;
+    dualZoom.nextZoomAt = time + autoZoomBetweenCuts;
   }
-  if (!enabled || time < dualZoom.wideUntil || !hasTimeForZoom(time)) return;
+  if (!enabled || time < dualZoom.nextZoomAt || !cameraSchedule?.canStartClose(time)) return;
 
   let chosen;
   for (const track of tracks) {
     const at = track.director.zoomProposalAt;
-    if (at === null || at < dualZoom.wideUntil || time - at > .075) continue;
+    if (at === null || at < dualZoom.nextZoomAt || time - at > .075) continue;
     if (!chosen || track.motion.angle > chosen.motion.angle) chosen = track;
   }
   if (!chosen) return;
 
-  // Only a cut shown on screen consumes the chosen car's cooldown and drift cut count.
-  const { x, y, t } = chosen.samples.at(-1);
+  // Only a cut shown on screen consumes the chosen car's zoom opportunity.
+  const { x, y, t, drift } = chosen.samples.at(-1);
   const { director, shape } = chosen;
-  director.startZoom(time, x, y, t);
+  director.startZoom(time, x, y, t, drift);
   const crop = director.viewport(time, v.videoWidth, v.videoHeight);
   dualZoom.active = { track: chosen, crop: frameZoomSubject(crop, director.zoomShot, shape.breadth) };
+  dualZoom.followTrack = chosen;
+}
+
+function cameraTrack() {
+  return dualZoom ? dualZoom.followTrack : tracks[0];
+}
+
+function updateCameraWork(time) {
+  if (!cameraSchedule) return;
+  updateDualZoom(time);
+  if (!isAutoZoomEnabled() || v.ended || cameraSchedule.isWide(time) || cameraTrack()?.director.followShot) return;
+
+  // Start the follow shot on time. The registered box can frame it before tracking locks on.
+  let subject = tracks[0];
+  let anchor = null;
+  for (const track of tracks) {
+    const { samples } = track;
+    for (let i = samples.length - 1; i >= 0 && time - samples[i].t <= .4; i--) {
+      const sample = samples[i];
+      if (sample.t > time || !(sample.zoomValid || sample.trackingValid) ||
+          sample.x < 0 || sample.x >= v.videoWidth || sample.y < 0 || sample.y >= v.videoHeight) continue;
+      if (!anchor || sample.t > anchor.t) {
+        subject = track;
+        anchor = sample;
+      }
+      break;
+    }
+  }
+  if (!subject) return;
+  const { box } = subject;
+  const { x, y, t } = anchor ?? { x: box.x + box.w / 2, y: box.y + box.h / 2, t: time };
+  subject.director.startFollow(time, x, y, t);
+  if (dualZoom) dualZoom.followTrack = subject;
 }
 
 function zoomCropAt(time) {
-  if (v.ended || !isAutoZoomEnabled()) return null;
-  if (dualZoom) return dualZoom.active?.crop ?? null;
-  return tracks[0]?.director?.viewport(time, v.videoWidth, v.videoHeight) ?? null;
+  if (v.ended || !isAutoZoomEnabled() || cameraSchedule?.isWide(time)) return null;
+  if (dualZoom?.active) return dualZoom.active.crop;
+  const track = cameraTrack();
+  if (!track?.director) return null;
+  const { director, shape } = track;
+  const closeCrop = director.viewport(time, v.videoWidth, v.videoHeight);
+  if (closeCrop) return closeCrop;
+  const shot = director.followShot;
+  const followCrop = director.cameraViewport(shot, time, v.videoWidth, v.videoHeight);
+  return followCrop ? frameZoomSubject(followCrop, shot, shape.breadth) : null;
 }
 
 function paintDriveFrame(ctx, time, { source = v, opacity = 1, preview = false, crop = zoomCropAt(time) } = {}) {
@@ -330,6 +367,7 @@ $('file').onchange = async event => {
   const file = fileInput.files[0];
   if (!file || isExporting()) return;
   workspacePhase = 'loading';
+  resetCameraTimeline();
   releaseAnalysisImages();
   tracks = [];
   for (const car of selectedCars) releaseSprite(car.sprite);
@@ -791,7 +829,7 @@ function updateCarEffects(track, sample) {
   motion.update(sample, sample.trackingValid);
   director.update(sample, motion, samples, {
     zoomEnabled: isAutoZoomEnabled(),
-    canStartZoom: hasTimeForZoom(sample.t),
+    canStartZoom: cameraSchedule?.canStartClose(sample.t),
   });
   smoke.update(samples, motion.angle, motion.length, sample.trackingValid,
     isAutoSelected() && motion.driveStartedAt !== null, smokeAmount, smokeStartAngle);
@@ -799,7 +837,8 @@ function updateCarEffects(track, sample) {
 
 function createDriveTracker(interval) {
   const twoCars = selectedCars.length === 2;
-  dualZoom = twoCars ? { active: null, wideUntil: -Infinity } : null;
+  cameraSchedule = new CameraSchedule(v.duration);
+  dualZoom = twoCars ? { active: null, followTrack: null, nextZoomAt: -Infinity } : null;
   const driveTracks = selectedCars.map(({ box, shape, heading, sprite }) => ({
     box, shape, heading, samples: [], chase: [], spriteReleaseIndex: 0,
     strobe: { stamps: [], nextSlot: 1, expiredCount: 0 },
@@ -893,7 +932,15 @@ function createFramePacer(rate) {
   };
 }
 
-function createDriveFrameRenderer() {
+function resetCameraTimeline() {
+  const section = $('cameraTimeline');
+  section.hidden = true;
+  section.open = false;
+  section.querySelector('.cameraTimelineBar').replaceChildren();
+  section.querySelector('.cameraTimelineDetail').textContent = '';
+}
+
+function createDriveFrameRenderer(timeline = null) {
   const labelWidths = new Map();
   const maxChaseDelay = Number($('chaseCount').max) * Number($('chaseDist').max) / 10;
   // The live preview can render just behind the frame being written.
@@ -903,17 +950,17 @@ function createDriveFrameRenderer() {
     trailLengths: Number($('trailLen').max) * .5,
   };
   let nextPreviewAt = 0;
-  let hadZoomCrop = false;
+  let previousZoom = 1;
 
   return {
     prepare(time) {
       updateStrobeTracks(time);
-      updateDualZoom(time);
+      updateCameraWork(time);
       for (const track of tracks) releaseExpiredTrackImages(track, time, imageRetention);
       const crop = zoomCropAt(time);
-      const hasZoomCrop = Boolean(crop);
-      const zoomChanged = hasZoomCrop !== hadZoomCrop;
-      hadZoomCrop = hasZoomCrop;
+      const zoom = crop?.zoom ?? 1;
+      const zoomChanged = zoom !== previousZoom;
+      previousZoom = zoom;
       return { time, crop, zoomChanged, previewDue: zoomChanged || time + .0001 >= nextPreviewAt };
     },
 
@@ -927,6 +974,7 @@ function createDriveFrameRenderer() {
       }
       paintIntroOverlay(ctx, introElapsed);
       if (!introOverlay) paintModeLabel(ctx, labelWidths);
+      timeline?.record(time, crop);
       return previewPainted;
     },
 
@@ -951,7 +999,8 @@ async function exportFrameByFrame(originalFile) {
     const ctx = canvas.getContext('2d');
     let trackDriveFrame = createDriveTracker(1 / rate);
     const paceFrame = createFramePacer(rate);
-    const renderer = createDriveFrameRenderer();
+    const timeline = createCameraTimeline($('cameraTimeline'), v.duration, autoZoomFollow);
+    const renderer = createDriveFrameRenderer(timeline);
     let outputIndex = 0;
     const animate = async (duration, _fps, paint) => {
       const frames = Math.ceil(duration * rate / 1000);
@@ -994,6 +1043,7 @@ async function exportFrameByFrame(originalFile) {
       }
     }
     if (index !== frameCount) throw new Error('Input ended before all output frames were written');
+    timeline.finish();
     trackDriveFrame = null;
 
     releaseIntroOverlay();
@@ -1025,6 +1075,7 @@ async function analyzeAndExport(originalFile) {
   } catch (error) {
     console.warn('Frame export failed, falling back to real-time recording:', error);
     preparedMp4 = null;
+    resetCameraTimeline();
     releaseAnalysisImages({ keepBackground: true });
     tracks = [];
   }
@@ -1104,7 +1155,8 @@ async function exportInRealTime(originalFile) {
   let lastSample = -Infinity;
   let nextProgressAt = 0;
   const progress = $('progress');
-  const renderer = createDriveFrameRenderer();
+  const timeline = type ? createCameraTimeline($('cameraTimeline'), v.duration, autoZoomFollow) : null;
+  const renderer = createDriveFrameRenderer(timeline);
   let lastExportSlot = -1;
   let animationFrame;
   let removeListeners = () => {};
@@ -1191,6 +1243,7 @@ async function exportInRealTime(originalFile) {
     });
     removeListeners();
     trackDriveFrame = null;
+    timeline?.finish();
 
     let message = 'このブラウザではMP4を書き出せません。';
     if (exporter) {
@@ -1226,6 +1279,7 @@ function releaseSprite(sprite) {
 
 function releaseAnalysisImages({ keepBackground = false } = {}) {
   dualZoom = null;
+  cameraSchedule = null;
   for (const track of tracks) {
     track.motion = track.director = track.smoke = track.mask = track.workspace = null;
     track.chase.length = track.strobe.stamps.length = 0;
@@ -1498,6 +1552,7 @@ $('analyze').onclick = async () => {
   if (!originalFile || !selectedCars[0]) return;
 
   $('saveStatus').textContent = '';
+  resetCameraTimeline();
   preparedMp4 = null;
   savingVideo = null;
   releaseIntroOverlay();
@@ -1517,6 +1572,7 @@ $('analyze').onclick = async () => {
   } catch (error) {
     console.error(error);
     preparedMp4 = null;
+    resetCameraTimeline();
     finishedPhase = 'failed';
     state('書き出しに失敗しました。もう一度お試しください。');
     $('progress').textContent = '';
@@ -1532,6 +1588,8 @@ $('analyze').onclick = async () => {
       }
     }
     workspacePhase = finishedPhase;
+    const timeline = $('cameraTimeline');
+    timeline.hidden = finishedPhase !== 'complete' || !timeline.querySelector('.cameraTimelineBar').firstElementChild;
     ready();
     draw();
   }
