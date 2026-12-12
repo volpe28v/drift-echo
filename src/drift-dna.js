@@ -12,6 +12,9 @@ const showVectors = $('showVectors');
 let outputUrl = null;
 let outputPoster = '';
 let sharingOutputUrl = null;
+let liveTimeline = null;
+let updateOutputDiagnostics = null;
+let outputDriveStart = 0;
 const isExporting = () => workspacePhase === 'exporting';
 const canSelectCar = () => workspacePhase === 'ready' || workspacePhase === 'complete' || workspacePhase === 'failed';
 let selectedCar = null;
@@ -841,6 +844,11 @@ $('png').onclick=()=>{let c=document.createElement('canvas');c.width=v.videoWidt
 function resetOutput() {
   preparedMp4 = null;
   outputPoster = '';
+  updateOutputDiagnostics = null;
+  outputDriveStart = 0;
+  const diagnostics = $('outputDiagnostics');
+  for (const canvas of diagnostics.querySelectorAll('canvas')) releaseCanvas(canvas);
+  diagnostics.replaceChildren();
   $('outputPreview').hidden = true;
   $('outputPreviewStatus').textContent = '';
   if (!outputUrl) return;
@@ -859,7 +867,16 @@ function showOutputPreview() {
   outputPoster = '';
   outputVideo.src = outputUrl;
   $('outputPreview').hidden = false;
+  updateOutputDiagnostics = liveTimeline?.mountReplay($('outputDiagnostics'));
+  syncOutputDiagnostics();
 }
+
+function syncOutputDiagnostics() {
+  updateOutputDiagnostics?.(outputVideo.currentTime - outputDriveStart);
+}
+
+outputVideo.onloadedmetadata = outputVideo.ontimeupdate =
+  outputVideo.onseeking = outputVideo.onseeked = outputVideo.onended = syncOutputDiagnostics;
 
 outputVideo.onerror = () => {
   if (outputUrl && outputVideo.error) {
@@ -977,6 +994,7 @@ async function completeVideoExport(originalFile, driveStart, sourceStart = 0) {
     preparedMp4 = null;
     throw new Error('No recording of the source video');
   }
+  outputDriveStart = driveStart;
   // Keep the video available even if the source audio format is unsupported.
   $('progress').textContent = '元の音声を合成中…';
   try {
@@ -1003,6 +1021,7 @@ function createFramePacer(rate) {
 }
 
 function resetCameraTimeline() {
+  liveTimeline = null;
   $('liveTrackingVectors').hidden = true;
   const section = $('cameraTimeline');
   section.hidden = true;
@@ -1020,7 +1039,8 @@ function startLiveCameraTimeline() {
   $('liveTrackingVectors').hidden = false;
   section.hidden = false;
   section.open = true;
-  return createCameraTimeline(section, v.duration, autoZoomFollow);
+  liveTimeline = createCameraTimeline(section, v.duration, autoZoomFollow);
+  return liveTimeline;
 }
 
 function createDriveFrameRenderer(timeline = null) {
@@ -1643,6 +1663,11 @@ function prepareOutputIntro(canvas) {
   return intro;
 }
 
+function scrollToPreview(element) {
+  const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  element.scrollIntoView({ behavior: reduceMotion ? 'instant' : 'smooth', block: 'start' });
+}
+
 $('analyze').onclick = async () => {
   if (!canSelectCar() || $('analyze').disabled) return;
   const fileInput = $('file');
@@ -1656,6 +1681,7 @@ $('analyze').onclick = async () => {
   driveTrack = null;
   workspacePhase = 'exporting';
   ready();
+  scrollToPreview($('box'));
   clearPendingVideoFrames();
   let finishedPhase = 'ready';
   try {
@@ -1687,6 +1713,7 @@ $('analyze').onclick = async () => {
     if (preparedMp4) {
       $('liveTrackingVectors').hidden = true;
       showOutputPreview();
+      scrollToPreview($('outputHeading'));
     } else {
       resetCameraTimeline();
     }

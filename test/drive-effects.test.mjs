@@ -33,39 +33,63 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
   };
   const limits = { chaseCount: '8', chaseDist: '8', trailLen: '8', strobeTime: '30' };
   const elements = {};
-  const timelineChildren = [];
-  const timelineParts = new Map();
-  const trackingRow = (() => {
+  const scrollTargets = [];
+  function createTimelineSection() {
+    const timelineChildren = [];
+    const timelineParts = new Map();
     const value = { textContent: '' };
-    const context = { fillRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {} };
-    const detection = { getContext: () => context }, angle = { getContext: () => context };
+    const detection = { getContext: () => ({ fillRect() {} }) };
+    const marks = [];
+    const plot = {
+      clearRect() { marks.length = 0; },
+      fillRect(x, y, width, height) { if (height === 2) marks.push({ x, y }); },
+      beginPath() {}, moveTo() {}, lineTo() {}, stroke() {},
+    };
+    const angle = { marks, getContext: () => plot };
     const parts = { '.trackingValue': value, '.detectionPlot': detection, '.anglePlot': angle };
-    return { querySelector: selector => parts[selector], canvases: [detection, angle] };
-  })();
-  const trackingTime = { textContent: '' };
-  const trackingPanel = {
-    hidden: true,
-    querySelector(selector) { return selector === '.trackingCar' ? trackingRow : trackingTime; },
-    querySelectorAll: () => trackingRow.canvases,
-  };
-  const timelineSection = {
-    hidden: true,
-    open: false,
-    style: { setProperty() {} },
-    classList: { toggle() {}, remove() {} },
-    ownerDocument: { createElement: () => ({ style: {}, setAttribute() {} }) },
-    querySelector(selector) {
-      if (selector === '.trackingTimeline') return trackingPanel;
-      if (!timelineParts.has(selector)) {
-        timelineParts.set(selector, {
-          textContent: '',
-          get firstElementChild() { return timelineChildren[0] ?? null; },
-          append(child) { timelineChildren.push(child); },
-          replaceChildren() { timelineChildren.length = 0; },
-        });
-      }
-      return timelineParts.get(selector);
-    },
+    const trackingRow = { querySelector: selector => parts[selector] };
+    const trackingTime = { textContent: '' };
+    const trackingPanel = {
+      hidden: true,
+      querySelector(selector) { return selector === '.trackingCar' ? trackingRow : trackingTime; },
+      querySelectorAll: () => [detection, angle],
+    };
+    return {
+      timelineChildren,
+      hidden: true,
+      open: false,
+      style: { setProperty(name, value) { this[name] = value; } },
+      classList: { toggle() {}, remove() {} },
+      ownerDocument: { createElement: () => ({ style: {}, setAttribute() {} }) },
+      querySelectorAll: () => trackingPanel.querySelectorAll('canvas'),
+      removeAttribute() {},
+      cloneNode() {
+        const clone = createTimelineSection();
+        clone.timelineChildren.push(...timelineChildren.map(segment => ({ ...segment })));
+        clone.querySelector('.trackingTimeline').hidden = trackingPanel.hidden;
+        return clone;
+      },
+      querySelector(selector) {
+        if (selector === '.trackingTimeline') return trackingPanel;
+        if (selector === '.trackingTime') return trackingTime;
+        if (selector === '.trackingValue') return value;
+        if (!timelineParts.has(selector)) {
+          timelineParts.set(selector, {
+            textContent: '',
+            append(child) { timelineChildren.push(child); },
+            replaceChildren() { timelineChildren.length = 0; },
+          });
+        }
+        return timelineParts.get(selector);
+      },
+    };
+  }
+  const timelineSection = createTimelineSection();
+  const timelineChildren = timelineSection.timelineChildren;
+  const outputDiagnostics = {
+    child: null,
+    querySelectorAll(selector) { return this.child?.querySelectorAll(selector) ?? []; },
+    replaceChildren(child = null) { this.child = child; },
   };
   let reads = 0;
   function createCanvas() {
@@ -86,11 +110,12 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
   }
   const element = id => elements[id] ??= {
     ...(id === 'video' ? video : id === 'overlay' ? createCanvas() :
-      id === 'cameraTimeline' ? timelineSection : {}),
+      id === 'cameraTimeline' ? timelineSection : id === 'outputDiagnostics' ? outputDiagnostics : {}),
     checked: id === 'autoZoom' ? autoZoom : true, value: values[id], max: limits[id],
     selectedOptions: [{ label: '煙' }],
     style: id === 'cameraTimeline' ? timelineSection.style : {},
     classList: { add() {}, remove() {}, toggle() {} },
+    scrollIntoView() { scrollTargets.push(id); },
     setAttribute() {}, getBoundingClientRect: () => ({ left: 0, top: 0, width, height }),
   };
   const outputVideo = element('outputVideo');
@@ -142,11 +167,12 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
       track: () => driveTrack,
       analysisBackground: () => backgroundFrame,
       preparedVideo: () => preparedMp4,
-      async analyzeWith(exporter, { poster = '' } = {}) {
+      async analyzeWith(exporter, { poster = '', driveStart = 0 } = {}) {
         const previousExport = analyzeAndExport, previousBackground = buildBackground;
         analyzeAndExport = async () => {
           preparedMp4 = await exporter();
           outputPoster = poster;
+          outputDriveStart = driveStart;
         };
         buildBackground = async () => ({});
         try {
@@ -184,7 +210,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
   runInContext([videoSourceScript, selectionSource, trackingSource, spriteSource, perspectiveSource, directorSource, cameraTimelineSource, introCardSource,
     'Math.random = () => 0;', 'if (mockVideoSource) createVideoSource = () => mockVideoSource;'].join('\n') + '\n' +
     appSource.replace(/\}\)\(\);\s*$/, hooks + '\n})();'), context);
-  return { ...context.app, video: element('video'), overlay: element('overlay'), element, timelineChildren, videoUrls, downloads, reads: () => reads };
+  return { ...context.app, video: element('video'), overlay: element('overlay'), element, timelineChildren, videoUrls, downloads, scrollTargets, reads: () => reads };
 }
 
 function carPosition(frame) {
@@ -996,7 +1022,7 @@ test('camera timeline merges recorded runs and shows the time and actual magnifi
   assert.equal(panel.querySelector('.cameraTimelineDetail').textContent, ending.title);
 });
 
-test('the live tracking timeline shows detection and signed angle before export completes', () => {
+test('the angle plot rescales for supported peaks and ignores an isolated final spike', () => {
   const app = createApp();
   start(app);
   const track = app.track();
@@ -1005,18 +1031,38 @@ test('the live tracking timeline shows detection and signed angle before export 
   assert.equal(section.open, true);
   assert.equal(section.hidden, false);
   const panel = section.querySelector('.trackingTimeline');
-  const value = panel.querySelector('.trackingCar').querySelector('.trackingValue');
+  const row = panel.querySelector('.trackingCar');
+  const value = row.querySelector('.trackingValue');
+  const plot = row.querySelector('.anglePlot');
   app.observe(track, driftSample(track, 0, 29.2));
   timeline.record(0, null, track);
   assert.equal(value.textContent, '位置あり　角度 +29°');
+  app.observe(track, driftSample(track, .04, 28));
+  timeline.record(.04, null, track);
   app.observe(track, { ...driftSample(track, 1, 12), trackingValid: false, zoomValid: false });
   timeline.record(1, { zoom: 1.2 }, track);
   assert.equal(value.textContent, '車体のみ　角度 —');
+  assert.match(section.querySelector('.trackingTime').textContent, /−30°〜\+30°/);
+  const initialY = plot.marks[0].y;
+  app.observe(track, driftSample(track, 1.5, -52));
+  timeline.record(1.5, { zoom: 1.2 }, track);
+  app.observe(track, driftSample(track, 1.54, -50));
+  timeline.record(1.54, { zoom: 1.2 }, track);
   track.lastAnalyzedAt = 2;
   timeline.record(2, null, track);
+  assert.match(section.querySelector('.trackingTime').textContent, /−52°〜\+52°/);
+  assert.ok(plot.marks[0].y > initialY);
+  assert.equal(value.textContent, '未検出　角度 —');
+  app.observe(track, driftSample(track, 19.87, -50));
+  timeline.record(19.87, null, track);
+  app.observe(track, driftSample(track, 19.91, -162));
+  timeline.record(19.91, null, track);
+  timeline.record(19.95, null, track); // The same decoded frame is reused.
   timeline.finish();
   assert.equal(panel.hidden, false);
-  assert.equal(value.textContent, '未検出　角度 —');
+  assert.match(section.querySelector('.trackingTime').textContent, /−52°〜\+52°/);
+  assert.ok(plot.marks.some(mark => mark.y === 55));
+  assert.ok(plot.marks.every(mark => mark.y >= 3 && mark.y <= 55));
 });
 
 test('the preview is copied before recording-only titles and labels are painted', () => {
@@ -1331,15 +1377,18 @@ test('export controls recover after a failed repeat and a replacement clears the
   const first = new Blob(['first result']);
   function recordTimeline() {
     const timeline = app.startLiveCameraTimeline();
-    timeline.record(0, { zoom: 1.2, x: 100, y: 20 }, {
-      shape,
-      lastAnalyzedAt: 0,
-      samples: [{
-        t: 0, x: 200, y: 80, heading: 0, travel: 0, frontValid: true, travelValid: true, trackingValid: true, drift: 18,
-        detectedRectangle: { x: 210, y: 85, length: 40, breadth: 20, heading: Math.PI / 2, apparentLength: 40 },
-      }],
-    });
+    for (const t of [0, .04]) {
+      timeline.record(t, { zoom: 1.2 }, {
+        lastAnalyzedAt: t,
+        samples: [{ t, trackingValid: true, drift: 18 }],
+      });
+    }
     timeline.record(8, { zoom: 1.6 }, { lastAnalyzedAt: 8, samples: [] });
+    timeline.record(19.85, { zoom: 1.6 }, {
+      lastAnalyzedAt: 19.85,
+      samples: [{ t: 19.85, trackingValid: true, drift: -162 }],
+    });
+    timeline.record(19.9, { zoom: 1.6 }, { lastAnalyzedAt: 19.9, samples: [] });
     timeline.finish();
     assert.equal(panel.hidden, false);
     assert.equal(app.element('liveTrackingVectors').hidden, false);
@@ -1348,9 +1397,10 @@ test('export controls recover after a failed repeat and a replacement clears the
     assert.equal(file.disabled, true);
     assert.equal(analyze.disabled, true);
     assert.equal(save.disabled, true);
+    assert.deepEqual(app.scrollTargets, ['box']);
     recordTimeline();
     return first;
-  }, { poster: 'data:image/jpeg;base64,opening' });
+  }, { poster: 'data:image/jpeg;base64,opening', driveStart: .9 });
   assert.equal(save.disabled, false);
   assert.equal(app.preparedVideo(), first);
   assert.equal(panel.hidden, false);
@@ -1359,9 +1409,36 @@ test('export controls recover after a failed repeat and a replacement clears the
   assert.equal(panel.querySelector('.trackingTimeline').hidden, false);
   assert.equal(app.element('liveTrackingVectors').hidden, true);
   assert.equal(preview.hidden, false);
+  assert.deepEqual(app.scrollTargets, ['box', 'outputHeading']);
   assert.equal(player.currentTime, 0);
   assert.equal(player.poster, 'data:image/jpeg;base64,opening');
   assert.equal(app.videoUrls.get(player.src), first);
+  const diagnostics = app.element('outputDiagnostics');
+  const replay = diagnostics.child;
+  assert.equal(replay.open, true);
+  assert.equal(replay.timelineChildren.length, 2);
+  assert.equal(replay.querySelector('.cameraTimelineDetail').textContent, '開始演出');
+
+  player.currentTime = 1.4;
+  player.ontimeupdate();
+  assert.match(replay.querySelector('.cameraTimelineDetail').textContent, /追従 1.2倍/);
+  assert.equal(replay.querySelector('.trackingTime').textContent, '0:00.5　ドリフト角（−18°〜+18°）');
+  assert.equal(replay.querySelector('.trackingValue').textContent, '位置あり　角度 +18°');
+  assert.ok(Math.abs(parseFloat(replay.style['--tracking-cursor']) - 2.5) < .001);
+  assert.equal(panel.querySelector('.trackingValue').textContent, '未検出　角度 —');
+
+  player.currentTime = 9;
+  player.onseeked();
+  assert.match(replay.querySelector('.cameraTimelineDetail').textContent, /寄り 1.6倍/);
+  assert.equal(replay.querySelector('.trackingValue').textContent, '未検出　角度 —');
+  player.currentTime = 21;
+  player.onseeked();
+  assert.equal(replay.querySelector('.cameraTimelineDetail').textContent, '終了演出');
+  assert.equal(replay.querySelector('.trackingValue').textContent, '');
+  player.currentTime = 1;
+  player.onseeked();
+  assert.equal(replay.querySelector('.trackingValue').textContent, '位置あり　角度 +18°');
+
   player.error = new Error('preview failed');
   player.onerror();
   assert.match(app.element('outputPreviewStatus').textContent, /完成した動画は保存できます/);
@@ -1377,6 +1454,9 @@ test('export controls recover after a failed repeat and a replacement clears the
   assert.equal(analyze.disabled, false);
   assert.equal(save.disabled, true);
   assert.equal(app.preparedVideo(), null);
+  assert.equal(diagnostics.child, null);
+  assert.ok(replay.querySelectorAll('canvas').every(canvas => canvas.width === 0));
+  assert.deepEqual(app.scrollTargets, ['box', 'outputHeading', 'box']);
   assert.equal(panel.hidden, true);
   assert.equal(panel.open, false);
   assert.equal(app.timelineChildren.length, 0);
@@ -1397,6 +1477,7 @@ test('export controls recover after a failed repeat and a replacement clears the
   file.files = [{ name: 'second.mp4', size: 24 }];
   await file.onchange({ target: file });
   assert.equal(app.preparedVideo(), null);
+  assert.equal(diagnostics.child, null);
   assert.equal(analyze.disabled, true);
   assert.equal(save.disabled, true);
   assert.equal(file.disabled, false);
