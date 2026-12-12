@@ -11,6 +11,7 @@ const outputVideo = $('outputVideo');
 const showVectors = $('showVectors');
 let outputUrl = null;
 let outputPoster = '';
+let sharingOutputUrl = null;
 const isExporting = () => workspacePhase === 'exporting';
 const canSelectCar = () => workspacePhase === 'ready' || workspacePhase === 'complete' || workspacePhase === 'failed';
 let selectedCar = null;
@@ -472,7 +473,7 @@ function ready() {
   $('groundAngle').disabled = !selectable;
   $('file').disabled = isExporting();
   $('analyze').disabled = !selectable || mode !== 'tap' || !selectedCar;
-  $('webm').disabled = !outputUrl || isExporting();
+  $('webm').disabled = !outputUrl || isExporting() || sharingOutputUrl === outputUrl;
   $('png').disabled = $('csv').disabled = !selectable || !driveTrack?.samples.length;
 }
 
@@ -866,10 +867,38 @@ outputVideo.onerror = () => {
   }
 };
 
-$('webm').onclick = () => {
-  if (!outputUrl || $('webm').disabled) return;
-  downloadFromUrl(outputUrl, outputFilename);
-  $('saveStatus').textContent = '動画のダウンロードを開始しました。';
+function usesMobileSaveMenu() {
+  return navigator.userAgentData?.mobile || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+
+$('webm').onclick = async () => {
+  const url = outputUrl;
+  if (!url || $('webm').disabled) return;
+  const status = $('saveStatus');
+  status.textContent = '';
+
+  if (usesMobileSaveMenu() && navigator.share && navigator.canShare) {
+    const file = new File([preparedMp4], outputFilename, { type: 'video/mp4' });
+    const data = { files: [file] };
+    if (navigator.canShare(data)) {
+      sharingOutputUrl = url;
+      ready();
+      try {
+        await navigator.share(data);
+        if (outputUrl === url) status.textContent = '選択した保存先で動画を確認してください。';
+        return;
+      } catch (error) {
+        if (error.name === 'AbortError' || outputUrl !== url) return;
+      } finally {
+        if (sharingOutputUrl === url) sharingOutputUrl = null;
+        ready();
+      }
+    }
+  }
+
+  downloadFromUrl(url, outputFilename);
+  status.textContent = '動画のダウンロードを開始しました。';
 };
 
 function updateCarEffects(track, sample) {

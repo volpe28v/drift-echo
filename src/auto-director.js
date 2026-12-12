@@ -1,6 +1,8 @@
 const autoZoomHold = 2;
 const autoZoomOpeningHold = 8;
 const autoZoomBetweenCuts = 2;
+const autoZoomRepeatFollow = 7;
+const autoZoomRepeatStable = .5;
 const autoZoomFollow = 1.2;
 const autoZoomMin = 1.5;
 const autoZoomMax = 2;
@@ -187,8 +189,24 @@ class AutoDirector {
     const angleKnown = Number.isFinite(drift);
     this.updateDriftCut(t, parkedInView ? 0 : drift, parkedInView || (angleKnown && motion.movingWithConfidence));
     const distant = motion.length < this.carLength * .72;
-    if (this.zoomedDrift || !angleKnown || !motion.movingWithConfidence || !zoomEnabled || !motion.movement?.confirmed ||
-        motion.angle < (distant ? 23 : 25)) return;
+    const eligible = angleKnown && motion.movingWithConfidence && zoomEnabled && motion.movement?.confirmed &&
+      motion.angle >= (distant ? 23 : 25);
+    const previousCut = this.zoomedDrift;
+    if (previousCut) {
+      if (previousCut.repeatUsed) return;
+      const follow = this.followShot;
+      const following = zoomEnabled && !this.zoomShot && follow && t - follow.targetAt <= autoCameraLostAfter;
+      previousCut.followSince = following ? Math.max(previousCut.followSince ?? t, follow.t) : null;
+      const stable = following && eligible && follow.targetAt === t &&
+        Math.sign(drift) === previousCut.side && motion.degrees >= (distant ? 22 : 24);
+      previousCut.stableSince = stable ? previousCut.stableSince ?? t : null;
+      if (canStartZoom && previousCut.followSince !== null && previousCut.stableSince !== null &&
+          t - previousCut.followSince >= autoZoomRepeatFollow && t - previousCut.stableSince >= autoZoomRepeatStable) {
+        this.startZoom(t, x, y, t, drift);
+      }
+      return;
+    }
+    if (!eligible) return;
     const candidate = this.zoomCandidate ??= { t, lastAt: t, wait: .04 + Math.random() * .12 };
     candidate.lastAt = t;
     const sinceZoom = t - this.lastZoomAt;
@@ -206,6 +224,7 @@ class AutoDirector {
     if (!drift) return;
     if (!reliable) {
       drift.neutralSince = drift.reverseSince = null;
+      drift.stableSince = null;
       drift.lastNeutralAt = -Infinity;
       return;
     }
@@ -237,7 +256,14 @@ class AutoDirector {
     this.startFollow(t, x, y, targetAt);
     this.zoomCandidate = null;
     this.lastZoomAt = t;
-    this.zoomedDrift = { side: Math.sign(drift), neutralSince: null, lastNeutralAt: -Infinity, reverseSince: null };
+    if (this.zoomedDrift) {
+      this.zoomedDrift.repeatUsed = true;
+    } else {
+      this.zoomedDrift = {
+        side: Math.sign(drift), neutralSince: null, lastNeutralAt: -Infinity, reverseSince: null,
+        followSince: null, stableSince: null, repeatUsed: false,
+      };
+    }
   }
 
   startFollow(t, x, y, targetAt = t) {

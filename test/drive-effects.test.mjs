@@ -21,7 +21,7 @@ const cameraTimelineSource = readFileSync(new URL('../src/camera-timeline.js', i
 const introCardSource = readFileSync(new URL('../src/intro-card.js', import.meta.url), 'utf8');
 const appSource = readFileSync(new URL('../src/drift-dna.js', import.meta.url), 'utf8');
 
-function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSource, onCanvasDraw } = {}) {
+function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSource, onCanvasDraw, navigator = {} } = {}) {
   const video = {
     videoWidth: width, videoHeight: height, duration: 20, currentTime: 0, ended: false,
     addEventListener() {}, pause() {},
@@ -116,7 +116,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
       constructor(data, width, height) { Object.assign(this, { data, width, height }); }
     },
     devicePixelRatio: 1, console: { ...console, warn, error: warn },
-    MediaRecorder: Recorder, Blob, performance, setTimeout, clearTimeout, AbortController, mockVideoSource,
+    MediaRecorder: Recorder, Blob, File, navigator, performance, setTimeout, clearTimeout, AbortController, mockVideoSource,
     URL: {
       createObjectURL(blob) {
         const url = `blob:video-${nextVideoUrl++}`;
@@ -826,7 +826,7 @@ test('opening ends at 20 percent even if there is no recent rectangle fit', () =
   }
 });
 
-test('a continuous drift gets one close cut even through tracking loss and a sign flip', () => {
+test('a tracking gap and an unconfirmed sign flip do not trigger another close cut', () => {
   const app = createApp();
   app.video.videoWidth = 2000;
   start(app);
@@ -841,6 +841,40 @@ test('a continuous drift gets one close cut even through tracking loss and a sig
   }
   assert.equal(cuts.size, 1);
   assert.ok([...cuts][0] < 4.3, 'a single lap can get its close cut near the first good drift');
+});
+
+test('a steady circular drift can get one additional close shot after seven seconds of follow', () => {
+  for (const { duration, gap } of [
+    { duration: 22.7, gap: false },
+    { duration: 22.7, gap: true },
+    { duration: 45, gap: false },
+  ]) {
+    const app = createApp();
+    app.video.duration = duration;
+    start(app);
+    const track = app.track();
+    const cuts = new Set();
+    for (let frame = 0; frame < duration * 30; frame++) {
+      const t = frame / 30;
+      const tracked = !(gap && t >= 8 && t < 9);
+      app.observe(track, {
+        ...driftSample(track, t, 39),
+        x: 320 + Math.cos(t * 1.8) * 64,
+        y: 120 + Math.sin(t * 1.8) * 64,
+        trackingValid: tracked,
+        zoomValid: tracked,
+      });
+      app.updateCameraWork(t);
+      const crop = app.zoomCropAt(t);
+      if (crop?.zoom >= 1.5) cuts.add(track.director.lastZoomAt);
+      if (t >= duration - 2) assert.equal(crop, null);
+    }
+    assert.equal(cuts.size, 2);
+    const [first, second] = cuts;
+    const earliest = Math.max(first + 2, gap ? 9 : 0) + 7;
+    assert.ok(second >= earliest && second < earliest + .15);
+    assert.ok(second + 2 <= duration - 2);
+  }
 });
 
 test('a sustained straight or a confirmed switchback opens another close cut', () => {
@@ -1331,7 +1365,7 @@ test('export controls recover after a failed repeat and a replacement clears the
   player.error = new Error('preview failed');
   player.onerror();
   assert.match(app.element('outputPreviewStatus').textContent, /完成した動画は保存できます/);
-  save.onclick();
+  await save.onclick();
   assert.deepEqual(app.downloads, [{ href: player.src, filename: 'drift-afterimage.mp4' }]);
   assert.equal(app.videoUrls.get(app.downloads[0].href), first);
   await app.analyzeWith(async () => {
@@ -1372,4 +1406,40 @@ test('export controls recover after a failed repeat and a replacement clears the
   assert.equal(preview.hidden, true);
   assert.equal(player.src, undefined);
   assert.equal(app.videoUrls.size, 0);
+});
+
+test('mobile save opens the device menu for the finished MP4 and respects cancellation', async () => {
+  for (const userAgent of ['Mozilla/5.0 (iPhone)', 'Mozilla/5.0 (Android) Chrome']) {
+    const shared = [];
+    const navigator = {
+      userAgent,
+      canShare: ({ files }) => files[0].type === 'video/mp4',
+      async share({ files }) { shared.push(files[0]); },
+    };
+    const mockVideoSource = { async open() {}, async reset() {}, async seek() {} };
+    const app = createApp({ mockVideoSource, navigator });
+    const file = app.element('file');
+    file.files = [{ name: 'source.mp4', size: 20 }];
+    await file.onchange({ target: file });
+    app.addCar({ x: 40, y: 40, w: 60, h: 30 }, shape, heading, null);
+    await app.analyzeWith(async () => new Blob(['finished video'], { type: 'video/mp4' }));
+    const save = app.element('webm');
+    const saving = save.onclick();
+    assert.equal(save.disabled, true);
+    await saving;
+    assert.equal(save.disabled, false);
+    assert.equal(shared[0].name, 'drift-afterimage.mp4');
+    assert.equal(await shared[0].text(), 'finished video');
+    assert.equal(app.downloads.length, 0);
+    assert.match(app.element('saveStatus').textContent, /選択した保存先/);
+
+    navigator.share = async () => { throw new DOMException('Cancelled', 'AbortError'); };
+    await save.onclick();
+    assert.equal(app.downloads.length, 0);
+    assert.equal(app.element('saveStatus').textContent, '');
+
+    navigator.share = async () => { throw new DOMException('Unavailable', 'NotAllowedError'); };
+    await save.onclick();
+    assert.equal(app.downloads[0].filename, 'drift-afterimage.mp4');
+  }
 });
