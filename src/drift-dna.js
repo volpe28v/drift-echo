@@ -23,7 +23,7 @@ let groundProjection = null;
 let driveTrack = null;
 let cameraSchedule = null;
 let frameExportInProgress = false;
-let smokeTextures = null;
+const smokeTextures = new Map();
 
 function isAutoSelected() {
   return $('visualMode').value === 'auto';
@@ -95,7 +95,7 @@ function paintDriveFrame(ctx, time, { source = v, opacity = 1, preview = false, 
   ctx.restore();
 }
 
-function makeSmokeTexture(variant) {
+function makeSmokeTexture(variant, kind) {
   const canvas = document.createElement('canvas');
   const size = canvas.width = canvas.height = 72;
   const ctx = canvas.getContext('2d');
@@ -106,6 +106,7 @@ function makeSmokeTexture(variant) {
     { x: -.10, y: .33, rx: .46, ry: .43, opacity: .33 },
     { x: .16, y: -.32, rx: .41, ry: .48, opacity: .29 },
   ];
+  ctx.save();
   ctx.translate(size / 2, size / 2);
   ctx.rotate(variant * 2.15);
   ctx.scale(size / 2, size / 2);
@@ -122,7 +123,22 @@ function makeSmokeTexture(variant) {
     ctx.fillRect(-1, -1, 2, 2);
     ctx.restore();
   }
+  ctx.restore();
+  if (kind !== 'white') {
+    // Shade the combined cloud in screen space so each lobe does not create its own colored spot.
+    const tint = ctx.createLinearGradient(0, 0, 0, size);
+    tint.addColorStop(0, kind === 'haze' ? '#f5efe6' : '#f1e9dc');
+    tint.addColorStop(1, kind === 'haze' ? '#e9dfd0' : '#dfcdb2');
+    ctx.globalCompositeOperation = 'source-in';
+    ctx.fillStyle = tint;
+    ctx.fillRect(0, 0, size, size);
+  }
   return canvas;
+}
+
+function releaseSmokeTextures() {
+  for (const variants of smokeTextures.values()) variants.forEach(releaseCanvas);
+  smokeTextures.clear();
 }
 
 function paintDriftSmoke(ctx, time, opacity) {
@@ -131,19 +147,26 @@ function paintDriftSmoke(ctx, time, opacity) {
   for (const puff of smoke.puffs) {
     const age = time - puff.t;
     if (age < 0 || age >= puff.life) continue;
+    const haze = puff.kind === 'haze';
     const progress = age / puff.life;
-    const fade = (1 - progress) ** 1.5;
-    const rise = Math.min(1, age / .12);
+    const fade = (1 - progress) ** (haze ? 1.22 : 1.5);
+    const rise = Math.min(1, age / (haze ? .32 : .12));
     const fadeIn = .32 + .68 * rise * rise * (3 - 2 * rise);
     const alpha = puff.alpha * fade * fadeIn * opacity;
     if (alpha <= .008) continue;
-    smokeTextures ??= Array.from({ length: 3 }, (_, variant) => makeSmokeTexture(variant));
+    let textures = smokeTextures.get(puff.kind);
+    if (!textures) {
+      textures = Array.from({ length: 3 }, (_, variant) => makeSmokeTexture(variant, puff.kind));
+      smokeTextures.set(puff.kind, textures);
+    }
     const spread = puff.size + puff.growth * (1 - (1 - progress) ** 2);
-    const height = spread * .75;
+    const lift = puff.lift ?? 0;
+    const loft = lift ? 1 - Math.exp(-age / (haze ? .55 : .20)) : 0;
+    const height = spread * (haze ? .48 + .20 * loft : .75);
     const x = puff.x + puff.vx * age;
-    const y = puff.y + puff.vy * age;
+    const y = puff.y + puff.vy * age - lift * loft;
     ctx.globalAlpha = alpha;
-    ctx.drawImage(smokeTextures[puff.texture], x - spread / 2, y - height / 2, spread, height);
+    ctx.drawImage(textures[puff.texture], x - spread / 2, y - height / 2, spread, height);
   }
 }
 
@@ -788,6 +811,8 @@ const smokeAmountLevels = [
 ];
 let smokeAmount = smokeAmountLevels[Number($('smokeAmount').value) - 1][1];
 
+const smokeColor = $('smokeColor');
+
 const smokeSensitivityLevels = [
   ['かなり出にくい', 23], ['出にくい', 19], ['標準', 14], ['出やすい', 10], ['かなり出やすい', 7],
 ];
@@ -926,7 +951,7 @@ function updateCarEffects(track, sample) {
     canStartZoom: cameraSchedule?.canStartClose(sample.t),
   });
   smoke.update(samples, motion.angle, motion.length, sample.trackingValid,
-    isAutoSelected() && motion.driveStartedAt !== null, smokeAmount, smokeStartAngle);
+    isAutoSelected() && motion.driveStartedAt !== null, smokeAmount, smokeStartAngle, smokeColor.value === 'dust');
 }
 
 function createDriveTracker(interval) {
@@ -1398,8 +1423,7 @@ function releaseAnalysisImages({ keepBackground = false } = {}) {
       row.sprite = null;
     }
   }
-  smokeTextures?.forEach(releaseCanvas);
-  smokeTextures = null;
+  releaseSmokeTextures();
   releaseCanvas(backgroundSurface);
   backgroundSurface = null;
   if (!keepBackground) backgroundFrame = null;

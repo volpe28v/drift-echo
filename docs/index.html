@@ -174,6 +174,17 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
   font-size: 14px;
 }
 
+.smokeColorSetting { display: flex; flex-wrap: wrap; }
+.smokeColorSetting label { min-width: 7em; }
+.smokeColorSetting select {
+  min-height: 36px;
+  padding: 4px 8px;
+  border: 1px solid #8a8273;
+  border-radius: 4px;
+  background: #fffaf0;
+  color: var(--ink);
+}
+
 .value { color: var(--stamp); font-size: 12px; font-variant-numeric: tabular-nums; text-align: right; }
 
 .videoBox {
@@ -372,6 +383,7 @@ video { display: block; max-width: 100%; max-height: 68vh; width: auto; height: 
   <div class="setting"><label for="chaseDist">追走遅延</label><input id="chaseDist" type="range" min="1" max="8" value="4" step="1"><span id="chaseDistVal" class="value">0.4 秒間隔</span></div>
 </div>
 <div id="autoSettings" class="modeSettings" role="tabpanel" aria-labelledby="autoTab">
+  <div class="setting smokeColorSetting"><label for="smokeColor">煙の色</label><select id="smokeColor"><option value="white" selected>白煙</option><option value="dust">ラリー（砂ぼこり）</option></select></div>
   <div class="setting"><label for="smokeAmount">煙の量</label><input id="smokeAmount" type="range" min="1" max="5" value="3" step="1" aria-valuetext="標準"><span id="smokeAmountVal" class="value">標準</span></div>
   <div class="setting"><label for="smokeSensitivity">煙の出やすさ</label><input id="smokeSensitivity" type="range" min="1" max="5" value="3" step="1" aria-valuetext="標準"><span id="smokeSensitivityVal" class="value">標準</span></div>
   <p>ドリフトが深いほど、走ったラインに煙が濃く残ります。</p>
@@ -2129,6 +2141,7 @@ class DriftSmoke {
     this.lastTime = null;
     this.density = 0;
     this.nextPuffAt = 0;
+    this.nextHazeAt = 0;
     this.seed = 8233;
   }
 
@@ -2137,7 +2150,7 @@ class DriftSmoke {
     return this.seed / 4294967296;
   }
 
-  update(samples, angle, length, tracked, enabled, amount = 1, startAngle = 14) {
+  update(samples, angle, length, tracked, enabled, amount = 1, startAngle = 14, dust = false) {
     const { t, vx, vy, speed } = samples.at(-1);
     const elapsed = this.lastTime === null ? 0 : t - this.lastTime;
     this.lastTime = t;
@@ -2150,7 +2163,11 @@ class DriftSmoke {
     const moving = tracked && elapsed > 0 && elapsed <= .18 &&
       speed > Math.max(9, length * .45) && speed * elapsed <= length * Math.max(.55, 15 * elapsed);
     const slip = Math.max(0, Math.min(1, (angle - startAngle) / (48 - startAngle)));
-    const target = enabled && moving ? slip * slip * (3 - 2 * slip) : 0;
+    const driftDensity = slip * slip * (3 - 2 * slip);
+    // On gravel, rolling wheels lift dust even before the car begins to slide.
+    const rolling = Math.max(0, Math.min(1, (speed / length - .65) / 2.15));
+    const roadDust = dust ? (.06 + .30 * rolling) * (1 + (14 - startAngle) * .025) : 0;
+    const target = enabled && moving ? roadDust + (1 - roadDust) * driftDensity : 0;
     // Let emission trail off across dips in drift angle while the car is still moving.
     const fadeTime = target > this.density ? .13 : .42;
     this.density += (target - this.density) * (1 - Math.exp(-Math.max(0, elapsed) / fadeTime));
@@ -2161,18 +2178,40 @@ class DriftSmoke {
     this.nextPuffAt = t + .12 - .076 * this.density;
     const { x, y, forwardX, forwardY } = origin;
     const drag = Math.min(.075, length * .42 / speed);
+    const carry = drag * (dust ? .30 : 1);
+    const rearward = length * (dust ? .40 : .14);
+    const wheelOffset = length * (dust ? .055 : .10);
     const opacity = (.12 + .60 * this.density) * Math.min(1, this.density / .20);
     for (const side of [-1, 1]) {
       if (this.puffs.length >= 48) break;
       const spread = length * (.08 + this.random() * .12) * side;
       this.puffs.push({
-        t, x: x - forwardY * length * .10 * side, y: y + forwardX * length * .10 * side,
-        vx: vx * drag - forwardX * length * .14 - forwardY * spread,
-        vy: vy * drag - forwardY * length * .14 + forwardX * spread,
-        life: (1.18 + this.random() * .27) * (1 + (amount - 1) * .18),
-        size: length * (.28 + this.random() * .16),
-        growth: length * (.65 + this.random() * .28) * (1 + (amount - 1) * .24) * (.70 + .30 * this.density),
+        kind: dust ? 'dust' : 'white',
+        t, x: x - forwardY * wheelOffset * side, y: y + forwardX * wheelOffset * side,
+        vx: vx * carry - forwardX * rearward - forwardY * spread,
+        vy: vy * carry - forwardY * rearward + forwardX * spread,
+        life: ((dust ? .71 : 1.18) + this.random() * .27) * (1 + (amount - 1) * .18),
+        size: length * ((dust ? .20 : .28) + this.random() * .16),
+        growth: length * ((dust ? .95 : .65) + this.random() * .28) *
+          (1 + (amount - 1) * .24) * (.70 + .30 * this.density),
+        lift: dust ? length * .16 : 0,
         alpha: Math.min(.95, opacity * (.8 + this.random() * .2) * amount),
+        texture: Math.floor(this.random() * 3),
+      });
+    }
+    if (dust && t >= this.nextHazeAt && this.puffs.length < 48) {
+      this.nextHazeAt = t + .18;
+      // Fine dust lingers near the path, carrying little of the car's forward motion.
+      const sideways = length * (.20 + this.random() * .12) * (this.random() < .5 ? -1 : 1);
+      this.puffs.push({
+        kind: 'haze', t, x, y,
+        vx: vx * drag * .22 - forwardY * sideways,
+        vy: vy * drag * .22 + forwardX * sideways,
+        life: 2.75 + this.random() * .50,
+        size: length * .56,
+        growth: length * (1.40 + this.random() * .32),
+        lift: length * .44,
+        alpha: Math.min(.26, opacity * amount * .34),
         texture: Math.floor(this.random() * 3),
       });
     }
@@ -2610,7 +2649,7 @@ let groundProjection = null;
 let driveTrack = null;
 let cameraSchedule = null;
 let frameExportInProgress = false;
-let smokeTextures = null;
+const smokeTextures = new Map();
 
 function isAutoSelected() {
   return $('visualMode').value === 'auto';
@@ -2682,7 +2721,7 @@ function paintDriveFrame(ctx, time, { source = v, opacity = 1, preview = false, 
   ctx.restore();
 }
 
-function makeSmokeTexture(variant) {
+function makeSmokeTexture(variant, kind) {
   const canvas = document.createElement('canvas');
   const size = canvas.width = canvas.height = 72;
   const ctx = canvas.getContext('2d');
@@ -2693,6 +2732,7 @@ function makeSmokeTexture(variant) {
     { x: -.10, y: .33, rx: .46, ry: .43, opacity: .33 },
     { x: .16, y: -.32, rx: .41, ry: .48, opacity: .29 },
   ];
+  ctx.save();
   ctx.translate(size / 2, size / 2);
   ctx.rotate(variant * 2.15);
   ctx.scale(size / 2, size / 2);
@@ -2709,7 +2749,22 @@ function makeSmokeTexture(variant) {
     ctx.fillRect(-1, -1, 2, 2);
     ctx.restore();
   }
+  ctx.restore();
+  if (kind !== 'white') {
+    // Shade the combined cloud in screen space so each lobe does not create its own colored spot.
+    const tint = ctx.createLinearGradient(0, 0, 0, size);
+    tint.addColorStop(0, kind === 'haze' ? '#f5efe6' : '#f1e9dc');
+    tint.addColorStop(1, kind === 'haze' ? '#e9dfd0' : '#dfcdb2');
+    ctx.globalCompositeOperation = 'source-in';
+    ctx.fillStyle = tint;
+    ctx.fillRect(0, 0, size, size);
+  }
   return canvas;
+}
+
+function releaseSmokeTextures() {
+  for (const variants of smokeTextures.values()) variants.forEach(releaseCanvas);
+  smokeTextures.clear();
 }
 
 function paintDriftSmoke(ctx, time, opacity) {
@@ -2718,19 +2773,26 @@ function paintDriftSmoke(ctx, time, opacity) {
   for (const puff of smoke.puffs) {
     const age = time - puff.t;
     if (age < 0 || age >= puff.life) continue;
+    const haze = puff.kind === 'haze';
     const progress = age / puff.life;
-    const fade = (1 - progress) ** 1.5;
-    const rise = Math.min(1, age / .12);
+    const fade = (1 - progress) ** (haze ? 1.22 : 1.5);
+    const rise = Math.min(1, age / (haze ? .32 : .12));
     const fadeIn = .32 + .68 * rise * rise * (3 - 2 * rise);
     const alpha = puff.alpha * fade * fadeIn * opacity;
     if (alpha <= .008) continue;
-    smokeTextures ??= Array.from({ length: 3 }, (_, variant) => makeSmokeTexture(variant));
+    let textures = smokeTextures.get(puff.kind);
+    if (!textures) {
+      textures = Array.from({ length: 3 }, (_, variant) => makeSmokeTexture(variant, puff.kind));
+      smokeTextures.set(puff.kind, textures);
+    }
     const spread = puff.size + puff.growth * (1 - (1 - progress) ** 2);
-    const height = spread * .75;
+    const lift = puff.lift ?? 0;
+    const loft = lift ? 1 - Math.exp(-age / (haze ? .55 : .20)) : 0;
+    const height = spread * (haze ? .48 + .20 * loft : .75);
     const x = puff.x + puff.vx * age;
-    const y = puff.y + puff.vy * age;
+    const y = puff.y + puff.vy * age - lift * loft;
     ctx.globalAlpha = alpha;
-    ctx.drawImage(smokeTextures[puff.texture], x - spread / 2, y - height / 2, spread, height);
+    ctx.drawImage(textures[puff.texture], x - spread / 2, y - height / 2, spread, height);
   }
 }
 
@@ -3375,6 +3437,8 @@ const smokeAmountLevels = [
 ];
 let smokeAmount = smokeAmountLevels[Number($('smokeAmount').value) - 1][1];
 
+const smokeColor = $('smokeColor');
+
 const smokeSensitivityLevels = [
   ['かなり出にくい', 23], ['出にくい', 19], ['標準', 14], ['出やすい', 10], ['かなり出やすい', 7],
 ];
@@ -3513,7 +3577,7 @@ function updateCarEffects(track, sample) {
     canStartZoom: cameraSchedule?.canStartClose(sample.t),
   });
   smoke.update(samples, motion.angle, motion.length, sample.trackingValid,
-    isAutoSelected() && motion.driveStartedAt !== null, smokeAmount, smokeStartAngle);
+    isAutoSelected() && motion.driveStartedAt !== null, smokeAmount, smokeStartAngle, smokeColor.value === 'dust');
 }
 
 function createDriveTracker(interval) {
@@ -3985,8 +4049,7 @@ function releaseAnalysisImages({ keepBackground = false } = {}) {
       row.sprite = null;
     }
   }
-  smokeTextures?.forEach(releaseCanvas);
-  smokeTextures = null;
+  releaseSmokeTextures();
   releaseCanvas(backgroundSurface);
   backgroundSurface = null;
   if (!keepBackground) backgroundFrame = null;

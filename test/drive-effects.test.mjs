@@ -27,7 +27,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
     addEventListener() {}, pause() {},
   };
   const values = {
-    visualMode: 'auto', smokeAmount: '3', smokeSensitivity: '3', trailLen: '6',
+    visualMode: 'auto', smokeColor: 'white', smokeAmount: '3', smokeSensitivity: '3', trailLen: '6',
     trailDensity: '0', chaseCount: '2', chaseDist: '4', strobeTime: '5',
     strobeLen: '8', carLen: '155', rate: '30', groundAngle: '0',
   };
@@ -100,6 +100,14 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
       drawImage(source) { image = source; onCanvasDraw?.(canvas, source); },
       getImageData() { reads++; return { data: image.pixels }; },
       createImageData(w, h) { return { data: new Uint8ClampedArray(w * h * 4), width: w, height: h }; },
+      createRadialGradient() {
+        const stops = canvas.gradientStops = new Map();
+        return { addColorStop(offset, color) { stops.set(offset, color); } };
+      },
+      createLinearGradient() {
+        const stops = canvas.tintStops = new Map();
+        return { addColorStop(offset, color) { stops.set(offset, color); } };
+      },
       putImageData(data) { canvas.pixels = data.data.slice(); },
       save() {}, restore() {}, scale() {}, translate() {}, rotate() {}, setTransform() {},
       clearRect() {}, fillRect() {}, strokeRect() {}, setLineDash() {}, fillText() {},
@@ -921,6 +929,94 @@ test('a sustained straight or a confirmed switchback opens another close cut', (
     assert.equal(cuts.size, 2);
     assert.ok([...cuts][1] > neutralUntil && [...cuts][1] < 12);
   }
+});
+
+test('rally dust leaves pale haze after the dense clouds fade in recorded frames', () => {
+  const app = createApp({ autoZoom: false });
+  start(app);
+  const track = app.track();
+  track.smoke.puffs.push({
+    kind: 'white', t: 0, life: 2, alpha: .7, size: 24, growth: 15, x: 100, y: 100, vx: 0, vy: 0, texture: 0,
+  });
+  const renderer = app.createDriveFrameRenderer();
+  const textures = [];
+  const positions = [];
+  const source = {};
+  const ctx = {
+    canvas: { width, height },
+    save() {}, restore() {}, measureText: () => ({ width: 20 }), fillRect() {}, fillText() {},
+    drawImage(image, x, y, w, h) {
+      if (image === source) return;
+      textures.push(image);
+      positions.push({ x: x + w / 2, y: y + h / 2, w });
+    },
+  };
+  const paint = time => renderer.paintRecording(ctx, renderer.prepare(time), { source });
+  paint(.25);
+  paint(.5);
+  assert.equal(textures[0], textures[1]);
+  for (const color of textures[0].gradientStops.values()) {
+    assert.match(color, /^rgba\(239, 241, 243,/);
+  }
+  assert.equal(textures[0].tintStops, undefined);
+
+  app.element('smokeColor').value = 'dust';
+  for (let frame = 0; frame <= 45; frame++) {
+    app.observe(track, driftSample(track, frame / 30, 48));
+  }
+  const nearClouds = track.smoke.puffs.filter(puff => puff.kind === 'dust');
+  const hazeClouds = track.smoke.puffs.filter(puff => puff.kind === 'haze');
+  assert.ok(nearClouds.length > hazeClouds.length && hazeClouds.length > 0);
+  assert.ok(nearClouds.every(puff => puff.life < 1 && puff.vx < 0));
+  assert.ok(hazeClouds.every(puff => puff.life >= 2.75 && puff.alpha < nearClouds.at(-1).alpha));
+  paint(1.5);
+  const dust = textures.find(texture => texture.tintStops?.get(0) === '#f1e9dc');
+  assert.deepEqual(dust.gradientStops, textures[0].gradientStops);
+  assert.equal(dust.getContext().globalCompositeOperation, 'source-in');
+  assert.deepEqual([...dust.tintStops.values()], ['#f1e9dc', '#dfcdb2']);
+
+  textures.length = 0;
+  paint(3.6);
+  assert.ok(textures.length > 0);
+  assert.ok(textures.every(texture => texture.tintStops?.get(0) === '#f5efe6'));
+  textures.length = 0;
+  paint(4.8);
+  assert.equal(textures.length, 0);
+
+  const haze = hazeClouds.at(-1);
+  track.smoke.puffs = [haze];
+  paint(haze.t + .2);
+  const first = positions.at(-1);
+  paint(haze.t + .8);
+  const later = positions.at(-1);
+  assert.ok(later.w > first.w);
+  assert.ok(later.x > first.x);
+  assert.ok(later.y - haze.vy * .8 < first.y - haze.vy * .2);
+});
+
+test('rally dust grows with straight-line speed and becomes denser during a slide', () => {
+  const { DriftSmoke } = createApp();
+  const length = 48;
+  function drive(speed, angle, dust) {
+    const smoke = new DriftSmoke();
+    const samples = [];
+    for (let frame = 0; frame <= 30; frame++) {
+      const t = frame / 30;
+      samples.push({ t, x: t * speed, y: 120, vx: speed, vy: 0, speed, pathDistance: t * speed });
+      smoke.update(samples, angle, length, true, true, 1, 14, dust);
+    }
+    samples.push({ ...samples.at(-1), t: 31 / 30, vx: 0, speed: 0 });
+    smoke.update(samples, angle, length, true, true, 1, 14, dust);
+    assert.ok(smoke.puffs.every(puff => puff.t <= 1));
+    return smoke;
+  }
+  const slow = drive(50, 0, true);
+  const straight = drive(150, 0, true);
+  const sliding = drive(150, 48, true);
+  assert.equal(drive(150, 0, false).puffs.length, 0);
+  assert.ok(straight.puffs.some(puff => puff.kind === 'dust'));
+  assert.ok(straight.puffs.some(puff => puff.kind === 'haze'));
+  assert.ok(straight.density > slow.density && sliding.density > straight.density);
 });
 
 test('smoke keeps emitting progressively lighter puffs after drift angle drops', () => {

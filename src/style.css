@@ -168,6 +168,17 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
   font-size: 14px;
 }
 
+.smokeColorSetting { display: flex; flex-wrap: wrap; }
+.smokeColorSetting label { min-width: 7em; }
+.smokeColorSetting select {
+  min-height: 36px;
+  padding: 4px 8px;
+  border: 1px solid #8a8273;
+  border-radius: 4px;
+  background: #fffaf0;
+  color: var(--ink);
+}
+
 .value { color: var(--stamp); font-size: 12px; font-variant-numeric: tabular-nums; text-align: right; }
 
 .videoBox {

@@ -374,6 +374,7 @@ class DriftSmoke {
     this.lastTime = null;
     this.density = 0;
     this.nextPuffAt = 0;
+    this.nextHazeAt = 0;
     this.seed = 8233;
   }
 
@@ -382,7 +383,7 @@ class DriftSmoke {
     return this.seed / 4294967296;
   }
 
-  update(samples, angle, length, tracked, enabled, amount = 1, startAngle = 14) {
+  update(samples, angle, length, tracked, enabled, amount = 1, startAngle = 14, dust = false) {
     const { t, vx, vy, speed } = samples.at(-1);
     const elapsed = this.lastTime === null ? 0 : t - this.lastTime;
     this.lastTime = t;
@@ -395,7 +396,11 @@ class DriftSmoke {
     const moving = tracked && elapsed > 0 && elapsed <= .18 &&
       speed > Math.max(9, length * .45) && speed * elapsed <= length * Math.max(.55, 15 * elapsed);
     const slip = Math.max(0, Math.min(1, (angle - startAngle) / (48 - startAngle)));
-    const target = enabled && moving ? slip * slip * (3 - 2 * slip) : 0;
+    const driftDensity = slip * slip * (3 - 2 * slip);
+    // On gravel, rolling wheels lift dust even before the car begins to slide.
+    const rolling = Math.max(0, Math.min(1, (speed / length - .65) / 2.15));
+    const roadDust = dust ? (.06 + .30 * rolling) * (1 + (14 - startAngle) * .025) : 0;
+    const target = enabled && moving ? roadDust + (1 - roadDust) * driftDensity : 0;
     // Let emission trail off across dips in drift angle while the car is still moving.
     const fadeTime = target > this.density ? .13 : .42;
     this.density += (target - this.density) * (1 - Math.exp(-Math.max(0, elapsed) / fadeTime));
@@ -406,18 +411,40 @@ class DriftSmoke {
     this.nextPuffAt = t + .12 - .076 * this.density;
     const { x, y, forwardX, forwardY } = origin;
     const drag = Math.min(.075, length * .42 / speed);
+    const carry = drag * (dust ? .30 : 1);
+    const rearward = length * (dust ? .40 : .14);
+    const wheelOffset = length * (dust ? .055 : .10);
     const opacity = (.12 + .60 * this.density) * Math.min(1, this.density / .20);
     for (const side of [-1, 1]) {
       if (this.puffs.length >= 48) break;
       const spread = length * (.08 + this.random() * .12) * side;
       this.puffs.push({
-        t, x: x - forwardY * length * .10 * side, y: y + forwardX * length * .10 * side,
-        vx: vx * drag - forwardX * length * .14 - forwardY * spread,
-        vy: vy * drag - forwardY * length * .14 + forwardX * spread,
-        life: (1.18 + this.random() * .27) * (1 + (amount - 1) * .18),
-        size: length * (.28 + this.random() * .16),
-        growth: length * (.65 + this.random() * .28) * (1 + (amount - 1) * .24) * (.70 + .30 * this.density),
+        kind: dust ? 'dust' : 'white',
+        t, x: x - forwardY * wheelOffset * side, y: y + forwardX * wheelOffset * side,
+        vx: vx * carry - forwardX * rearward - forwardY * spread,
+        vy: vy * carry - forwardY * rearward + forwardX * spread,
+        life: ((dust ? .71 : 1.18) + this.random() * .27) * (1 + (amount - 1) * .18),
+        size: length * ((dust ? .20 : .28) + this.random() * .16),
+        growth: length * ((dust ? .95 : .65) + this.random() * .28) *
+          (1 + (amount - 1) * .24) * (.70 + .30 * this.density),
+        lift: dust ? length * .16 : 0,
         alpha: Math.min(.95, opacity * (.8 + this.random() * .2) * amount),
+        texture: Math.floor(this.random() * 3),
+      });
+    }
+    if (dust && t >= this.nextHazeAt && this.puffs.length < 48) {
+      this.nextHazeAt = t + .18;
+      // Fine dust lingers near the path, carrying little of the car's forward motion.
+      const sideways = length * (.20 + this.random() * .12) * (this.random() < .5 ? -1 : 1);
+      this.puffs.push({
+        kind: 'haze', t, x, y,
+        vx: vx * drag * .22 - forwardY * sideways,
+        vy: vy * drag * .22 + forwardX * sideways,
+        life: 2.75 + this.random() * .50,
+        size: length * .56,
+        growth: length * (1.40 + this.random() * .32),
+        lift: length * .44,
+        alpha: Math.min(.26, opacity * amount * .34),
         texture: Math.floor(this.random() * 3),
       });
     }
