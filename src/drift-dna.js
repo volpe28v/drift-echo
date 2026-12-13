@@ -26,6 +26,8 @@ let outputVectorFrame = null;
 const isExporting = () => workspacePhase === 'exporting';
 const canSelectCar = () => workspacePhase === 'ready' || workspacePhase === 'complete' || workspacePhase === 'failed';
 let selectedCar = null;
+let cardWordmark;
+let selectionPath = [];
 let groundGuide = [];
 let groundProjection = null;
 let groundMarker = null;
@@ -69,6 +71,7 @@ function updateCameraWork(time) {
     anchor = sample;
     break;
   }
+  if (!anchor && selectionPath.length && time < selectedCar.time) return;
   const { x, y, t } = anchor ?? { x: box.x + box.w / 2, y: box.y + box.h / 2, t: time };
   subject.director.startFollow(time, x, y, t);
 }
@@ -439,8 +442,8 @@ function draw(mediaTime, opacity = 1) {
     o.restore();
   }
 
-  if (!roi) return;
-  if (mode === 'tap' && roi === selectedCar?.box && Math.abs(v.currentTime - selectedCar.time) <= .05) {
+  if (!roi || (roi === selectedCar?.box && !viewingSelectedFrame())) return;
+  if (mode === 'tap' && roi === selectedCar?.box) {
     const corrected = selectedCar.groundRectangle;
     const raw = selectedCar.detectedRectangle;
     const rectangle = corrected ? { corners: corrected.corners, orientationCandidate: corrected.usable }
@@ -504,6 +507,8 @@ $('file').onchange = async event => {
     v.classList.remove('hidden');
     workspacePhase = 'ready';
     setMode('tap');
+    $('sourceTime').max = String(Math.max(0, v.duration - .001));
+    updateSourceTime();
     size();
     $('box').focus({ preventScroll: true });
     scrollToPreview($('box'));
@@ -524,8 +529,35 @@ v.addEventListener('timeupdate', () => {
   if (!isExporting() || !isAutoSelected()) draw();
 });
 v.addEventListener('seeked', () => {
+  if (canSelectCar()) {
+    updateSourceTime();
+    ready();
+  }
   if (!isExporting()) draw();
 });
+
+function viewingSelectedFrame() {
+  return Boolean(selectedCar) && Math.abs(v.currentTime - selectedCar.time) <= .018;
+}
+
+function updateSourceTime(time = v.currentTime) {
+  const input = $('sourceTime');
+  input.value = String(time);
+  const label = formatTimelineTime(time);
+  input.setAttribute('aria-valuetext', label);
+  $('sourceTimeValue').textContent = label;
+}
+
+$('sourceTime').oninput = event => {
+  if (!canSelectCar() || manualBoxStart) return;
+  v.pause();
+  const time = Number(event.target.value);
+  if (time !== v.currentTime) v.currentTime = time;
+  updateSourceTime(time);
+  ready();
+  draw();
+};
+
 let manualBoxStart = null;
 function setMode(next) {
   mode = next;
@@ -536,14 +568,16 @@ function setMode(next) {
 }
 
 function ready() {
-  const selectable = canSelectCar() && Boolean(mode);
+  const selectable = canSelectCar() && Boolean(mode) && !v.seeking;
   $('sourceView').hidden = showingOutput;
   $('outputView').hidden = !showingOutput;
   $('uploadActions').hidden = workspacePhase !== 'empty';
   $('editorActions').hidden = workspacePhase === 'empty' || workspacePhase === 'loading';
   $('replaceVideo').hidden = workspacePhase === 'empty' || isExporting();
   $('returnToOutput').hidden = !outputUrl || showingOutput;
-  $('selectionHint').hidden = !selectable || (mode === 'tap' && Boolean(selectedCar));
+  $('sourceSeek').hidden = workspacePhase === 'empty' || workspacePhase === 'loading' || isExporting();
+  $('sourceTime').disabled = !canSelectCar();
+  $('selectionHint').hidden = !selectable || (mode === 'tap' && viewingSelectedFrame());
   $('selectionHint').textContent = mode === 'box' ? '車体をドラッグして囲む' : '車の中央をタップ';
   $('box').classList.toggle('calibrate', selectable);
   $('box').classList.toggle('manual-box', selectable && mode === 'box');
@@ -716,7 +750,7 @@ $('boxBtn').onclick = () => {
   scrollToPreview($('box'));
 };
 ov.onpointerdown = event => {
-  if (!canSelectCar() || !event.isPrimary) return;
+  if (!canSelectCar() || v.seeking || !event.isPrimary) return;
   const point = pt(event);
   if (mode === 'tap') {
     void detectCarAt(point);
@@ -1122,14 +1156,21 @@ function createDriveTracker(interval) {
   driveTrack = track;
   const observeCar = createCarObserver(track, interval);
   const filterDriftAngle = createDriftAngleFilter();
-  const measureOrientation = createCarOrientation(heading);
+  const startFromObservedHeading = selectionPath.length > 0;
+  const measureOrientation = createCarOrientation(startFromObservedHeading ? undefined : heading);
   const measureGroundOrientation = groundProjection
-    ? createGroundOrientation(groundProjection, selectedCar) : null;
+    ? createGroundOrientation(groundProjection, selectedCar, startFromObservedHeading) : null;
 
   return (time, source) => {
     const frame = grab(640, source);
     track.lastAnalyzedAt = time;
-    const car = observeCar(frame);
+    const beforeAnchor = selectionPath.length > 0 && time <= selectedCar.time + interval;
+    const position = beforeAnchor ? selectionPositionAt(selectionPath, time) : null;
+    const observed = observeCar(frame, position);
+    const nearPosition = position && observed && Math.hypot(observed.x - position.x, observed.y - position.y) < shape.length * .3;
+    // Reverse positions guide the forward detector wherever available. A gap in that guide
+    // should not discard a position the forward detector actually found.
+    const car = position && !nearPosition ? position : observed;
     if (!car) {
       track.driftReading = filterDriftAngle(time, null);
       return;
@@ -1137,7 +1178,7 @@ function createDriveTracker(interval) {
     const carLength = track.shape.length;
     const previous = track.samples.at(-1);
     const priorHeading = previous?.heading ?? track.heading;
-    const sprite = captureSprite(frame, { ...car, heading: priorHeading }, time, track);
+    const sprite = captureSprite(frame, { ...car, heading: position?.heading ?? priorHeading }, time, track);
     const detected = fitCarRectangle(sprite, track.mask, carLength);
     const rectangle = detected?.usable ? detected : null;
     const orientationRectangle = detected?.apparentLength !== undefined ? detected : null;
@@ -1649,6 +1690,35 @@ async function buildBackground() {
     return combineBackgroundFrames(frames);
   });
 }
+
+async function backtrackSelection(car, background) {
+  if (car.time <= .05) return [];
+  const seed = { t: car.time, x: car.box.x + car.box.w / 2, y: car.box.y + car.box.h / 2, n: 0, heading: car.heading };
+  const positions = [seed];
+  const locate = createReverseCarSearch(seed, car, background);
+  try {
+    await videoSource.withRestoredPosition(async seek => {
+      await seek(car.time);
+      locate(grab(), car.time);
+      let misses = 0;
+      for (let index = 1; ; index++) {
+        const time = Math.max(0, car.time - index * reverseSampleInterval);
+        await seek(time);
+        const point = locate(grab(), time);
+        if (point) positions.push(point);
+        misses = point ? 0 : misses + 1;
+        if (index === 1 || index % 5 === 0) {
+          $('progress').textContent = `選んだコマから車体をさかのぼって確認中 ${Math.round((1 - time / car.time) * 100)}%`;
+        }
+        // Without a recent car location, a moving background or another car can take over the search.
+        if (time === 0 || misses >= 5) break;
+      }
+    });
+  } catch (error) {
+    console.warn('Could not trace the car before the selected frame:', error);
+  }
+  return positions.reverse();
+}
 function drawCleanBackground(ctx,width,height){if(!backgroundFrame)return false;if(!backgroundSurface){backgroundSurface=document.createElement('canvas');backgroundSurface.width=backgroundFrame.W;backgroundSurface.height=backgroundFrame.H;let image=backgroundSurface.getContext('2d').createImageData(backgroundFrame.W,backgroundFrame.H);image.data.set(backgroundFrame.p);backgroundSurface.getContext('2d').putImageData(image,0,0)}ctx.drawImage(backgroundSurface,0,0,width,height);return true}
 function animateFrames(duration, fps, paint) {
   return new Promise((resolve, reject) => {
@@ -1719,31 +1789,31 @@ function paintModeLabel(ctx, labelWidths) {
   ctx.restore();
 }
 
-function handTitle(ctx, width, y, whiteBackdrop = false) {
+function paintEndTitle(ctx, width, height) {
   const fontSize = Math.max(28, width * .034);
+  const logoWidth = Math.min(width * .32, height * .68);
+  const logoHeight = cardWordmark ? logoWidth * cardWordmark.height / cardWordmark.width : fontSize;
   ctx.save();
-  ctx.translate(width / 2, y);
-  ctx.rotate(-.028);
-  ctx.textAlign = 'center';
-  ctx.font = handTitleFont(fontSize);
-  if (whiteBackdrop) {
-    const radiusX = Math.max(width * .17, ctx.measureText('DRIFT ECHO').width * .76);
-    ctx.save();
-    ctx.translate(0, -fontSize * .34);
-    ctx.scale(radiusX, fontSize * 1.45);
-    const fade = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
-    fade.addColorStop(0, '#fff');
-    fade.addColorStop(.58, '#fff');
-    fade.addColorStop(.78, 'rgba(255,255,255,.68)');
-    fade.addColorStop(1, 'rgba(255,255,255,0)');
-    ctx.fillStyle = fade;
-    ctx.fillRect(-1, -1, 2, 2);
-    ctx.restore();
+  ctx.translate(width / 2, height * .93 - logoHeight / 2);
+  ctx.save();
+  ctx.scale(logoWidth * .88, logoHeight * 1.45);
+  const fade = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+  fade.addColorStop(0, '#fff');
+  fade.addColorStop(.58, '#fff');
+  fade.addColorStop(.78, 'rgba(255,255,255,.68)');
+  fade.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = fade;
+  ctx.fillRect(-1, -1, 2, 2);
+  ctx.restore();
+  if (cardWordmark) {
+    ctx.drawImage(cardWordmark, -logoWidth / 2, -logoHeight / 2, logoWidth, logoHeight);
+  } else {
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = handTitleFont(fontSize);
+    ctx.fillStyle = '#112f39';
+    ctx.fillText('DRIFT ECHO', 0, 0, logoWidth);
   }
-  ctx.fillStyle = '#112f39';
-  ctx.fillText('DRIFT ECHO', 0, 0);
-  ctx.globalAlpha *= .16;
-  ctx.fillText('DRIFT ECHO', 1.4, -.8);
   ctx.restore();
 }
 function createEndTrail(canvas) {
@@ -1811,7 +1881,7 @@ async function appendEndCard(canvas, animate = animateFrames) {
       if (elapsed > 2400) {
         ctx.save();
         ctx.globalAlpha = fade(elapsed, 2400, 350);
-        handTitle(ctx, width, height * .92, true);
+        paintEndTitle(ctx, width, height);
         ctx.restore();
       }
     });
@@ -1829,7 +1899,7 @@ function appendIntro(canvas, intro, animate = animateFrames) {
 }
 
 function prepareOutputIntro(canvas) {
-  const intro = createIntroCard(canvas, selectedCar);
+  const intro = createIntroCard(canvas, selectedCar, cardWordmark);
   introOverlay = { card: intro.card, start: null, duration: 1000 };
   intro.paint(0);
 
@@ -1848,6 +1918,17 @@ function prepareOutputIntro(canvas) {
     releaseCanvas(poster);
   }
   return intro;
+}
+
+async function loadCardWordmark() {
+  if (cardWordmark) return;
+  const cover = $('studioCover');
+  try {
+    if (!cover.naturalWidth) await cover.decode?.();
+    if (cover.naturalWidth) cardWordmark = createCardWordmark(cover);
+  } catch (error) {
+    console.warn('The banner wordmark could not be loaded:', error);
+  }
 }
 
 function scrollToPreview(element, behavior = 'smooth') {
@@ -1877,6 +1958,12 @@ $('analyze').onclick = async () => {
     await videoSource.reset();
     state('動画から背景を生成中…');
     backgroundFrame = await buildBackground();
+    if (selectedCar.time > .05) {
+      state('選んだコマより前の車体を探しています…');
+      selectionPath = await backtrackSelection(selectedCar, backgroundFrame);
+      $('progress').textContent = '';
+    }
+    await loadCardWordmark();
     await analyzeAndExport(originalFile);
     if (preparedMp4) finishedPhase = 'complete';
   } catch (error) {
@@ -1886,12 +1973,14 @@ $('analyze').onclick = async () => {
     state('書き出しに失敗しました。もう一度お試しください。');
     $('progress').textContent = '';
   } finally {
+    selectionPath = [];
     releaseAnalysisImages();
     releaseIntroOverlay();
     roi = selectedCar?.box ?? null;
-    if (v.currentTime > .02) {
+    if (Math.abs(v.currentTime - selectedCar.time) > .001) {
       try {
-        await videoSource.seek(Math.min(.01, v.duration / 2));
+        await videoSource.seek(selectedCar.time);
+        updateSourceTime();
       } catch (error) {
         if (error.name !== 'AbortError') console.warn(error);
       }

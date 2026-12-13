@@ -371,7 +371,7 @@ function fitGroundRectangle(sprite, mask, projection, workspace, includeUncertai
   return { x: centerX * cos - centerY * sin, y: centerX * sin + centerY * cos, heading, length, corners, usable };
 }
 
-function createGroundOrientation(projection, car) {
+function createGroundOrientation(projection, car, startFromObservedHeading = false) {
   const { box, shape, heading } = car;
   const x = box.x + box.w / 2, y = box.y + box.h / 2;
   const center = projection.toGround(x, y);
@@ -379,7 +379,7 @@ function createGroundOrientation(projection, car) {
   const selected = car.groundRectangle?.usable ? car.groundRectangle : null;
   const groundLength = selected?.length ?? (center && tip ? 2 * Math.hypot(tip.x - center.x, tip.y - center.y) : shape.length);
   const initialHeading = selected?.heading ?? (center && tip ? Math.atan2(tip.y - center.y, tip.x - center.x) : heading);
-  const measureOrientation = createCarOrientation(initialHeading);
+  const measureOrientation = createCarOrientation(startFromObservedHeading ? undefined : initialHeading);
   const history = [];
   const workspace = {};
 

@@ -171,9 +171,10 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
         setMode('tap');
         confirmCar(box, heading, shape.length, shape, sprite, undefined, mask, frame);
       },
-      begin(frame) {
+      begin(frame, positions = []) {
         workspacePhase = 'exporting';
         backgroundFrame = frame;
+        selectionPath = positions;
         return createDriveTracker(1 / 30);
       },
       track: () => driveTrack,
@@ -208,6 +209,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
       updateCameraWork, zoomCropAt, createDriveFrameRenderer, createCameraTimeline, drawFollowers, drawStrobe,
       startLiveCameraTimeline,
       appendIntro, appendEndCard,
+      setCardWordmark(mark) { cardWordmark = mark; },
       setIntro(card) { introOverlay = { card, duration: 1000 }; },
       observe(track, sample) {
         track.lastAnalyzedAt = sample.t;
@@ -248,6 +250,109 @@ function start(app) {
   app.addCar({ x: x - 33, y: y - 28, w: 66, h: 56 }, shape, heading, null);
   return app.begin({ W: width, H: height, p: background, scale: 1 });
 }
+
+test('the source slider moves the selection frame without requiring a new video', async () => {
+  const mockVideoSource = {
+    async open() {},
+    async reset() { app.video.currentTime = 0; },
+    async seek(time) { app.video.currentTime = time; },
+    async withRestoredPosition(work) {
+      const start = app.video.currentTime;
+      try { await work(time => this.seek(time)); }
+      finally { await this.seek(start); }
+    },
+  };
+  const app = createApp({ mockVideoSource });
+  app.video.pixels = background;
+  const file = app.element('file');
+  file.files = [{ name: 'drive.mp4', size: 20 }];
+  await file.onchange({ target: file });
+  const slider = app.element('sourceTime');
+  assert.equal(slider.disabled, false);
+  assert.equal(app.element('sourceSeek').hidden, false);
+  slider.value = '2.5';
+  slider.oninput({ target: slider });
+  assert.equal(app.video.currentTime, 2.5);
+  assert.equal(app.element('sourceTimeValue').textContent, '0:02.5');
+  assert.equal(app.element('selectionHint').hidden, false);
+
+  app.addCar({ x: 110, y: 80, w: 66, h: 56 }, shape, heading, null);
+  assert.equal(app.element('analyze').disabled, false);
+  assert.equal(app.element('selectionHint').hidden, true);
+  slider.value = '3';
+  slider.oninput({ target: slider });
+  assert.equal(app.element('selectionHint').hidden, false);
+  slider.value = '2.5';
+  slider.oninput({ target: slider });
+  assert.equal(app.element('selectionHint').hidden, true);
+  await app.analyzeWith(async () => {
+    assert.equal(app.video.currentTime, 0);
+    assert.equal(app.element('sourceSeek').hidden, true);
+    return new Blob(['result']);
+  });
+  assert.equal(app.video.currentTime, 2.5);
+  assert.equal(slider.value, '2.5');
+  app.element('adjustOutput').onclick();
+  assert.equal(app.element('sourceSeek').hidden, false);
+  assert.equal(app.element('selectionHint').hidden, true);
+});
+
+test('reverse search follows a later selection back to the start of the clip', () => {
+  const { createReverseCarSearch, selectionPositionAt } = runInContext(
+    trackingSource + spriteSource + '\n({ createReverseCarSearch, selectionPositionAt })', createContext({}));
+  function frame(index) {
+    const p = index === 33 ? background.slice() : scene(index).pixels;
+    if (index === 33) {
+      const [cx, cy] = carPosition(index);
+      for (let y = cy - 10; y <= cy + 10; y++) {
+        for (let x = cx - 10; x <= cx + 10; x++) p.set(colors[0], (y * width + x) * 4);
+      }
+    }
+    return { W: width, H: height, scale: 1, p };
+  }
+  const [x, y] = carPosition(60);
+  const seed = { t: 2, x, y, n: 0 };
+  const box = { x: x - 33, y: y - 28, w: 66, h: 56 };
+  const locate = createReverseCarSearch(seed, { box, shape }, { ...frame(0), p: background });
+  const observations = [seed];
+  locate(frame(60), 2);
+  for (let index = 57; index >= 0; index -= 3) {
+    const point = locate(frame(index), index / 30);
+    assert.ok(point && Math.abs(point.x - carPosition(index)[0]) < 10, `frame ${index}: ${point?.x}`);
+    if (index === 33) assert.equal(point.heading, undefined);
+    observations.push(point);
+  }
+  observations.reverse();
+  const between = selectionPositionAt(observations, 1 / 30);
+  assert.ok(Math.abs(between.x - carPosition(1)[0]) < 10);
+  assert.equal(selectionPositionAt(observations.slice(5), 0), null);
+
+  const parkedFrame = frame(60);
+  const throughStop = createReverseCarSearch(seed, { box, shape }, parkedFrame);
+  throughStop(parkedFrame, 2);
+  for (let index = 1; index <= 8; index++) {
+    const point = throughStop(parkedFrame, 2 - index / 10);
+    assert.equal(point?.x, x);
+    assert.equal(point?.y, y);
+  }
+});
+
+test('white smoke starts before a later selection even when the reverse guide is missing', () => {
+  const app = createApp({ autoZoom: false });
+  const anchorFrame = 36;
+  const [x, y] = carPosition(anchorFrame);
+  const t = anchorFrame / 30;
+  const selectedHeading = -.84;
+  app.video.currentTime = t;
+  app.addCar({ x: x - 33, y: y - 28, w: 66, h: 56 }, shape, selectedHeading, null);
+  const trackFrame = app.begin({ W: width, H: height, p: background, scale: 1 }, [
+    { t, x, y, n: 0, heading: selectedHeading },
+  ]);
+  const track = app.track();
+  for (let index = 0; index < anchorFrame - 3; index++) trackFrame(index / 30, scene(index));
+  assert.ok(track.samples.some(sample => sample.t < .3 && Number.isFinite(sample.drift)));
+  assert.ok(track.smoke.puffs.some(puff => puff.kind === 'white' && puff.t < t - .1));
+});
 
 function occludedSpriteScene() {
   const W = 160, H = 96;
@@ -1469,6 +1574,8 @@ test('the animated intro keeps the 900 ms driving and audio offset', async () =>
 
 test('the end card reveals stamps in drive order and paints each stamp once', async () => {
   const stamped = [];
+  const logos = [];
+  const wordmark = { width: 860, height: 234 };
   let trailCanvas;
   const app = createApp({ onCanvasDraw(canvas, source) {
     if (!source?.stamp) return;
@@ -1476,6 +1583,7 @@ test('the end card reveals stamps in drive order and paints each stamp once', as
     trailCanvas = canvas;
   } });
   start(app);
+  app.setCardWordmark(wordmark);
   const track = app.track();
   const sprite = stamp => ({ canvas: { stamp }, x: 200, y: 100, w: 40, h: 25 });
   for (let i = 0; i < 7; i++) {
@@ -1483,8 +1591,8 @@ test('the end card reveals stamps in drive order and paints each stamp once', as
   }
   const ctx = {
     createRadialGradient: () => ({ addColorStop() {} }),
-    drawImage() {}, save() {}, restore() {}, fillRect() {}, translate() {}, rotate() {}, scale() {}, fillText() {},
-    measureText: () => ({ width: 100 }),
+    drawImage(image) { if (image === wordmark) logos.push(this.globalAlpha); },
+    save() {}, restore() {}, fillRect() {}, translate() {}, scale() {},
   };
   await app.appendEndCard({ width, height, getContext: () => ctx }, async (duration, fps, paint) => {
     assert.equal(duration, 3400);
@@ -1497,13 +1605,15 @@ test('the end card reveals stamps in drive order and paints each stamp once', as
     assert.deepEqual(stamped, ['stamp-0']);
     paint(1820);
     assert.deepEqual(stamped, ['stamp-0', 'stamp-6']);
+    assert.deepEqual(logos, []);
     paint(3400);
     assert.equal(stamped.length, 2);
+    assert.deepEqual(logos, [1]);
   });
   assert.equal(trailCanvas.width, 0);
 });
 
-test('the first frame shows the title and the car cutout while the ink trail animates in', () => {
+test('the first frame shows the banner wordmark and the car cutout while the ink trail animates in', () => {
   const images = [], letters = [], inkWidths = [];
   const gradient = { addColorStop() {} };
   function createCanvas() {
@@ -1523,17 +1633,18 @@ test('the first frame shows the title and the car cutout while the ink trail ani
   }));
   const sprite = { w: 64, h: 40, canvas: { width: 64, height: 40 } };
   const introSprite = { ...sprite, canvas: { width: 256, height: 160 } };
+  const wordmark = { width: 860, height: 234 };
   for (const [width, height] of [[1280, 720], [720, 1280]]) {
-    const intro = createIntroCard({ width, height }, { sprite, introSprite, heading: .5 });
-    const title = [{ text: 'DRIFT', alpha: 1 }, { text: 'ECHO', alpha: 1 }];
+    const intro = createIntroCard({ width, height }, { sprite, introSprite, heading: .5 }, wordmark);
     intro.paint(0);
-    assert.deepEqual(letters.splice(0), title);
+    assert.deepEqual(letters, []);
     const firstCars = images.splice(0);
-    assert.deepEqual(firstCars.map(car => car.image), [introSprite.canvas]);
+    assert.deepEqual(firstCars.map(car => car.image), [introSprite.canvas, wordmark]);
+    assert.ok(Math.abs(firstCars[1].h / firstCars[1].w - wordmark.height / wordmark.width) < 1e-10);
     assert.ok(firstCars.every(({ alpha }) => alpha === 1));
     assert.ok(firstCars.every(({ x, y, w, h }) => x >= 0 && y >= 0 && x + w <= width && y + h <= height));
     intro.paint(900);
-    assert.deepEqual(letters.splice(0), title);
+    assert.deepEqual(letters, []);
     const cars = images.splice(0).filter(image => image.alpha === 1);
     assert.deepEqual(cars, firstCars);
     assert.deepEqual(inkWidths.splice(0), [0, width]);

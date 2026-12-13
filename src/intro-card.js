@@ -4,6 +4,33 @@ function handTitleFont(fontSize) {
   return `italic 700 ${fontSize}px "Bradley Hand", "Comic Sans MS", cursive`;
 }
 
+function createCardWordmark(cover) {
+  // Crop the lettering and its red accent from the shared banner, inside the ink arc.
+  const x = Math.round(cover.naturalWidth * .041), y = Math.round(cover.naturalHeight * .351);
+  const width = Math.round(cover.naturalWidth * .717), height = Math.round(cover.naturalHeight * .371);
+  const stamp = document.createElement('canvas');
+  stamp.width = width;
+  stamp.height = height;
+  const ctx = stamp.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(cover, x, y, width, height, 0, 0, width, height);
+  const pixels = ctx.getImageData(0, 0, width, height);
+  const { data } = pixels;
+  const paper = [data[0], data[1], data[2]];
+  for (let i = 0; i < data.length; i += 4) {
+    const alpha = 1 - Math.min(data[i] / paper[0], data[i + 1] / paper[1], data[i + 2] / paper[2]);
+    if (alpha < .055) {
+      data[i + 3] = 0;
+      continue;
+    }
+    for (let channel = 0; channel < 3; channel++) {
+      data[i + channel] = (data[i + channel] - paper[channel] * (1 - alpha)) / alpha;
+    }
+    data[i + 3] = 255 * alpha;
+  }
+  ctx.putImageData(pixels, 0, 0);
+  return stamp;
+}
+
 function introEase(elapsed, start, end) {
   const t = Math.max(0, Math.min(1, (elapsed - start) / (end - start)));
   return t * t * (3 - 2 * t);
@@ -42,7 +69,7 @@ function captureIntroSprite(source, sprite, left, top) {
   }
 }
 
-function createIntroCard({ width, height }, car) {
+function createIntroCard({ width, height }, car, wordmark) {
   const card = document.createElement('canvas');
   card.width = width;
   card.height = height;
@@ -129,6 +156,12 @@ function createIntroCard({ width, height }, car) {
   }
 
   function paintTitle() {
+    if (wordmark) {
+      const logoWidth = Math.min(width * (portrait ? .80 : .43), height * .86);
+      ctx.drawImage(wordmark, width * (portrait ? .10 : .075), height * (portrait ? .23 : .38),
+        logoWidth, logoWidth * wordmark.height / wordmark.width);
+      return;
+    }
     const fontSize = Math.min(width * (portrait ? .205 : .136), height * (portrait ? .19 : .28));
     const x = width * (portrait ? .11 : .087);
     const y = height * (portrait ? .263 : .45);

@@ -3,6 +3,19 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>DRIFT ECHO — ローカル動画解析</title>
+<meta name="description" content="ラジコンのドリフトを、煙や残像で演出。走った軌跡を、あなただけの作品に。">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://volpe28v.github.io/drift-echo/">
+<meta property="og:title" content="DRIFT ECHO">
+<meta property="og:description" content="ラジコンのドリフトを、煙や残像で演出。走った軌跡を、あなただけの作品に。">
+<meta property="og:image" content="https://volpe28v.github.io/drift-echo/drift-echo-cover.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="DRIFT ECHOの筆文字を、かすれて消える墨の軌跡が包む">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="DRIFT ECHO">
+<meta name="twitter:image" content="https://volpe28v.github.io/drift-echo/drift-echo-cover.jpg">
+<meta name="twitter:image:alt" content="DRIFT ECHOの筆文字を、かすれて消える墨の軌跡が包む">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -19,29 +32,17 @@
 <input id="carLen" type="hidden" value="155">
 <div id="box" class="videoBox" tabindex="-1">
   <div id="empty" class="empty">
-    <img id="studioCover" alt="" width="960" height="540" fetchpriority="high">
-    <script>
-      {
-        const covers = [
-          ['studio-cover-supra-a90.jpg', 'トヨタ GRスープラ A90'],
-          ['studio-cover-corvette-c8.jpg', 'シボレー コルベット C8'],
-          ['studio-cover-r34.jpg', '日産 スカイライン GT-R R34'],
-          ['studio-cover-silvia-s15.jpg', '日産 シルビア S15'],
-          ['studio-cover-ferrari-f430.jpg', 'フェラーリ F430'],
-          ['studio-cover-gr-yaris.jpg', 'トヨタ GRヤリス'],
-          ['studio-cover-impreza-wrx-sti.jpg', 'スバル インプレッサ WRX STI（GRB型）'],
-        ];
-        const [src, car] = covers[Math.floor(Math.random() * covers.length)];
-        const cover = document.getElementById('studioCover');
-        cover.alt = `椅子の脚の間を走る${car}のラジコン`;
-        cover.src = src;
-      }
-    </script>
+    <img id="studioCover" src="drift-echo-cover.jpg" alt="かすれて消える墨のカーブ" width="1200" height="630" fetchpriority="high">
     <p>走った軌跡を、あなただけの作品に。</p>
   </div>
   <video id="video" class="hidden" playsinline preload="auto"></video>
   <canvas id="overlay" aria-hidden="true"></canvas>
   <span id="selectionHint" class="selectionHint" aria-hidden="true" hidden>車の中央をタップ</span>
+</div>
+<div id="sourceSeek" class="sourceSeek" hidden>
+  <label for="sourceTime">車体を選ぶ位置</label>
+  <input id="sourceTime" type="range" min="0" max="0" step="any" value="0" disabled>
+  <span id="sourceTimeValue" class="value">0:00.0</span>
 </div>
 <div class="controlSheet">
 <p class="status" id="setupStatus" role="status"></p>
@@ -101,7 +102,7 @@
 </div>
 <div class="diagnostics">
 <details id="cameraTimeline" class="cameraTimeline" hidden>
-  <summary>走行の診断</summary>
+  <summary>走行の分析</summary>
   <ul class="cameraTimelineLegend vectorLegend" aria-label="矢印の色">
     <li class="frontVector">前方</li>
     <li class="travelVector">進行方向</li>
@@ -157,14 +158,14 @@
 <section class="releaseHistory" aria-labelledby="releaseHistoryTitle">
   <h2 id="releaseHistoryTitle">更新履歴</h2>
   <ul role="list">
-    <li><strong>v0.0.26</strong> 動画を中心に画面を整理し、診断の方向矢印と傾き調整の案内を追加しました。トップ画像は7種類からランダムに表示されます。</li>
+    <li><strong>v0.0.26</strong> 動画を中心に画面を整理し、走行の分析に方向矢印を追加しました。傾き調整の案内を表示し、トップ画像は7種類からランダムに表示されます。</li>
   </ul>
   <details>
     <summary>過去の更新履歴</summary>
     <ul role="list">
         <li><strong>v0.0.25</strong> 円やタイルの目地から傾きを自動推定し、ドリフト角の短い誤検知を補正するようにしました。出力画面から「調整する」で車体指定に戻れます。</li>
         <li><strong>v0.0.24</strong> 煙モードに、直線でも速度に応じて巻き上がり、通過後に霞が残るラリーの砂ぼこりを追加しました。</li>
-        <li><strong>v0.0.23</strong> 自動カメラと開始・終了演出を改善し、1台の車体追跡に傾き補正を追加しました。書き出し後も走行の診断を確認でき、完成動画を再生してから保存できます。</li>
+        <li><strong>v0.0.23</strong> 自動カメラと開始・終了演出を改善し、1台の車体追跡に傾き補正を追加しました。書き出し後も走行の分析を確認でき、完成動画を再生してから保存できます。</li>
         <li><strong>v0.0.22</strong> 動画の差し替えや書き出しの再試行を安定させ、車体検出後は元の再生位置へ戻るようにしました。</li>
         <li><strong>v0.0.21</strong> タップ時の車体検出と近接する2台の分離を改善し、ズームの維持と煙の減衰を調整しました。</li>
         <li><strong>v0.0.20</strong> 2台の車体追跡と煙の出やすさ調整に対応し、自動拡大を安定させました。</li>

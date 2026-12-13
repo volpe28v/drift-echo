@@ -1,15 +1,95 @@
 function createCarObserver(track, interval) {
   let lastFrame = null;
-  return frame => {
+  return (frame, position) => {
     const last = track.samples.at(-1);
     const { x, y, w, h } = track.box;
-    const expected = last
+    const expected = position ?? (last
       ? { x: last.x + last.vx * interval, y: last.y + last.vy * interval }
-      : { x: x + w / 2, y: y + h / 2 };
+      : { x: x + w / 2, y: y + h / 2 });
     const observed = motionCar(lastFrame, frame, expected, track.box);
     lastFrame = frame;
     return observed;
   };
+}
+
+const reverseSampleInterval = .10;
+
+function createReverseCarSearch(seed, selectedCar, backgroundFrame) {
+  const { box, shape } = selectedCar;
+  const size = Math.max(box.w, box.h, shape.length) * 1.15;
+  const capture = { box: { w: size, h: size } };
+  let last = seed, previous = null, laterFrame = null, referenceFrame = null;
+  return (frame, time) => {
+    const elapsed = last.t - time;
+    const scale = previous ? Math.min(2, elapsed / (previous.t - last.t)) : 0;
+    const expected = {
+      x: last.x + (last.x - (previous?.x ?? last.x)) * scale,
+      y: last.y + (last.y - (previous?.y ?? last.y)) * scale,
+    };
+    const motion = motionCar(laterFrame, frame, expected, box);
+    laterFrame = frame;
+    if (elapsed <= 0) {
+      referenceFrame = frame;
+      return null;
+    }
+
+    for (const point of [motion, expected]) {
+      if (!point || Math.hypot(point.x - expected.x, point.y - expected.y) > size * .85) continue;
+      const sprite = captureSpritePixels(frame, point, seed.t - time, capture, { backgroundFrame });
+      const rectangle = fitCarRectangle(sprite, capture.mask, shape.length);
+      // A foreshortened silhouette can still locate the car even when its body axis is ambiguous.
+      if (!rectangle || rectangle.length < shape.length * .22 || rectangle.length > shape.length * 1.75 ||
+          Math.hypot(rectangle.x - expected.x, rectangle.y - expected.y) > size * .85) continue;
+      previous = last;
+      last = { t: time, x: rectangle.x, y: rectangle.y, n: capture.mask.count,
+        heading: rectangle.apparentLength !== undefined ? rectangle.heading : undefined };
+      referenceFrame = frame;
+      return last;
+    }
+    // A stopped car can be part of the median background. Keep its position only
+    // while the actual image around the last confirmed car still matches.
+    if (!motion && matchesCarPatch(referenceFrame, frame, last, box)) {
+      previous = last;
+      last = { ...last, t: time };
+      return last;
+    }
+    return null;
+  };
+}
+
+function matchesCarPatch(reference, frame, position, box) {
+  if (!reference || reference.W !== frame.W || reference.H !== frame.H) return false;
+  const centerX = position.x * frame.scale, centerY = position.y * frame.scale;
+  const halfWidth = Math.max(3, box.w * frame.scale * .22);
+  const halfHeight = Math.max(3, box.h * frame.scale * .22);
+  const left = Math.max(0, Math.ceil(centerX - halfWidth)), right = Math.min(frame.W, Math.floor(centerX + halfWidth));
+  const top = Math.max(0, Math.ceil(centerY - halfHeight)), bottom = Math.min(frame.H, Math.floor(centerY + halfHeight));
+  let total = 0, matching = 0;
+  for (let y = top; y < bottom; y += 3) {
+    for (let x = left; x < right; x += 3) {
+      const k = (y * frame.W + x) * 4;
+      const distance = Math.abs(frame.p[k] - reference.p[k]) + Math.abs(frame.p[k + 1] - reference.p[k + 1]) +
+        Math.abs(frame.p[k + 2] - reference.p[k + 2]);
+      if (distance < 46) matching++;
+      total++;
+    }
+  }
+  return total >= 9 && matching >= total * .82;
+}
+
+function selectionPositionAt(positions, time) {
+  const index = sampleIndexAtOrBefore(positions, time);
+  const left = positions[index], right = positions[index + 1];
+  if (left && right && right.t - left.t <= reverseSampleInterval * 2.1) {
+    const fraction = (time - left.t) / (right.t - left.t);
+    const axialOffset = left.heading !== undefined && right.heading !== undefined
+      ? .5 * normalizeAngle(2 * (right.heading - left.heading)) : 0;
+    const heading = left.heading === undefined ? right.heading : left.heading + fraction * axialOffset;
+    return { x: left.x + (right.x - left.x) * fraction, y: left.y + (right.y - left.y) * fraction, n: left.n, heading };
+  }
+  if (left && time - left.t <= reverseSampleInterval * .65) return left;
+  if (right && right.t - time <= reverseSampleInterval * .65) return right;
+  return null;
 }
 
 function motionCar(last, frame, expected, box) {
@@ -119,7 +199,7 @@ function followCarRectangle(rectangle, lastFront, time) {
 }
 
 function createCarOrientation(initialHeading) {
-  let front = { heading: initialHeading, t: 0, turnRate: 0 };
+  let front = initialHeading === undefined ? null : { heading: initialHeading, t: 0, turnRate: 0 };
   let locked = false;
   let alignment = null;
   let reverseAlignment = null;
@@ -137,6 +217,10 @@ function createCarOrientation(initialHeading) {
   }
 
   return (rectangle, travel, time, projectedAlignment) => {
+    if (!front) {
+      if (!rectangle) return { heading: undefined, drift: null, frontValid: false };
+      front = { heading: rectangle.heading, t: time, turnRate: 0 };
+    }
     if (time - front.t > maxGap) {
       locked = false;
       alignment = null;
