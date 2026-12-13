@@ -1064,6 +1064,9 @@ function startLiveCameraTimeline() {
   $('liveTrackingVectors').hidden = false;
   section.hidden = false;
   section.open = true;
+  const preview = $('box');
+  const { top, bottom } = preview.getBoundingClientRect();
+  if (top < 0 || bottom > window.innerHeight) scrollToPreview(preview, 'instant');
   liveTimeline = createCameraTimeline(section, v.duration, autoZoomFollow);
   return liveTimeline;
 }
@@ -1687,9 +1690,9 @@ function prepareOutputIntro(canvas) {
   return intro;
 }
 
-function scrollToPreview(element) {
+function scrollToPreview(element, behavior = 'smooth') {
   const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-  element.scrollIntoView({ behavior: reduceMotion ? 'instant' : 'smooth', block: 'start' });
+  element.scrollIntoView({ behavior: reduceMotion ? 'instant' : behavior, block: 'start' });
 }
 
 $('analyze').onclick = async () => {
@@ -1705,11 +1708,11 @@ $('analyze').onclick = async () => {
   driveTrack = null;
   workspacePhase = 'exporting';
   ready();
-  scrollToPreview($('box'));
   clearPendingVideoFrames();
   let finishedPhase = 'ready';
   try {
     state('動画を初期状態へ戻しています…');
+    scrollToPreview($('box'), 'instant');
     await videoSource.reset();
     state('動画から背景を生成中…');
     backgroundFrame = await buildBackground();

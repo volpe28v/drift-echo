@@ -124,7 +124,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
     style: id === 'cameraTimeline' ? timelineSection.style : {},
     classList: { add() {}, remove() {}, toggle() {} },
     scrollIntoView() { scrollTargets.push(id); },
-    setAttribute() {}, getBoundingClientRect: () => ({ left: 0, top: 0, width, height }),
+    setAttribute() {}, getBoundingClientRect: () => ({ left: 0, top: 0, bottom: height, width, height }),
   };
   const outputVideo = element('outputVideo');
   Object.assign(outputVideo, {
@@ -144,7 +144,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
         return createCanvas();
       },
     },
-    window: { addEventListener() {} }, ResizeObserver: class { observe() {} },
+    window: { innerHeight: height * 2, addEventListener() {} }, ResizeObserver: class { observe() {} },
     ImageData: class {
       constructor(data, width, height) { Object.assign(this, { data, width, height }); }
     },
@@ -1543,7 +1543,12 @@ test('export controls recover after a failed repeat and a replacement clears the
   assert.equal(app.videoUrls.get(app.downloads[0].href), first);
   await app.analyzeWith(async () => {
     assert.equal(app.timelineChildren.length, 0);
+    assert.deepEqual(app.scrollTargets, ['box', 'outputHeading', 'box']);
+    const box = app.element('box');
+    const visibleBounds = box.getBoundingClientRect;
+    box.getBoundingClientRect = () => ({ top: -height, bottom: 0 });
     recordTimeline();
+    box.getBoundingClientRect = visibleBounds;
     throw new Error('export failed');
   });
   assert.equal(file.disabled, false);
@@ -1552,7 +1557,7 @@ test('export controls recover after a failed repeat and a replacement clears the
   assert.equal(app.preparedVideo(), null);
   assert.equal(diagnostics.child, null);
   assert.ok(replay.querySelectorAll('canvas').every(canvas => canvas.width === 0));
-  assert.deepEqual(app.scrollTargets, ['box', 'outputHeading', 'box']);
+  assert.deepEqual(app.scrollTargets, ['box', 'outputHeading', 'box', 'box']);
   assert.equal(panel.hidden, true);
   assert.equal(panel.open, false);
   assert.equal(app.timelineChildren.length, 0);
@@ -1569,6 +1574,7 @@ test('export controls recover after a failed repeat and a replacement clears the
   assert.equal(panel.hidden, false);
   assert.equal(panel.open, true);
   assert.equal(preview.hidden, false);
+  assert.deepEqual(app.scrollTargets, ['box', 'outputHeading', 'box', 'box', 'box', 'outputHeading']);
   assert.equal(player.currentTime, 0);
   file.files = [{ name: 'second.mp4', size: 24 }];
   await file.onchange({ target: file });
