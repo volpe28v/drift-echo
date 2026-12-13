@@ -121,12 +121,13 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
   }
   const element = id => elements[id] ??= {
     ...(id === 'video' ? video : id === 'overlay' ? createCanvas() :
-      id === 'cameraTimeline' ? timelineSection : id === 'outputDiagnostics' ? outputDiagnostics : {}),
-    checked: id === 'autoZoom' ? autoZoom : true, value: values[id], max: limits[id],
+      id === 'outputVectors' ? createCanvas() : id === 'cameraTimeline' ? timelineSection : id === 'outputDiagnostics' ? outputDiagnostics : {}),
+    checked: id === 'autoZoom' ? autoZoom : id !== 'showTrackingRectangle', value: values[id], max: limits[id],
     selectedOptions: [{ label: '煙' }],
-    style: id === 'cameraTimeline' ? timelineSection.style : {},
+    style: id === 'cameraTimeline' ? timelineSection.style : { setProperty(name, value) { this[name] = value; } },
     classList: { add() {}, remove() {}, toggle() {} },
     scrollIntoView() { scrollTargets.push(id); },
+    focus() {},
     setAttribute() {}, getBoundingClientRect: () => ({ left: 0, top: 0, bottom: height, width, height }),
   };
   const outputVideo = element('outputVideo');
@@ -672,6 +673,9 @@ test('the largest usable floor circle sets the tilt and stays outlined during ma
   const slider = app.element('groundAngle');
   assert.equal(Number(slider.value), 0);
   assert.equal(app.element('groundAngleValue').textContent, '0°（自動）');
+  app.addCar(car, shape, heading, null, null, frame);
+  assert.equal(app.element('groundAnglePrompt').hidden, true);
+  assert.equal(app.element('groundDetails').open, false);
 
   frame.p.fill(110);
   drawCircle(25, { x: 150, y: 150 }, [232, 232, 232, 255], 10);
@@ -797,6 +801,12 @@ test('tile seams set an initial tilt when no floor circle is visible', async () 
   assert.equal(Number(slider.value), angle - 10);
   assert.equal(app.element('groundAngleValue').textContent, `${angle - 10}°（自動）`);
   assert.equal(strokes.filter(([, , color]) => color === '#ffe691').length >= 4, true);
+  const car = { x: 135, y: 115, w: 66, h: 56 };
+  const prompt = app.element('groundAnglePrompt');
+  const details = app.element('groundDetails');
+  app.addCar(car, shape, heading, null);
+  assert.equal(prompt.hidden, true);
+  assert.equal(details.open, false);
   slider.value = '35';
   slider.oninput();
   assert.equal(app.element('groundAngleValue').textContent, '35°');
@@ -804,6 +814,15 @@ test('tile seams set an initial tilt when no floor circle is visible', async () 
   app.video.pixelsForSize = (w, h) => tiles(w, h, false);
   await file.onchange({ target: file });
   assert.equal(app.element('groundAngleValue').textContent, '0°');
+  assert.equal(prompt.hidden, true);
+  assert.equal(details.open, false);
+  app.addCar(car, shape, heading, null);
+  assert.equal(prompt.hidden, false);
+  assert.equal(details.open, true);
+  assert.equal(app.element('analyze').disabled, false);
+  slider.value = '24';
+  slider.oninput();
+  assert.equal(prompt.hidden, true);
 });
 
 test('the visible tilt slider enables correction and zero restores the original analysis', () => {
@@ -1345,7 +1364,7 @@ test('the angle plot rescales for supported peaks and ignores an isolated final 
   const track = app.track();
   const timeline = app.startLiveCameraTimeline();
   const section = app.element('cameraTimeline');
-  assert.equal(section.open, true);
+  assert.equal(section.open, false);
   assert.equal(section.hidden, false);
   const panel = section.querySelector('.trackingTimeline');
   const row = panel.querySelector('.trackingCar');
@@ -1385,6 +1404,8 @@ test('the angle plot rescales for supported peaks and ignores an isolated final 
 test('the preview is copied before recording-only titles and labels are painted', () => {
   const app = createApp();
   start(app);
+  app.startLiveCameraTimeline();
+  const diagnosis = app.element('cameraTimeline');
   const renderer = app.createDriveFrameRenderer();
   const intro = { width, height };
   const source = {};
@@ -1414,11 +1435,21 @@ test('the preview is copied before recording-only titles and labels are painted'
   };
   app.overlay.getContext().setLineDash = pattern => events.push(Array.from(pattern));
   renderer.paintRecording(ctx, renderer.prepare(0), { source, copyPreview: true, introElapsed: 0 });
+  assert.deepEqual(events, ['source', 'preview', 'intro']);
+
+  events.length = 0;
+  diagnosis.open = true;
+  renderer.paintRecording(ctx, renderer.prepare(1), { source, copyPreview: true, introElapsed: 0 });
+  assert.deepEqual(events, ['source', 'preview', '#1676d2', '#de7517', 'intro']);
+
+  events.length = 0;
+  app.element('showTrackingRectangle').checked = true;
+  renderer.paintRecording(ctx, renderer.prepare(2), { source, copyPreview: true, introElapsed: 0 });
   assert.deepEqual(events, ['source', 'preview', [4, 3], '#152923', '#42dfaa', '#1676d2', '#de7517', 'intro']);
 
   events.length = 0;
-  app.element('showVectors').checked = false;
-  renderer.paintRecording(ctx, renderer.prepare(1), { source, copyPreview: true, introElapsed: 1000 });
+  diagnosis.open = false;
+  renderer.paintRecording(ctx, renderer.prepare(3), { source, copyPreview: true, introElapsed: 1000 });
   assert.deepEqual(events, ['source', 'preview', '煙']);
 });
 
@@ -1685,21 +1716,30 @@ test('export controls recover after a failed repeat and a replacement clears the
   file.files = [{ name: 'first.mp4', size: 20 }];
   await file.onchange({ target: file });
   const analyze = app.element('analyze'), save = app.element('webm');
-  const adjust = app.element('adjustOutput'), angle = app.element('groundAngle');
+  const adjust = app.element('adjustOutput'), returnToOutput = app.element('returnToOutput');
+  const sourceView = app.element('sourceView'), outputView = app.element('outputView');
   const panel = app.element('cameraTimeline');
   const preview = app.element('outputPreview'), player = app.element('outputVideo');
   assert.equal(analyze.disabled, true);
+  assert.equal(analyze.hidden, true);
   assert.equal(save.disabled, true);
   assert.equal(adjust.hidden, true);
+  assert.equal(sourceView.hidden, false);
+  assert.equal(outputView.hidden, true);
+  assert.equal(app.element('selectionHint').hidden, false);
+  assert.deepEqual(app.scrollTargets.splice(0), ['box']);
   app.addCar({ x: 40, y: 40, w: 60, h: 30 }, shape, heading, null);
+  assert.equal(analyze.hidden, false);
+  assert.equal(app.element('selectionHint').hidden, true);
 
   const first = new Blob(['first result']);
   function recordTimeline() {
     const timeline = app.startLiveCameraTimeline();
     for (const t of [0, .04]) {
-      timeline.record(t, { zoom: 1.2 }, {
+      timeline.record(t, { zoom: 1.2, x: 30, y: 20 }, {
         lastAnalyzedAt: t,
-        samples: [{ t, trackingValid: true, drift: 18 }],
+        samples: [{ t, trackingValid: true, drift: 18, x: 160, y: 110, apparentLength: 54,
+          heading: .4, travel: 0, frontValid: true, travelValid: true }],
       });
     }
     timeline.record(8, { zoom: 1.6 }, { lastAnalyzedAt: 8, samples: [] });
@@ -1723,20 +1763,25 @@ test('export controls recover after a failed repeat and a replacement clears the
   assert.equal(save.disabled, false);
   assert.equal(app.preparedVideo(), first);
   assert.equal(panel.hidden, false);
-  assert.equal(panel.open, true);
+  assert.equal(panel.open, false);
   assert.equal(app.timelineChildren.length, 2);
   assert.equal(panel.querySelector('.trackingTimeline').hidden, false);
   assert.equal(app.element('liveTrackingVectors').hidden, true);
   assert.equal(preview.hidden, false);
-  assert.deepEqual(app.scrollTargets, ['box', 'outputHeading']);
+  assert.deepEqual(app.scrollTargets, ['box', 'outputPreview']);
   assert.equal(adjust.hidden, false);
+  assert.equal(sourceView.hidden, true);
+  assert.equal(outputView.hidden, false);
   let focusOptions;
-  angle.focus = options => { focusOptions = options; };
+  analyze.focus = options => { focusOptions = options; };
   player.paused = false;
   adjust.onclick();
   assert.equal(player.paused, true);
   assert.equal(focusOptions.preventScroll, true);
-  assert.equal(app.scrollTargets.pop(), 'groundSetup');
+  assert.equal(app.scrollTargets.pop(), 'box');
+  assert.equal(sourceView.hidden, false);
+  assert.equal(outputView.hidden, true);
+  assert.equal(returnToOutput.hidden, false);
   assert.equal(analyze.disabled, false);
   assert.equal(app.preparedVideo(), first);
   assert.equal(preview.hidden, false);
@@ -1745,7 +1790,15 @@ test('export controls recover after a failed repeat and a replacement clears the
   assert.equal(app.videoUrls.get(player.src), first);
   const diagnostics = app.element('outputDiagnostics');
   const replay = diagnostics.child;
-  assert.equal(replay.open, true);
+  const arrows = app.element('outputVectors');
+  const colors = [];
+  const points = [];
+  const arrowsContext = arrows.getContext('2d');
+  arrowsContext.clearRect = () => { colors.length = points.length = 0; };
+  arrowsContext.moveTo = (x, y) => points.push([x, y]);
+  arrowsContext.stroke = function () { if (this.strokeStyle !== '#fff') colors.push(this.strokeStyle); };
+  assert.equal(replay.open, false);
+  assert.equal(arrows.hidden, true);
   assert.equal(replay.timelineChildren.length, 2);
   assert.equal(replay.querySelector('.cameraTimelineDetail').textContent, '開始演出');
 
@@ -1756,9 +1809,15 @@ test('export controls recover after a failed repeat and a replacement clears the
   assert.equal(replay.querySelector('.trackingValue').textContent, '位置あり　角度 +18°');
   assert.ok(Math.abs(parseFloat(replay.style['--tracking-cursor']) - 2.5) < .001);
   assert.equal(panel.querySelector('.trackingValue').textContent, '未検出　角度 —');
+  replay.open = true;
+  replay.ontoggle();
+  assert.equal(arrows.hidden, false);
+  assert.deepEqual(colors, ['#1676d2', '#de7517']);
+  assert.deepEqual(points[0], [156, 108]);
 
   player.currentTime = 9;
   player.onseeked();
+  assert.deepEqual(colors, []);
   assert.match(replay.querySelector('.cameraTimelineDetail').textContent, /寄り 1.6倍/);
   assert.equal(replay.querySelector('.trackingValue').textContent, '未検出　角度 —');
   player.currentTime = 21;
@@ -1768,6 +1827,9 @@ test('export controls recover after a failed repeat and a replacement clears the
   player.currentTime = 1;
   player.onseeked();
   assert.equal(replay.querySelector('.trackingValue').textContent, '位置あり　角度 +18°');
+  replay.open = false;
+  replay.ontoggle();
+  assert.equal(arrows.hidden, true);
 
   player.error = new Error('preview failed');
   player.onerror();
@@ -1775,9 +1837,15 @@ test('export controls recover after a failed repeat and a replacement clears the
   await save.onclick();
   assert.deepEqual(app.downloads, [{ href: player.src, filename: 'drift-afterimage.mp4' }]);
   assert.equal(app.videoUrls.get(app.downloads[0].href), first);
+  returnToOutput.onclick();
+  assert.equal(sourceView.hidden, true);
+  assert.equal(outputView.hidden, false);
+  assert.equal(app.scrollTargets.pop(), 'outputPreview');
+  adjust.onclick();
+  assert.equal(app.scrollTargets.pop(), 'box');
   await app.analyzeWith(async () => {
     assert.equal(app.timelineChildren.length, 0);
-    assert.deepEqual(app.scrollTargets, ['box', 'outputHeading', 'box']);
+    assert.deepEqual(app.scrollTargets, ['box', 'outputPreview', 'box']);
     const box = app.element('box');
     const visibleBounds = box.getBoundingClientRect;
     box.getBoundingClientRect = () => ({ top: -height, bottom: 0 });
@@ -1792,7 +1860,7 @@ test('export controls recover after a failed repeat and a replacement clears the
   assert.equal(app.preparedVideo(), null);
   assert.equal(diagnostics.child, null);
   assert.ok(replay.querySelectorAll('canvas').every(canvas => canvas.width === 0));
-  assert.deepEqual(app.scrollTargets, ['box', 'outputHeading', 'box', 'box']);
+  assert.deepEqual(app.scrollTargets, ['box', 'outputPreview', 'box', 'box']);
   assert.equal(panel.hidden, true);
   assert.equal(panel.open, false);
   assert.equal(app.timelineChildren.length, 0);
@@ -1807,9 +1875,9 @@ test('export controls recover after a failed repeat and a replacement clears the
   });
   assert.equal(save.disabled, false);
   assert.equal(panel.hidden, false);
-  assert.equal(panel.open, true);
+  assert.equal(panel.open, false);
   assert.equal(preview.hidden, false);
-  assert.deepEqual(app.scrollTargets, ['box', 'outputHeading', 'box', 'box', 'box', 'outputHeading']);
+  assert.deepEqual(app.scrollTargets, ['box', 'outputPreview', 'box', 'box', 'box', 'outputPreview']);
   assert.equal(player.currentTime, 0);
   file.files = [{ name: 'second.mp4', size: 24 }];
   await file.onchange({ target: file });

@@ -1,20 +1,28 @@
 (()=>{const $=id=>document.getElementById(id),v=$('video'),ov=$('overlay'),o=ov.getContext('2d'),cv=document.createElement('canvas'),cx=cv.getContext('2d',{willReadFrequently:true}),pendingVideoFrames=new Set(),nativeVideoFrameCallback=v.requestVideoFrameCallback?.bind(v);if(nativeVideoFrameCallback)v.requestVideoFrameCallback=callback=>{let id=nativeVideoFrameCallback((...args)=>{pendingVideoFrames.delete(id);callback(...args)});pendingVideoFrames.add(id);return id};const clearPendingVideoFrames=()=>{pendingVideoFrames.forEach(id=>v.cancelVideoFrameCallback?.(id));pendingVideoFrames.clear()};let roi=null,mode=null,backgroundFrame=null,backgroundSurface=null,introOverlay=null;
-const state=t=>$('setupStatus').textContent=t;
+function state(message, shownInViewer = false) {
+  const status = $('setupStatus');
+  status.textContent = message;
+  status.classList.toggle('statusInViewer', shownInViewer);
+}
 function size(){let r=v.getBoundingClientRect(),box=$('box').getBoundingClientRect();ov.width=Math.round(r.width*devicePixelRatio);ov.height=Math.round(r.height*devicePixelRatio);ov.style.width=r.width+'px';ov.style.height=r.height+'px';ov.style.left=(r.left-box.left)+'px';ov.style.top=(r.top-box.top)+'px';ov.style.right='auto';ov.style.bottom='auto';o.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);draw()}
 function pt(e){let r=ov.getBoundingClientRect();return{x:(e.clientX-r.left)/r.width*v.videoWidth,y:(e.clientY-r.top)/r.height*v.videoHeight}}
 function screen(p){let r=ov.getBoundingClientRect();return{x:p.x/v.videoWidth*r.width,y:p.y/v.videoHeight*r.height}}
 const videoSource = createVideoSource(v);
 let workspacePhase = 'empty';
+let showingOutput = false;
 let preparedMp4 = null;
 const outputFilename = 'drift-afterimage.mp4';
 const outputVideo = $('outputVideo');
-const showVectors = $('showVectors');
+const outputVectors = $('outputVectors');
+const outputVectorContext = outputVectors.getContext('2d');
+const showTrackingRectangle = $('showTrackingRectangle');
 let outputUrl = null;
 let outputPoster = '';
 let sharingOutputUrl = null;
 let liveTimeline = null;
 let updateOutputDiagnostics = null;
 let outputDriveStart = 0;
+let outputVectorFrame = null;
 const isExporting = () => workspacePhase === 'exporting';
 const canSelectCar = () => workspacePhase === 'ready' || workspacePhase === 'complete' || workspacePhase === 'failed';
 let selectedCar = null;
@@ -237,8 +245,9 @@ function paintTrackingVectors(ctx, vectors, scaleX, scaleY) {
 }
 
 function paintLiveVectors(crop) {
-  if (!showVectors.checked) return;
-  paintTrackingVectors(o, trackingVectors(driveTrack, crop),
+  const diagnosis = $('cameraTimeline');
+  if (diagnosis.hidden || !diagnosis.open) return;
+  paintTrackingVectors(o, trackingVectors(driveTrack, crop, showTrackingRectangle.checked),
     ov.width / devicePixelRatio / v.videoWidth, ov.height / devicePixelRatio / v.videoHeight);
 }
 
@@ -457,6 +466,7 @@ $('file').onchange = async event => {
   const file = fileInput.files[0];
   if (!file || isExporting()) return;
   workspacePhase = 'loading';
+  showingOutput = false;
   resetCameraTimeline();
   releaseAnalysisImages();
   driveTrack = null;
@@ -472,9 +482,9 @@ $('file').onchange = async event => {
   resetOutput();
   setMode(null);
   $('saveStatus').textContent = $('progress').textContent = '';
-  $('fileName').textContent = file.name + ' / ' + (file.size / 1048576).toFixed(1) + ' MB';
-  $('empty').classList.add('hidden');
-  v.classList.remove('hidden');
+  $('effectDetails').open = $('groundDetails').open = false;
+  $('empty').classList.remove('hidden');
+  v.classList.add('hidden');
   state('動画を読み込み中…');
   const loading = videoSource.open(file);
   const signal = videoSource.signal;
@@ -489,9 +499,14 @@ $('file').onchange = async event => {
     } catch (error) {
       console.warn('Could not estimate the initial tilt:', error);
     }
-    size();
+    $('studio').style.setProperty('--video-aspect', String(v.videoWidth / v.videoHeight));
+    $('empty').classList.add('hidden');
+    v.classList.remove('hidden');
     workspacePhase = 'ready';
     setMode('tap');
+    size();
+    $('box').focus({ preventScroll: true });
+    scrollToPreview($('box'));
   } catch (error) {
     if (signal?.aborted) return;
     console.warn(error);
@@ -515,13 +530,21 @@ let manualBoxStart = null;
 function setMode(next) {
   mode = next;
   $('boxBtn').textContent = next === 'box' ? 'タップで指定' : '手動で囲む';
-  if (next === 'tap') state('車体の中央を1回タップしてください。');
-  if (next === 'box') state('車体全体を囲んでください。');
+  if (next === 'tap') state(selectedCar ? '車体を選択しました。' : '車の中央をタップしてください。', !selectedCar);
+  if (next === 'box') state('車体全体をドラッグして囲んでください。', true);
   ready();
 }
 
 function ready() {
   const selectable = canSelectCar() && Boolean(mode);
+  $('sourceView').hidden = showingOutput;
+  $('outputView').hidden = !showingOutput;
+  $('uploadActions').hidden = workspacePhase !== 'empty';
+  $('editorActions').hidden = workspacePhase === 'empty' || workspacePhase === 'loading';
+  $('replaceVideo').hidden = workspacePhase === 'empty' || isExporting();
+  $('returnToOutput').hidden = !outputUrl || showingOutput;
+  $('selectionHint').hidden = !selectable || (mode === 'tap' && Boolean(selectedCar));
+  $('selectionHint').textContent = mode === 'box' ? '車体をドラッグして囲む' : '車の中央をタップ';
   $('box').classList.toggle('calibrate', selectable);
   $('box').classList.toggle('manual-box', selectable && mode === 'box');
   $('boxBtn').hidden = workspacePhase === 'empty' || workspacePhase === 'loading';
@@ -529,6 +552,9 @@ function ready() {
   $('groundAngle').disabled = !selectable;
   $('file').disabled = isExporting();
   $('analyze').disabled = !selectable || mode !== 'tap' || !selectedCar;
+  $('analyze').hidden = isExporting() || mode !== 'tap' || !selectedCar;
+  $('groundAnglePrompt').hidden = $('analyze').disabled || groundAngleSet;
+  $('groundDetails').hidden = isExporting();
   $('adjustOutput').hidden = !outputUrl;
   $('webm').disabled = !outputUrl || isExporting() || sharingOutputUrl === outputUrl;
   $('png').disabled = $('csv').disabled = !selectable || !driveTrack?.samples.length;
@@ -542,6 +568,7 @@ function showGroundAngle(angle, estimated = false) {
 
 function setGroundAngle(angle, estimated = false) {
   groundAngleSet = true;
+  $('groundAnglePrompt').hidden = true;
   $('groundAngle').value = String(angle);
   const guide = angle > 0 ? groundGuideForTilt(v.videoWidth, v.videoHeight, angle) : null;
   groundGuide = guide?.corners ?? [];
@@ -566,6 +593,7 @@ $('groundAngle').oninput = () => {
   refreshSelectedCarRectangle();
   draw();
 };
+$('replaceVideo').onclick = () => $('file').click();
 
 function refreshSelectedCarRectangle() {
   if (!selectedCar) return;
@@ -620,10 +648,10 @@ function confirmCar(box, heading, length, shape, sprite, cropOrigin, mask, frame
     shape: { length, breadth: shape?.breadth ?? Math.min(box.w, box.h, length * .72) },
   };
   applyEstimatedGroundAngle(frame, box);
+  if (!groundAngleSet) $('groundDetails').open = true;
   refreshSelectedCarRectangle();
   roi = selectedCar.box;
   setMode('tap');
-  state('車体を認識しました。');
   draw();
 }
 
@@ -656,6 +684,7 @@ async function detectCarAt(tap) {
     workspacePhase = priorPhase;
     if (!car) {
       setMode('tap');
+      $('groundDetails').open = true;
       state('輪郭を見つけられませんでした。車体をタップし直すか、手動で囲んでください。');
       return;
     }
@@ -673,6 +702,7 @@ async function detectCarAt(tap) {
     console.warn(error);
     workspacePhase = priorPhase;
     setMode('tap');
+    $('groundDetails').open = true;
     state('前後の画像を読み込めませんでした。車体をタップし直すか、手動で囲んでください。');
   }
 }
@@ -682,6 +712,8 @@ $('boxBtn').onclick = () => {
   roi = selectedCar?.box ?? null;
   setMode(mode === 'box' ? 'tap' : 'box');
   draw();
+  $('box').focus({ preventScroll: true });
+  scrollToPreview($('box'));
 };
 ov.onpointerdown = event => {
   if (!canSelectCar() || !event.isPrimary) return;
@@ -862,6 +894,13 @@ const smokeAmountLevels = [
 let smokeAmount = smokeAmountLevels[Number($('smokeAmount').value) - 1][1];
 
 const smokeColor = $('smokeColor');
+function showActiveEffect() {
+  const mode = $('visualMode').value;
+  $('activeEffect').textContent = mode === 'auto'
+    ? (smokeColor.value === 'dust' ? '砂ぼこり' : '白煙')
+    : $(mode + 'Tab').textContent;
+}
+smokeColor.onchange = showActiveEffect;
 
 const smokeSensitivityLevels = [
   ['かなり出にくい', 23], ['出にくい', 19], ['標準', 14], ['出やすい', 10], ['かなり出やすい', 7],
@@ -885,6 +924,7 @@ function selectVisualMode(mode) {
     tab.tabIndex = selected ? 0 : -1;
     $(key + 'Settings').classList.toggle('hidden', !selected);
   }
+  showActiveEffect();
   draw();
 }
 
@@ -920,6 +960,8 @@ function resetOutput() {
   preparedMp4 = null;
   outputPoster = '';
   updateOutputDiagnostics = null;
+  setOutputDirectionsVisible(false);
+  releaseCanvas(outputVectors);
   outputDriveStart = 0;
   const diagnostics = $('outputDiagnostics');
   for (const canvas of diagnostics.querySelectorAll('canvas')) releaseCanvas(canvas);
@@ -942,7 +984,7 @@ function showOutputPreview() {
   outputPoster = '';
   outputVideo.src = outputUrl;
   $('outputPreview').hidden = false;
-  updateOutputDiagnostics = liveTimeline?.mountReplay($('outputDiagnostics'));
+  updateOutputDiagnostics = liveTimeline?.mountReplay($('outputDiagnostics'), paintOutputDirections, setOutputDirectionsVisible);
   syncOutputDiagnostics();
 }
 
@@ -950,8 +992,49 @@ function syncOutputDiagnostics() {
   updateOutputDiagnostics?.(outputVideo.currentTime - outputDriveStart);
 }
 
+function paintOutputDirections(directions) {
+  const { width, height } = outputVideo.getBoundingClientRect();
+  if (!width || !height || !outputVideo.videoWidth || !outputVideo.videoHeight) return;
+  const pixelWidth = Math.round(width * devicePixelRatio), pixelHeight = Math.round(height * devicePixelRatio);
+  if (outputVectors.width !== pixelWidth || outputVectors.height !== pixelHeight) {
+    outputVectors.width = pixelWidth;
+    outputVectors.height = pixelHeight;
+  }
+  outputVectorContext.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
+  outputVectorContext.clearRect(0, 0, width, height);
+  paintTrackingVectors(outputVectorContext, directions, width / outputVideo.videoWidth, height / outputVideo.videoHeight);
+}
+
+function queueOutputVectorFrame() {
+  if (outputVectors.hidden || outputVideo.paused || outputVectorFrame !== null || !outputVideo.requestVideoFrameCallback) return;
+  outputVectorFrame = outputVideo.requestVideoFrameCallback((_now, { mediaTime }) => {
+    outputVectorFrame = null;
+    updateOutputDiagnostics?.(mediaTime - outputDriveStart, true);
+    queueOutputVectorFrame();
+  });
+}
+
+function cancelOutputVectorFrame() {
+  if (outputVectorFrame === null) return;
+  outputVideo.cancelVideoFrameCallback(outputVectorFrame);
+  outputVectorFrame = null;
+}
+
+function setOutputDirectionsVisible(visible) {
+  outputVectors.hidden = !visible;
+  if (visible) {
+    syncOutputDiagnostics();
+    queueOutputVectorFrame();
+  } else {
+    cancelOutputVectorFrame();
+  }
+}
+
 outputVideo.onloadedmetadata = outputVideo.ontimeupdate =
   outputVideo.onseeking = outputVideo.onseeked = outputVideo.onended = syncOutputDiagnostics;
+outputVideo.onplay = queueOutputVectorFrame;
+outputVideo.onpause = cancelOutputVectorFrame;
+new ResizeObserver(syncOutputDiagnostics).observe(outputVideo);
 
 outputVideo.onerror = () => {
   if (outputUrl && outputVideo.error) {
@@ -959,11 +1042,26 @@ outputVideo.onerror = () => {
   }
 };
 
+$('returnToOutput').onclick = showCompletedVideo;
+
+function showCompletedVideo() {
+  if (!outputUrl) return;
+  showingOutput = true;
+  ready();
+  syncOutputDiagnostics();
+  $('outputPreview').focus({ preventScroll: true });
+  scrollToPreview($('outputPreview'));
+}
+
 $('adjustOutput').onclick = () => {
   if (!outputUrl) return;
   outputVideo.pause();
-  $('groundAngle').focus({ preventScroll: true });
-  scrollToPreview($('groundSetup'));
+  showingOutput = false;
+  state('車体を選択しました。');
+  ready();
+  size();
+  $('analyze').focus({ preventScroll: true });
+  scrollToPreview($('box'));
 };
 
 function usesMobileSaveMenu() {
@@ -1126,7 +1224,6 @@ function startLiveCameraTimeline() {
   const section = $('cameraTimeline');
   $('liveTrackingVectors').hidden = false;
   section.hidden = false;
-  section.open = true;
   const preview = $('box');
   const { top, bottom } = preview.getBoundingClientRect();
   if (top < 0 || bottom > window.innerHeight) scrollToPreview(preview, 'instant');
@@ -1205,7 +1302,7 @@ async function exportFrameByFrame(originalFile) {
       }
     };
 
-    state('フレーム単位で書き出し中…');
+    state('走行動画を作成中…');
     const intro = prepareOutputIntro(canvas);
     await appendIntro(canvas, intro, animate);
     const driveStart = outputIndex / rate;
@@ -1231,7 +1328,7 @@ async function exportFrameByFrame(originalFile) {
       await session.addFrame(outputIndex++);
       index++;
       if (time >= nextProgressAt) {
-        progress.textContent = `フレーム単位で書き出し中… ${Math.round(index / frameCount * 100)}% / ${index} コマ`;
+        progress.textContent = `走行を描画中 ${Math.round(index / frameCount * 100)}%`;
         nextProgressAt = time + .2;
         await new Promise(resolve => setTimeout(resolve, 0));
       }
@@ -1366,7 +1463,7 @@ async function exportInRealTime(originalFile) {
       await appendIntro(canvas, intro);
     }
 
-    state('等速解析とMP4準備中…');
+    state('走行動画を作成中…');
     await new Promise((resolve, reject) => {
       const onError = () => reject(v.error || new Error('Video playback failed'));
       let playbackTimer;
@@ -1402,7 +1499,7 @@ async function exportInRealTime(originalFile) {
             trackDriveFrame(time, v);
             lastSample = time;
             if (time >= nextProgressAt) {
-              progress.textContent = `等速解析中… ${Math.round(time / v.duration * 100)}% / ${driveTrack.samples.length} 検出`;
+              progress.textContent = `走行を描画中 ${Math.round(time / v.duration * 100)}%`;
               nextProgressAt = time + .2;
             }
           }
@@ -1764,6 +1861,7 @@ $('analyze').onclick = async () => {
   const originalFile = fileInput.files[0];
   if (!originalFile || !selectedCar) return;
 
+  $('progress').textContent = '';
   $('saveStatus').textContent = '';
   resetCameraTimeline();
   resetOutput();
@@ -1781,7 +1879,6 @@ $('analyze').onclick = async () => {
     backgroundFrame = await buildBackground();
     await analyzeAndExport(originalFile);
     if (preparedMp4) finishedPhase = 'complete';
-    if (preparedMp4) state('完了しました。');
   } catch (error) {
     console.error(error);
     resetOutput();
@@ -1803,7 +1900,9 @@ $('analyze').onclick = async () => {
     if (preparedMp4) {
       $('liveTrackingVectors').hidden = true;
       showOutputPreview();
-      scrollToPreview($('outputHeading'));
+      $('outputPreviewStatus').textContent = $('progress').textContent;
+      $('progress').textContent = '';
+      showCompletedVideo();
     } else {
       resetCameraTimeline();
     }

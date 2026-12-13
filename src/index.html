@@ -6,67 +6,56 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<main class="app">
+<div id="studio" class="studio">
 <header class="masthead">
   <h1 class="brandTitle">DRIFT <b>ECHO</b></h1>
-  <p>走った軌跡を、あなただけの作品に。</p>
-  <small class="version">v0.0.25</small>
+  <div class="studioNavigation">
+    <button id="returnToOutput" type="button" hidden>完成動画を見る</button>
+    <button id="replaceVideo" type="button" hidden>動画を選び直す</button>
+  </div>
 </header>
-<main class="app"><aside class="panel controls">
-<div class="step"><h2>01 / 動画</h2><label class="fileLabel">動画ファイルを選択<input id="file" type="file" accept="video/mp4,video/quicktime,video/*"></label><p id="fileName">動画はまだ読み込まれていません。</p></div>
-<div class="step videoStep">
-<h2>02 / 車体を指定</h2>
+<section id="sourceView" aria-label="動画を編集">
 <input id="carLen" type="hidden" value="155">
-<p class="status" id="setupStatus" role="status">動画を選ぶと、車体をタップできます。</p>
-<div class="selectionActions">
-  <button id="boxBtn" type="button" hidden>手動で囲む</button>
-</div>
-<div id="groundSetup" class="groundSetup">
-  <div class="setting">
-    <label for="groundAngle">真上からの傾き</label>
-    <input id="groundAngle" type="range" min="0" max="75" step="1" value="0" aria-valuetext="0度（補正なし）" disabled>
-    <span id="groundAngleValue" class="value">0°</span>
+<div id="box" class="videoBox" tabindex="-1">
+  <div id="empty" class="empty">
+    <img id="studioCover" alt="" width="960" height="540" fetchpriority="high">
+    <script>
+      {
+        const covers = [
+          ['studio-cover-supra-a90.jpg', 'トヨタ GRスープラ A90'],
+          ['studio-cover-corvette-c8.jpg', 'シボレー コルベット C8'],
+          ['studio-cover-r34.jpg', '日産 スカイライン GT-R R34'],
+          ['studio-cover-silvia-s15.jpg', '日産 シルビア S15'],
+          ['studio-cover-ferrari-f430.jpg', 'フェラーリ F430'],
+          ['studio-cover-gr-yaris.jpg', 'トヨタ GRヤリス'],
+          ['studio-cover-impreza-wrx-sti.jpg', 'スバル インプレッサ WRX STI（GRB型）'],
+        ];
+        const [src, car] = covers[Math.floor(Math.random() * covers.length)];
+        const cover = document.getElementById('studioCover');
+        cover.alt = `椅子の脚の間を走る${car}のラジコン`;
+        cover.src = src;
+      }
+    </script>
+    <p>走った軌跡を、あなただけの作品に。</p>
   </div>
-  <p>床の円形の目印やタイルの目地から傾きを推定し、使った目印を黄色で表示します。車体の指定後は、緑の矩形が車体に沿うように調整できます。</p>
+  <video id="video" class="hidden" playsinline preload="auto"></video>
+  <canvas id="overlay" aria-hidden="true"></canvas>
+  <span id="selectionHint" class="selectionHint" aria-hidden="true" hidden>車の中央をタップ</span>
 </div>
-<div id="box" class="videoBox">
-  <div id="empty" class="empty">動画を読み込むと、ここに走りの軌跡が現れます。</div>
-  <video id="video" playsinline preload="auto"></video>
-  <canvas id="overlay"></canvas>
+<div class="controlSheet">
+<p class="status" id="setupStatus" role="status"></p>
+<div id="uploadActions" class="uploadActions">
+  <label class="fileLabel primary">動画を選ぶ<input id="file" type="file" accept="video/mp4,video/quicktime,video/*"></label>
 </div>
-<div id="liveTrackingVectors" hidden>
-  <label class="vectorOption"><input id="showVectors" type="checkbox" checked> 矩形と方向を表示</label>
-  <ul class="cameraTimelineLegend vectorLegend" aria-label="車体の診断表示">
-    <li class="detectedRectangle">検出矩形（破線は向きの推定対象外）</li>
-    <li class="frontVector">前方</li>
-    <li class="travelVector">進行方向</li>
-  </ul>
-</div>
-<details id="cameraTimeline" class="cameraTimeline" hidden>
-  <summary>走行の診断</summary>
-  <div class="cameraTimelineBar" role="group" aria-label="画角の区間"></div>
-  <div class="cameraTimelineScale"><span>0:00</span><span class="cameraTimelineDuration"></span></div>
-  <ul class="cameraTimelineLegend" role="list">
-    <li class="wide">全景 <span>1.0倍</span></li>
-    <li class="follow">追従 <span>1.2倍</span></li>
-    <li class="close">寄り <span>1.5〜2.0倍</span></li>
-  </ul>
-  <p class="cameraTimelineDetail"></p>
-  <div class="trackingTimeline" hidden>
-    <p class="trackingTime"></p>
-    <ul class="cameraTimelineLegend trackingLegend" aria-label="車体の検出状況">
-      <li class="positionDetected">位置あり</li>
-      <li class="bodyDetected">車体のみ</li>
-      <li class="notDetected">未検出</li>
-    </ul>
-    <div class="trackingCar">
-      <p class="trackingValue"></p>
-      <div class="trackingPlots"><canvas class="detectionPlot" aria-hidden="true"></canvas><canvas class="anglePlot" aria-hidden="true"></canvas></div>
-    </div>
-  </div>
-</details>
-</div>
-<div class="step">
-<h2>03 / 演出</h2>
+<div id="progress" class="status" role="status"></div>
+<div id="editorActions" hidden>
+<p id="groundAnglePrompt" role="status" hidden>傾きを自動推定できませんでした。斜めから撮った動画は、緑の枠が車体に沿うように傾きを調整してください。真上から撮った動画は0°のまま進めます。</p>
+<button id="analyze" class="primary" type="button" disabled>走りを描く</button>
+<div class="editorOptions">
+<details id="effectDetails" class="toolDetails">
+<summary>演出を変える <span id="activeEffect" class="effectValue">白煙</span></summary>
+<div class="toolContents">
 <input id="rate" type="hidden" value="30">
 <div class="modeTabs" role="tablist" aria-label="表示モード">
   <button id="autoTab" class="modeTab" type="button" role="tab" aria-controls="autoSettings" aria-selected="true">煙</button>
@@ -94,34 +83,86 @@
   <p>ドリフトが深いほど、走ったラインに煙が濃く残ります。</p>
 </div>
 <label class="zoomOption"><input id="autoZoom" type="checkbox" checked>自動拡大</label>
-<div class="row"><button id="analyze" class="primary" disabled>走りを描く</button></div>
-<div id="progress" class="status" role="status"></div>
 </div>
-<div class="step">
-<h2 id="outputHeading">04 / 出力</h2>
-<div id="outputPreview" hidden>
-  <div class="videoBox"><video id="outputVideo" controls playsinline preload="metadata" aria-label="完成した動画"></video></div>
+</details>
+<details id="groundDetails" class="toolDetails">
+<summary>車体の枠を調整</summary>
+<div id="groundSetup" class="groundSetup">
+  <button id="boxBtn" type="button" hidden>手動で囲む</button>
+  <div class="setting">
+    <label for="groundAngle">真上からの傾き</label>
+    <input id="groundAngle" type="range" min="0" max="75" step="1" value="0" aria-valuetext="0度（補正なし）" disabled>
+    <span id="groundAngleValue" class="value">0°</span>
+  </div>
+  <p>使った床の目印は黄色で表示されます。緑の枠が車体に沿うように傾きを調整できます。</p>
+</div>
+</details>
+</div>
+</div>
+<div class="diagnostics">
+<details id="cameraTimeline" class="cameraTimeline" hidden>
+  <summary>走行の診断</summary>
+  <ul class="cameraTimelineLegend vectorLegend" aria-label="矢印の色">
+    <li class="frontVector">前方</li>
+    <li class="travelVector">進行方向</li>
+  </ul>
+  <div class="cameraTimelineBar" role="group" aria-label="画角の区間"></div>
+  <div class="cameraTimelineScale"><span>0:00</span><span class="cameraTimelineDuration"></span></div>
+  <ul class="cameraTimelineLegend" role="list">
+    <li class="wide">全景 <span>1.0倍</span></li>
+    <li class="follow">追従 <span>1.2倍</span></li>
+    <li class="close">寄り <span>1.5〜2.0倍</span></li>
+  </ul>
+  <p class="cameraTimelineDetail"></p>
+  <div class="trackingTimeline" hidden>
+    <p class="trackingTime"></p>
+    <ul class="cameraTimelineLegend trackingLegend" aria-label="車体の検出状況">
+      <li class="positionDetected">位置あり</li>
+      <li class="bodyDetected">車体のみ</li>
+      <li class="notDetected">未検出</li>
+    </ul>
+    <div class="trackingCar">
+      <p class="trackingValue"></p>
+      <div class="trackingPlots"><canvas class="detectionPlot" aria-hidden="true"></canvas><canvas class="anglePlot" aria-hidden="true"></canvas></div>
+    </div>
+  </div>
+</details>
+<div id="liveTrackingVectors" hidden>
+  <label class="vectorOption"><input id="showTrackingRectangle" type="checkbox"> 検出矩形も表示</label>
+</div>
+</div>
+</div>
+</section>
+<section id="outputView" aria-labelledby="outputHeading" hidden>
+<div id="outputPreview" tabindex="-1" hidden>
+  <div class="videoBox"><div class="outputMedia">
+    <video id="outputVideo" controls playsinline preload="metadata" aria-label="完成した動画"></video>
+    <canvas id="outputVectors" aria-hidden="true" hidden></canvas>
+  </div></div>
+</div>
+<div class="controlSheet">
+  <h2 id="outputHeading">完成動画</h2>
   <div id="outputPreviewStatus" class="status" role="status"></div>
-</div>
 <div class="row saveActions">
+  <button id="webm" type="button" class="primary" disabled>動画を保存</button>
   <button id="adjustOutput" type="button" hidden>調整する</button>
-  <button id="webm" disabled>動画を保存</button>
   <span hidden><button id="csv" disabled>CSV</button><button id="png" disabled>PNG</button></span>
 </div>
 <div id="saveStatus" class="status" role="status"></div>
 <div id="outputDiagnostics"></div>
-<p>動画の最後に、走行の軌跡を表示します。</p>
 </div>
-</aside>
-<p class="localNote">● 端末内で処理・外部送信なし</p>
+</section>
+</div>
+<p class="localNote">動画は端末内で処理されます <span class="version">v0.0.26</span></p>
 <section class="releaseHistory" aria-labelledby="releaseHistoryTitle">
   <h2 id="releaseHistoryTitle">更新履歴</h2>
   <ul role="list">
-    <li><strong>v0.0.25</strong> 円やタイルの目地から傾きを自動推定し、ドリフト角の短い誤検知を補正するようにしました。出力画面から「調整する」で車体指定に戻れます。</li>
+    <li><strong>v0.0.26</strong> 動画を中心に画面を整理し、診断の方向矢印と傾き調整の案内を追加しました。トップ画像は7種類からランダムに表示されます。</li>
   </ul>
   <details>
     <summary>過去の更新履歴</summary>
     <ul role="list">
+        <li><strong>v0.0.25</strong> 円やタイルの目地から傾きを自動推定し、ドリフト角の短い誤検知を補正するようにしました。出力画面から「調整する」で車体指定に戻れます。</li>
         <li><strong>v0.0.24</strong> 煙モードに、直線でも速度に応じて巻き上がり、通過後に霞が残るラリーの砂ぼこりを追加しました。</li>
         <li><strong>v0.0.23</strong> 自動カメラと開始・終了演出を改善し、1台の車体追跡に傾き補正を追加しました。書き出し後も走行の診断を確認でき、完成動画を再生してから保存できます。</li>
         <li><strong>v0.0.22</strong> 動画の差し替えや書き出しの再試行を安定させ、車体検出後は元の再生位置へ戻るようにしました。</li>

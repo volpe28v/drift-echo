@@ -16,13 +16,13 @@ function trackingReading(track) {
   return [position ? 2 : 1, sample.trackingValid && Number.isFinite(sample.drift) ? sample.drift : degrees];
 }
 
-function trackingVectors(track, crop) {
+function trackingVectors(track, crop, includeRectangle = false) {
   const sample = track?.samples.at(-1);
+  const rectangle = includeRectangle ? sample?.detectedRectangle : null;
   if (!sample || sample.t !== track.lastAnalyzedAt ||
-      (!sample.frontValid && !sample.travelValid && !sample.detectedRectangle)) return null;
+      (!sample.frontValid && !sample.travelValid && !rectangle)) return null;
   const zoom = crop?.zoom ?? 1;
   const cropX = crop?.x ?? 0, cropY = crop?.y ?? 0;
-  const rectangle = sample.detectedRectangle;
   return {
     x: (sample.x - cropX) * zoom,
     y: (sample.y - cropY) * zoom,
@@ -179,7 +179,7 @@ function createCameraTimeline(section, duration, followZoom) {
         const held = track.driftReading?.held;
         if (held) pendingAngleIndex = Math.min(pendingAngleIndex, trackingFrames.length);
         else resolveHeldAngles(degrees, observedAt);
-        trackingFrames.push({ t: time, reading });
+        trackingFrames.push({ t: time, reading, directions: trackingVectors(track, crop) });
         const previous = previousAngleObservation;
         if (!held && observedAt !== previous?.t) {
           // Require support from a neighboring observation before rescaling for a new peak.
@@ -231,12 +231,13 @@ function createCameraTimeline(section, duration, followZoom) {
       showTracking(t, reading, maxAngle);
     },
 
-    mountReplay(container) {
+    mountReplay(container, paintDirections, setDirectionsVisible) {
       if (!shots.length) return null;
       const replay = section.cloneNode(true);
       replay.removeAttribute('id');
       replay.hidden = false;
-      replay.open = true;
+      replay.open = false;
+      replay.ontoggle = () => setDirectionsVisible?.(replay.open);
       const replayDetail = replay.querySelector('.cameraTimelineDetail');
       const trackingPanel = replay.querySelector('.trackingTimeline');
       const showReplayTracking = createTrackingReadout(replay, duration);
@@ -244,14 +245,17 @@ function createCameraTimeline(section, duration, followZoom) {
         createTrackingPlots(trackingPanel.querySelector('.trackingCar'), trackingFrames, duration)(maxAngle, Infinity, true);
       }
       container.replaceChildren(replay);
-      return time => {
-        if (time < 0 || time >= duration) {
+      return (time, directionsOnly = false) => {
+        const driving = time >= 0 && time < duration;
+        const frame = driving ? trackingFrames[sampleIndexAtOrBefore(trackingFrames, time)] : null;
+        if (replay.open) paintDirections?.(frame?.directions);
+        if (directionsOnly) return;
+        if (!driving) {
           replayDetail.textContent = time < 0 ? '開始演出' : '終了演出';
           showReplayTracking(null, null, maxAngle);
           return;
         }
         const shot = shots[sampleIndexAtOrBefore(shots, time)];
-        const frame = trackingFrames[sampleIndexAtOrBefore(trackingFrames, time)];
         replayDetail.textContent = shot.element.title;
         showReplayTracking(time, frame?.reading, maxAngle);
       };
