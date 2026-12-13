@@ -10,9 +10,10 @@ const detectionColors = ['#e4dccd', '#a0773e', '#517a79'];
 
 function trackingReading(track) {
   const sample = track.samples.at(-1);
-  if (!sample || sample.t !== track.lastAnalyzedAt) return [0, null];
+  const degrees = track.driftReading?.angle ?? null;
+  if (!sample || sample.t !== track.lastAnalyzedAt) return [0, degrees];
   const position = sample.zoomValid || sample.trackingValid;
-  return [position ? 2 : 1, sample.trackingValid && Number.isFinite(sample.drift) ? sample.drift : null];
+  return [position ? 2 : 1, sample.trackingValid && Number.isFinite(sample.drift) ? sample.drift : degrees];
 }
 
 function trackingVectors(track, crop) {
@@ -60,7 +61,7 @@ function createTrackingPlots(row, frames, duration) {
   let angleIndex = 0;
   let plottedMax;
   let previousAngle = null;
-  return (maxAngle, finished = false) => {
+  return (maxAngle, pendingAngleIndex, finished = false) => {
     const limit = frames.length - (finished ? 0 : 1);
     for (; detectionIndex < limit; detectionIndex++) {
       const { t, reading: [state] } = frames[detectionIndex];
@@ -80,7 +81,7 @@ function createTrackingPlots(row, frames, duration) {
       plot.fillStyle = '#345f5d';
     }
     plot.beginPath();
-    for (; angleIndex < limit; angleIndex++) {
+    for (; angleIndex < Math.min(limit, pendingAngleIndex); angleIndex++) {
       const { t, reading: [, degrees] } = frames[angleIndex];
       if (degrees !== null && Math.abs(degrees) <= maxAngle) {
         const x = t / duration * width;
@@ -131,6 +132,7 @@ function createCameraTimeline(section, duration, followZoom) {
   const trackingFrames = [];
   let maxAngle = 1;
   let previousAngleObservation = null;
+  let pendingAngleIndex = Infinity;
   let showTracking;
   let paintTracking;
   let nextTrackingAt = 0;
@@ -151,17 +153,35 @@ function createCameraTimeline(section, duration, followZoom) {
     detail.textContent = element.title;
   }
 
+  function resolveHeldAngles(nextAngle, observedAt) {
+    if (pendingAngleIndex === Infinity) return;
+    const previous = previousAngleObservation;
+    const span = previous ? observedAt - previous.t : 0;
+    const delta = previous && nextAngle !== null ? driftAngleDelta(nextAngle, previous.degrees) : Infinity;
+    const join = span > 0 && span <= driftAngleGapSeconds && Math.abs(delta) <= 16 + 180 * span;
+    for (let index = pendingAngleIndex; index < trackingFrames.length; index++) {
+      const frame = trackingFrames[index];
+      frame.reading[1] = join
+        ? driftAngleDelta(previous.degrees + Math.min(1, (frame.t - previous.t) / span) * delta, 0)
+        : null;
+    }
+    pendingAngleIndex = Infinity;
+  }
+
   return {
     record(time, crop, track) {
       if (time <= lastTime || time >= duration) return;
       lastTime = time;
       if (track) {
         const reading = trackingReading(track);
-        trackingFrames.push({ t: time, reading });
         const [, degrees] = reading;
         const observedAt = track.lastAnalyzedAt;
+        const held = track.driftReading?.held;
+        if (held) pendingAngleIndex = Math.min(pendingAngleIndex, trackingFrames.length);
+        else resolveHeldAngles(degrees, observedAt);
+        trackingFrames.push({ t: time, reading });
         const previous = previousAngleObservation;
-        if (observedAt !== previous?.t) {
+        if (!held && observedAt !== previous?.t) {
           // Require support from a neighboring observation before rescaling for a new peak.
           // Repeating one decoded frame cannot confirm a spike.
           if (degrees !== null && previous && observedAt - previous.t <= .18 &&
@@ -173,7 +193,7 @@ function createCameraTimeline(section, duration, followZoom) {
       }
       if (track && time >= nextTrackingAt) {
         prepareTracking();
-        paintTracking(maxAngle);
+        paintTracking(maxAngle, pendingAngleIndex);
         showTracking(time, trackingFrames.at(-1).reading, maxAngle);
         nextTrackingAt = time + .2;
       }
@@ -205,7 +225,8 @@ function createCameraTimeline(section, duration, followZoom) {
       if (current) paint(current, duration);
       if (!trackingFrames.length) return;
       prepareTracking();
-      paintTracking(maxAngle, true);
+      resolveHeldAngles(null, duration);
+      paintTracking(maxAngle, pendingAngleIndex, true);
       const { t, reading } = trackingFrames.at(-1);
       showTracking(t, reading, maxAngle);
     },
@@ -220,7 +241,7 @@ function createCameraTimeline(section, duration, followZoom) {
       const trackingPanel = replay.querySelector('.trackingTimeline');
       const showReplayTracking = createTrackingReadout(replay, duration);
       if (trackingFrames.length) {
-        createTrackingPlots(trackingPanel.querySelector('.trackingCar'), trackingFrames, duration)(maxAngle, true);
+        createTrackingPlots(trackingPanel.querySelector('.trackingCar'), trackingFrames, duration)(maxAngle, Infinity, true);
       }
       container.replaceChildren(replay);
       return time => {

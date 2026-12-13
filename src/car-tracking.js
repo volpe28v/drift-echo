@@ -54,6 +54,52 @@ function normalizeAngle(angle) {
   return Math.atan2(Math.sin(angle), Math.cos(angle));
 }
 
+const driftAngleGapSeconds = .12;
+
+function driftAngleDelta(angle, reference) {
+  return (angle - reference + 540) % 360 - 180;
+}
+
+function createDriftAngleFilter() {
+  let accepted = null;
+  let pending = null;
+  let smoothed = null;
+  let updatedAt = 0;
+
+  return (time, angle) => {
+    if (accepted && time - accepted.t > driftAngleGapSeconds) {
+      accepted = pending = smoothed = null;
+    }
+    if (!Number.isFinite(angle)) {
+      pending = null;
+      return { angle: smoothed, held: smoothed !== null };
+    }
+
+    const jumpLimit = 16 + 180 * Math.min(.1, time - updatedAt);
+    if (accepted && Math.abs(driftAngleDelta(angle, accepted.angle)) > jumpLimit) {
+      // Hold the previous angle until neighboring frames support a sudden change.
+      if (!pending || time - pending.t > .075 || Math.abs(driftAngleDelta(angle, pending.angle)) > jumpLimit) {
+        pending = { since: time, t: time, angle, count: 1 };
+      } else {
+        pending.t = time;
+        pending.angle = angle;
+        pending.count++;
+      }
+      if (pending.count < 3 || time - pending.since < .05) {
+        updatedAt = time;
+        return { angle: smoothed, held: true };
+      }
+    }
+
+    const weight = 1 - Math.exp(-(time - updatedAt) / .045);
+    smoothed = smoothed === null ? angle : driftAngleDelta(smoothed + weight * driftAngleDelta(angle, smoothed), 0);
+    accepted = { t: time, angle };
+    pending = null;
+    updatedAt = time;
+    return { angle: smoothed, held: false };
+  };
+}
+
 function followCarRectangle(rectangle, lastFront, time) {
   const elapsed = Math.max(0, time - lastFront.t);
   const rotation = Math.max(-.60, Math.min(.60, lastFront.turnRate * Math.min(elapsed, .10)));

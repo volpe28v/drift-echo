@@ -20,13 +20,13 @@
 <div class="selectionActions">
   <button id="boxBtn" type="button" hidden>手動で囲む</button>
 </div>
-<div class="groundSetup">
+<div id="groundSetup" class="groundSetup">
   <div class="setting">
     <label for="groundAngle">真上からの傾き</label>
     <input id="groundAngle" type="range" min="0" max="75" step="1" value="0" aria-valuetext="0度（補正なし）" disabled>
     <span id="groundAngleValue" class="value">0°</span>
   </div>
-  <p>緑の矩形が車体に沿うように調整します。黄色は床のガイドです。0°は補正なしです。</p>
+  <p>床の円形の目印が見つかると傾きを自動で設定し、使った目印を黄色で囲みます。車体の指定後は、緑の矩形が車体に沿うように調整できます。</p>
 </div>
 <div id="box" class="videoBox">
   <div id="empty" class="empty">動画を読み込むと、ここに走りの軌跡が現れます。</div>
@@ -103,7 +103,11 @@
   <div class="videoBox"><video id="outputVideo" controls playsinline preload="metadata" aria-label="完成した動画"></video></div>
   <div id="outputPreviewStatus" class="status" role="status"></div>
 </div>
-<div class="row saveActions"><button id="webm" disabled>動画を保存</button><span hidden><button id="csv" disabled>CSV</button><button id="png" disabled>PNG</button></span></div>
+<div class="row saveActions">
+  <button id="adjustOutput" type="button" hidden>調整する</button>
+  <button id="webm" disabled>動画を保存</button>
+  <span hidden><button id="csv" disabled>CSV</button><button id="png" disabled>PNG</button></span>
+</div>
 <div id="saveStatus" class="status" role="status"></div>
 <div id="outputDiagnostics"></div>
 <p>動画の最後に、走行の軌跡を表示します。</p>

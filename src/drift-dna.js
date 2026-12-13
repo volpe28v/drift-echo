@@ -20,6 +20,8 @@ const canSelectCar = () => workspacePhase === 'ready' || workspacePhase === 'com
 let selectedCar = null;
 let groundGuide = [];
 let groundProjection = null;
+let groundMarker = null;
+let groundAngleSet = false;
 let driveTrack = null;
 let cameraSchedule = null;
 let frameExportInProgress = false;
@@ -393,20 +395,30 @@ function draw(mediaTime, opacity = 1) {
     return;
   }
 
-  if (groundGuide.length) {
+  if (groundGuide.length || groundMarker) {
     o.save();
     o.strokeStyle = '#ffe691';
     o.shadowColor = '#122b24';
     o.shadowBlur = 3;
     o.lineWidth = 2;
-    o.beginPath();
-    for (const [index, point] of groundGuide.entries()) {
-      const { x, y } = screen(point);
-      if (index === 0) o.moveTo(x, y);
-      else o.lineTo(x, y);
+    if (groundGuide.length) {
+      o.beginPath();
+      for (const [index, point] of groundGuide.entries()) {
+        const { x, y } = screen(point);
+        if (index === 0) o.moveTo(x, y);
+        else o.lineTo(x, y);
+      }
+      o.closePath();
+      o.stroke();
     }
-    o.closePath();
-    o.stroke();
+    if (groundMarker) {
+      const { width, height } = ov.getBoundingClientRect();
+      const scaleX = width / v.videoWidth, scaleY = height / v.videoHeight;
+      const { x, y, radiusX, radiusY, rotation } = groundMarker;
+      o.beginPath();
+      o.ellipse(x * scaleX, y * scaleY, radiusX * scaleX, radiusY * scaleY, rotation, 0, Math.PI * 2);
+      o.stroke();
+    }
     o.restore();
   }
 
@@ -444,6 +456,8 @@ $('file').onchange = async event => {
   selectedCar = null;
   groundGuide = [];
   groundProjection = null;
+  groundMarker = null;
+  groundAngleSet = false;
   $('groundAngle').value = '0';
   showGroundAngle(0);
   manualBoxStart = roi = null;
@@ -459,6 +473,12 @@ $('file').onchange = async event => {
   try {
     await loading;
     if (signal?.aborted) return;
+    try {
+      applyEstimatedGroundAngle(grabSelectionFrame());
+      if (!groundAngleSet) applyEstimatedGroundAngle(grabSelectionFrame(960), undefined, true);
+    } catch (error) {
+      console.warn('Could not estimate the initial tilt:', error);
+    }
     size();
     workspacePhase = 'ready';
     setMode('tap');
@@ -499,21 +519,37 @@ function ready() {
   $('groundAngle').disabled = !selectable;
   $('file').disabled = isExporting();
   $('analyze').disabled = !selectable || mode !== 'tap' || !selectedCar;
+  $('adjustOutput').hidden = !outputUrl;
   $('webm').disabled = !outputUrl || isExporting() || sharingOutputUrl === outputUrl;
   $('png').disabled = $('csv').disabled = !selectable || !driveTrack?.samples.length;
 }
 
-function showGroundAngle(angle) {
-  $('groundAngleValue').textContent = `${angle}°`;
-  $('groundAngle').setAttribute('aria-valuetext', angle ? `${angle}度` : '0度（補正なし）');
+function showGroundAngle(angle, estimated = false) {
+  $('groundAngleValue').textContent = `${angle}°${estimated ? '（自動）' : ''}`;
+  const degrees = angle ? `${angle}度` : '0度（補正なし）';
+  $('groundAngle').setAttribute('aria-valuetext', estimated ? `${degrees}、自動推定` : degrees);
 }
 
-$('groundAngle').oninput = () => {
-  const angle = Number($('groundAngle').value);
+function setGroundAngle(angle, estimated = false) {
+  groundAngleSet = true;
+  $('groundAngle').value = String(angle);
   const guide = angle > 0 ? groundGuideForTilt(v.videoWidth, v.videoHeight, angle) : null;
   groundGuide = guide?.corners ?? [];
   groundProjection = guide ? createGroundProjection(guide.corners, guide.ratio) : null;
-  showGroundAngle(angle);
+  showGroundAngle(angle, estimated);
+}
+
+function applyEstimatedGroundAngle(frame, carBox, distantMarkers = false) {
+  if (!frame || groundAngleSet) return;
+  const estimate = estimateGroundTilt(frame, carBox, distantMarkers);
+  if (!estimate) return;
+  groundMarker = estimate.marker;
+  // A shallower correction reduces distortion of the detected car rectangle.
+  setGroundAngle(Math.max(0, estimate.angle - 10), true);
+}
+
+$('groundAngle').oninput = () => {
+  setGroundAngle(Number($('groundAngle').value));
   refreshSelectedCarRectangle();
   draw();
 };
@@ -525,8 +561,8 @@ function refreshSelectedCarRectangle() {
     : null;
 }
 
-function grabSelectionFrame() {
-  const scale = Math.min(1, 360 / Math.max(v.videoWidth, v.videoHeight));
+function grabSelectionFrame(longEdge = 360) {
+  const scale = Math.min(1, longEdge / Math.max(v.videoWidth, v.videoHeight));
   return grab(Math.max(1, Math.round(v.videoWidth * scale)));
 }
 
@@ -562,7 +598,7 @@ function captureSelectionImage(frame, car) {
   return { sprite, mask };
 }
 
-function confirmCar(box, heading, length, shape, sprite, cropOrigin, mask) {
+function confirmCar(box, heading, length, shape, sprite, cropOrigin, mask, frame) {
   releaseSelectedCar(selectedCar);
   selectedCar = {
     box: { ...box }, heading, sprite, mask, time: v.currentTime,
@@ -570,6 +606,7 @@ function confirmCar(box, heading, length, shape, sprite, cropOrigin, mask) {
     introSprite: sprite && cropOrigin ? captureIntroSprite(v, sprite, cropOrigin.x, cropOrigin.y) : null,
     shape: { length, breadth: shape?.breadth ?? Math.min(box.w, box.h, length * .72) },
   };
+  applyEstimatedGroundAngle(frame, box);
   refreshSelectedCarRectangle();
   roi = selectedCar.box;
   setMode('tap');
@@ -617,7 +654,7 @@ async function detectCarAt(tap) {
     const h = Math.min(v.videoHeight, (car.top + car.h + padY) / s) - y;
     const { sprite, mask } = captureSelectionImage(reference, car);
     confirmCar({ x, y, w, h }, car.heading, car.length, { length: car.length, breadth: car.breadth },
-      sprite, { x: car.left / s, y: car.top / s }, mask);
+      sprite, { x: car.left / s, y: car.top / s }, mask, reference);
   } catch (error) {
     if (signal?.aborted) return;
     console.warn(error);
@@ -671,7 +708,7 @@ ov.onpointerup = event => {
     const heading = rectangle?.heading ?? estimateBodyAxis(frame, center, roi);
     const mask = capture.mask;
     const cropOrigin = mask ? { x: (mask.x - mask.w / 2) / frame.scale, y: (mask.y - mask.h / 2) / frame.scale } : null;
-    confirmCar(roi, heading, rectangle?.length ?? Math.max(roi.w, roi.h) * .88, rectangle, sprite, cropOrigin, mask);
+    confirmCar(roi, heading, rectangle?.length ?? Math.max(roi.w, roi.h) * .88, rectangle, sprite, cropOrigin, mask, frame);
   } catch (error) {
     console.warn(error);
     roi = selectedCar?.box ?? null;
@@ -909,6 +946,13 @@ outputVideo.onerror = () => {
   }
 };
 
+$('adjustOutput').onclick = () => {
+  if (!outputUrl) return;
+  outputVideo.pause();
+  $('groundAngle').focus({ preventScroll: true });
+  scrollToPreview($('groundSetup'));
+};
+
 function usesMobileSaveMenu() {
   return navigator.userAgentData?.mobile || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
     (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -966,6 +1010,7 @@ function createDriveTracker(interval) {
   };
   driveTrack = track;
   const observeCar = createCarObserver(track, interval);
+  const filterDriftAngle = createDriftAngleFilter();
   const measureOrientation = createCarOrientation(heading);
   const measureGroundOrientation = groundProjection
     ? createGroundOrientation(groundProjection, selectedCar) : null;
@@ -974,7 +1019,10 @@ function createDriveTracker(interval) {
     const frame = grab(640, source);
     track.lastAnalyzedAt = time;
     const car = observeCar(frame);
-    if (!car) return;
+    if (!car) {
+      track.driftReading = filterDriftAngle(time, null);
+      return;
+    }
     const carLength = track.shape.length;
     const previous = track.samples.at(-1);
     const priorHeading = previous?.heading ?? track.heading;
@@ -988,7 +1036,7 @@ function createDriveTracker(interval) {
     const corrected = measureGroundOrientation?.(sprite, track.mask, center, time);
     const pose = corrected ?? measureOrientation(orientationRectangle, measuredTravel, time);
     const heading = pose.heading ?? priorHeading;
-    const { drift, frontValid } = pose;
+    const { frontValid } = pose;
     const dx = previous ? center.x - previous.x : 0;
     const dy = previous ? center.y - previous.y : 0;
     const vx = dx / elapsed, vy = dy / elapsed;
@@ -997,6 +1045,8 @@ function createDriveTracker(interval) {
     const travel = previewTravel ?? previous?.travel ?? heading;
     const pathDistance = (previous?.pathDistance ?? 0) + Math.hypot(dx, dy);
     const trackingValid = sprite !== null && previewTravel !== undefined;
+    track.driftReading = filterDriftAngle(time, trackingValid ? pose.drift : null);
+    const drift = trackingValid ? track.driftReading.angle : null;
     const inFrame = center.x >= 0 && center.x < v.videoWidth && center.y >= 0 && center.y < v.videoHeight;
     const zoomValid = detected?.apparentLength !== undefined && inFrame;
     let detectedRectangle = detected;

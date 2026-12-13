@@ -98,7 +98,10 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
     const context = {
       canvas,
       drawImage(source) { image = source; onCanvasDraw?.(canvas, source); },
-      getImageData() { reads++; return { data: image.pixels }; },
+      getImageData() {
+        reads++;
+        return { data: image.pixelsForSize?.(canvas.width, canvas.height) ?? image.pixels };
+      },
       createImageData(w, h) { return { data: new Uint8ClampedArray(w * h * 4), width: w, height: h }; },
       createRadialGradient() {
         const stops = canvas.gradientStops = new Map();
@@ -111,7 +114,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
       putImageData(data) { canvas.pixels = data.data.slice(); },
       save() {}, restore() {}, scale() {}, translate() {}, rotate() {}, setTransform() {},
       clearRect() {}, fillRect() {}, strokeRect() {}, setLineDash() {}, fillText() {},
-      beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, stroke() {},
+      beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, ellipse() {}, stroke() {},
     };
     canvas.getContext = () => context;
     return canvas;
@@ -162,10 +165,10 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
   // Expose the real tracker and camera loop without starting playback or requiring a browser codec.
   const hooks = `
     globalThis.app = {
-      addCar(box, shape, heading, sprite, mask) {
+      addCar(box, shape, heading, sprite, mask, frame) {
         workspacePhase = 'ready';
         setMode('tap');
-        confirmCar(box, heading, shape.length, shape, sprite, undefined, mask);
+        confirmCar(box, heading, shape.length, shape, sprite, undefined, mask, frame);
       },
       begin(frame) {
         workspacePhase = 'exporting';
@@ -631,6 +634,130 @@ test('sparse ground correction recovers the drift angle from a foreshortened car
   assert.equal(result.frontValid, true);
   assert.ok(Math.abs(result.drift - 60) < 8, String(result.drift));
   assert.equal(result.corners.length, 4);
+});
+
+test('the largest usable floor circle sets the tilt and stays outlined during manual adjustment', async () => {
+  const { estimateGroundTilt, groundGuideForTilt, createGroundProjection } = runInContext(
+    perspectiveSource + '\n({ estimateGroundTilt, groundGuideForTilt, createGroundProjection })', createContext({}));
+  const W = 360, H = 215;
+  const car = { x: 62, y: 81, w: 66, h: 56 };
+  const scale = W / width;
+  const frame = { W, H, p: new Uint8ClampedArray(W * H * 4), scale };
+  function drawCircle(tilt, { x: cx, y: cy }, color, imageRadius = 26) {
+    const guide = groundGuideForTilt(W, H, tilt);
+    const map = createGroundProjection(guide.corners, guide.ratio);
+    const center = map.toGround(cx, cy);
+    const edge = map.toGround(cx + imageRadius, cy);
+    const radius = Math.hypot(edge.x - center.x, edge.y - center.y);
+    const point = {};
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const onFloor = map.toGround(x, y, point);
+      const inside = onFloor && (point.x - center.x) ** 2 + (point.y - center.y) ** 2 <= radius ** 2;
+      if (inside) frame.p.set(color, (y * W + x) * 4);
+    }
+  }
+  frame.p.fill(110);
+  drawCircle(0, { x: 240, y: 83 }, [232, 232, 232, 255]);
+  assert.equal(estimateGroundTilt(frame, car).angle, 0);
+  const app = createApp({ mockVideoSource: { async open() {} } });
+  app.video.videoHeight = Math.round(H / scale);
+  app.video.pixels = frame.p;
+  const outlines = [];
+  app.overlay.getContext().ellipse = function (...ellipse) {
+    outlines.push({ color: this.strokeStyle, ellipse });
+  };
+  const file = app.element('file');
+  file.files = [{ name: 'track.mp4', size: 20 }];
+  await file.onchange({ target: file });
+  const slider = app.element('groundAngle');
+  assert.equal(Number(slider.value), 0);
+  assert.equal(app.element('groundAngleValue').textContent, '0°（自動）');
+
+  frame.p.fill(110);
+  drawCircle(25, { x: 150, y: 150 }, [232, 232, 232, 255], 10);
+  assert.ok(Math.abs(estimateGroundTilt(frame, car).angle - 25) <= 5);
+  drawCircle(55, { x: 244, y: 86 }, [48, 99, 28, 255]);
+  const estimate = estimateGroundTilt(frame, car);
+  assert.ok(Math.abs(estimate.angle - 55) <= 3);
+  assert.ok(Math.abs(estimate.marker.x * scale - 244) < 2);
+  await file.onchange({ target: file });
+  assert.equal(Number(slider.value), estimate.angle - 10);
+  assert.equal(app.element('groundAngleValue').textContent, `${estimate.angle - 10}°（自動）`);
+  assert.equal(app.element('analyze').disabled, true);
+  const outline = outlines.at(-1);
+  assert.equal(outline.color, '#ffe691');
+  assert.ok(Math.abs(outline.ellipse[0] * scale - 244) < 2);
+  slider.value = '30';
+  slider.oninput();
+  app.addCar(car, shape, heading, null, null, frame);
+  assert.equal(slider.value, '30');
+  assert.equal(app.element('groundAngleValue').textContent, '30°');
+  assert.deepEqual(outlines.at(-1), outline);
+
+  frame.p.fill(110);
+  drawCircle(50, { x: 80, y: 85 }, [48, 99, 28, 255]);
+  assert.equal(estimateGroundTilt(frame, { x: 85, y: 105, w: 112, h: 95 }), null);
+  frame.p.fill(110);
+  assert.equal(estimateGroundTilt(frame, car), null);
+});
+
+test('a dashed outer line does not override the solid floor marker', () => {
+  const { estimateGroundTilt, groundGuideForTilt, createGroundProjection } = runInContext(
+    perspectiveSource + '\n({ estimateGroundTilt, groundGuideForTilt, createGroundProjection })', createContext({}));
+  const W = 360, H = 203;
+  const guide = groundGuideForTilt(W, H, 55);
+  const map = createGroundProjection(guide.corners, guide.ratio);
+  const center = map.toGround(175, 65);
+  const edge = map.toGround(305, 65);
+  const radius = edge.x - center.x;
+  const frame = { W, H, p: new Uint8ClampedArray(W * H * 4), scale: 1 };
+  const point = {};
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const floor = map.toGround(x, y, point);
+    let color = [74, 78, 77, 255];
+    if (floor) {
+      const dx = point.x - center.x, dy = point.y - center.y;
+      const distance = Math.hypot(dx, dy);
+      const sector = Math.floor((Math.atan2(dy, dx) + Math.PI) * 8);
+      if (distance < radius * .13) color = [49, 102, 30, 255];
+      else if (Math.abs(distance - radius) < 3 && sector % 5) color = [229, 226, 221, 255];
+    }
+    frame.p.set(color, (y * W + x) * 4);
+  }
+  const estimate = estimateGroundTilt(frame);
+  assert.ok(Math.abs(estimate.angle - 55) <= 4);
+  assert.ok(Math.abs(estimate.marker.x - 175) < 2);
+  assert.ok(Math.abs(estimate.marker.y - 65) < 2);
+  assert.ok(estimate.marker.radiusX < 25);
+});
+
+test('loading a video retries at higher resolution for a distant turf circle with a kerb', async () => {
+  const W = 452, H = 255;
+  const estimate = runInContext(perspectiveSource + '\nestimateGroundTilt', createContext({}));
+  const pixelsForSize = (w, h, kerb = true) => {
+    const pixels = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const dx = x * W / w - 167, dy = y * H / h - 22;
+      let color = [92, 91, 89, 255];
+      if (kerb && (dx / 9) ** 2 + (dy / 3.6) ** 2 <= 1) {
+        color = Math.cos(Math.atan2(dy / 3.6, dx / 9) * 3) > 0 ? [210, 65, 45, 255] : [225, 224, 216, 255];
+      }
+      if ((dx / 5.7) ** 2 + (dy / 1.65) ** 2 <= 1) color = [54, 105, 34, 255];
+      pixels.set(color, (y * w + x) * 4);
+    }
+    return pixels;
+  };
+  assert.equal(estimate({ W, H, scale: 1, p: pixelsForSize(W, H, false) }, undefined, true), null);
+  const app = createApp({ mockVideoSource: { async open() {} } });
+  Object.assign(app.video, { videoWidth: W, videoHeight: H, pixelsForSize });
+  const file = app.element('file');
+  file.files = [{ name: 'distant-marker.mp4', size: 20 }];
+  await file.onchange({ target: file });
+  assert.equal(app.reads(), 2);
+  const angle = Number(app.element('groundAngle').value);
+  const rawAngle = estimate({ W, H, scale: 1, p: pixelsForSize(W, H) }, undefined, true).angle;
+  assert.equal(angle, rawAngle - 10);
+  assert.match(app.element('groundAngleValue').textContent, /（自動）/);
 });
 
 test('the visible tilt slider enables correction and zero restores the original analysis', () => {
@@ -1118,6 +1245,54 @@ test('camera timeline merges recorded runs and shows the time and actual magnifi
   assert.equal(panel.querySelector('.cameraTimelineDetail').textContent, ending.title);
 });
 
+test('drift angles reject isolated spikes and follow a sustained direction change', () => {
+  const createFilter = runInContext(trackingSource + '\ncreateDriftAngleFilter', createContext({}));
+  const filter = createFilter();
+  const at = (frame, angle) => filter(frame / 30, angle);
+  assert.equal(at(0, 25).angle, 25);
+  assert.equal(at(1, -150).angle, 25);
+  assert.equal(at(2, null).held, true);
+  const recovered = at(3, 33);
+  assert.ok(recovered.angle > 25 && recovered.angle < 33);
+  assert.equal(at(4, -32).angle, recovered.angle);
+  assert.equal(at(5, -38).held, true);
+  const switched = at(6, -42);
+  assert.equal(switched.held, false);
+  assert.ok(switched.angle < 0 && switched.angle > -42);
+  assert.ok(at(7, -43).angle < switched.angle);
+  assert.equal(at(11, null).angle, null);
+  assert.equal(at(12, 178).angle, 178);
+  const acrossWrap = at(13, -177);
+  assert.equal(acrossWrap.held, false);
+  assert.ok(Math.abs(acrossWrap.angle) > 175);
+});
+
+test('the replay interpolates a short angle gap while retaining the detection status', () => {
+  const app = createApp();
+  const timeline = app.startLiveCameraTimeline();
+  const track = { samples: [] };
+  function record(t, angle, held = false, detected = true) {
+    track.lastAnalyzedAt = t;
+    track.driftReading = { angle, held };
+    if (detected) track.samples.push({ t, drift: angle, trackingValid: true });
+    timeline.record(t, null, track);
+  }
+  record(.9, 15);
+  record(1, 20);
+  record(1.05, 20, true, false);
+  record(1.1, 40);
+  record(1.15, 40, true, false);
+  record(1.5, -40);
+  timeline.finish();
+  const container = app.element('outputDiagnostics');
+  const replay = timeline.mountReplay(container);
+  const value = container.child.querySelector('.trackingValue');
+  replay(1.05);
+  assert.equal(value.textContent, '未検出　角度 +30°');
+  replay(1.15);
+  assert.equal(value.textContent, '未検出　角度 —');
+});
+
 test('the angle plot rescales for supported peaks and ignores an isolated final spike', () => {
   const app = createApp();
   start(app);
@@ -1464,10 +1639,12 @@ test('export controls recover after a failed repeat and a replacement clears the
   file.files = [{ name: 'first.mp4', size: 20 }];
   await file.onchange({ target: file });
   const analyze = app.element('analyze'), save = app.element('webm');
+  const adjust = app.element('adjustOutput'), angle = app.element('groundAngle');
   const panel = app.element('cameraTimeline');
   const preview = app.element('outputPreview'), player = app.element('outputVideo');
   assert.equal(analyze.disabled, true);
   assert.equal(save.disabled, true);
+  assert.equal(adjust.hidden, true);
   app.addCar({ x: 40, y: 40, w: 60, h: 30 }, shape, heading, null);
 
   const first = new Blob(['first result']);
@@ -1506,6 +1683,17 @@ test('export controls recover after a failed repeat and a replacement clears the
   assert.equal(app.element('liveTrackingVectors').hidden, true);
   assert.equal(preview.hidden, false);
   assert.deepEqual(app.scrollTargets, ['box', 'outputHeading']);
+  assert.equal(adjust.hidden, false);
+  let focusOptions;
+  angle.focus = options => { focusOptions = options; };
+  player.paused = false;
+  adjust.onclick();
+  assert.equal(player.paused, true);
+  assert.equal(focusOptions.preventScroll, true);
+  assert.equal(app.scrollTargets.pop(), 'groundSetup');
+  assert.equal(analyze.disabled, false);
+  assert.equal(app.preparedVideo(), first);
+  assert.equal(preview.hidden, false);
   assert.equal(player.currentTime, 0);
   assert.equal(player.poster, 'data:image/jpeg;base64,opening');
   assert.equal(app.videoUrls.get(player.src), first);
@@ -1554,6 +1742,7 @@ test('export controls recover after a failed repeat and a replacement clears the
   assert.equal(file.disabled, false);
   assert.equal(analyze.disabled, false);
   assert.equal(save.disabled, true);
+  assert.equal(adjust.hidden, true);
   assert.equal(app.preparedVideo(), null);
   assert.equal(diagnostics.child, null);
   assert.ok(replay.querySelectorAll('canvas').every(canvas => canvas.width === 0));

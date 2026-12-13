@@ -63,6 +63,148 @@ function createGroundProjection(corners, ratio) {
   };
 }
 
+function estimateGroundTilt(frame, carBox, distantMarkers = false) {
+  const longEdge = distantMarkers ? 960 : 360;
+  const reduction = Math.min(1, longEdge / Math.max(frame.W, frame.H));
+  const W = Math.max(1, Math.round(frame.W * reduction));
+  const H = Math.max(1, Math.round(frame.H * reduction));
+  const scale = frame.scale * reduction;
+  const { p } = frame;
+  if (!p?.length) return null;
+  const mask = new Uint8Array(W * H);
+  const region = new Int32Array(mask.length);
+  const { x: carX, y: carY, w: carWidth, h: carHeight } = carBox ?? { x: -Infinity, y: -Infinity, w: 0, h: 0 };
+  const left = carX * scale - 3, right = (carX + carWidth) * scale + 3;
+  const top = carY * scale - 3, bottom = (carY + carHeight) * scale + 3;
+  for (let y = 0; y < H; y++) {
+    const row = Math.floor(y * frame.H / H) * frame.W;
+    for (let x = 0; x < W; x++) {
+      if (x >= left && x <= right && y >= top && y <= bottom) continue;
+      const pixel = y * W + x;
+      const k = (row + Math.floor(x * frame.W / W)) * 4;
+      const r = p[k], g = p[k + 1], b = p[k + 2];
+      // Turf islands are often green, but solid light and dark floor markers can also work.
+      if (g >= 38 && g > r * 1.12 + 2 && g > b * 1.22 + 5) mask[pixel] = 1;
+      else if (!distantMarkers && Math.min(r, g, b) >= 218) mask[pixel] = 2;
+      else if (!distantMarkers && Math.max(r, g, b) <= 45) mask[pixel] = 3;
+    }
+  }
+
+  function hasColoredKerb(x0, y0, x1, y1) {
+    const side = Math.max(3, Math.ceil((x1 - x0) * .4));
+    const depth = Math.max(2, Math.ceil((y1 - y0) * .8));
+    let red = 0, white = 0, left = 0, right = 0;
+    for (let y = Math.max(0, y0 - depth); y <= Math.min(H - 1, y1 + depth); y++) {
+      const row = Math.floor(y * frame.H / H) * frame.W;
+      for (let x = Math.max(0, x0 - side); x <= Math.min(W - 1, x1 + side); x++) {
+        if (x >= x0 && x <= x1 && y >= y0 && y <= y1) continue;
+        const k = (row + Math.floor(x * frame.W / W)) * 4;
+        const r = p[k], g = p[k + 1], b = p[k + 2];
+        if (r > 95 && r > g * 1.28 + 5 && r > b * 1.22 + 5) red++;
+        else if (Math.min(r, g, b) >= 150 && Math.max(r, g, b) - Math.min(r, g, b) <= 55) white++;
+        else continue;
+        if (x < x0) left++;
+        if (x > x1) right++;
+      }
+    }
+    return red >= 4 && white >= 4 && left >= 2 && right >= 2;
+  }
+
+  const candidates = [];
+  for (let start = 0; start < mask.length; start++) {
+    const color = mask[start];
+    if (!color) continue;
+    let count = 1;
+    region[0] = start;
+    mask[start] = 0;
+    let x0 = W, y0 = H, x1 = 0, y1 = 0;
+    let xSum = 0, ySum = 0, xx = 0, yy = 0, xy = 0;
+    for (let i = 0; i < count; i++) {
+      const pixel = region[i];
+      const x = pixel % W, y = Math.floor(pixel / W);
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x);
+      y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+      xSum += x; ySum += y; xx += x * x; yy += y * y; xy += x * y;
+      for (const neighbor of [x ? pixel - 1 : -1, x + 1 < W ? pixel + 1 : -1, pixel - W, pixel + W]) {
+        if (mask[neighbor] !== color) continue;
+        mask[neighbor] = 0;
+        region[count++] = neighbor;
+      }
+    }
+    if (count < (distantMarkers ? 24 : 90) || count > mask.length * .08 ||
+        x1 - x0 < (distantMarkers ? 8 : 13) || y1 - y0 < (distantMarkers ? 2 : 8) ||
+        x0 < 2 || y0 < 2 || x1 >= W - 2 || y1 >= H - 2 ||
+        (x1 >= left && x0 <= right && y1 >= top && y0 <= bottom)) continue;
+
+    const cx = xSum / count, cy = ySum / count;
+    const a = xx / count - cx ** 2, b = yy / count - cy ** 2, c = xy / count - cx * cy;
+    const determinant = a * b - c * c;
+    if (determinant <= 0) continue;
+    let inside = 0;
+    for (let i = 0; i < count; i++) {
+      const dx = region[i] % W - cx, dy = Math.floor(region[i] / W) - cy;
+      if (b * dx * dx + a * dy * dy - 2 * c * dx * dy <= 4 * determinant) inside++;
+    }
+    const ellipseArea = 4 * Math.PI * Math.sqrt(determinant);
+    const intersection = Math.min(inside, ellipseArea);
+    const overlap = intersection / (count + ellipseArea - intersection);
+    const minOverlap = distantMarkers ? .84 : color === 1 ? .87 : .93;
+    if (overlap < minOverlap || (distantMarkers && !hasColoredKerb(x0, y0, x1, y1))) continue;
+    const points = [];
+    const stride = Math.max(1, Math.floor(count / 240));
+    for (let i = 0; i < count; i += stride) {
+      const pixel = region[i];
+      points.push([pixel % W, Math.floor(pixel / W)]);
+    }
+    const spread = Math.hypot(a - b, 2 * c);
+    const marker = {
+      x: (cx + .5) / scale,
+      y: (cy + .5) / scale,
+      radiusX: Math.sqrt(2 * (a + b + spread)) / scale,
+      radiusY: Math.sqrt(2 * (a + b - spread)) / scale,
+      rotation: .5 * Math.atan2(2 * c, a - b),
+    };
+    // Pixel rounding matters more for a marker only three or four rows high.
+    const maxError = distantMarkers && y1 - y0 >= 4 ? .10 : .14;
+    candidates.push({ points, marker, maxError, score: overlap + (color === 1 ? .08 : 0) });
+  }
+
+  function roundness(points, degrees) {
+    const guide = groundGuideForTilt(W, H, degrees);
+    const projection = createGroundProjection(guide.corners, guide.ratio);
+    if (!projection) return Infinity;
+    let xSum = 0, ySum = 0, xx = 0, yy = 0, xy = 0;
+    const point = {};
+    for (const [x, y] of points) {
+      if (!projection.toGround(x, y, point)) return Infinity;
+      xSum += point.x; ySum += point.y;
+      xx += point.x ** 2; yy += point.y ** 2; xy += point.x * point.y;
+    }
+    const count = points.length;
+    const a = xx - xSum ** 2 / count, b = yy - ySum ** 2 / count;
+    return Math.hypot(a - b, 2 * (xy - xSum * ySum / count)) / (a + b);
+  }
+
+  const estimates = [];
+  // The shorter axis limits how accurately a flattened circle can be measured.
+  candidates.sort((a, b) => b.marker.radiusY - a.marker.radiusY);
+  for (const { points, marker, score, maxError } of candidates) {
+    if (estimates.length && marker.radiusY < estimates[0].marker.radiusY * .9) break;
+    let angle = 0, error = Infinity;
+    function tryAngle(degrees) {
+      const current = roundness(points, degrees);
+      if (current < error) { error = current; angle = degrees; }
+    }
+    for (let degrees = 0; degrees <= 75; degrees += 3) tryAngle(degrees);
+    const coarse = angle;
+    for (let degrees = Math.max(0, coarse - 2); degrees <= Math.min(75, coarse + 2); degrees++) tryAngle(degrees);
+    if (error <= maxError) estimates.push({ angle, marker, score: score - error });
+  }
+  const best = estimates[0];
+  if (!best || estimates.some(other => Math.abs(best.score - other.score) < .045 && Math.abs(best.angle - other.angle) > 12)) return null;
+  return { angle: best.angle < 6 ? 0 : best.angle, marker: best.marker };
+}
+
 function fitGroundRectangle(sprite, mask, projection, workspace, includeUncertain = false) {
   if (!sprite || !mask) return null;
   const { w, h, p } = mask;
