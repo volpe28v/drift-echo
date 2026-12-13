@@ -1143,17 +1143,29 @@ function updateCarEffects(track, sample) {
     isAutoSelected() && motion.driveStartedAt !== null, smokeAmount, smokeStartAngle, smokeColor.value === 'dust');
 }
 
-function createDriveTracker(interval) {
+function createDriveTrack() {
   const { box, shape, heading } = selectedCar;
-  cameraSchedule = new CameraSchedule(v.duration);
-  const track = {
+  return {
     box, shape, heading, samples: [], chase: [], spriteReleaseIndex: 0,
     strobe: { stamps: [], nextSlot: 1, expiredCount: 0 },
-    motion: new DriftMotion(shape.length),
-    director: new AutoDirector(shape.length, v.videoWidth, v.videoHeight),
-    smoke: new DriftSmoke(),
   };
+}
+
+function startDriveEffects(track) {
+  const length = track.shape.length;
+  cameraSchedule = new CameraSchedule(v.duration);
+  Object.assign(track, {
+    motion: new DriftMotion(length),
+    director: new AutoDirector(length, v.videoWidth, v.videoHeight),
+    smoke: new DriftSmoke(),
+  });
   driveTrack = track;
+}
+
+function createDriveTracker(interval, { analysisOnly = false } = {}) {
+  const track = createDriveTrack();
+  const { shape, heading } = track;
+  if (!analysisOnly) startDriveEffects(track);
   const observeCar = createCarObserver(track, interval);
   const filterDriftAngle = createDriftAngleFilter();
   const startFromObservedHeading = selectionPath.length > 0;
@@ -1173,12 +1185,16 @@ function createDriveTracker(interval) {
     const car = position && !nearPosition ? position : observed;
     if (!car) {
       track.driftReading = filterDriftAngle(time, null);
+      if (analysisOnly) return { reading: track.driftReading, sample: null };
       return;
     }
     const carLength = track.shape.length;
     const previous = track.samples.at(-1);
     const priorHeading = previous?.heading ?? track.heading;
-    const sprite = captureSprite(frame, { ...car, heading: position?.heading ?? priorHeading }, time, track);
+    const capturePosition = { x: car.x, y: car.y, heading: position?.heading ?? priorHeading };
+    const sprite = analysisOnly
+      ? captureSpritePixels(frame, capturePosition, time, track, { backgroundFrame, maskOnly: true })
+      : captureSprite(frame, capturePosition, time, track);
     const detected = fitCarRectangle(sprite, track.mask, carLength);
     const rectangle = detected?.usable ? detected : null;
     const orientationRectangle = detected?.apparentLength !== undefined ? detected : null;
@@ -1199,6 +1215,17 @@ function createDriveTracker(interval) {
     const trackingValid = sprite !== null && previewTravel !== undefined;
     track.driftReading = filterDriftAngle(time, trackingValid ? pose.drift : null);
     const drift = trackingValid ? track.driftReading.angle : null;
+    const geometry = corrected ? corrected.angleGeometry : {
+      x: center.x, y: center.y, length: detected?.apparentLength ?? carLength,
+      axis: orientationRectangle?.heading, travel: measuredTravel,
+    };
+    const angleObservation = sprite && geometry ? {
+      x: geometry.x, y: geometry.y, length: geometry.length,
+      axis: Number.isFinite(geometry.axis) ? toDegrees(geometry.axis) : null,
+      travel: Number.isFinite(geometry.travel) ? toDegrees(geometry.travel) : null,
+      raw: Number.isFinite(geometry.axis) && Number.isFinite(pose.drift) ? pose.drift : null,
+      stopped: geometry.travel === undefined && previous !== undefined && elapsed <= .18 && speed <= Math.max(9, carLength * .45),
+    } : null;
     const inFrame = center.x >= 0 && center.x < v.videoWidth && center.y >= 0 && center.y < v.videoHeight;
     const zoomValid = detected?.apparentLength !== undefined && inFrame;
     let detectedRectangle = detected;
@@ -1207,8 +1234,75 @@ function createDriveTracker(interval) {
       else if (detected) detectedRectangle = { ...detected, orientationCandidate: false };
     }
     const sample = { index: track.samples.length, t: time, x: center.x, y: center.y, heading, travel, speed, pathDistance, drift,
-      quality: car.n, vx, vy, sprite, frontValid, travelValid: previewTravel !== undefined,
-      trackingValid, apparentLength: detected?.apparentLength, detectedRectangle, zoomValid };
+      quality: car.n, vx, vy, sprite: analysisOnly ? null : sprite, frontValid, travelValid: previewTravel !== undefined,
+      trackingValid, apparentLength: detected?.apparentLength, detectedRectangle, zoomValid, angleObservation };
+    track.samples.push(sample);
+    if (analysisOnly) return { reading: track.driftReading, sample, capturePosition };
+    updateCarEffects(track, sample);
+    if (sprite) track.chase.push(sample);
+  };
+}
+
+async function analyzeSourceFrames(session, frameCount, rate) {
+  const width = Math.min(640, v.videoWidth);
+  const height = Math.round(v.videoHeight * width / v.videoWidth);
+  const trackFrame = createDriveTracker(1 / rate, { analysisOnly: true });
+  const frames = new Map();
+  let index = 0, lastTimestamp, lastCanvas;
+  let nextProgressAt = performance.now();
+  const progress = $('analysisProgress');
+  const bar = $('analysisProgressBar');
+  const percent = $('analysisProgressPercent');
+  bar.value = 0;
+  percent.textContent = '0%';
+  progress.hidden = false;
+  state('車体とドリフト角を分析中…', true);
+  try {
+    for await (const decoded of session.frames(frameCount, { width, height })) {
+      if (decoded && decoded.timestamp !== lastTimestamp) {
+        lastCanvas = decoded.canvas;
+        lastTimestamp = decoded.timestamp;
+        frames.set(index, trackFrame(index / rate, lastCanvas));
+      }
+      index++;
+      const now = performance.now();
+      if (now >= nextProgressAt) {
+        bar.value = Math.min(99, Math.round(index / frameCount * 100));
+        percent.textContent = `${bar.value}%`;
+        nextProgressAt = now + 100;
+        // Yield for status painting, without waiting for source playback time.
+        await new Promise(resolve => setTimeout(resolve, 0));
+      }
+    }
+    if (index !== frameCount || !frames.size) throw new Error('Input ended before analysis finished');
+    const observations = Array.from(frames, ([index, entry]) => ({ t: index / rate, observation: entry.sample?.angleObservation }));
+    const corrections = analyzeDriftFrames(observations);
+    const hasAngles = corrections.some(({ angle }) => angle !== null);
+    let analysisIndex = 0;
+    for (const entry of frames.values()) {
+      entry.correction = hasAngles ? corrections[analysisIndex] : null;
+      analysisIndex++;
+    }
+    return frames;
+  } finally {
+    progress.hidden = true;
+    releaseCanvas(lastCanvas);
+  }
+}
+
+function createAnalyzedDriveReplay(frames) {
+  const track = createDriveTrack();
+  startDriveEffects(track);
+  return (index, time, source) => {
+    const entry = frames.get(index);
+    if (!entry) return;
+    track.lastAnalyzedAt = time;
+    track.driftCorrection = entry.correction;
+    track.driftReading = entry.correction ? { angle: entry.correction.angle } : entry.reading;
+    if (!entry.sample) return;
+    const sprite = entry.capturePosition ? captureSprite(grab(640, source), entry.capturePosition, time, track) : null;
+    const sample = { ...entry.sample, sprite };
+    if (entry.correction) sample.drift = entry.correction.angle;
     track.samples.push(sample);
     updateCarEffects(track, sample);
     if (sprite) track.chase.push(sample);
@@ -1329,7 +1423,10 @@ async function exportFrameByFrame(originalFile) {
     v.pause();
     frameExportInProgress = true;
     const ctx = canvas.getContext('2d');
-    let trackDriveFrame = createDriveTracker(1 / rate);
+    const frameCount = Math.max(1, Math.ceil(v.duration * rate - .000001));
+    const progress = $('progress');
+    const analysis = await analyzeSourceFrames(session, frameCount, rate);
+    let trackDriveFrame = createAnalyzedDriveReplay(analysis);
     const paceFrame = createFramePacer(rate);
     const timeline = startLiveCameraTimeline();
     const renderer = createDriveFrameRenderer(timeline);
@@ -1347,11 +1444,8 @@ async function exportFrameByFrame(originalFile) {
     const intro = prepareOutputIntro(canvas);
     await appendIntro(canvas, intro, animate);
     const driveStart = outputIndex / rate;
-    const frameCount = Math.max(1, Math.ceil(v.duration * rate - .000001));
     let index = 0, nextProgressAt = 0;
     let source = null;
-    let sourceTime;
-    const progress = $('progress');
     for await (const sample of session.frames(frameCount)) {
       if (index >= frameCount) break;
       await paceFrame();
@@ -1360,10 +1454,7 @@ async function exportFrameByFrame(originalFile) {
         source = sample.canvas;
       }
       if (!source) throw new Error('No source video frame could be decoded');
-      if (sample && sample.timestamp !== sourceTime) {
-        trackDriveFrame(time, source);
-        sourceTime = sample.timestamp;
-      }
+      trackDriveFrame(index, time, source);
       const frame = renderer.prepare(time);
       renderer.paintRecording(ctx, frame, { source, copyPreview: true, introElapsed: time * 1000 });
       await session.addFrame(outputIndex++);

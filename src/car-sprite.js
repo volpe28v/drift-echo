@@ -43,7 +43,7 @@ function spriteFootprint(heading, { shape, box }) {
 }
 const spriteOpacity = [0, 235, 165, 205, 235];
 
-function captureSpritePixels(frame, pos, time, capture, { backgroundFrame }) {
+function captureSpritePixels(frame, pos, time, capture, { backgroundFrame, maskOnly = false }) {
   const scale = frame.scale;
   const footprint = spriteFootprint(pos.heading, capture);
   const w = Math.max(12, Math.round(footprint.w * scale * 1.25));
@@ -192,6 +192,8 @@ function captureSpritePixels(frame, pos, time, capture, { backgroundFrame }) {
     w, h, p: keep, time, x: cropX, y: cropY, vx: velocityX, vy: velocityY,
     count, sumX, sumY, xx, xy, yy,
   };
+  const geometry = { x: pos.x, y: pos.y, w: w / scale, h: h / scale };
+  if (maskOnly) return geometry;
 
   // Reuse the pixel buffer until the crop changes size. The caller copies it before the next frame.
   let image = capture.workspace.image;
@@ -241,5 +243,5 @@ function captureSpritePixels(frame, pos, time, capture, { backgroundFrame }) {
       image.data[at * 4 + 3] = spriteOpacity[strength];
     }
   }
-  return { image, x: pos.x, y: pos.y, w: w / scale, h: h / scale };
+  return { image, ...geometry };
 }

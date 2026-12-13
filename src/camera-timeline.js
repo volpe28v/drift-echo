@@ -7,6 +7,8 @@ function formatTimelineTime(seconds) {
 
 const detectionLabels = ['未検出', '車体のみ', '位置あり'];
 const detectionColors = ['#e4dccd', '#a0773e', '#517a79'];
+const visibleCorrectionDegrees = 5;
+const angleChangeColors = { corrected: ['#efd7c9', '#8a4332'], inferred: ['#d3e3dd', '#345f5d'] };
 
 function trackingReading(track) {
   const sample = track.samples.at(-1);
@@ -43,13 +45,18 @@ function trackingVectors(track, crop, includeRectangle = false) {
   };
 }
 
-function createTrackingPlots(row, frames, duration) {
+function createTrackingPlots(row, frames, duration, comparison = null) {
   const detection = row.querySelector('.detectionPlot');
   const angle = row.querySelector('.anglePlot');
+  const originalAngle = comparison ? row.querySelector('.rawAnglePlot') : null;
   const width = 1440;
   detection.width = angle.width = width;
   detection.height = 10;
-  angle.height = 58;
+  angle.height = comparison ? 84 : 58;
+  if (originalAngle) {
+    originalAngle.width = width;
+    originalAngle.height = angle.height;
+  }
   const bar = detection.getContext('2d');
   const plot = angle.getContext('2d');
   const middle = angle.height / 2;
@@ -69,6 +76,11 @@ function createTrackingPlots(row, frames, duration) {
       const end = (frames[detectionIndex + 1]?.t ?? duration) / duration * width;
       bar.fillStyle = detectionColors[state];
       bar.fillRect(x, 0, end - x, detection.height);
+    }
+    if (comparison) {
+      paintReplayAngles(originalAngle, frames, comparison, duration, maxAngle, 'raw');
+      paintReplayAngles(angle, frames, comparison, duration, maxAngle, 'angle');
+      return;
     }
     if (maxAngle !== plottedMax) {
       // Earlier angles need new vertical coordinates when the scale grows.
@@ -101,10 +113,88 @@ function createTrackingPlots(row, frames, duration) {
   };
 }
 
+function paintReplayAngles(canvas, frames, comparison, duration, maxAngle, key) {
+  const ctx = canvas.getContext('2d');
+  const middle = canvas.height / 2;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  const scale = canvas.width / duration;
+  const original = key === 'raw';
+  if (!original) {
+    for (const [index, { change }] of comparison.entries()) {
+      if (!change) continue;
+      const x = frames[index].t * scale;
+      const next = (frames[index + 1]?.t ?? duration) * scale;
+      const left = Math.max(0, x - 3);
+      const width = Math.max(6, next - x + 3);
+      const [band, marker] = angleChangeColors[change];
+      ctx.fillStyle = band;
+      ctx.fillRect(left, 0, width, canvas.height);
+      ctx.fillStyle = marker;
+      ctx.fillRect(left, 0, width, 4);
+    }
+  }
+  ctx.fillStyle = '#c4b8a4';
+  ctx.fillRect(0, middle, canvas.width, 1);
+
+  ctx.fillStyle = ctx.strokeStyle = original ? '#71685c' : '#345f5d';
+  ctx.lineWidth = original ? 2 : 2.5;
+  for (const inferred of original ? [false] : [false, true]) {
+    ctx.setLineDash(inferred ? [5, 4] : []);
+    ctx.beginPath();
+    let previous = null;
+    for (const [index, entry] of comparison.entries()) {
+      const degrees = entry[key];
+      if (degrees === null) {
+        previous = null;
+        continue;
+      }
+      const t = frames[index].t;
+      const x = t * scale;
+      const y = middle - degrees / maxAngle * (middle - 3);
+      const connected = previous && t - previous.t <= .16 && Math.abs(degrees - previous.degrees) <= 180;
+      const dashed = entry.inferred || previous?.inferred;
+      if (connected && (original || dashed === inferred)) {
+        ctx.moveTo(previous.x, previous.y);
+        ctx.lineTo(x, y);
+      } else if (!connected && (original || entry.inferred === inferred)) {
+        ctx.fillRect(x, y, 2, 2);
+      }
+      previous = { t, x, y, degrees, inferred: entry.inferred };
+    }
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+}
+
+function compareRecordedAngles(frames) {
+  if (!frames.some(frame => frame.observation)) return null;
+  // Frame-by-frame export may reuse one decoded image on several output ticks.
+  const observations = frames.filter((frame, index) => index === 0 || frame.observedAt !== frames[index - 1].observedAt);
+  const analyzed = observations.every(frame => frame.correction)
+    ? observations.map(frame => ({ ...frame.correction })) : analyzeDriftFrames(observations);
+  const counts = { corrected: 0, inferred: 0 };
+  for (const entry of analyzed) {
+    if (entry.angle === null) continue;
+    const difference = entry.raw === null ? 0 : Math.abs(driftAngleDelta(entry.angle, entry.raw));
+    if (entry.inferred) entry.change = 'inferred';
+    else if (difference >= visibleCorrectionDegrees) entry.change = 'corrected';
+    if (entry.change) counts[entry.change]++;
+    if (difference >= visibleCorrectionDegrees) entry.difference = Math.round(difference);
+  }
+  const byTime = new Map(observations.map(({ observedAt }, index) => [observedAt, analyzed[index]]));
+  return { values: frames.map(frame => byTime.get(frame.observedAt)), counts };
+}
+
+function formatDriftDegrees(degrees) {
+  if (degrees === null) return '—';
+  const rounded = Math.round(degrees);
+  return `${rounded > 0 ? '+' : ''}${rounded}°`;
+}
+
 function createTrackingReadout(section, duration) {
   const trackingTime = section.querySelector('.trackingTime');
   const trackingValue = section.querySelector('.trackingValue');
-  return (time, reading, maxAngle) => {
+  return (time, reading, maxAngle, comparison) => {
     const label = `ドリフト角（−${maxAngle}°〜+${maxAngle}°）`;
     section.classList.toggle('has-tracking-cursor', time !== null);
     if (time === null) {
@@ -115,9 +205,12 @@ function createTrackingReadout(section, duration) {
     section.style.setProperty('--tracking-cursor', `${time / duration * 100}%`);
     trackingTime.textContent = `${formatTimelineTime(time)}　${label}`;
     const [state, degrees] = reading ?? [0, null];
-    const rounded = degrees === null ? null : Math.round(degrees);
-    const angle = rounded === null ? '—' : `${rounded > 0 ? '+' : ''}${rounded}°`;
-    trackingValue.textContent = `${detectionLabels[state]}　角度 ${angle}`;
+    if (comparison) {
+      const difference = comparison.difference ? `（差 ${comparison.difference}°）` : '';
+      trackingValue.textContent = `${detectionLabels[state]}　検出 ${formatDriftDegrees(comparison.raw)}　${comparison.inferred ? '補完' : '補正'} ${formatDriftDegrees(comparison.angle)}${difference}`;
+    } else {
+      trackingValue.textContent = `${detectionLabels[state]}　角度 ${formatDriftDegrees(degrees)}`;
+    }
   };
 }
 
@@ -130,6 +223,7 @@ function createCameraTimeline(section, duration, followZoom) {
   let nextPaintAt = 0;
   const shots = [];
   const trackingFrames = [];
+  let comparison = null;
   let maxAngle = 1;
   let previousAngleObservation = null;
   let pendingAngleIndex = Infinity;
@@ -179,7 +273,10 @@ function createCameraTimeline(section, duration, followZoom) {
         const held = track.driftReading?.held;
         if (held) pendingAngleIndex = Math.min(pendingAngleIndex, trackingFrames.length);
         else resolveHeldAngles(degrees, observedAt);
-        trackingFrames.push({ t: time, reading, directions: trackingVectors(track, crop) });
+        const sample = track.samples.at(-1);
+        const observation = sample?.t === observedAt ? (sample?.angleObservation ?? null) : null;
+        trackingFrames.push({ t: time, reading, directions: trackingVectors(track, crop), observedAt, observation,
+          correction: track.driftCorrection });
         const previous = previousAngleObservation;
         if (!held && observedAt !== previous?.t) {
           // Require support from a neighboring observation before rescaling for a new peak.
@@ -227,6 +324,7 @@ function createCameraTimeline(section, duration, followZoom) {
       prepareTracking();
       resolveHeldAngles(null, duration);
       paintTracking(maxAngle, pendingAngleIndex, true);
+      comparison = compareRecordedAngles(trackingFrames);
       const { t, reading } = trackingFrames.at(-1);
       showTracking(t, reading, maxAngle);
     },
@@ -241,23 +339,35 @@ function createCameraTimeline(section, duration, followZoom) {
       const replayDetail = replay.querySelector('.cameraTimelineDetail');
       const trackingPanel = replay.querySelector('.trackingTimeline');
       const showReplayTracking = createTrackingReadout(replay, duration);
+      const comparisonMax = comparison?.values.reduce((max, frame) =>
+        Math.max(max, Math.ceil(Math.abs(frame.angle ?? 0)), Math.ceil(Math.abs(frame.raw ?? 0))), 0);
+      const replayMax = comparisonMax || maxAngle;
       if (trackingFrames.length) {
-        createTrackingPlots(trackingPanel.querySelector('.trackingCar'), trackingFrames, duration)(maxAngle, Infinity, true);
+        const row = trackingPanel.querySelector('.trackingCar');
+        if (comparison) {
+          row.querySelector('.rawAnglePanel').hidden = false;
+          row.querySelector('.correctedAngleLabel').hidden = false;
+          row.querySelector('.angleChanges').hidden = false;
+          row.querySelector('.angleChangedCount').textContent = `補正 ${comparison.counts.corrected}コマ（差 ${visibleCorrectionDegrees}°以上）`;
+          row.querySelector('.angleInferredCount').textContent = `補完 ${comparison.counts.inferred}コマ`;
+        }
+        createTrackingPlots(row, trackingFrames, duration, comparison?.values)(replayMax, Infinity, true);
       }
       container.replaceChildren(replay);
       return (time, directionsOnly = false) => {
         const driving = time >= 0 && time < duration;
-        const frame = driving ? trackingFrames[sampleIndexAtOrBefore(trackingFrames, time)] : null;
+        const index = driving ? sampleIndexAtOrBefore(trackingFrames, time) : -1;
+        const frame = trackingFrames[index];
         if (replay.open) paintDirections?.(frame?.directions);
         if (directionsOnly) return;
         if (!driving) {
           replayDetail.textContent = time < 0 ? '開始演出' : '終了演出';
-          showReplayTracking(null, null, maxAngle);
+          showReplayTracking(null, null, replayMax);
           return;
         }
         const shot = shots[sampleIndexAtOrBefore(shots, time)];
         replayDetail.textContent = shot.element.title;
-        showReplayTracking(time, frame?.reading, maxAngle);
+        showReplayTracking(time, frame?.reading, replayMax, comparison?.values[index]);
       };
     },
   };

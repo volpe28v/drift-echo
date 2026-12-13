@@ -79,7 +79,6 @@ export async function openFrameExport(original, canvas, rate) {
     const audio = await input.getPrimaryAudioTrack();
     const sourceStart = Math.max(0, await input.getFirstTimestamp(audio ? [track, audio] : [track]));
     const firstVideoTime = Math.max(sourceStart, await track.getFirstTimestamp());
-    const sink = new CanvasSink(track, { width, height, fit: 'fill', poolSize: 1 });
     const target = new BufferTarget();
     output = new Output({ target, format: new Mp4OutputFormat() });
     const source = new CanvasSource(canvas, { codec: 'avc', bitrate, latencyMode });
@@ -87,7 +86,8 @@ export async function openFrameExport(original, canvas, rate) {
     await output.start();
     return {
       sourceStart,
-      frames(frameCount) {
+      frames(frameCount, dimensions = { width, height }) {
+        const sink = new CanvasSink(track, { ...dimensions, fit: 'fill', poolSize: 1 });
         function* timestamps() {
           for (let i = 0; i < frameCount; i++) {
             // Include frames rounded just past a grid boundary by the file's timescale.

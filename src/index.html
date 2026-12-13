@@ -38,6 +38,13 @@
   <video id="video" class="hidden" playsinline preload="auto"></video>
   <canvas id="overlay" aria-hidden="true"></canvas>
   <span id="selectionHint" class="selectionHint" aria-hidden="true" hidden>車の中央をタップ</span>
+  <div id="analysisProgress" class="analysisProgress" hidden>
+    <div class="analysisProgressLabel">
+      <label for="analysisProgressBar">走行を分析中</label>
+      <span id="analysisProgressPercent" aria-hidden="true">0%</span>
+    </div>
+    <progress id="analysisProgressBar" max="100" value="0"></progress>
+  </div>
 </div>
 <div id="sourceSeek" class="sourceSeek" hidden>
   <label for="sourceTime">車体を選ぶ位置</label>
@@ -124,7 +131,16 @@
     </ul>
     <div class="trackingCar">
       <p class="trackingValue"></p>
-      <div class="trackingPlots"><canvas class="detectionPlot" aria-hidden="true"></canvas><canvas class="anglePlot" aria-hidden="true"></canvas></div>
+      <p class="angleChanges" hidden><span class="angleChangedCount"></span><span class="angleInferredCount"></span></p>
+      <div class="trackingPlots">
+        <div class="trackingPlotArea"><canvas class="detectionPlot" aria-hidden="true"></canvas></div>
+        <div class="rawAnglePanel" hidden>
+          <div class="anglePlotLabel">オリジナル（検出値）</div>
+          <div class="trackingPlotArea"><canvas class="rawAnglePlot" aria-hidden="true"></canvas></div>
+        </div>
+        <div class="anglePlotLabel correctedAngleLabel" hidden><span>補正後</span><span class="anglePlotKey">破線は補完</span></div>
+        <div class="trackingPlotArea"><canvas class="anglePlot" aria-hidden="true"></canvas></div>
+      </div>
     </div>
   </div>
 </details>
@@ -192,4 +208,4 @@
   </details>
 </section>
 </main>
-<script src="video-source.js"></script><script src="car-selection.js"></script><script src="car-tracking.js"></script><script src="car-sprite.js"></script><script src="perspective.js"></script><script src="auto-director.js"></script><script src="camera-timeline.js"></script><script src="intro-card.js"></script><script src="drift-dna.js"></script></body></html>
+<script src="video-source.js"></script><script src="car-selection.js"></script><script src="car-tracking.js"></script><script src="car-sprite.js"></script><script src="perspective.js"></script><script src="auto-director.js"></script><script src="drift-analysis.js"></script><script src="camera-timeline.js"></script><script src="intro-card.js"></script><script src="drift-dna.js"></script></body></html>
