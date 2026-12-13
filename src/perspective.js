@@ -2,13 +2,17 @@ function groundGuideForTilt(width, height, degrees) {
   const tilt = degrees * Math.PI / 180;
   const halfWidth = width * .31, halfDepth = height * .29;
   // Approximate a centered camera with no roll and a fixed field of view.
-  const focalLength = Math.max(width, height) * .9;
+  const focalLength = groundFocalLength(width, height);
   const corners = [[-halfWidth, -halfDepth], [halfWidth, -halfDepth], [halfWidth, halfDepth], [-halfWidth, halfDepth]]
     .map(([x, y]) => {
       const scale = focalLength / (focalLength - y * Math.sin(tilt));
       return { x: width / 2 + x * scale, y: height / 2 + y * Math.cos(tilt) * scale };
     });
   return { corners, ratio: halfWidth / halfDepth };
+}
+
+function groundFocalLength(width, height) {
+  return Math.max(width, height) * .9;
 }
 
 function createGroundProjection(corners, ratio) {
@@ -203,6 +207,117 @@ function estimateGroundTilt(frame, carBox, distantMarkers = false) {
   const best = estimates[0];
   if (!best || estimates.some(other => Math.abs(best.score - other.score) < .045 && Math.abs(best.angle - other.angle) > 12)) return null;
   return { angle: best.angle < 6 ? 0 : best.angle, marker: best.marker };
+}
+
+function findFloorSeams(luma, width, height, vertical) {
+  const length = vertical ? height : width;
+  const breadth = vertical ? width : height;
+  const stride = vertical ? 1 : width;
+  const midpoint = (length - 1) / 2;
+  const step = .025;
+  const maxSlopeBin = vertical ? 28 : 4;
+  const votes = new Uint16Array((2 * maxSlopeBin + 1) * breadth);
+  const ridges = new Uint8Array(length * breadth);
+  for (let along = 4; along < length - 4; along++) {
+    for (let across = 4; across < breadth - 4; across++) {
+      const index = vertical ? along * width + across : across * width + along;
+      // A grout line is darker on both sides of its center. A single shadow edge is insufficient.
+      const contrast = Math.min(luma[index - 3 * stride], luma[index + 3 * stride]) - luma[index];
+      if (contrast < 8) continue;
+      ridges[along * breadth + across] = contrast;
+      if (along % 2) continue;
+      for (let bin = -maxSlopeBin; bin <= maxSlopeBin; bin++) {
+        const center = Math.round(across - bin * step * (along - midpoint));
+        if (center > 1 && center < breadth - 2) votes[(bin + maxSlopeBin) * breadth + center]++;
+      }
+    }
+  }
+
+  const peaks = [];
+  for (let index = 0; index < votes.length; index++) {
+    if (votes[index] >= length * .11) peaks.push(index);
+  }
+  peaks.sort((a, b) => votes[b] - votes[a]);
+  const seams = [];
+  for (const peak of peaks.slice(0, 60)) {
+    const center = peak % breadth;
+    const slope = (Math.floor(peak / breadth) - maxSlopeBin) * step;
+    if (seams.some(seam => Math.abs(seam.center - center) < 7)) continue;
+
+    let count = 0, sumX = 0, sumY = 0, sumXX = 0, sumXY = 0;
+    let first = Infinity, last = 0;
+    const coverage = new Uint16Array(6);
+    for (let along = 4; along < length - 4; along++) {
+      const x = along - midpoint;
+      const guess = Math.round(center + slope * x);
+      let best = 0, position = 0;
+      for (let across = Math.max(4, guess - 2); across <= Math.min(breadth - 5, guess + 2); across++) {
+        const strength = ridges[along * breadth + across];
+        if (strength > best || (strength && strength === best && Math.abs(across - guess) < Math.abs(position - guess))) {
+          best = strength;
+          position = across;
+        }
+      }
+      if (!best) continue;
+      count++;
+      sumX += x; sumY += position; sumXX += x * x; sumXY += x * position;
+      first = Math.min(first, along);
+      last = along;
+      coverage[Math.floor(along * coverage.length / length)]++;
+    }
+    if (count < length * .36 || last - first < length * .56 ||
+        coverage.filter(samples => samples >= length * .04).length < 4) continue;
+    const fitSlope = (sumXY - sumX * sumY / count) / (sumXX - sumX ** 2 / count);
+    seams.push({ center: (sumY - fitSlope * sumX) / count, slope: fitSlope, first, last, score: count / length });
+    if (seams.length === 10) break;
+  }
+  return seams;
+}
+
+function estimateTileTilt({ W, H, scale, p }) {
+  if (!p?.length || Math.min(W, H) < 60) return null;
+  const luma = new Uint8Array(W * H);
+  for (let i = 0; i < luma.length; i++) {
+    const k = i * 4;
+    luma[i] = (77 * p[k] + 150 * p[k + 1] + 29 * p[k + 2]) >> 8;
+  }
+  const crossSeams = findFloorSeams(luma, W, H, false);
+  if (!crossSeams.length) return null;
+  const depthSeams = findFloorSeams(luma, W, H, true).sort((a, b) => a.center - b.center);
+  const midX = (W - 1) / 2, midY = (H - 1) / 2;
+  const focalLength = groundFocalLength(W, H);
+  const candidates = [];
+  for (const [index, left] of depthSeams.entries()) {
+    for (let rightIndex = index + 1; rightIndex < depthSeams.length; rightIndex++) {
+      const right = depthSeams[rightIndex];
+      const width = right.center - left.center;
+      if (width < W * .17) continue;
+      // In our camera model, the separation grows linearly with image y.
+      const convergence = (right.slope - left.slope) / width;
+      const sinTilt = convergence * focalLength;
+      if (sinTilt < -.025 || sinTilt > 1 ||
+          Math.abs(left.slope - convergence * (left.center - midX)) > .075) continue;
+      const cross = crossSeams.find(line => {
+        if (Math.abs(line.slope) > .065 || Math.abs(line.center - midY) > H * .32) return false;
+        return [left, right].every(depth => {
+          const x = depth.center + depth.slope * (line.center - midY);
+          const y = line.center + line.slope * (x - midX);
+          return x >= line.first - 5 && x <= line.last + 5 && y >= depth.first - 5 && y <= depth.last + 5;
+        });
+      });
+      if (!cross) continue;
+      const angle = Math.round(Math.asin(Math.min(Math.sin(75 * Math.PI / 180), Math.max(0, sinTilt))) * 180 / Math.PI);
+      candidates.push({ angle, left, right, cross, score: left.score + right.score + cross.score + width / W * .3 });
+    }
+  }
+  candidates.sort((a, b) => b.score - a.score);
+  const best = candidates[0];
+  if (!best || candidates.some(candidate => best.score - candidate.score < .25 && Math.abs(best.angle - candidate.angle) > 10)) return null;
+
+  const depthSegment = ({ center, slope, first, last }) => [first, last].map(y => ({ x: (center + slope * (y - midY)) / scale, y: y / scale }));
+  const { center, slope, first, last } = best.cross;
+  const crossSegment = [first, last].map(x => ({ x: x / scale, y: (center + slope * (x - midX)) / scale }));
+  return { angle: best.angle, marker: { segments: [depthSegment(best.left), depthSegment(best.right), crossSegment] } };
 }
 
 function fitGroundRectangle(sprite, mask, projection, workspace, includeUncertain = false) {

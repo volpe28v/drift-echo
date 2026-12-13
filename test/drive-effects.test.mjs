@@ -760,6 +760,52 @@ test('loading a video retries at higher resolution for a distant turf circle wit
   assert.match(app.element('groundAngleValue').textContent, /（自動）/);
 });
 
+test('tile seams set an initial tilt when no floor circle is visible', async () => {
+  const W = 360, H = 203;
+  const { estimateGroundTilt, estimateTileTilt } = runInContext(
+    perspectiveSource + '\n({ estimateGroundTilt, estimateTileTilt })', createContext({}));
+  function tiles(w, h, withCrossSeam = true) {
+    const p = new Uint8ClampedArray(w * h * 4);
+    const convergence = Math.sin(55 * Math.PI / 180) / (W * .9);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const px = x * W / w - W / 2, py = y * H / h - H / 2;
+      const separation = 86 * (1 + convergence * py);
+      const seam = Math.abs(Math.abs(px) - separation) < 1 || withCrossSeam && Math.abs(py + .025 * px) < 1;
+      const covered = Math.abs(py) < 12 && Math.abs(px + 86) < 8;
+      const gray = covered ? 55 : seam ? 116 : 158 + Math.round(py * .1);
+      p.set([gray, gray, gray, 255], (y * w + x) * 4);
+    }
+    return p;
+  }
+  const frame = { W, H, scale: 1, p: tiles(W, H) };
+  assert.equal(estimateGroundTilt(frame), null);
+  assert.equal(estimateTileTilt({ ...frame, p: tiles(W, H, false) }), null);
+  const { angle, marker } = estimateTileTilt(frame);
+  assert.ok(Math.abs(angle - 55) <= 2, String(angle));
+  assert.equal(marker.segments.length, 3);
+
+  const app = createApp({ mockVideoSource: { async open() {} } });
+  Object.assign(app.video, { videoWidth: W, videoHeight: H, pixelsForSize: tiles });
+  const strokes = [];
+  const ctx = app.overlay.getContext();
+  ctx.moveTo = function (x, y) { strokes.push([x, y, this.strokeStyle]); };
+  const file = app.element('file');
+  file.files = [{ name: 'tiled-floor.mp4', size: 20 }];
+  await file.onchange({ target: file });
+  assert.equal(app.reads(), 2);
+  const slider = app.element('groundAngle');
+  assert.equal(Number(slider.value), angle - 10);
+  assert.equal(app.element('groundAngleValue').textContent, `${angle - 10}°（自動）`);
+  assert.equal(strokes.filter(([, , color]) => color === '#ffe691').length >= 4, true);
+  slider.value = '35';
+  slider.oninput();
+  assert.equal(app.element('groundAngleValue').textContent, '35°');
+
+  app.video.pixelsForSize = (w, h) => tiles(w, h, false);
+  await file.onchange({ target: file });
+  assert.equal(app.element('groundAngleValue').textContent, '0°');
+});
+
 test('the visible tilt slider enables correction and zero restores the original analysis', () => {
   const app = createApp({ autoZoom: false });
   app.addCar({ x: 62, y: 81, w: 66, h: 56 }, shape, heading, null);

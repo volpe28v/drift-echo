@@ -203,7 +203,7 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 }
 
 video { display: block; max-width: 100%; max-height: 68vh; width: auto; height: auto; }
-#box, #outputHeading { scroll-margin-top: 12px; }
+#box, #groundSetup, #outputHeading { scroll-margin-top: 12px; }
 .saveActions { margin-top: 10px; }
 #overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .videoBox.calibrate #overlay { pointer-events: auto; cursor: crosshair; }
@@ -304,7 +304,7 @@ video { display: block; max-width: 100%; max-height: 68vh; width: auto; height: 
 <header class="masthead">
   <h1 class="brandTitle">DRIFT <b>ECHO</b></h1>
   <p>走った軌跡を、あなただけの作品に。</p>
-  <small class="version">v0.0.24</small>
+  <small class="version">v0.0.25</small>
 </header>
 <main class="app"><aside class="panel controls">
 <div class="step"><h2>01 / 動画</h2><label class="fileLabel">動画ファイルを選択<input id="file" type="file" accept="video/mp4,video/quicktime,video/*"></label><p id="fileName">動画はまだ読み込まれていません。</p></div>
@@ -315,13 +315,13 @@ video { display: block; max-width: 100%; max-height: 68vh; width: auto; height: 
 <div class="selectionActions">
   <button id="boxBtn" type="button" hidden>手動で囲む</button>
 </div>
-<div class="groundSetup">
+<div id="groundSetup" class="groundSetup">
   <div class="setting">
     <label for="groundAngle">真上からの傾き</label>
     <input id="groundAngle" type="range" min="0" max="75" step="1" value="0" aria-valuetext="0度（補正なし）" disabled>
     <span id="groundAngleValue" class="value">0°</span>
   </div>
-  <p>緑の矩形が車体に沿うように調整します。黄色は床のガイドです。0°は補正なしです。</p>
+  <p>床の円形の目印やタイルの目地から傾きを推定し、使った目印を黄色で表示します。車体の指定後は、緑の矩形が車体に沿うように調整できます。</p>
 </div>
 <div id="box" class="videoBox">
   <div id="empty" class="empty">動画を読み込むと、ここに走りの軌跡が現れます。</div>
@@ -398,7 +398,11 @@ video { display: block; max-width: 100%; max-height: 68vh; width: auto; height: 
   <div class="videoBox"><video id="outputVideo" controls playsinline preload="metadata" aria-label="完成した動画"></video></div>
   <div id="outputPreviewStatus" class="status" role="status"></div>
 </div>
-<div class="row saveActions"><button id="webm" disabled>動画を保存</button><span hidden><button id="csv" disabled>CSV</button><button id="png" disabled>PNG</button></span></div>
+<div class="row saveActions">
+  <button id="adjustOutput" type="button" hidden>調整する</button>
+  <button id="webm" disabled>動画を保存</button>
+  <span hidden><button id="csv" disabled>CSV</button><button id="png" disabled>PNG</button></span>
+</div>
 <div id="saveStatus" class="status" role="status"></div>
 <div id="outputDiagnostics"></div>
 <p>動画の最後に、走行の軌跡を表示します。</p>
@@ -408,11 +412,12 @@ video { display: block; max-width: 100%; max-height: 68vh; width: auto; height: 
 <section class="releaseHistory" aria-labelledby="releaseHistoryTitle">
   <h2 id="releaseHistoryTitle">更新履歴</h2>
   <ul role="list">
-    <li><strong>v0.0.24</strong> 煙モードに、直線でも速度に応じて巻き上がり、通過後に霞が残るラリーの砂ぼこりを追加しました。</li>
+    <li><strong>v0.0.25</strong> 円やタイルの目地から傾きを自動推定し、ドリフト角の短い誤検知を補正するようにしました。出力画面から「調整する」で車体指定に戻れます。</li>
   </ul>
   <details>
     <summary>過去の更新履歴</summary>
     <ul role="list">
+        <li><strong>v0.0.24</strong> 煙モードに、直線でも速度に応じて巻き上がり、通過後に霞が残るラリーの砂ぼこりを追加しました。</li>
         <li><strong>v0.0.23</strong> 自動カメラと開始・終了演出を改善し、1台の車体追跡に傾き補正を追加しました。書き出し後も走行の診断を確認でき、完成動画を再生してから保存できます。</li>
         <li><strong>v0.0.22</strong> 動画の差し替えや書き出しの再試行を安定させ、車体検出後は元の再生位置へ戻るようにしました。</li>
         <li><strong>v0.0.21</strong> タップ時の車体検出と近接する2台の分離を改善し、ズームの維持と煙の減衰を調整しました。</li>
@@ -1194,6 +1199,52 @@ function normalizeAngle(angle) {
   return Math.atan2(Math.sin(angle), Math.cos(angle));
 }
 
+const driftAngleGapSeconds = .12;
+
+function driftAngleDelta(angle, reference) {
+  return (angle - reference + 540) % 360 - 180;
+}
+
+function createDriftAngleFilter() {
+  let accepted = null;
+  let pending = null;
+  let smoothed = null;
+  let updatedAt = 0;
+
+  return (time, angle) => {
+    if (accepted && time - accepted.t > driftAngleGapSeconds) {
+      accepted = pending = smoothed = null;
+    }
+    if (!Number.isFinite(angle)) {
+      pending = null;
+      return { angle: smoothed, held: smoothed !== null };
+    }
+
+    const jumpLimit = 16 + 180 * Math.min(.1, time - updatedAt);
+    if (accepted && Math.abs(driftAngleDelta(angle, accepted.angle)) > jumpLimit) {
+      // Hold the previous angle until neighboring frames support a sudden change.
+      if (!pending || time - pending.t > .075 || Math.abs(driftAngleDelta(angle, pending.angle)) > jumpLimit) {
+        pending = { since: time, t: time, angle, count: 1 };
+      } else {
+        pending.t = time;
+        pending.angle = angle;
+        pending.count++;
+      }
+      if (pending.count < 3 || time - pending.since < .05) {
+        updatedAt = time;
+        return { angle: smoothed, held: true };
+      }
+    }
+
+    const weight = 1 - Math.exp(-(time - updatedAt) / .045);
+    smoothed = smoothed === null ? angle : driftAngleDelta(smoothed + weight * driftAngleDelta(angle, smoothed), 0);
+    accepted = { t: time, angle };
+    pending = null;
+    updatedAt = time;
+    return { angle: smoothed, held: false };
+  };
+}
+
 function followCarRectangle(rectangle, lastFront, time) {
   const elapsed = Math.max(0, time - lastFront.t);
   const rotation = Math.max(-.60, Math.min(.60, lastFront.turnRate * Math.min(elapsed, .10)));
@@ -1609,13 +1660,17 @@ function groundGuideForTilt(width, height, degrees) {
   const tilt = degrees * Math.PI / 180;
   const halfWidth = width * .31, halfDepth = height * .29;
   // Approximate a centered camera with no roll and a fixed field of view.
-  const focalLength = Math.max(width, height) * .9;
+  const focalLength = groundFocalLength(width, height);
   const corners = [[-halfWidth, -halfDepth], [halfWidth, -halfDepth], [halfWidth, halfDepth], [-halfWidth, halfDepth]]
     .map(([x, y]) => {
       const scale = focalLength / (focalLength - y * Math.sin(tilt));
       return { x: width / 2 + x * scale, y: height / 2 + y * Math.cos(tilt) * scale };
     });
   return { corners, ratio: halfWidth / halfDepth };
+}
+
+function groundFocalLength(width, height) {
+  return Math.max(width, height) * .9;
 }
 
 function createGroundProjection(corners, ratio) {
@@ -1668,6 +1723,259 @@ function createGroundProjection(corners, ratio) {
       return { x: (j * u + k * v + l) / w, y: (n * u + o * v + p) / w };
     },
   };
+}
+
+function estimateGroundTilt(frame, carBox, distantMarkers = false) {
+  const longEdge = distantMarkers ? 960 : 360;
+  const reduction = Math.min(1, longEdge / Math.max(frame.W, frame.H));
+  const W = Math.max(1, Math.round(frame.W * reduction));
+  const H = Math.max(1, Math.round(frame.H * reduction));
+  const scale = frame.scale * reduction;
+  const { p } = frame;
+  if (!p?.length) return null;
+  const mask = new Uint8Array(W * H);
+  const region = new Int32Array(mask.length);
+  const { x: carX, y: carY, w: carWidth, h: carHeight } = carBox ?? { x: -Infinity, y: -Infinity, w: 0, h: 0 };
+  const left = carX * scale - 3, right = (carX + carWidth) * scale + 3;
+  const top = carY * scale - 3, bottom = (carY + carHeight) * scale + 3;
+  for (let y = 0; y < H; y++) {
+    const row = Math.floor(y * frame.H / H) * frame.W;
+    for (let x = 0; x < W; x++) {
+      if (x >= left && x <= right && y >= top && y <= bottom) continue;
+      const pixel = y * W + x;
+      const k = (row + Math.floor(x * frame.W / W)) * 4;
+      const r = p[k], g = p[k + 1], b = p[k + 2];
+      // Turf islands are often green, but solid light and dark floor markers can also work.
+      if (g >= 38 && g > r * 1.12 + 2 && g > b * 1.22 + 5) mask[pixel] = 1;
+      else if (!distantMarkers && Math.min(r, g, b) >= 218) mask[pixel] = 2;
+      else if (!distantMarkers && Math.max(r, g, b) <= 45) mask[pixel] = 3;
+    }
+  }
+
+  function hasColoredKerb(x0, y0, x1, y1) {
+    const side = Math.max(3, Math.ceil((x1 - x0) * .4));
+    const depth = Math.max(2, Math.ceil((y1 - y0) * .8));
+    let red = 0, white = 0, left = 0, right = 0;
+    for (let y = Math.max(0, y0 - depth); y <= Math.min(H - 1, y1 + depth); y++) {
+      const row = Math.floor(y * frame.H / H) * frame.W;
+      for (let x = Math.max(0, x0 - side); x <= Math.min(W - 1, x1 + side); x++) {
+        if (x >= x0 && x <= x1 && y >= y0 && y <= y1) continue;
+        const k = (row + Math.floor(x * frame.W / W)) * 4;
+        const r = p[k], g = p[k + 1], b = p[k + 2];
+        if (r > 95 && r > g * 1.28 + 5 && r > b * 1.22 + 5) red++;
+        else if (Math.min(r, g, b) >= 150 && Math.max(r, g, b) - Math.min(r, g, b) <= 55) white++;
+        else continue;
+        if (x < x0) left++;
+        if (x > x1) right++;
+      }
+    }
+    return red >= 4 && white >= 4 && left >= 2 && right >= 2;
+  }
+
+  const candidates = [];
+  for (let start = 0; start < mask.length; start++) {
+    const color = mask[start];
+    if (!color) continue;
+    let count = 1;
+    region[0] = start;
+    mask[start] = 0;
+    let x0 = W, y0 = H, x1 = 0, y1 = 0;
+    let xSum = 0, ySum = 0, xx = 0, yy = 0, xy = 0;
+    for (let i = 0; i < count; i++) {
+      const pixel = region[i];
+      const x = pixel % W, y = Math.floor(pixel / W);
+      x0 = Math.min(x0, x); x1 = Math.max(x1, x);
+      y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+      xSum += x; ySum += y; xx += x * x; yy += y * y; xy += x * y;
+      for (const neighbor of [x ? pixel - 1 : -1, x + 1 < W ? pixel + 1 : -1, pixel - W, pixel + W]) {
+        if (mask[neighbor] !== color) continue;
+        mask[neighbor] = 0;
+        region[count++] = neighbor;
+      }
+    }
+    if (count < (distantMarkers ? 24 : 90) || count > mask.length * .08 ||
+        x1 - x0 < (distantMarkers ? 8 : 13) || y1 - y0 < (distantMarkers ? 2 : 8) ||
+        x0 < 2 || y0 < 2 || x1 >= W - 2 || y1 >= H - 2 ||
+        (x1 >= left && x0 <= right && y1 >= top && y0 <= bottom)) continue;
+
+    const cx = xSum / count, cy = ySum / count;
+    const a = xx / count - cx ** 2, b = yy / count - cy ** 2, c = xy / count - cx * cy;
+    const determinant = a * b - c * c;
+    if (determinant <= 0) continue;
+    let inside = 0;
+    for (let i = 0; i < count; i++) {
+      const dx = region[i] % W - cx, dy = Math.floor(region[i] / W) - cy;
+      if (b * dx * dx + a * dy * dy - 2 * c * dx * dy <= 4 * determinant) inside++;
+    }
+    const ellipseArea = 4 * Math.PI * Math.sqrt(determinant);
+    const intersection = Math.min(inside, ellipseArea);
+    const overlap = intersection / (count + ellipseArea - intersection);
+    const minOverlap = distantMarkers ? .84 : color === 1 ? .87 : .93;
+    if (overlap < minOverlap || (distantMarkers && !hasColoredKerb(x0, y0, x1, y1))) continue;
+    const points = [];
+    const stride = Math.max(1, Math.floor(count / 240));
+    for (let i = 0; i < count; i += stride) {
+      const pixel = region[i];
+      points.push([pixel % W, Math.floor(pixel / W)]);
+    }
+    const spread = Math.hypot(a - b, 2 * c);
+    const marker = {
+      x: (cx + .5) / scale,
+      y: (cy + .5) / scale,
+      radiusX: Math.sqrt(2 * (a + b + spread)) / scale,
+      radiusY: Math.sqrt(2 * (a + b - spread)) / scale,
+      rotation: .5 * Math.atan2(2 * c, a - b),
+    };
+    // Pixel rounding matters more for a marker only three or four rows high.
+    const maxError = distantMarkers && y1 - y0 >= 4 ? .10 : .14;
+    candidates.push({ points, marker, maxError, score: overlap + (color === 1 ? .08 : 0) });
+  }
+
+  function roundness(points, degrees) {
+    const guide = groundGuideForTilt(W, H, degrees);
+    const projection = createGroundProjection(guide.corners, guide.ratio);
+    if (!projection) return Infinity;
+    let xSum = 0, ySum = 0, xx = 0, yy = 0, xy = 0;
+    const point = {};
+    for (const [x, y] of points) {
+      if (!projection.toGround(x, y, point)) return Infinity;
+      xSum += point.x; ySum += point.y;
+      xx += point.x ** 2; yy += point.y ** 2; xy += point.x * point.y;
+    }
+    const count = points.length;
+    const a = xx - xSum ** 2 / count, b = yy - ySum ** 2 / count;
+    return Math.hypot(a - b, 2 * (xy - xSum * ySum / count)) / (a + b);
+  }
+
+  const estimates = [];
+  // The shorter axis limits how accurately a flattened circle can be measured.
+  candidates.sort((a, b) => b.marker.radiusY - a.marker.radiusY);
+  for (const { points, marker, score, maxError } of candidates) {
+    if (estimates.length && marker.radiusY < estimates[0].marker.radiusY * .9) break;
+    let angle = 0, error = Infinity;
+    function tryAngle(degrees) {
+      const current = roundness(points, degrees);
+      if (current < error) { error = current; angle = degrees; }
+    }
+    for (let degrees = 0; degrees <= 75; degrees += 3) tryAngle(degrees);
+    const coarse = angle;
+    for (let degrees = Math.max(0, coarse - 2); degrees <= Math.min(75, coarse + 2); degrees++) tryAngle(degrees);
+    if (error <= maxError) estimates.push({ angle, marker, score: score - error });
+  }
+  const best = estimates[0];
+  if (!best || estimates.some(other => Math.abs(best.score - other.score) < .045 && Math.abs(best.angle - other.angle) > 12)) return null;
+  return { angle: best.angle < 6 ? 0 : best.angle, marker: best.marker };
+}
+
+function findFloorSeams(luma, width, height, vertical) {
+  const length = vertical ? height : width;
+  const breadth = vertical ? width : height;
+  const stride = vertical ? 1 : width;
+  const midpoint = (length - 1) / 2;
+  const step = .025;
+  const maxSlopeBin = vertical ? 28 : 4;
+  const votes = new Uint16Array((2 * maxSlopeBin + 1) * breadth);
+  const ridges = new Uint8Array(length * breadth);
+  for (let along = 4; along < length - 4; along++) {
+    for (let across = 4; across < breadth - 4; across++) {
+      const index = vertical ? along * width + across : across * width + along;
+      // A grout line is darker on both sides of its center. A single shadow edge is insufficient.
+      const contrast = Math.min(luma[index - 3 * stride], luma[index + 3 * stride]) - luma[index];
+      if (contrast < 8) continue;
+      ridges[along * breadth + across] = contrast;
+      if (along % 2) continue;
+      for (let bin = -maxSlopeBin; bin <= maxSlopeBin; bin++) {
+        const center = Math.round(across - bin * step * (along - midpoint));
+        if (center > 1 && center < breadth - 2) votes[(bin + maxSlopeBin) * breadth + center]++;
+      }
+    }
+  }
+
+  const peaks = [];
+  for (let index = 0; index < votes.length; index++) {
+    if (votes[index] >= length * .11) peaks.push(index);
+  }
+  peaks.sort((a, b) => votes[b] - votes[a]);
+  const seams = [];
+  for (const peak of peaks.slice(0, 60)) {
+    const center = peak % breadth;
+    const slope = (Math.floor(peak / breadth) - maxSlopeBin) * step;
+    if (seams.some(seam => Math.abs(seam.center - center) < 7)) continue;
+
+    let count = 0, sumX = 0, sumY = 0, sumXX = 0, sumXY = 0;
+    let first = Infinity, last = 0;
+    const coverage = new Uint16Array(6);
+    for (let along = 4; along < length - 4; along++) {
+      const x = along - midpoint;
+      const guess = Math.round(center + slope * x);
+      let best = 0, position = 0;
+      for (let across = Math.max(4, guess - 2); across <= Math.min(breadth - 5, guess + 2); across++) {
+        const strength = ridges[along * breadth + across];
+        if (strength > best || (strength && strength === best && Math.abs(across - guess) < Math.abs(position - guess))) {
+          best = strength;
+          position = across;
+        }
+      }
+      if (!best) continue;
+      count++;
+      sumX += x; sumY += position; sumXX += x * x; sumXY += x * position;
+      first = Math.min(first, along);
+      last = along;
+      coverage[Math.floor(along * coverage.length / length)]++;
+    }
+    if (count < length * .36 || last - first < length * .56 ||
+        coverage.filter(samples => samples >= length * .04).length < 4) continue;
+    const fitSlope = (sumXY - sumX * sumY / count) / (sumXX - sumX ** 2 / count);
+    seams.push({ center: (sumY - fitSlope * sumX) / count, slope: fitSlope, first, last, score: count / length });
+    if (seams.length === 10) break;
+  }
+  return seams;
+}
+
+function estimateTileTilt({ W, H, scale, p }) {
+  if (!p?.length || Math.min(W, H) < 60) return null;
+  const luma = new Uint8Array(W * H);
+  for (let i = 0; i < luma.length; i++) {
+    const k = i * 4;
+    luma[i] = (77 * p[k] + 150 * p[k + 1] + 29 * p[k + 2]) >> 8;
+  }
+  const crossSeams = findFloorSeams(luma, W, H, false);
+  if (!crossSeams.length) return null;
+  const depthSeams = findFloorSeams(luma, W, H, true).sort((a, b) => a.center - b.center);
+  const midX = (W - 1) / 2, midY = (H - 1) / 2;
+  const focalLength = groundFocalLength(W, H);
+  const candidates = [];
+  for (const [index, left] of depthSeams.entries()) {
+    for (let rightIndex = index + 1; rightIndex < depthSeams.length; rightIndex++) {
+      const right = depthSeams[rightIndex];
+      const width = right.center - left.center;
+      if (width < W * .17) continue;
+      // In our camera model, the separation grows linearly with image y.
+      const convergence = (right.slope - left.slope) / width;
+      const sinTilt = convergence * focalLength;
+      if (sinTilt < -.025 || sinTilt > 1 ||
+          Math.abs(left.slope - convergence * (left.center - midX)) > .075) continue;
+      const cross = crossSeams.find(line => {
+        if (Math.abs(line.slope) > .065 || Math.abs(line.center - midY) > H * .32) return false;
+        return [left, right].every(depth => {
+          const x = depth.center + depth.slope * (line.center - midY);
+          const y = line.center + line.slope * (x - midX);
+          return x >= line.first - 5 && x <= line.last + 5 && y >= depth.first - 5 && y <= depth.last + 5;
+        });
+      });
+      if (!cross) continue;
+      const angle = Math.round(Math.asin(Math.min(Math.sin(75 * Math.PI / 180), Math.max(0, sinTilt))) * 180 / Math.PI);
+      candidates.push({ angle, left, right, cross, score: left.score + right.score + cross.score + width / W * .3 });
+    }
+  }
+  candidates.sort((a, b) => b.score - a.score);
+  const best = candidates[0];
+  if (!best || candidates.some(candidate => best.score - candidate.score < .25 && Math.abs(best.angle - candidate.angle) > 10)) return null;
+
+  const depthSegment = ({ center, slope, first, last }) => [first, last].map(y => ({ x: (center + slope * (y - midY)) / scale, y: y / scale }));
+  const { center, slope, first, last } = best.cross;
+  const crossSegment = [first, last].map(x => ({ x: x / scale, y: (center + slope * (x - midX)) / scale }));
+  return { angle: best.angle, marker: { segments: [depthSegment(best.left), depthSegment(best.right), crossSegment] } };
 }
 
 function fitGroundRectangle(sprite, mask, projection, workspace, includeUncertain = false) {
@@ -2231,9 +2539,10 @@ const detectionColors = ['#e4dccd', '#a0773e', '#517a79'];
 
 function trackingReading(track) {
   const sample = track.samples.at(-1);
-  if (!sample || sample.t !== track.lastAnalyzedAt) return [0, null];
+  const degrees = track.driftReading?.angle ?? null;
+  if (!sample || sample.t !== track.lastAnalyzedAt) return [0, degrees];
   const position = sample.zoomValid || sample.trackingValid;
-  return [position ? 2 : 1, sample.trackingValid && Number.isFinite(sample.drift) ? sample.drift : null];
+  return [position ? 2 : 1, sample.trackingValid && Number.isFinite(sample.drift) ? sample.drift : degrees];
 }
 
 function trackingVectors(track, crop) {
@@ -2281,7 +2590,7 @@ function createTrackingPlots(row, frames, duration) {
   let angleIndex = 0;
   let plottedMax;
   let previousAngle = null;
-  return (maxAngle, finished = false) => {
+  return (maxAngle, pendingAngleIndex, finished = false) => {
     const limit = frames.length - (finished ? 0 : 1);
     for (; detectionIndex < limit; detectionIndex++) {
       const { t, reading: [state] } = frames[detectionIndex];
@@ -2301,7 +2610,7 @@ function createTrackingPlots(row, frames, duration) {
       plot.fillStyle = '#345f5d';
     }
     plot.beginPath();
-    for (; angleIndex < limit; angleIndex++) {
+    for (; angleIndex < Math.min(limit, pendingAngleIndex); angleIndex++) {
       const { t, reading: [, degrees] } = frames[angleIndex];
       if (degrees !== null && Math.abs(degrees) <= maxAngle) {
         const x = t / duration * width;
@@ -2352,6 +2661,7 @@ function createCameraTimeline(section, duration, followZoom) {
   const trackingFrames = [];
   let maxAngle = 1;
   let previousAngleObservation = null;
+  let pendingAngleIndex = Infinity;
   let showTracking;
   let paintTracking;
   let nextTrackingAt = 0;
@@ -2372,17 +2682,35 @@ function createCameraTimeline(section, duration, followZoom) {
     detail.textContent = element.title;
   }
 
+  function resolveHeldAngles(nextAngle, observedAt) {
+    if (pendingAngleIndex === Infinity) return;
+    const previous = previousAngleObservation;
+    const span = previous ? observedAt - previous.t : 0;
+    const delta = previous && nextAngle !== null ? driftAngleDelta(nextAngle, previous.degrees) : Infinity;
+    const join = span > 0 && span <= driftAngleGapSeconds && Math.abs(delta) <= 16 + 180 * span;
+    for (let index = pendingAngleIndex; index < trackingFrames.length; index++) {
+      const frame = trackingFrames[index];
+      frame.reading[1] = join
+        ? driftAngleDelta(previous.degrees + Math.min(1, (frame.t - previous.t) / span) * delta, 0)
+        : null;
+    }
+    pendingAngleIndex = Infinity;
+  }
+
   return {
     record(time, crop, track) {
       if (time <= lastTime || time >= duration) return;
       lastTime = time;
       if (track) {
         const reading = trackingReading(track);
-        trackingFrames.push({ t: time, reading });
         const [, degrees] = reading;
         const observedAt = track.lastAnalyzedAt;
+        const held = track.driftReading?.held;
+        if (held) pendingAngleIndex = Math.min(pendingAngleIndex, trackingFrames.length);
+        else resolveHeldAngles(degrees, observedAt);
+        trackingFrames.push({ t: time, reading });
         const previous = previousAngleObservation;
-        if (observedAt !== previous?.t) {
+        if (!held && observedAt !== previous?.t) {
           // Require support from a neighboring observation before rescaling for a new peak.
           // Repeating one decoded frame cannot confirm a spike.
           if (degrees !== null && previous && observedAt - previous.t <= .18 &&
@@ -2394,7 +2722,7 @@ function createCameraTimeline(section, duration, followZoom) {
       }
       if (track && time >= nextTrackingAt) {
         prepareTracking();
-        paintTracking(maxAngle);
+        paintTracking(maxAngle, pendingAngleIndex);
         showTracking(time, trackingFrames.at(-1).reading, maxAngle);
         nextTrackingAt = time + .2;
       }
@@ -2426,7 +2754,8 @@ function createCameraTimeline(section, duration, followZoom) {
       if (current) paint(current, duration);
       if (!trackingFrames.length) return;
       prepareTracking();
-      paintTracking(maxAngle, true);
+      resolveHeldAngles(null, duration);
+      paintTracking(maxAngle, pendingAngleIndex, true);
       const { t, reading } = trackingFrames.at(-1);
       showTracking(t, reading, maxAngle);
     },
@@ -2441,7 +2770,7 @@ function createCameraTimeline(section, duration, followZoom) {
       const trackingPanel = replay.querySelector('.trackingTimeline');
       const showReplayTracking = createTrackingReadout(replay, duration);
       if (trackingFrames.length) {
-        createTrackingPlots(trackingPanel.querySelector('.trackingCar'), trackingFrames, duration)(maxAngle, true);
+        createTrackingPlots(trackingPanel.querySelector('.trackingCar'), trackingFrames, duration)(maxAngle, Infinity, true);
       }
       container.replaceChildren(replay);
       return time => {
@@ -2647,6 +2976,8 @@ const canSelectCar = () => workspacePhase === 'ready' || workspacePhase === 'com
 let selectedCar = null;
 let groundGuide = [];
 let groundProjection = null;
+let groundMarker = null;
+let groundAngleSet = false;
 let driveTrack = null;
 let cameraSchedule = null;
 let frameExportInProgress = false;
@@ -3020,20 +3351,38 @@ function draw(mediaTime, opacity = 1) {
     return;
   }
 
-  if (groundGuide.length) {
+  if (groundGuide.length || groundMarker) {
     o.save();
     o.strokeStyle = '#ffe691';
     o.shadowColor = '#122b24';
     o.shadowBlur = 3;
     o.lineWidth = 2;
-    o.beginPath();
-    for (const [index, point] of groundGuide.entries()) {
-      const { x, y } = screen(point);
-      if (index === 0) o.moveTo(x, y);
-      else o.lineTo(x, y);
+    if (groundGuide.length) {
+      o.beginPath();
+      for (const [index, point] of groundGuide.entries()) {
+        const { x, y } = screen(point);
+        if (index === 0) o.moveTo(x, y);
+        else o.lineTo(x, y);
+      }
+      o.closePath();
+      o.stroke();
     }
-    o.closePath();
-    o.stroke();
+    if (groundMarker) {
+      o.beginPath();
+      if (groundMarker.segments) {
+        for (const [start, end] of groundMarker.segments) {
+          const a = screen(start), b = screen(end);
+          o.moveTo(a.x, a.y);
+          o.lineTo(b.x, b.y);
+        }
+      } else {
+        const { width, height } = ov.getBoundingClientRect();
+        const scaleX = width / v.videoWidth, scaleY = height / v.videoHeight;
+        const { x, y, radiusX, radiusY, rotation } = groundMarker;
+        o.ellipse(x * scaleX, y * scaleY, radiusX * scaleX, radiusY * scaleY, rotation, 0, Math.PI * 2);
+      }
+      o.stroke();
+    }
     o.restore();
   }
 
@@ -3071,6 +3420,8 @@ $('file').onchange = async event => {
   selectedCar = null;
   groundGuide = [];
   groundProjection = null;
+  groundMarker = null;
+  groundAngleSet = false;
   $('groundAngle').value = '0';
   showGroundAngle(0);
   manualBoxStart = roi = null;
@@ -3086,6 +3437,14 @@ $('file').onchange = async event => {
   try {
     await loading;
     if (signal?.aborted) return;
+    try {
+      const frame = grabSelectionFrame();
+      applyEstimatedGroundAngle(frame);
+      if (!groundAngleSet) applyEstimatedGroundAngle(grabSelectionFrame(960), undefined, true);
+      if (!groundAngleSet) applyGroundEstimate(estimateTileTilt(frame));
+    } catch (error) {
+      console.warn('Could not estimate the initial tilt:', error);
+    }
     size();
     workspacePhase = 'ready';
     setMode('tap');
@@ -3126,21 +3485,40 @@ function ready() {
   $('groundAngle').disabled = !selectable;
   $('file').disabled = isExporting();
   $('analyze').disabled = !selectable || mode !== 'tap' || !selectedCar;
+  $('adjustOutput').hidden = !outputUrl;
   $('webm').disabled = !outputUrl || isExporting() || sharingOutputUrl === outputUrl;
   $('png').disabled = $('csv').disabled = !selectable || !driveTrack?.samples.length;
 }
 
-function showGroundAngle(angle) {
-  $('groundAngleValue').textContent = `${angle}°`;
-  $('groundAngle').setAttribute('aria-valuetext', angle ? `${angle}度` : '0度（補正なし）');
+function showGroundAngle(angle, estimated = false) {
+  $('groundAngleValue').textContent = `${angle}°${estimated ? '（自動）' : ''}`;
+  const degrees = angle ? `${angle}度` : '0度（補正なし）';
+  $('groundAngle').setAttribute('aria-valuetext', estimated ? `${degrees}、自動推定` : degrees);
 }
 
-$('groundAngle').oninput = () => {
-  const angle = Number($('groundAngle').value);
+function setGroundAngle(angle, estimated = false) {
+  groundAngleSet = true;
+  $('groundAngle').value = String(angle);
   const guide = angle > 0 ? groundGuideForTilt(v.videoWidth, v.videoHeight, angle) : null;
   groundGuide = guide?.corners ?? [];
   groundProjection = guide ? createGroundProjection(guide.corners, guide.ratio) : null;
-  showGroundAngle(angle);
+  showGroundAngle(angle, estimated);
+}
+
+function applyEstimatedGroundAngle(frame, carBox, distantMarkers = false) {
+  if (!frame || groundAngleSet) return;
+  applyGroundEstimate(estimateGroundTilt(frame, carBox, distantMarkers));
+}
+
+function applyGroundEstimate(estimate) {
+  if (!estimate) return;
+  groundMarker = estimate.marker;
+  // A shallower correction reduces distortion of the detected car rectangle.
+  setGroundAngle(Math.max(0, estimate.angle - 10), true);
+}
+
+$('groundAngle').oninput = () => {
+  setGroundAngle(Number($('groundAngle').value));
   refreshSelectedCarRectangle();
   draw();
 };
@@ -3152,8 +3530,8 @@ function refreshSelectedCarRectangle() {
     : null;
 }
 
-function grabSelectionFrame() {
-  const scale = Math.min(1, 360 / Math.max(v.videoWidth, v.videoHeight));
+function grabSelectionFrame(longEdge = 360) {
+  const scale = Math.min(1, longEdge / Math.max(v.videoWidth, v.videoHeight));
   return grab(Math.max(1, Math.round(v.videoWidth * scale)));
 }
 
@@ -3189,7 +3567,7 @@ function captureSelectionImage(frame, car) {
   return { sprite, mask };
 }
 
-function confirmCar(box, heading, length, shape, sprite, cropOrigin, mask) {
+function confirmCar(box, heading, length, shape, sprite, cropOrigin, mask, frame) {
   releaseSelectedCar(selectedCar);
   selectedCar = {
     box: { ...box }, heading, sprite, mask, time: v.currentTime,
@@ -3197,6 +3575,7 @@ function confirmCar(box, heading, length, shape, sprite, cropOrigin, mask) {
     introSprite: sprite && cropOrigin ? captureIntroSprite(v, sprite, cropOrigin.x, cropOrigin.y) : null,
     shape: { length, breadth: shape?.breadth ?? Math.min(box.w, box.h, length * .72) },
   };
+  applyEstimatedGroundAngle(frame, box);
   refreshSelectedCarRectangle();
   roi = selectedCar.box;
   setMode('tap');
@@ -3244,7 +3623,7 @@ async function detectCarAt(tap) {
     const h = Math.min(v.videoHeight, (car.top + car.h + padY) / s) - y;
     const { sprite, mask } = captureSelectionImage(reference, car);
     confirmCar({ x, y, w, h }, car.heading, car.length, { length: car.length, breadth: car.breadth },
-      sprite, { x: car.left / s, y: car.top / s }, mask);
+      sprite, { x: car.left / s, y: car.top / s }, mask, reference);
   } catch (error) {
     if (signal?.aborted) return;
     console.warn(error);
@@ -3298,7 +3677,7 @@ ov.onpointerup = event => {
     const heading = rectangle?.heading ?? estimateBodyAxis(frame, center, roi);
     const mask = capture.mask;
     const cropOrigin = mask ? { x: (mask.x - mask.w / 2) / frame.scale, y: (mask.y - mask.h / 2) / frame.scale } : null;
-    confirmCar(roi, heading, rectangle?.length ?? Math.max(roi.w, roi.h) * .88, rectangle, sprite, cropOrigin, mask);
+    confirmCar(roi, heading, rectangle?.length ?? Math.max(roi.w, roi.h) * .88, rectangle, sprite, cropOrigin, mask, frame);
   } catch (error) {
     console.warn(error);
     roi = selectedCar?.box ?? null;
@@ -3536,6 +3915,13 @@ outputVideo.onerror = () => {
   }
 };
 
+$('adjustOutput').onclick = () => {
+  if (!outputUrl) return;
+  outputVideo.pause();
+  $('groundAngle').focus({ preventScroll: true });
+  scrollToPreview($('groundSetup'));
+};
+
 function usesMobileSaveMenu() {
   return navigator.userAgentData?.mobile || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
     (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -3593,6 +3979,7 @@ function createDriveTracker(interval) {
   };
   driveTrack = track;
   const observeCar = createCarObserver(track, interval);
+  const filterDriftAngle = createDriftAngleFilter();
   const measureOrientation = createCarOrientation(heading);
   const measureGroundOrientation = groundProjection
     ? createGroundOrientation(groundProjection, selectedCar) : null;
@@ -3601,7 +3988,10 @@ function createDriveTracker(interval) {
     const frame = grab(640, source);
     track.lastAnalyzedAt = time;
     const car = observeCar(frame);
-    if (!car) return;
+    if (!car) {
+      track.driftReading = filterDriftAngle(time, null);
+      return;
+    }
     const carLength = track.shape.length;
     const previous = track.samples.at(-1);
     const priorHeading = previous?.heading ?? track.heading;
@@ -3615,7 +4005,7 @@ function createDriveTracker(interval) {
     const corrected = measureGroundOrientation?.(sprite, track.mask, center, time);
     const pose = corrected ?? measureOrientation(orientationRectangle, measuredTravel, time);
     const heading = pose.heading ?? priorHeading;
-    const { drift, frontValid } = pose;
+    const { frontValid } = pose;
     const dx = previous ? center.x - previous.x : 0;
     const dy = previous ? center.y - previous.y : 0;
     const vx = dx / elapsed, vy = dy / elapsed;
@@ -3624,6 +4014,8 @@ function createDriveTracker(interval) {
     const travel = previewTravel ?? previous?.travel ?? heading;
     const pathDistance = (previous?.pathDistance ?? 0) + Math.hypot(dx, dy);
     const trackingValid = sprite !== null && previewTravel !== undefined;
+    track.driftReading = filterDriftAngle(time, trackingValid ? pose.drift : null);
+    const drift = trackingValid ? track.driftReading.angle : null;
     const inFrame = center.x >= 0 && center.x < v.videoWidth && center.y >= 0 && center.y < v.videoHeight;
     const zoomValid = detected?.apparentLength !== undefined && inFrame;
     let detectedRectangle = detected;

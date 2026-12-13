@@ -412,11 +412,19 @@ function draw(mediaTime, opacity = 1) {
       o.stroke();
     }
     if (groundMarker) {
-      const { width, height } = ov.getBoundingClientRect();
-      const scaleX = width / v.videoWidth, scaleY = height / v.videoHeight;
-      const { x, y, radiusX, radiusY, rotation } = groundMarker;
       o.beginPath();
-      o.ellipse(x * scaleX, y * scaleY, radiusX * scaleX, radiusY * scaleY, rotation, 0, Math.PI * 2);
+      if (groundMarker.segments) {
+        for (const [start, end] of groundMarker.segments) {
+          const a = screen(start), b = screen(end);
+          o.moveTo(a.x, a.y);
+          o.lineTo(b.x, b.y);
+        }
+      } else {
+        const { width, height } = ov.getBoundingClientRect();
+        const scaleX = width / v.videoWidth, scaleY = height / v.videoHeight;
+        const { x, y, radiusX, radiusY, rotation } = groundMarker;
+        o.ellipse(x * scaleX, y * scaleY, radiusX * scaleX, radiusY * scaleY, rotation, 0, Math.PI * 2);
+      }
       o.stroke();
     }
     o.restore();
@@ -474,8 +482,10 @@ $('file').onchange = async event => {
     await loading;
     if (signal?.aborted) return;
     try {
-      applyEstimatedGroundAngle(grabSelectionFrame());
+      const frame = grabSelectionFrame();
+      applyEstimatedGroundAngle(frame);
       if (!groundAngleSet) applyEstimatedGroundAngle(grabSelectionFrame(960), undefined, true);
+      if (!groundAngleSet) applyGroundEstimate(estimateTileTilt(frame));
     } catch (error) {
       console.warn('Could not estimate the initial tilt:', error);
     }
@@ -541,7 +551,10 @@ function setGroundAngle(angle, estimated = false) {
 
 function applyEstimatedGroundAngle(frame, carBox, distantMarkers = false) {
   if (!frame || groundAngleSet) return;
-  const estimate = estimateGroundTilt(frame, carBox, distantMarkers);
+  applyGroundEstimate(estimateGroundTilt(frame, carBox, distantMarkers));
+}
+
+function applyGroundEstimate(estimate) {
   if (!estimate) return;
   groundMarker = estimate.marker;
   // A shallower correction reduces distortion of the detected car rectangle.
