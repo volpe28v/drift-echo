@@ -70,8 +70,10 @@ function createTrackingPlots(row, frames, duration, comparison = null) {
   let angleIndex = 0;
   let plottedMax;
   let previousAngle = null;
+  const paintDirections = createDirectionPlots(row, frames, duration, width);
   return (maxAngle, pendingAngleIndex, finished = false) => {
     const limit = frames.length - (finished ? 0 : 1);
+    paintDirections(limit);
     for (; detectionIndex < limit; detectionIndex++) {
       const { t, reading: [state] } = frames[detectionIndex];
       const x = t / duration * width;
@@ -112,6 +114,67 @@ function createTrackingPlots(row, frames, duration, comparison = null) {
       }
     }
     plot.stroke();
+  };
+}
+
+function createDirectionPlots(row, frames, duration, width) {
+  const panel = row.querySelector('.directionPlots');
+  panel.hidden = true;
+  let frameIndex = 0;
+  const plots = [
+    ['travel', '.travelDirectionPlot', '#1676d2'],
+    ['front', '.frontDirectionPlot', '#de7517'],
+  ].map(([key, selector, color]) => {
+    const canvas = row.querySelector(selector);
+    canvas.width = width;
+    canvas.height = 72;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#c4b8a4';
+    ctx.fillRect(0, canvas.height / 2, width, 1);
+    ctx.fillStyle = ctx.strokeStyle = color;
+    const yAt = degrees => canvas.height / 2 - degrees / 180 * (canvas.height / 2 - 3);
+    const previous = [null, null];
+    return limit => {
+      for (const [series, corrected] of [false, true].entries()) {
+        ctx.globalAlpha = corrected ? 1 : .6;
+        ctx.lineWidth = corrected ? 2.5 : 2;
+        ctx.setLineDash(corrected ? [] : [4, 3]);
+        ctx.beginPath();
+        for (let index = frameIndex; index < limit; index++) {
+          const { t, directions } = frames[index];
+          const radians = corrected ? directions?.corrected?.[key] : directions?.[key];
+          const last = previous[series];
+          previous[series] = null;
+          if (!Number.isFinite(radians)) continue;
+          panel.hidden = false;
+          const degrees = driftAngleDelta(toDegrees(radians), 0);
+          const x = t / duration * width;
+          const y = yAt(degrees);
+          if (!last || t - last.t > .16) {
+            ctx.fillRect(x, y, 2, 2);
+          } else {
+            ctx.moveTo(last.x, yAt(last.degrees));
+            if (Math.abs(degrees - last.degrees) > 180) {
+              // A continuous crossing at ±180° re-enters on the opposite edge.
+              const delta = driftAngleDelta(degrees, last.degrees);
+              const edge = delta >= 0 ? 180 : -180;
+              const fraction = delta ? (edge - last.degrees) / delta : 0;
+              const edgeX = last.x + (x - last.x) * fraction;
+              ctx.lineTo(edgeX, yAt(edge));
+              ctx.moveTo(edgeX, yAt(-edge));
+            }
+            ctx.lineTo(x, y);
+          }
+          previous[series] = { t, x, degrees };
+        }
+        ctx.stroke();
+      }
+    };
+  });
+  return limit => {
+    if (limit <= frameIndex) return;
+    for (const paint of plots) paint(limit);
+    frameIndex = limit;
   };
 }
 

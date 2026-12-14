@@ -56,7 +56,9 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
       return { width: 300, height: 150, marks, lineStyles, highlightColors, points, getContext: () => plot };
     }
     const angle = createAnglePlot(), originalAngle = createAnglePlot();
+    const travelDirection = createAnglePlot(), frontDirection = createAnglePlot();
     const parts = { '.trackingValue': value, '.detectionPlot': detection, '.anglePlot': angle, '.rawAnglePlot': originalAngle,
+      '.directionPlots': { hidden: true }, '.travelDirectionPlot': travelDirection, '.frontDirectionPlot': frontDirection,
       '.rawAnglePanel': { hidden: true }, '.correctedAngleLabel': { hidden: true }, '.previousAngleKey': { hidden: true },
       '.angleChanges': { hidden: true }, '.angleChangedCount': {}, '.angleInferredCount': {} };
     const trackingRow = { querySelector: selector => parts[selector] };
@@ -64,7 +66,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
     const trackingPanel = {
       hidden: true,
       querySelector(selector) { return selector === '.trackingCar' ? trackingRow : trackingTime; },
-      querySelectorAll: () => [detection, originalAngle, angle],
+      querySelectorAll: () => [detection, originalAngle, angle, travelDirection, frontDirection],
     };
     return {
       hidden: true,
@@ -1818,6 +1820,42 @@ test('direction-first analysis separates trajectory and heading errors and prese
   assert.equal(result[29].travel, null);
 });
 
+test('the fitted floor trajectory stabilizes the travel tangent and respects stops', () => {
+  const { trajectoryTravel, analysisTravel, driftAngleDelta } = runInContext(
+    trackingSource + driftAnalysisSource + '\n({ trajectoryTravel, analysisTravel, driftAngleDelta })', createContext({}),
+  );
+  let seed = 371;
+  function coordinateNoise() {
+    seed = (1664525 * seed + 1013904223) >>> 0;
+    return seed / 2 ** 32 * 2 - 1;
+  }
+  const frames = Array.from({ length: 90 }, (_, i) => {
+    const t = i / 30 + (i % 2) * .002;
+    const phase = t * 1.5;
+    return { t, truth: phase * 180 / Math.PI + 90, observation: {
+      x: 30 * Math.cos(phase) + coordinateNoise(), y: 30 * Math.sin(phase) + coordinateNoise(),
+      length: 35, travel: null, stopped: false,
+    } };
+  });
+  let previousError = 0, fittedError = 0, samples = 0;
+  for (let i = 5; i < frames.length - 5; i++) {
+    const previous = analysisTravel(frames, i, true), fitted = trajectoryTravel(frames, i);
+    if (!Number.isFinite(previous) || !Number.isFinite(fitted)) continue;
+    const { truth } = frames[i];
+    previousError += driftAngleDelta(previous, truth) ** 2;
+    fittedError += driftAngleDelta(fitted, truth) ** 2;
+    samples++;
+  }
+  assert.ok(samples > 70);
+  assert.ok(fittedError < previousError * .5);
+  frames[40].observation.stopped = true;
+  assert.equal(trajectoryTravel(frames, 40), null);
+  assert.equal(trajectoryTravel(frames, 41), undefined);
+
+  const stationary = frames.map(frame => ({ ...frame, observation: { ...frame.observation, x: 100, y: 100, stopped: false } }));
+  assert.equal(trajectoryTravel(stationary, 40), null);
+});
+
 test('consecutive forward readings prevent a supported car front from being reversed', () => {
   const analyze = runInContext(trackingSource + driftAnalysisSource + '\nanalyzeDriftDirections', createContext({}));
   const frames = Array.from({ length: 38 }, (_, i) => {
@@ -1848,6 +1886,25 @@ test('consistent travel helps recover an isolated reversed-front segment without
   assert.ok(analyze(backwards).every(point => Math.abs(point.angle - 146) < 1));
 });
 
+test('a predicted front does not turn a rejected rectangular axis into a measured heading', () => {
+  const { analyzeDriftDirections, createCarOrientation } = runInContext(
+    trackingSource + driftAnalysisSource + '\n({ analyzeDriftDirections, createCarOrientation })', createContext({}),
+  );
+  const toRadians = degrees => degrees * Math.PI / 180;
+  const orient = createCarOrientation(toRadians(20));
+  const frames = Array.from({ length: 24 }, (_, i) => {
+    const t = i / 30;
+    const axis = i === 12 || i === 13 ? 102 : 20;
+    const pose = orient({ heading: toRadians(axis) }, 0, t);
+    return { t, observation: { ...driftObservation(t, pose.drift), axis, frontMeasured: pose.frontMeasured, aspectRatio: 1.8 } };
+  });
+  assert.ok(Math.abs(frames[12].observation.raw - 20) < .01);
+  assert.equal(frames[12].observation.frontMeasured, false);
+  const result = analyzeDriftDirections(frames);
+  assert.ok(result.slice(12, 14).every(point => point.inferred && Math.abs(point.angle - 20) < 1));
+  assert.equal(result[14].inferred, false);
+});
+
 test('ambiguous front observations only fill in between two supported directions', () => {
   const analyze = runInContext(trackingSource + driftAnalysisSource + '\nanalyzeDriftDirections', createContext({}));
   const angles = [-29, -31, -33, -35, 144, 142, -39, -41, -43, -45];
@@ -1866,6 +1923,35 @@ test('ambiguous front observations only fill in between two supported directions
   // With the same rectangular axis on both sides, reliable near-side data can resolve the front.
   const resultWithReverse = analyze(compromised);
   assert.ok(resultWithReverse.slice(4, 6).every(point => point.angle === null || Math.abs(point.angle) < 90));
+});
+
+test('stable travel bridges a weak front run without flattening a supported cutback', () => {
+  const analyze = runInContext(trackingSource + driftAnalysisSource + '\nanalyzeDriftDirections', createContext({}));
+  const frames = Array.from({ length: 30 }, (_, i) => {
+    const t = i / 30;
+    const weak = i >= 9 && i <= 17;
+    const raw = weak ? 11 + 4 * (i - 9) : -34 + i * .4;
+    return { t, observation: { ...driftObservation(t, raw), aspectRatio: weak ? (i === 13 ? 1.18 : 1.35) : 1.7 } };
+  });
+  const result = analyze(frames);
+  assert.ok(result.slice(9, 18).every(point => point.inferred && Math.abs(point.travel) < 1 &&
+    Math.abs(point.heading - (-34 + 13 * .4)) < 4));
+  assert.equal(result[12].raw, 23);
+  assert.ok(!result[8].inferred && !result[18].inferred);
+
+  const interrupted = frames.map((frame, i) => i === 13 ? {
+    ...frame, observation: { ...frame.observation, stopped: true },
+  } : frame);
+  const stopped = analyze(interrupted);
+  assert.equal(stopped[13].angle, null);
+  assert.ok(!stopped.slice(9, 18).some(point => point.inferred));
+
+  const cutback = frames.map(({ t }, i) => ({
+    t, observation: { ...driftObservation(t, Math.max(-35, Math.min(35, (i - 13) * 7))), aspectRatio: 1.7 },
+  }));
+  const changing = analyze(cutback);
+  assert.ok(changing[10].angle < -15 && changing[16].angle > 15);
+  assert.ok(changing.slice(9, 18).every(point => !point.inferred));
 });
 
 test('the finished graphs separate original and corrected angles on a shared scale and replay cursor', () => {
@@ -1903,6 +1989,40 @@ test('the finished graphs separate original and corrected angles on a shared sca
   replay(.08);
   assert.equal(row.querySelector('.trackingValue').textContent, '位置あり　検出 —　補完 +37°');
   assert.match(container.child.querySelector('.trackingTime').textContent, /−145°〜\+145°/);
+});
+
+test('direction graphs show raw and corrected vectors and split a continuous 180-degree crossing at the edges', () => {
+  const app = createApp();
+  const timeline = app.startLiveCameraTimeline();
+  const track = { shape: { length: 30 }, samples: [] };
+  function record(t, travel, heading) {
+    track.lastAnalyzedAt = t;
+    track.samples = [{ t, x: 30, y: 30, travel: travel * Math.PI / 180,
+      heading: heading * Math.PI / 180, frontValid: true, travelValid: true,
+      correctedDirections: { travel: travel * Math.PI / 180, front: 0 } }];
+    timeline.record(t, null, track);
+  }
+  record(0, 175, 30);
+  record(.04, -175, 40);
+  track.lastAnalyzedAt = .08;
+  timeline.record(.08, null, track);
+  record(.12, -160, 50);
+  timeline.finish();
+  const output = app.element('outputDiagnostics');
+  const sync = timeline.mountReplay(output);
+  const row = output.child.querySelector('.trackingTimeline').querySelector('.trackingCar');
+  assert.equal(row.querySelector('.directionPlots').hidden, false);
+  const travel = row.querySelector('.travelDirectionPlot');
+  assert.ok(travel.points.some(point => point.y === 3));
+  assert.ok(travel.points.some(point => point.y === 69));
+  assert.equal(travel.marks.length, 4);
+  const front = row.querySelector('.frontDirectionPlot');
+  assert.ok(front.points.some(point => point.y === 36));
+  assert.ok(front.points.some(point => point.y < 36));
+  assert.ok(front.lineStyles.some(style => style.length));
+  assert.ok(front.lineStyles.some(style => !style.length));
+  sync(.04);
+  assert.ok(parseFloat(output.child.style['--tracking-cursor']) > 0);
 });
 
 test('the completed replay shows the detected rectangle at the current crop even without direction arrows', () => {

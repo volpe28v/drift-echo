@@ -233,7 +233,7 @@ function createCarOrientation(initialHeading) {
     if (!pose.reliable) {
       const frontValid = locked && time - front.t <= predictionLimit;
       const drift = frontValid && travel !== undefined ? angleFromTravel(pose.heading) : null;
-      return { heading: pose.heading, drift, frontValid };
+      return { heading: pose.heading, drift, frontValid, frontMeasured: false };
     }
 
     front = { heading: pose.heading, t: time, turnRate: pose.turnRate };
@@ -269,7 +269,7 @@ function createCarOrientation(initialHeading) {
       }
     }
     const drift = locked && travel !== undefined ? angleFromTravel(front.heading) : null;
-    return { heading: front.heading, drift, frontValid: locked };
+    return { heading: front.heading, drift, frontValid: locked, frontMeasured: locked };
   };
 }
 

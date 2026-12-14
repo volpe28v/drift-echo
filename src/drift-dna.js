@@ -1337,6 +1337,7 @@ function createDriveTracker(interval, { analysisOnly = false } = {}) {
       aspectRatio: geometry.aspectRatio,
       axis: Number.isFinite(geometry.axis) ? toDegrees(geometry.axis) : null,
       travel: Number.isFinite(geometry.travel) ? toDegrees(geometry.travel) : null,
+      frontMeasured: pose.frontMeasured,
       raw: Number.isFinite(geometry.axis) && Number.isFinite(pose.drift) ? pose.drift : null,
       stopped: geometry.travel === undefined && previous !== undefined && elapsed <= .18 && speed <= Math.max(9, carLength * .45),
     } : null;

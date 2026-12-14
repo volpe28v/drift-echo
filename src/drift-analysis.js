@@ -33,6 +33,80 @@ function analysisTravel(frames, index, preferTrajectory) {
   return localTurn <= 32 ? centered : travel;
 }
 
+function fitTrajectoryPosition(points) {
+  let total = 0, timeSum = 0, squaredSum = 0, cubeSum = 0, fourthSum = 0;
+  let xSum = 0, ySum = 0, timeX = 0, timeY = 0, squaredX = 0, squaredY = 0;
+  for (const { time, x, y, weight } of points) {
+    const squared = time * time;
+    total += weight;
+    timeSum += weight * time;
+    squaredSum += weight * squared;
+    cubeSum += weight * squared * time;
+    fourthSum += weight * squared * squared;
+    xSum += weight * x;
+    ySum += weight * y;
+    timeX += weight * time * x;
+    timeY += weight * time * y;
+    squaredX += weight * squared * x;
+    squaredY += weight * squared * y;
+  }
+  // Fit x(t) and y(t) to quadratics with the same time samples and weights.
+  const variance = squaredSum - timeSum ** 2 / total;
+  const covariance = cubeSum - timeSum * squaredSum / total;
+  const squaredVariance = fourthSum - squaredSum ** 2 / total;
+  const determinant = variance * squaredVariance - covariance ** 2;
+  if (determinant <= 1e-8) return null;
+  function coefficients(sum, first, second) {
+    const timeCovariance = first - timeSum * sum / total;
+    const squaredCovariance = second - squaredSum * sum / total;
+    const velocity = (timeCovariance * squaredVariance - squaredCovariance * covariance) / determinant;
+    const bend = (variance * squaredCovariance - covariance * timeCovariance) / determinant;
+    return { velocity, bend, position: (sum - velocity * timeSum - bend * squaredSum) / total };
+  }
+  return { x: coefficients(xSum, timeX, squaredX), y: coefficients(ySum, timeY, squaredY) };
+}
+
+function trajectoryTravel(frames, index) {
+  const frame = frames[index];
+  const point = frame.observation;
+  if (!point || point.stopped) return null;
+  const before = nearbyPosition(frames, index, -1), after = nearbyPosition(frames, index, 1);
+  if (!before || !after) return undefined;
+  const { x, y, length } = point;
+  const entering = Math.atan2(y - before.y, x - before.x);
+  const leaving = Math.atan2(after.y - y, after.x - x);
+  const turn = Math.abs(driftAngleDelta(toDegrees(leaving), toDegrees(entering)));
+  const radius = turn > 35 ? .10 : .15;
+  const points = [{ time: 0, x: 0, y: 0, weight: 1 }];
+  for (const direction of [-1, 1]) {
+    const count = points.length;
+    let previousTime = frame.t;
+    for (let i = index + direction; i >= 0 && i < frames.length; i += direction) {
+      const next = frames[i];
+      const time = (next.t - frame.t) / radius;
+      if (Math.abs(time) > 1 || next.observation?.stopped || Math.abs(next.t - previousTime) > .10) break;
+      if (!next.observation) continue;
+      points.push({ time, x: next.observation.x - x, y: next.observation.y - y, weight: 1 - .55 * Math.abs(time) });
+      previousTime = next.t;
+    }
+    if (points.length - count < 2) return undefined;
+  }
+
+  const initial = fitTrajectoryPosition(points);
+  if (!initial) return undefined;
+  const residuals = points.map(({ time, x, y }) => {
+    const estimate = axis => axis.position + time * (axis.velocity + time * axis.bend);
+    return Math.hypot(x - estimate(initial.x), y - estimate(initial.y));
+  });
+  const sorted = residuals.slice().sort((a, b) => a - b);
+  const cutoff = Math.max(.65, length * .025, sorted[Math.floor(sorted.length / 2)] * 2.5);
+  for (const [i, sample] of points.entries()) sample.weight *= Math.min(1, cutoff / Math.max(cutoff, residuals[i]));
+  const refined = fitTrajectoryPosition(points) ?? initial;
+  const vx = refined.x.velocity / radius, vy = refined.y.velocity / radius;
+  if (Math.hypot(vx, vy) < Math.max(6, length * .3)) return null;
+  return toDegrees(Math.atan2(vy, vx));
+}
+
 function supportedFrontAnchor(section, frames, index, observedHeadings) {
   const heading = observedHeadings[index];
   if (heading === null) return null;
@@ -279,7 +353,9 @@ function hasReliableGapEdges(frames, result, start, end) {
 }
 
 function frontObservationIsAmbiguous(observation) {
-  return Boolean(observation) && (!Number.isFinite(observation.raw) || !Number.isFinite(observation.axis) ||
+  // Tracking can temporarily display a predicted front after rejecting the measured rectangle.
+  return Boolean(observation) && (observation.frontMeasured === false ||
+    !Number.isFinite(observation.raw) || !Number.isFinite(observation.axis) ||
     (Number.isFinite(observation.aspectRatio) && observation.aspectRatio < 1.25));
 }
 
@@ -303,6 +379,49 @@ function canResolveAmbiguousFront(frames, result, start, end) {
     gapEdgeEvidence(frames, result, start, -1).supported && gapEdgeEvidence(frames, result, end, 1).supported &&
     frontChange <= Math.min(90, 18 + 300 * span) && travelChange <= Math.min(85, 16 + 300 * span) &&
     driftChange <= Math.min(85, 18 + 300 * span);
+}
+
+function repairUnstableFrontRuns(frames, result, travel) {
+  const maxSpan = .55;
+  const maxFrameGap = .12;
+  const reliable = frames.map(({ observation }, i) => Number.isFinite(result[i].heading) && !result[i].inferred &&
+    !frontObservationIsAmbiguous(observation) && frontObservationWeight(observation) >= .75);
+  const supported = (i, neighbor) => reliable[i] && reliable[neighbor] &&
+    Math.abs(frames[i].t - frames[neighbor].t) <= maxFrameGap &&
+    Math.abs(driftAngleDelta(result[i].angle, result[neighbor].angle)) <= 16;
+  let start = -1;
+  for (let end = 0; end < frames.length; end++) {
+    if (frames[end].observation?.stopped || !Number.isFinite(travel[end]) ||
+        (end > 0 && frames[end].t - frames[end - 1].t > maxFrameGap)) start = -1;
+    if (!reliable[end]) continue;
+    if (start >= 0 && end - start > 1 && supported(end, end + 1)) {
+      const span = frames[end].t - frames[start].t;
+      const turn = driftAngleDelta(travel[end], travel[start]);
+      const driftChange = driftAngleDelta(result[end].angle, result[start].angle);
+      if (span <= maxSpan && Math.abs(turn) <= 60 && Math.abs(driftChange) <= 35) {
+        let stableTravel = true, deviates = false;
+        for (let i = start + 1; i < end; i++) {
+          const elapsed = frames[i].t - frames[i - 1].t;
+          const progress = (frames[i].t - frames[start].t) / span;
+          stableTravel &&= Math.abs(driftAngleDelta(travel[i], travel[i - 1])) <= 6 + 170 * elapsed &&
+            Math.abs(driftAngleDelta(travel[i], travel[start] + turn * progress)) <= 16;
+          deviates ||= Number.isFinite(result[i].angle) &&
+            Math.abs(driftAngleDelta(result[i].angle, result[start].angle + driftChange * progress)) >= 24;
+        }
+        if (stableTravel && deviates &&
+            Math.abs(driftAngleDelta(travel[end], travel[end - 1])) <= 6 + 170 * (frames[end].t - frames[end - 1].t) &&
+            canBridgeAngleGap(frames, start, end)) {
+          const driftAt = directionCurve(frames, result, start, end, 'angle');
+          for (let i = start + 1; i < end; i++) {
+            const angle = driftAngleDelta(driftAt((frames[i].t - frames[start].t) / span), 0);
+            result[i] = { ...result[i], angle, heading: driftAngleDelta(travel[i] + angle, 0),
+              travel: travel[i], inferred: true };
+          }
+        }
+      }
+    }
+    start = supported(end, end - 1) ? end : -1;
+  }
 }
 
 function directionCurve(frames, result, start, end, key) {
@@ -369,7 +488,10 @@ function smoothDriftAnalysis(frames, result) {
 
 function analyzeDriftFrames(frames, { refineDirections = false } = {}) {
   let result = frames.map(({ observation }) => ({ raw: observation?.raw ?? null, angle: null, inferred: false }));
-  const travel = frames.map((_, index) => analysisTravel(frames, index, refineDirections));
+  const travel = frames.map((_, index) => {
+    const refined = refineDirections ? trajectoryTravel(frames, index) : undefined;
+    return refined === undefined ? analysisTravel(frames, index, refineDirections) : refined;
+  });
   let section = [];
   for (const [index, { observation }] of frames.entries()) {
     const previous = section.at(-1);
@@ -386,6 +508,7 @@ function analyzeDriftFrames(frames, { refineDirections = false } = {}) {
   }
   chooseAnalysisFronts(section, frames, result, refineDirections);
 
+  if (refineDirections) repairUnstableFrontRuns(frames, result, travel);
   suppressDriftSpikes(frames, result);
   suppressIsolatedDriftRuns(frames, result);
   removeUnreliableGapEdges(frames, result);

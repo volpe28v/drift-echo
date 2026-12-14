@@ -151,6 +151,16 @@
           <span class="anglePlotKey"><span class="previousAngleKey" hidden>灰色は従来の補正 · </span>破線は補完</span>
         </div>
         <div class="trackingPlotArea"><canvas class="anglePlot" aria-hidden="true"></canvas></div>
+        <div class="directionPlots" hidden>
+          <div class="anglePlotLabel">
+            <span>画面上の向き（−180°〜+180°）</span>
+            <span class="anglePlotKey">破線は検出値・実線は補正後</span>
+          </div>
+          <div class="anglePlotLabel travelDirectionLabel">進行方向</div>
+          <div class="trackingPlotArea"><canvas class="travelDirectionPlot" role="img" aria-label="進行方向の時系列グラフ"></canvas></div>
+          <div class="anglePlotLabel frontDirectionLabel">車体前方</div>
+          <div class="trackingPlotArea"><canvas class="frontDirectionPlot" role="img" aria-label="車体前方の時系列グラフ"></canvas></div>
+        </div>
       </div>
     </div>
   </div>

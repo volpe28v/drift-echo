@@ -411,7 +411,7 @@ function createGroundOrientation(projection, car, startFromObservedHeading = fal
     }
     const pose = measureOrientation(rectangle, travel, time, projectedAlignment);
     const heading = toImageAngle(pose.heading);
-    return { heading, frontValid: pose.frontValid && heading !== undefined, drift: pose.drift,
+    return { heading, frontValid: pose.frontValid && heading !== undefined, frontMeasured: pose.frontMeasured, drift: pose.drift,
       travel: imageTravel, corners: rectangle?.corners,
       angleGeometry: { x: point.x, y: point.y, length: rectangle?.length ?? groundLength,
         aspectRatio: rectangle && rectangle.length / rectangle.breadth, axis: rectangle?.heading, travel } };
