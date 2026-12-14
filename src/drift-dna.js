@@ -1,4 +1,4 @@
-(()=>{const $=id=>document.getElementById(id),v=$('video'),ov=$('overlay'),o=ov.getContext('2d'),cv=document.createElement('canvas'),cx=cv.getContext('2d',{willReadFrequently:true}),pendingVideoFrames=new Set(),nativeVideoFrameCallback=v.requestVideoFrameCallback?.bind(v);if(nativeVideoFrameCallback)v.requestVideoFrameCallback=callback=>{let id=nativeVideoFrameCallback((...args)=>{pendingVideoFrames.delete(id);callback(...args)});pendingVideoFrames.add(id);return id};const clearPendingVideoFrames=()=>{pendingVideoFrames.forEach(id=>v.cancelVideoFrameCallback?.(id));pendingVideoFrames.clear()};let roi=null,mode=null,backgroundFrame=null,backgroundSurface=null,introOverlay=null;
+(()=>{const $=id=>document.getElementById(id),v=$('video'),ov=$('overlay'),o=ov.getContext('2d'),cv=document.createElement('canvas'),cx=cv.getContext('2d',{willReadFrequently:true}),pendingVideoFrames=new Set(),nativeVideoFrameCallback=v.requestVideoFrameCallback?.bind(v);if(nativeVideoFrameCallback)v.requestVideoFrameCallback=callback=>{let id=nativeVideoFrameCallback((...args)=>{pendingVideoFrames.delete(id);callback(...args)});pendingVideoFrames.add(id);return id};const clearPendingVideoFrames=()=>{pendingVideoFrames.forEach(id=>v.cancelVideoFrameCallback?.(id));pendingVideoFrames.clear()};let roi=null,backgroundFrame=null,backgroundSurface=null,introOverlay=null;
 function state(message, shownInViewer = false) {
   const status = $('setupStatus');
   status.textContent = message;
@@ -449,7 +449,7 @@ function draw(mediaTime, opacity = 1) {
   }
 
   if (!roi || (roi === selectedCar?.box && !viewingSelectedFrame())) return;
-  if (mode === 'tap' && roi === selectedCar?.box) {
+  if (roi === selectedCar?.box) {
     const corrected = selectedCar.groundRectangle;
     const raw = selectedCar.detectedRectangle;
     const rectangle = corrected ? { corners: corrected.corners, orientationCandidate: corrected.usable }
@@ -487,9 +487,9 @@ $('file').onchange = async event => {
   groundAngleSet = false;
   $('groundAngle').value = '0';
   showGroundAngle(0);
-  manualBoxStart = roi = null;
+  selectionGesture = roi = null;
   resetOutput();
-  setMode(null);
+  ready();
   $('saveStatus').textContent = $('progress').textContent = '';
   $('effectDetails').open = $('groundDetails').open = false;
   $('empty').classList.remove('hidden');
@@ -512,7 +512,7 @@ $('file').onchange = async event => {
     $('empty').classList.add('hidden');
     v.classList.remove('hidden');
     workspacePhase = 'ready';
-    setMode('tap');
+    showCarSelection();
     $('sourceTime').max = String(Math.max(0, v.duration - .001));
     updateSourceTime();
     size();
@@ -555,7 +555,7 @@ function updateSourceTime(time = v.currentTime) {
 }
 
 $('sourceTime').oninput = event => {
-  if (!canSelectCar() || manualBoxStart) return;
+  if (!canSelectCar() || selectionGesture) return;
   v.pause();
   const time = Number(event.target.value);
   if (time !== v.currentTime) v.currentTime = time;
@@ -564,17 +564,16 @@ $('sourceTime').oninput = event => {
   draw();
 };
 
-let manualBoxStart = null;
-function setMode(next) {
-  mode = next;
-  $('boxBtn').textContent = next === 'box' ? 'タップで指定' : '手動で囲む';
-  if (next === 'tap') state(selectedCar ? '車体を選択しました。' : '車の中央をタップしてください。', !selectedCar);
-  if (next === 'box') state('車体全体をドラッグして囲んでください。', true);
+let selectionGesture = null;
+const selectionDragThreshold = 8;
+
+function showCarSelection() {
+  state(selectedCar ? '車体を選択しました。' : '車の中央をタップするか、ドラッグで囲んでください。', !selectedCar);
   ready();
 }
 
 function ready() {
-  const selectable = canSelectCar() && Boolean(mode) && !v.seeking;
+  const selectable = canSelectCar() && !v.seeking;
   $('sourceView').hidden = showingOutput;
   $('outputView').hidden = !showingOutput;
   $('uploadActions').hidden = workspacePhase !== 'empty';
@@ -583,16 +582,12 @@ function ready() {
   $('returnToOutput').hidden = !outputUrl || showingOutput;
   $('sourceSeek').hidden = workspacePhase === 'empty' || workspacePhase === 'loading' || isExporting();
   $('sourceTime').disabled = !canSelectCar();
-  $('selectionHint').hidden = !selectable || (mode === 'tap' && viewingSelectedFrame());
-  $('selectionHint').textContent = mode === 'box' ? '車体をドラッグして囲む' : '車の中央をタップ';
+  $('selectionHint').hidden = !selectable || viewingSelectedFrame();
   $('box').classList.toggle('calibrate', selectable);
-  $('box').classList.toggle('manual-box', selectable && mode === 'box');
-  $('boxBtn').hidden = workspacePhase === 'empty' || workspacePhase === 'loading';
-  $('boxBtn').disabled = !selectable;
   $('groundAngle').disabled = !selectable;
   $('file').disabled = isExporting();
-  $('analyze').disabled = !selectable || mode !== 'tap' || !selectedCar;
-  $('analyze').hidden = isExporting() || mode !== 'tap' || !selectedCar;
+  $('analyze').disabled = !selectable || !selectedCar;
+  $('analyze').hidden = !canSelectCar() || !selectedCar;
   $('groundAnglePrompt').hidden = $('analyze').disabled || groundAngleSet;
   $('groundDetails').hidden = isExporting();
   $('adjustOutput').hidden = !outputUrl;
@@ -691,7 +686,7 @@ function confirmCar(box, heading, length, shape, sprite, cropOrigin, mask, frame
   if (!groundAngleSet) $('groundDetails').open = true;
   refreshSelectedCarRectangle();
   roi = selectedCar.box;
-  setMode('tap');
+  showCarSelection();
   draw();
 }
 
@@ -700,7 +695,7 @@ async function detectCarAt(tap) {
   const time = v.currentTime;
   const priorPhase = workspacePhase;
   workspacePhase = 'detecting';
-  setMode(null);
+  ready();
   state('前後のフレームから車体の輪郭を探しています…');
   draw();
   try {
@@ -723,9 +718,8 @@ async function detectCarAt(tap) {
     if (signal?.aborted) return;
     workspacePhase = priorPhase;
     if (!car) {
-      setMode('tap');
-      $('groundDetails').open = true;
-      state('輪郭を見つけられませんでした。車体をタップし直すか、手動で囲んでください。');
+      ready();
+      state('輪郭を見つけられませんでした。車体をタップし直すか、ドラッグで囲んでください。');
       return;
     }
     const s = reference.scale;
@@ -741,46 +735,48 @@ async function detectCarAt(tap) {
     if (signal?.aborted) return;
     console.warn(error);
     workspacePhase = priorPhase;
-    setMode('tap');
-    $('groundDetails').open = true;
-    state('前後の画像を読み込めませんでした。車体をタップし直すか、手動で囲んでください。');
+    ready();
+    state('前後の画像を読み込めませんでした。車体をタップし直すか、ドラッグで囲んでください。');
   }
 }
 
-$('boxBtn').onclick = () => {
-  manualBoxStart = null;
-  roi = selectedCar?.box ?? null;
-  setMode(mode === 'box' ? 'tap' : 'box');
-  draw();
-  $('box').focus({ preventScroll: true });
-  scrollToPreview($('box'));
-};
 ov.onpointerdown = event => {
-  if (!canSelectCar() || v.seeking || !event.isPrimary) return;
-  const point = pt(event);
-  if (mode === 'tap') {
-    void detectCarAt(point);
-  } else if (mode === 'box') {
-    manualBoxStart = point;
-    ov.setPointerCapture(event.pointerId);
-  }
+  if (!canSelectCar() || v.seeking || selectionGesture || !event.isPrimary || event.button !== 0) return;
+  selectionGesture = { pointerId: event.pointerId, clientX: event.clientX, clientY: event.clientY,
+    start: pt(event), dragging: false };
+  ov.setPointerCapture(event.pointerId);
 };
-ov.onpointermove = event => {
-  if (!manualBoxStart || mode !== 'box' || !event.isPrimary) return;
+
+function updateSelectionDrag(event, gesture) {
+  if (!gesture.dragging && Math.hypot(event.clientX - gesture.clientX, event.clientY - gesture.clientY) < selectionDragThreshold) return;
+  gesture.dragging = true;
+  const { start } = gesture;
   const point = pt(event);
   const x = Math.max(0, Math.min(v.videoWidth, point.x));
   const y = Math.max(0, Math.min(v.videoHeight, point.y));
-  roi = { x: Math.min(manualBoxStart.x, x), y: Math.min(manualBoxStart.y, y),
-    w: Math.abs(manualBoxStart.x - x), h: Math.abs(manualBoxStart.y - y) };
-  draw();
+  roi = { x: Math.min(start.x, x), y: Math.min(start.y, y), w: Math.abs(start.x - x), h: Math.abs(start.y - y) };
+}
+
+ov.onpointermove = event => {
+  if (selectionGesture?.pointerId !== event.pointerId || !canSelectCar() || v.seeking) return;
+  updateSelectionDrag(event, selectionGesture);
+  if (selectionGesture.dragging) draw();
 };
 ov.onpointerup = event => {
-  if (!manualBoxStart || !event.isPrimary) return;
-  ov.onpointermove(event);
-  manualBoxStart = null;
+  const gesture = selectionGesture;
+  if (gesture?.pointerId !== event.pointerId) return;
+  selectionGesture = null;
+  if (!canSelectCar() || v.seeking) {
+    roi = selectedCar?.box ?? null;
+    draw();
+    return;
+  }
+  updateSelectionDrag(event, gesture);
+  if (!gesture.dragging) return detectCarAt(gesture.start);
   if (!roi || roi.w < 5 || roi.h < 5) {
     roi = selectedCar?.box ?? null;
     draw();
+    state('車体全体をドラッグで囲んでください。');
     return;
   }
   try {
@@ -801,8 +797,9 @@ ov.onpointerup = event => {
     state('このフレームを読み取れませんでした。囲み直してください。');
   }
 };
-ov.onpointercancel = () => {
-  manualBoxStart = null;
+ov.onpointercancel = ov.onlostpointercapture = event => {
+  if (selectionGesture?.pointerId !== event.pointerId) return;
+  selectionGesture = null;
   roi = selectedCar?.box ?? null;
   draw();
 };
@@ -2053,7 +2050,7 @@ function scrollToPreview(element, behavior = 'smooth') {
 }
 
 $('analyze').onclick = async () => {
-  if (!canSelectCar() || $('analyze').disabled) return;
+  if (!canSelectCar() || selectionGesture || $('analyze').disabled) return;
   const fileInput = $('file');
   const originalFile = fileInput.files[0];
   if (!originalFile || !selectedCar) return;

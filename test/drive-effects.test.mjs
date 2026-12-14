@@ -180,9 +180,10 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
     globalThis.app = {
       addCar(box, shape, heading, sprite, mask, frame) {
         workspacePhase = 'ready';
-        setMode('tap');
         confirmCar(box, heading, shape.length, shape, sprite, undefined, mask, frame);
       },
+      setTapDetector(detect) { detectCarAt = detect; },
+      selectionBox: () => roi,
       begin(frame, positions = []) {
         workspacePhase = 'exporting';
         backgroundFrame = frame;
@@ -336,6 +337,39 @@ test('fast analysis skips duplicate decoded frames and replays corrected observa
   };
   await assert.rejects(app.analyzeSourceFrames(brokenDecoder, frameCount, 30), /decode failed/);
   assert.equal(progress.hidden, true);
+});
+
+test('the video overlay distinguishes a tap from a drag and restores selection on cancellation', async () => {
+  const app = createApp();
+  app.video.pixels = scene(0).pixels;
+  app.addCar({ x: 40, y: 40, w: 60, h: 30 }, shape, heading, null);
+  const confirmed = app.selectionBox();
+  const taps = [], captures = [];
+  app.setTapDetector(point => { taps.push({ ...point }); });
+  app.overlay.setPointerCapture = id => captures.push(id);
+  const gesture = (clientX, clientY, pointerId = 1) => ({ clientX, clientY, pointerId, isPrimary: true, button: 0 });
+
+  app.overlay.onpointerdown(gesture(97, 105));
+  app.overlay.onpointermove(gesture(93, 108));
+  assert.equal(taps.length, 0);
+  app.overlay.onpointerup(gesture(93, 108));
+  assert.deepEqual(taps, [{ x: 97, y: 105 }]);
+  assert.equal(app.selectionBox(), confirmed);
+
+  app.overlay.onpointerdown(gesture(130, 135));
+  app.overlay.onpointermove(gesture(60, 82));
+  assert.deepEqual({ ...app.selectionBox() }, { x: 60, y: 82, w: 70, h: 53 });
+  app.overlay.onpointercancel(gesture(60, 82, 2));
+  assert.deepEqual({ ...app.selectionBox() }, { x: 60, y: 82, w: 70, h: 53 });
+  app.overlay.onpointercancel(gesture(60, 82));
+  assert.equal(app.selectionBox(), confirmed);
+
+  app.overlay.onpointerdown(gesture(130, 135));
+  app.overlay.onpointerup(gesture(60, 82));
+  app.overlay.onlostpointercapture(gesture(60, 82));
+  assert.deepEqual({ ...app.selectionBox() }, { x: 60, y: 82, w: 70, h: 53 });
+  assert.equal(taps.length, 1);
+  assert.deepEqual(captures, [1, 1, 1]);
 });
 
 test('the source slider moves the selection frame without requiring a new video', async () => {
@@ -2399,7 +2433,7 @@ test('export controls recover after a failed repeat and a replacement clears the
   assert.equal(analyze.disabled, true);
   assert.equal(save.disabled, true);
   assert.equal(file.disabled, false);
-  assert.equal(app.element('boxBtn').disabled, false);
+  assert.equal(app.element('sourceTime').disabled, false);
   assert.equal(panel.hidden, true);
   assert.equal(app.timelineChildren.length, 0);
   assert.equal(preview.hidden, true);

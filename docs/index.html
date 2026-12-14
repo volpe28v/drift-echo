@@ -285,6 +285,40 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 #outputVectors { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 #box, #outputPreview { scroll-margin-top: 10px; }
 #box:focus, #outputPreview:focus { outline: none; }
+.analysisProgress {
+  position: absolute;
+  z-index: 1;
+  inset-inline: 14px;
+  inset-block-end: 14px;
+  width: min(360px, calc(100% - 28px));
+  margin-inline: auto;
+  padding: 9px 12px 11px;
+  border-radius: 8px;
+  background: var(--sheet);
+  color: var(--ink);
+  pointer-events: none;
+}
+.analysisProgressLabel {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.analysisProgress progress {
+  display: block;
+  width: 100%;
+  height: 8px;
+  margin-top: 5px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 4px;
+  appearance: none;
+  background: var(--line);
+}
+.analysisProgress progress::-webkit-progress-bar { background: var(--line); }
+.analysisProgress progress::-webkit-progress-value { background: var(--stamp); }
+.analysisProgress progress::-moz-progress-bar { background: var(--stamp); }
 .sourceSeek {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
@@ -331,10 +365,8 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 }
 
 #overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-.videoBox.calibrate #overlay { pointer-events: auto; cursor: crosshair; }
-.videoBox.manual-box #overlay { touch-action: none; }
+.videoBox.calibrate #overlay { pointer-events: auto; cursor: crosshair; touch-action: none; }
 .groundSetup { padding: 2px 2px 12px; }
-.groundSetup button { margin-bottom: 6px; }
 #groundAnglePrompt {
   margin: 0 0 10px;
   padding: 8px 12px;
@@ -378,14 +410,31 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 .trackingLegend .positionDetected { --shot-color: #517a79; }
 .trackingLegend .bodyDetected { --shot-color: #a0773e; }
 .trackingLegend .notDetected { --shot-color: #e4dccd; }
+.anglePlotLabel { display: flex; justify-content: space-between; gap: 8px; margin: 7px 0 3px; color: var(--ink); font-size: 12px; font-weight: 650; }
+.anglePlotKey { color: var(--soft-ink); font-size: 11px; font-weight: 400; }
+.controlSheet .angleChanges { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0 0 7px; font-size: 12px; }
+.angleChangedCount { color: #8a4332; }
+.angleInferredCount { color: #345f5d; }
+.angleChangedCount::before, .angleInferredCount::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  margin-inline-end: 4px;
+  background: currentColor;
+}
 .vectorOption { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 13px; }
 .vectorLegend .frontVector { --shot-color: #de7517; }
 .vectorLegend .travelVector { --shot-color: #1676d2; }
-.trackingPlots { position: relative; display: grid; gap: 2px; }
+.vectorLegend .rectangleLegend { --shot-color: #138665; }
+.trackingPlots { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
+.trackingPlotArea { position: relative; }
 .trackingPlots canvas { display: block; width: 100%; }
 .detectionPlot { height: 10px; }
-.anglePlot { height: 58px; background: #f1ebde; }
-.cameraTimeline.has-tracking-cursor :is(.cameraTimelineBar, .trackingPlots)::after {
+.anglePlot, .rawAnglePlot { height: 58px; background: #f1ebde; }
+.rawAnglePlot, .trackingCar:has(.rawAnglePanel:not([hidden])) .anglePlot { height: 84px; }
+.cameraTimeline.has-tracking-cursor :is(.cameraTimelineBar, .trackingPlotArea)::after {
   content: ""; position: absolute; inset-block: 0; left: var(--tracking-cursor);
   border-left: 1px solid var(--ink); z-index: 2; pointer-events: none;
 }
@@ -449,7 +498,14 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
   </div>
   <video id="video" class="hidden" playsinline preload="auto"></video>
   <canvas id="overlay" aria-hidden="true"></canvas>
-  <span id="selectionHint" class="selectionHint" aria-hidden="true" hidden>車の中央をタップ</span>
+  <span id="selectionHint" class="selectionHint" aria-hidden="true" hidden>車体をタップ、またはドラッグで囲む</span>
+  <div id="analysisProgress" class="analysisProgress" hidden>
+    <div class="analysisProgressLabel">
+      <label for="analysisProgressBar">走行を分析中</label>
+      <span id="analysisProgressPercent" aria-hidden="true">0%</span>
+    </div>
+    <progress id="analysisProgressBar" max="100" value="0"></progress>
+  </div>
 </div>
 <div id="sourceSeek" class="sourceSeek" hidden>
   <label for="sourceTime">車体を選ぶ位置</label>
@@ -499,9 +555,8 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 </div>
 </details>
 <details id="groundDetails" class="toolDetails">
-<summary>車体の枠を調整</summary>
+<summary>車体の枠と画角を調整</summary>
 <div id="groundSetup" class="groundSetup">
-  <button id="boxBtn" type="button" hidden>手動で囲む</button>
   <div class="setting">
     <label for="groundAngle">真上からの傾き</label>
     <input id="groundAngle" type="range" min="0" max="75" step="1" value="0" aria-valuetext="0度（補正なし）" disabled>
@@ -515,10 +570,12 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 <div class="diagnostics">
 <details id="cameraTimeline" class="cameraTimeline" hidden>
   <summary>走行の分析</summary>
-  <ul class="cameraTimelineLegend vectorLegend" aria-label="矢印の色">
+  <ul class="cameraTimelineLegend vectorLegend" aria-label="検出表示の凡例">
     <li class="frontVector">前方</li>
     <li class="travelVector">進行方向</li>
+    <li class="rectangleLegend" hidden>検出矩形（破線は向きの推定対象外）</li>
   </ul>
+  <p class="directionComparisonKey" hidden>矢印の破線は検出時、実線は補正後</p>
   <div class="cameraTimelineBar" role="group" aria-label="画角の区間"></div>
   <div class="cameraTimelineScale"><span>0:00</span><span class="cameraTimelineDuration"></span></div>
   <ul class="cameraTimelineLegend" role="list">
@@ -536,7 +593,19 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
     </ul>
     <div class="trackingCar">
       <p class="trackingValue"></p>
-      <div class="trackingPlots"><canvas class="detectionPlot" aria-hidden="true"></canvas><canvas class="anglePlot" aria-hidden="true"></canvas></div>
+      <p class="angleChanges" hidden><span class="angleChangedCount"></span><span class="angleInferredCount"></span></p>
+      <div class="trackingPlots">
+        <div class="trackingPlotArea"><canvas class="detectionPlot" aria-hidden="true"></canvas></div>
+        <div class="rawAnglePanel" hidden>
+          <div class="anglePlotLabel">オリジナル（検出値）</div>
+          <div class="trackingPlotArea"><canvas class="rawAnglePlot" aria-hidden="true"></canvas></div>
+        </div>
+        <div class="anglePlotLabel correctedAngleLabel" hidden>
+          <span>補正後</span>
+          <span class="anglePlotKey"><span class="previousAngleKey" hidden>灰色は従来の補正 · </span>破線は補完</span>
+        </div>
+        <div class="trackingPlotArea"><canvas class="anglePlot" aria-hidden="true"></canvas></div>
+      </div>
     </div>
   </div>
 </details>
@@ -570,7 +639,7 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 <section class="releaseHistory" aria-labelledby="releaseHistoryTitle">
   <h2 id="releaseHistoryTitle">更新履歴</h2>
   <ul role="list">
-    <li><strong>v0.0.26</strong> 動画を中心に画面を整理し、走行の分析に方向矢印を追加しました。傾き調整の案内を表示し、トップ画像は7種類からランダムに表示されます。</li>
+    <li><strong>v0.0.26</strong> 動画を中心に画面を整理し、タップまたはドラッグで車体を指定できるようにしました。ドリフト角を事前に分析して演出に反映し、完成動画では補正前後の角度・方向と検出矩形を確認できます。</li>
   </ul>
   <details>
     <summary>過去の更新履歴</summary>
@@ -817,7 +886,7 @@ var DriftAudio=(()=>{var Ki=Object.defineProperty;var Oa=Object.getOwnPropertyDe
  * License, v. 2.0. If a copy of the MPL was not distributed with this
  * file, You can obtain one at https://mozilla.org/MPL/2.0/.
  */var Ma=Symbol.for("mediabunny loaded");globalThis[Ma]&&D._error(`[WARNING]
-Mediabunny was loaded twice. This will likely cause Mediabunny not to work correctly. Check if multiple dependencies are importing different versions of Mediabunny, or if something is being bundled incorrectly.`);globalThis[Ma]=!0;async function gu(r,e,t,i,s=0){let o=new It({source:new Ct(e),formats:[Mr,Or]}),n;try{let a=await o.getPrimaryAudioTrack();if(!a)return null;if(await a.getCodec()!=="aac")throw new Error("Unsupported source audio codec");let c=await a.getDecoderConfig();n=new It({source:new Ct(r),formats:[Mr,Or]});let l=await n.getPrimaryVideoTrack(),u=await l?.getCodec(),d=await l?.getDecoderConfig();if(!u||!d||!c)throw new Error("Missing track configuration");let f=new Ge,h=new dr({target:f,format:new Ot({fastStart:"in-memory"})}),m=new Ur(u),p=new Lr("aac");h.addVideoTrack(m,{rotation:await l.getRotation()}),h.addAudioTrack(p),await h.start();let g=!1;try{if(await Promise.all([(async()=>{for await(let y of new je(l).packets())await m.add(y,{decoderConfig:d});m.close()})(),(async()=>{for await(let y of new je(a).packets()){let b=y.timestamp-s;if(!(b<0)){if(b>=i)break;await p.add(y.clone({timestamp:b+t,duration:Math.min(y.duration,i-b)}),{decoderConfig:c}),g=!0}}p.close()})()]),!g)throw new Error("Source audio track is empty");return await h.finalize(),new Blob([f.buffer],{type:"video/mp4"})}catch(y){throw await h.cancel(),y}}finally{n?.dispose(),o.dispose()}}async function wu(r,e,t){let{width:i,height:s}=e,o=16e6,n="quality";if(!await Rn("avc",{width:i,height:s,bitrate:o,frameRate:t,latencyMode:n}))return null;let a=new It({source:new Ct(r),formats:[Mr,Or]}),c;try{let l=await a.getPrimaryVideoTrack();if(!l||!await l.canDecode())return a.dispose(),null;let u=await a.getPrimaryAudioTrack(),d=Math.max(0,await a.getFirstTimestamp(u?[l,u]:[l])),f=Math.max(d,await l.getFirstTimestamp()),h=new zr(l,{width:i,height:s,fit:"fill",poolSize:1}),m=new Ge;c=new dr({target:m,format:new Ot});let p=new Vr(e,{codec:"avc",bitrate:o,latencyMode:n});return c.addVideoTrack(p,{frameRate:t}),await c.start(),{sourceStart:d,frames(g){function*y(){for(let b=0;b<g;b++)yield Math.max(f,d+b/t+5e-4)}return h.canvasesAtTimestamps(y())},addFrame:g=>p.add(g/t,1/t),async finish(){return p.close(),await c.finalize(),new Blob([m.buffer],{type:"video/mp4"})},async close(){a.dispose(),(c.state==="started"||c.state==="finalizing")&&await c.cancel()}}}catch(l){throw a.dispose(),c?.state==="started"&&await c.cancel(),l}}return La(yu);})();
+Mediabunny was loaded twice. This will likely cause Mediabunny not to work correctly. Check if multiple dependencies are importing different versions of Mediabunny, or if something is being bundled incorrectly.`);globalThis[Ma]=!0;async function gu(r,e,t,i,s=0){let o=new It({source:new Ct(e),formats:[Mr,Or]}),n;try{let a=await o.getPrimaryAudioTrack();if(!a)return null;if(await a.getCodec()!=="aac")throw new Error("Unsupported source audio codec");let c=await a.getDecoderConfig();n=new It({source:new Ct(r),formats:[Mr,Or]});let l=await n.getPrimaryVideoTrack(),u=await l?.getCodec(),d=await l?.getDecoderConfig();if(!u||!d||!c)throw new Error("Missing track configuration");let f=new Ge,h=new dr({target:f,format:new Ot({fastStart:"in-memory"})}),m=new Ur(u),p=new Lr("aac");h.addVideoTrack(m,{rotation:await l.getRotation()}),h.addAudioTrack(p),await h.start();let g=!1;try{if(await Promise.all([(async()=>{for await(let y of new je(l).packets())await m.add(y,{decoderConfig:d});m.close()})(),(async()=>{for await(let y of new je(a).packets()){let b=y.timestamp-s;if(!(b<0)){if(b>=i)break;await p.add(y.clone({timestamp:b+t,duration:Math.min(y.duration,i-b)}),{decoderConfig:c}),g=!0}}p.close()})()]),!g)throw new Error("Source audio track is empty");return await h.finalize(),new Blob([f.buffer],{type:"video/mp4"})}catch(y){throw await h.cancel(),y}}finally{n?.dispose(),o.dispose()}}async function wu(r,e,t){let{width:i,height:s}=e,o=16e6,n="quality";if(!await Rn("avc",{width:i,height:s,bitrate:o,frameRate:t,latencyMode:n}))return null;let a=new It({source:new Ct(r),formats:[Mr,Or]}),c;try{let l=await a.getPrimaryVideoTrack();if(!l||!await l.canDecode())return a.dispose(),null;let u=await a.getPrimaryAudioTrack(),d=Math.max(0,await a.getFirstTimestamp(u?[l,u]:[l])),f=Math.max(d,await l.getFirstTimestamp()),h=new Ge;c=new dr({target:h,format:new Ot});let m=new Vr(e,{codec:"avc",bitrate:o,latencyMode:n});return c.addVideoTrack(m,{frameRate:t}),await c.start(),{sourceStart:d,frames(p,g={width:i,height:s}){let y=new zr(l,{...g,fit:"fill",poolSize:1});function*b(){for(let A=0;A<p;A++)yield Math.max(f,d+A/t+5e-4)}return y.canvasesAtTimestamps(b())},addFrame:p=>m.add(p/t,1/t),async finish(){return m.close(),await c.finalize(),new Blob([h.buffer],{type:"video/mp4"})},async close(){a.dispose(),(c.state==="started"||c.state==="finalizing")&&await c.cancel()}}}catch(l){throw a.dispose(),c?.state==="started"&&await c.cancel(),l}}return La(yu);})();
 
 function createVideoSource(video, timeoutMs = 15000) {
   let selected = null;
@@ -1698,7 +1767,7 @@ function spriteFootprint(heading, { shape, box }) {
 }
 const spriteOpacity = [0, 235, 165, 205, 235];
 
-function captureSpritePixels(frame, pos, time, capture, { backgroundFrame }) {
+function captureSpritePixels(frame, pos, time, capture, { backgroundFrame, maskOnly = false }) {
   const scale = frame.scale;
   const footprint = spriteFootprint(pos.heading, capture);
   const w = Math.max(12, Math.round(footprint.w * scale * 1.25));
@@ -1847,6 +1916,8 @@ function captureSpritePixels(frame, pos, time, capture, { backgroundFrame }) {
     w, h, p: keep, time, x: cropX, y: cropY, vx: velocityX, vy: velocityY,
     count, sumX, sumY, xx, xy, yy,
   };
+  const geometry = { x: pos.x, y: pos.y, w: w / scale, h: h / scale };
+  if (maskOnly) return geometry;
 
   // Reuse the pixel buffer until the crop changes size. The caller copies it before the next frame.
   let image = capture.workspace.image;
@@ -1896,7 +1967,7 @@ function captureSpritePixels(frame, pos, time, capture, { backgroundFrame }) {
       image.data[at * 4 + 3] = spriteOpacity[strength];
     }
   }
-  return { image, x: pos.x, y: pos.y, w: w / scale, h: h / scale };
+  return { image, ...geometry };
 }
 
 function groundGuideForTilt(width, height, degrees) {
@@ -2269,7 +2340,7 @@ function fitGroundRectangle(sprite, mask, projection, workspace, includeUncertai
   const corners = [[minX, minY], [maxX, minY], [maxX, maxY], [minX, maxY]].map(([x, y]) =>
     projection.toImage(x * cos - y * sin, x * sin + y * cos));
   if (corners.some(point => !point)) return null;
-  return { x: centerX * cos - centerY * sin, y: centerX * sin + centerY * cos, heading, length, corners, usable };
+  return { x: centerX * cos - centerY * sin, y: centerX * sin + centerY * cos, heading, length, breadth, corners, usable };
 }
 
 function createGroundOrientation(projection, car, startFromObservedHeading = false) {
@@ -2313,7 +2384,9 @@ function createGroundOrientation(projection, car, startFromObservedHeading = fal
     const pose = measureOrientation(rectangle, travel, time, projectedAlignment);
     const heading = toImageAngle(pose.heading);
     return { heading, frontValid: pose.frontValid && heading !== undefined, drift: pose.drift,
-      travel: imageTravel, corners: rectangle?.corners };
+      travel: imageTravel, corners: rectangle?.corners,
+      angleGeometry: { x: point.x, y: point.y, length: rectangle?.length ?? groundLength,
+        aspectRatio: rectangle && rectangle.length / rectangle.breadth, axis: rectangle?.heading, travel } };
   };
 }
 
@@ -2770,6 +2843,537 @@ class DriftSmoke {
   }
 }
 
+// Angle analysis uses recorded observations without decoding or detecting the car again.
+const analysisGapSeconds = .28;
+const movingAnalysisGapSeconds = .82;
+const toDegrees = radians => radians * 180 / Math.PI;
+
+function nearbyPosition(frames, index, direction) {
+  const time = frames[index].t;
+  for (let i = index + direction; i >= 0 && i < frames.length; i += direction) {
+    const frame = frames[i];
+    const distance = Math.abs(frame.t - time);
+    if (frame.observation?.stopped || distance > .13) break;
+    if (distance >= .045 && frame.observation) return frame.observation;
+  }
+  return null;
+}
+
+function analysisTravel(frames, index, preferTrajectory) {
+  const observation = frames[index].observation;
+  if (!observation || observation.stopped) return null;
+  const { x, y, length, travel } = observation;
+  const before = nearbyPosition(frames, index, -1), after = nearbyPosition(frames, index, 1);
+  if (!before || !after) return travel;
+  const inX = x - before.x, inY = y - before.y, outX = after.x - x, outY = after.y - y;
+  const minDistance = Math.max(.5, length * .018);
+  if (Math.min(Math.hypot(inX, inY), Math.hypot(outX, outY)) < minDistance) return travel;
+  const localTurn = Math.abs(driftAngleDelta(toDegrees(Math.atan2(outY, outX)), toDegrees(Math.atan2(inY, inX))));
+  if (localTurn > 65) return travel;
+  const centered = toDegrees(Math.atan2(after.y - before.y, after.x - before.x));
+  if (preferTrajectory && localTurn <= 40) return centered;
+  if (travel === null) return centered;
+  const difference = driftAngleDelta(centered, travel);
+  if (Math.abs(difference) <= 25) return driftAngleDelta(travel + difference * .5, 0);
+  return localTurn <= 32 ? centered : travel;
+}
+
+function supportedFrontAnchor(section, frames, index, observedHeadings) {
+  const heading = observedHeadings[index];
+  if (heading === null) return null;
+  const time = frames[section[index].index].t;
+  for (const adjacent of [index - 1, index + 1]) {
+    const other = section[adjacent];
+    if (!other || observedHeadings[adjacent] === null) continue;
+    const elapsed = Math.abs(frames[other.index].t - time);
+    if (elapsed <= .12 && Math.abs(driftAngleDelta(heading, observedHeadings[adjacent])) <= 12 + 360 * elapsed) return heading;
+  }
+  return null;
+}
+
+function nearbyFrontSupport(section, frames, anchors, index) {
+  const current = section[index];
+  const observedTravel = frames[current.index].observation.travel;
+  if (!Number.isFinite(observedTravel) || Math.abs(driftAngleDelta(observedTravel, current.travel)) > 20) return null;
+  const forwardSide = Math.abs(driftAngleDelta(current.axis, current.travel)) <= 55 ? 0
+    : Math.abs(driftAngleDelta(current.axis + 180, current.travel)) <= 55 ? 1 : null;
+  if (forwardSide === null) return null;
+  const candidate = current.axis + forwardSide * 180;
+  let support = 0;
+  for (const step of [-1, 1]) {
+    for (let i = index + step; i >= 0 && i < section.length; i += step) {
+      const other = section[i];
+      const elapsed = Math.abs(frames[other.index].t - frames[current.index].t);
+      if (elapsed > .65) break;
+      if (anchors[i] === null) continue;
+      const turn = driftAngleDelta(current.travel, other.travel);
+      const expected = anchors[i] + turn;
+      if (Math.abs(turn) <= 65 && Math.abs(driftAngleDelta(candidate, expected)) <= 35 &&
+          Math.abs(driftAngleDelta(candidate, anchors[i])) <= 18 + 200 * elapsed) support++;
+      break;
+    }
+  }
+  return support ? { forwardSide, support } : null;
+}
+
+function chooseAnalysisFronts(section, frames, result, refineDirections) {
+  if (!section.some(sample => sample.raw !== null)) return;
+  const observedHeadings = refineDirections ? section.map(sample => {
+    const observedTravel = frames[sample.index].observation.travel;
+    if (sample.raw === null || Math.abs(sample.raw) > 75 || sample.frontWeight < .3 || !Number.isFinite(observedTravel) ||
+        Math.abs(driftAngleDelta(observedTravel, sample.travel)) > 25) return null;
+    const heading = driftAngleDelta(observedTravel + sample.raw, 0);
+    const axialDifference = Math.abs(driftAngleDelta(heading, sample.axis));
+    return Math.min(axialDifference, 180 - axialDifference) <= 30 ? heading : null;
+  }) : null;
+  const anchors = observedHeadings?.map((_, i) => supportedFrontAnchor(section, frames, i, observedHeadings));
+  const back = new Uint8Array(section.length * 2);
+  let costs = [0, 0];
+  for (const [i, current] of section.entries()) {
+    const previous = section[i - 1];
+    const limit = previous ? 10 + 430 * (frames[current.index].t - frames[previous.index].t) : 1;
+    const next = [0, 0];
+    const anchor = anchors?.[i] ?? null;
+    const support = anchors && anchor === null && (current.raw === null || Math.abs(current.raw) >= 125)
+      ? nearbyFrontSupport(section, frames, anchors, i) : null;
+    for (let side = 0; side < 2; side++) {
+      const heading = current.axis + side * 180;
+      const drift = driftAngleDelta(heading, current.travel);
+      let evidence = current.raw === null ? .14 * (1 - Math.cos(drift * Math.PI / 180))
+        : .95 * (Math.abs(driftAngleDelta(drift, current.raw)) / 180) ** 2;
+      if (refineDirections) {
+        const sideAgreement = Math.max(0, (Math.abs(drift) - 100) / 80);
+        evidence = evidence * current.frontWeight + .32 * sideAgreement ** 2;
+      }
+      if (support) {
+        evidence *= support.support === 2 ? .45 : .6;
+        if (side !== support.forwardSide) evidence += support.support === 2 ? .9 : .65;
+      }
+      // Multiple aligned observations fix the front side even when distant frames favor the opposite side.
+      if (anchor !== null && Math.abs(driftAngleDelta(heading, anchor)) > 90) evidence = Infinity;
+      if (!previous) {
+        next[side] = evidence;
+        continue;
+      }
+      const first = costs[0] + (driftAngleDelta(heading, previous.axis) / limit) ** 2;
+      const second = costs[1] + (driftAngleDelta(heading, previous.axis + 180) / limit) ** 2;
+      back[i * 2 + side] = second < first ? 1 : 0;
+      next[side] = evidence + Math.min(first, second);
+    }
+    costs = next;
+  }
+
+  let side = costs[1] < costs[0] ? 1 : 0;
+  for (let i = section.length - 1; i >= 0; i--) {
+    const { index, axis, travel, raw } = section[i];
+    const heading = driftAngleDelta(axis + side * 180, 0);
+    result[index] = { raw, heading, travel, angle: driftAngleDelta(heading, travel), inferred: raw === null };
+    side = back[i * 2 + side];
+  }
+}
+
+function isDirectionSpike(before, current, after, span) {
+  const into = driftAngleDelta(current, before), out = driftAngleDelta(after, current);
+  const minimumJump = 20 + 62 * span;
+  return Math.sign(into) !== Math.sign(out) && Math.min(Math.abs(into), Math.abs(out)) > minimumJump &&
+    Math.abs(driftAngleDelta(after, before)) <= 14 + 110 * span;
+}
+
+function canBridgeAngleGap(frames, start, end) {
+  const span = frames[end].t - frames[start].t;
+  if (span <= analysisGapSeconds) return true;
+  if (span > movingAnalysisGapSeconds) return false;
+
+  // Allow a longer body-angle gap only while position evidence supports continuous movement.
+  let previous = frames[start];
+  let distance = 0;
+  for (let i = start + 1; i <= end; i++) {
+    const current = frames[i];
+    const dt = current.t - previous.t;
+    const point = current.observation;
+    if (dt > .14 || point?.stopped) return false;
+    if (!point) continue;
+    const movement = Math.hypot(point.x - previous.observation.x, point.y - previous.observation.y);
+    if (movement > point.length * (.26 + 9 * dt)) return false;
+    distance += movement;
+    previous = current;
+  }
+  return previous === frames[end] && distance >= frames[end].observation.length * Math.max(.20, span * .44);
+}
+
+function canInterpolateDirections(frames, result, start, end) {
+  const span = frames[end].t - frames[start].t;
+  const from = result[start], to = result[end];
+  const headingChange = Math.abs(driftAngleDelta(to.heading, from.heading));
+  const travelChange = Math.abs(driftAngleDelta(to.travel, from.travel));
+  const moving = span > analysisGapSeconds;
+  return headingChange <= Math.min(moving ? 145 : 110, 14 + 420 * span) &&
+    travelChange <= Math.min(moving ? 130 : 85, 12 + 360 * span) && canBridgeAngleGap(frames, start, end);
+}
+
+function suppressDriftSpikes(frames, result) {
+  const spikes = [];
+  for (let start = 1; start < result.length - 1; start++) {
+    const before = result[start - 1];
+    if (before.angle === null || result[start].angle === null) continue;
+    for (let end = start + 1; end < result.length; end++) {
+      const after = result[end];
+      const span = frames[end].t - frames[start - 1].t;
+      if (span > .22 || after.angle === null) break;
+      const run = result.slice(start, end);
+      const travelSpike = run.every(point => isDirectionSpike(before.travel, point.travel, after.travel, span));
+      if (!travelSpike && !run.every(point => isDirectionSpike(before.heading, point.heading, after.heading, span))) continue;
+      for (let index = start; index < end; index++) spikes.push(index);
+      start = end - 1;
+      break;
+    }
+  }
+  for (const index of spikes) result[index].angle = null;
+}
+
+function suppressIsolatedDriftRuns(frames, result) {
+  const maxSpan = .55;
+  const maxEdgeGap = .18;
+  for (let start = 0; start < result.length - 2; start++) {
+    const from = result[start];
+    if (from.angle === null) continue;
+    let first = -1, last = -1;
+    let departure = 0;
+    for (let end = start + 1; end < result.length; end++) {
+      const span = frames[end].t - frames[start].t;
+      if (span > maxSpan || frames[end].observation?.stopped) break;
+      const to = result[end];
+      if (to.angle === null) continue;
+      if (first < 0) {
+        departure = driftAngleDelta(to.angle, from.angle);
+        if (span > maxEdgeGap || Math.abs(departure) <= 24 + 150 * span) break;
+        first = last = end;
+        continue;
+      }
+
+      // An isolated run jumps away and back. A sustained turn can pass through the same angles.
+      if (first !== last) {
+        const exitGap = frames[end].t - frames[last].t;
+        const change = driftAngleDelta(to.angle, from.angle);
+        const returning = driftAngleDelta(result[last].angle, to.angle);
+        if (exitGap <= maxEdgeGap && Math.abs(change) <= 12 + 45 * span && Math.sign(departure) === Math.sign(returning) &&
+            Math.abs(returning) > 24 + 150 * exitGap && canInterpolateDirections(frames, result, start, end)) {
+          const sign = Math.sign(departure);
+          const isolated = result.slice(first, end).every(({ angle }, offset) => {
+            const progress = (frames[first + offset].t - frames[start].t) / span;
+            return angle === null || sign * driftAngleDelta(angle, from.angle + change * progress) >= 24;
+          });
+          if (isolated) {
+            for (let i = first; i <= last; i++) result[i].angle = null;
+            start = end - 1;
+            break;
+          }
+        }
+      }
+      last = end;
+    }
+  }
+}
+
+function gapEdgeEvidence(frames, result, index, outward) {
+  const current = result[index];
+  const adjacent = index + outward;
+  const neighbor = result[adjacent];
+  const dt = neighbor ? Math.abs(frames[adjacent].t - frames[index].t) : Infinity;
+  if (!neighbor || neighbor.angle === null || dt <= 0 || dt > .12) return { supported: false };
+
+  const outerIndex = adjacent + outward;
+  const outer = result[outerIndex];
+  const outerDt = outer ? Math.abs(frames[outerIndex].t - frames[adjacent].t) : Infinity;
+  const priorChange = outer && outer.angle !== null && outerDt > 0 && outerDt <= .12
+    ? driftAngleDelta(neighbor.angle, outer.angle) * dt / outerDt : 0;
+  const turn = driftAngleDelta(current.angle, neighbor.angle);
+  const supported = Math.abs(turn) <= 22 + 180 * dt || Math.abs(driftAngleDelta(turn, priorChange)) <= 17 + 130 * dt;
+  return { supported, spike: !supported, adjacent };
+}
+
+function removeUnreliableGapEdges(frames, result) {
+  const rejected = new Set();
+  let start = -1;
+  for (const [end, frame] of frames.entries()) {
+    if (frame.observation?.stopped) start = -1;
+    if (result[end].angle === null) continue;
+    if (start >= 0 && end - start > 1) {
+      const left = gapEdgeEvidence(frames, result, start, -1);
+      const right = gapEdgeEvidence(frames, result, end, 1);
+      const from = left.spike ? left.adjacent : start;
+      const to = right.spike ? right.adjacent : end;
+      const change = Math.abs(driftAngleDelta(result[to].angle, result[from].angle));
+      // Only discard measured edges if the observations outside them tell a consistent story.
+      if ((left.spike || right.spike) && change <= 30 && canInterpolateDirections(frames, result, from, to)) {
+        if (left.spike) rejected.add(start);
+        if (right.spike) rejected.add(end);
+      }
+    }
+    start = end;
+  }
+  for (const index of rejected) result[index].angle = null;
+}
+
+function hasReliableGapEdges(frames, result, start, end) {
+  const left = gapEdgeEvidence(frames, result, start, -1);
+  const right = gapEdgeEvidence(frames, result, end, 1);
+  if (left.spike || right.spike) return false;
+  const change = Math.abs(driftAngleDelta(result[end].angle, result[start].angle));
+  return (left.supported && right.supported) || change <= 24;
+}
+
+function frontObservationIsAmbiguous(observation) {
+  return Boolean(observation) && (!Number.isFinite(observation.raw) || !Number.isFinite(observation.axis) ||
+    (Number.isFinite(observation.aspectRatio) && observation.aspectRatio < 1.25));
+}
+
+function canResolveAmbiguousFront(frames, result, start, end) {
+  let hasAmbiguousFront = false;
+  for (let i = start + 1; i < end; i++) {
+    if (frontObservationIsAmbiguous(frames[i].observation)) {
+      hasAmbiguousFront = true;
+      break;
+    }
+  }
+  if (!hasAmbiguousFront) return true;
+
+  const before = result[start], after = result[end];
+  const span = frames[end].t - frames[start].t;
+  const frontChange = Math.abs(driftAngleDelta(after.heading, before.heading));
+  const travelChange = Math.abs(driftAngleDelta(after.travel, before.travel));
+  const driftChange = Math.abs(driftAngleDelta(after.angle, before.angle));
+  // A real cutback can cross zero quickly. A nearly opposite front across a short gap is ambiguous.
+  return !before.inferred && !after.inferred &&
+    gapEdgeEvidence(frames, result, start, -1).supported && gapEdgeEvidence(frames, result, end, 1).supported &&
+    frontChange <= Math.min(90, 18 + 300 * span) && travelChange <= Math.min(85, 16 + 300 * span) &&
+    driftChange <= Math.min(85, 18 + 300 * span);
+}
+
+function directionCurve(frames, result, start, end, key) {
+  const from = result[start][key];
+  const delta = driftAngleDelta(result[end][key], from);
+  if (Math.abs(delta) < .01) return () => from;
+  const span = frames[end].t - frames[start].t;
+
+  function endpointSlope(index, neighbor) {
+    const sample = result[neighbor];
+    if (!sample || sample.angle === null || sample.inferred) return 1;
+    const dt = frames[neighbor].t - frames[index].t;
+    if (!dt || Math.abs(dt) > .12) return 1;
+    const rate = driftAngleDelta(sample[key], result[index][key]) / dt;
+    return Math.max(0, Math.min(2.5, rate * span / delta));
+  }
+
+  // Match the measured slopes at the edges, without overshooting either endpoint.
+  let entering = endpointSlope(start, start - 1), leaving = endpointSlope(end, end + 1);
+  const magnitude = Math.hypot(entering, leaving);
+  if (magnitude > 3) {
+    entering *= 3 / magnitude;
+    leaving *= 3 / magnitude;
+  }
+  return progress => {
+    const rest = 1 - progress;
+    const fraction = progress * progress * (3 - 2 * progress) +
+      entering * progress * rest * rest - leaving * progress * progress * rest;
+    return from + delta * fraction;
+  };
+}
+
+function smoothDriftAnalysis(frames, result) {
+  return result.map((point, index) => {
+    if (point.angle === null || point.inferred || index === 0 || index === result.length - 1) return point;
+    let left = index, right = index;
+    while (left > 0 && frames[index].t - frames[left - 1].t <= .14 && result[left - 1].angle !== null) left--;
+    while (right < result.length - 1 && frames[right + 1].t - frames[index].t <= .14 && result[right + 1].angle !== null) right++;
+    if (left === index || right === index) return point;
+    function smooth(direction) {
+      // A local line fit reduces vibration without flattening a continuous change of direction.
+      let weight = 0, timeSum = 0, squaredTime = 0, valueSum = 0, timeValue = 0;
+      for (let i = left; i <= right; i++) {
+        const time = frames[i].t - frames[index].t;
+        const sampleWeight = (1 - Math.abs(time) / .15) * (result[i].inferred ? .65 : 1);
+        const residual = driftAngleDelta(result[i][direction], point[direction]);
+        weight += sampleWeight;
+        timeSum += sampleWeight * time;
+        squaredTime += sampleWeight * time * time;
+        valueSum += sampleWeight * residual;
+        timeValue += sampleWeight * time * residual;
+      }
+      const denominator = weight * squaredTime - timeSum * timeSum;
+      if (denominator <= 1e-8) return point[direction];
+      const adjustment = (valueSum * squaredTime - timeSum * timeValue) / denominator;
+      return Math.abs(adjustment) < 2 ? point[direction]
+        : point[direction] + Math.sign(adjustment) * Math.min(10, Math.abs(adjustment) * .65);
+    }
+    const heading = smooth('heading'), travel = smooth('travel');
+    return { ...point, measuredAngle: point.angle, measuredHeading: point.heading, measuredTravel: point.travel,
+      heading, travel, angle: driftAngleDelta(heading, travel) };
+  });
+}
+
+function analyzeDriftFrames(frames, { refineDirections = false } = {}) {
+  let result = frames.map(({ observation }) => ({ raw: observation?.raw ?? null, angle: null, inferred: false }));
+  const travel = frames.map((_, index) => analysisTravel(frames, index, refineDirections));
+  let section = [];
+  for (const [index, { observation }] of frames.entries()) {
+    const previous = section.at(-1);
+    const usable = !observation?.stopped && Number.isFinite(observation?.axis) && travel[index] !== null &&
+      (!refineDirections || !frontObservationIsAmbiguous(observation));
+    if (observation?.stopped || (usable && previous && !canBridgeAngleGap(frames, previous.index, index))) {
+      chooseAnalysisFronts(section, frames, result, refineDirections);
+      section = [];
+    }
+    if (usable) {
+      section.push({ index, axis: observation.axis, travel: travel[index], raw: observation.raw,
+        frontWeight: frontObservationWeight(observation) });
+    }
+  }
+  chooseAnalysisFronts(section, frames, result, refineDirections);
+
+  suppressDriftSpikes(frames, result);
+  suppressIsolatedDriftRuns(frames, result);
+  removeUnreliableGapEdges(frames, result);
+  // Build the interpolation from the final measured values so smoothing cannot move the join afterwards.
+  result = smoothDriftAnalysis(frames, result);
+
+  let start = -1;
+  for (const [index, frame] of frames.entries()) {
+    if (frame.observation?.stopped) start = -1;
+    if (result[index].angle === null) continue;
+    if (start >= 0 && index - start > 1) {
+      const span = frame.t - frames[start].t;
+      if (hasReliableGapEdges(frames, result, start, index) && canInterpolateDirections(frames, result, start, index) &&
+          (!refineDirections || canResolveAmbiguousFront(frames, result, start, index))) {
+        const angleAt = directionCurve(frames, result, start, index, 'angle');
+        const directionAt = directionCurve(frames, result, start, index, 'travel');
+        for (let i = start + 1; i < index; i++) {
+          const progress = (frames[i].t - frames[start].t) / span;
+          const angle = driftAngleDelta(angleAt(progress), 0);
+          const direction = directionAt(progress);
+          const heading = driftAngleDelta(direction + angle, 0);
+          result[i] = { ...result[i], heading, travel: direction, angle, inferred: true };
+        }
+      }
+    }
+    start = index;
+  }
+  return result;
+}
+
+function frontObservationWeight(observation) {
+  if (!Number.isFinite(observation?.aspectRatio)) return 1;
+  return Math.max(.15, Math.min(1, (observation.aspectRatio - 1) / .6));
+}
+
+function solveDriftCurve(diagonal, firstBand, secondBand, target) {
+  // Cholesky factorization of the five-diagonal normal equations.
+  for (let i = 0; i < target.length; i++) {
+    if (i >= 2) secondBand[i] /= diagonal[i - 2];
+    if (i >= 1) firstBand[i] = (firstBand[i] - secondBand[i] * firstBand[i - 1]) / diagonal[i - 1];
+    diagonal[i] = Math.sqrt(diagonal[i] - firstBand[i] ** 2 - secondBand[i] ** 2);
+    if (!Number.isFinite(diagonal[i]) || diagonal[i] <= 0) return false;
+    if (i >= 1) target[i] -= firstBand[i] * target[i - 1];
+    if (i >= 2) target[i] -= secondBand[i] * target[i - 2];
+    target[i] /= diagonal[i];
+  }
+  for (let i = target.length - 1; i >= 0; i--) {
+    if (i + 1 < target.length) target[i] -= firstBand[i + 1] * target[i + 1];
+    if (i + 2 < target.length) target[i] -= secondBand[i + 2] * target[i + 2];
+    target[i] /= diagonal[i];
+  }
+  return true;
+}
+
+function fitAngularSection(frames, baseline, result, start, end, { key, measuredKey, stiffnessTime, observationWeight }) {
+  const size = end - start;
+  const values = new Float64Array(size);
+  const weights = new Float64Array(size);
+  let observations = 0;
+  for (let i = 0; i < size; i++) {
+    const sample = baseline[start + i];
+    const angle = sample[measuredKey] ?? sample[key];
+    values[i] = i === 0 ? angle : values[i - 1] + driftAngleDelta(angle, values[i - 1] % 360);
+    if (!sample.inferred) {
+      weights[i] = observationWeight?.(frames[start + i].observation) ?? 1;
+      observations++;
+    }
+  }
+  if (observations < 3) return;
+
+  const penalty = new Float64Array(size), neighborPenalty = new Float64Array(size), skipPenalty = new Float64Array(size);
+  for (let i = 1; i < size - 1; i++) {
+    const left = (frames[start + i].t - frames[start + i - 1].t) / stiffnessTime;
+    const right = (frames[start + i + 1].t - frames[start + i].t) / stiffnessTime;
+    // Penalize angular acceleration using the actual spacing of the decoded observations.
+    const scale = 2 / (left + right);
+    const a = scale / left, c = scale / right, b = -a - c;
+    penalty[i - 1] += a * a;
+    penalty[i] += b * b;
+    penalty[i + 1] += c * c;
+    neighborPenalty[i] += a * b;
+    neighborPenalty[i + 1] += b * c;
+    skipPenalty[i + 1] += a * c;
+  }
+
+  const diagonal = new Float64Array(size), firstBand = new Float64Array(size), secondBand = new Float64Array(size);
+  let estimate = values;
+  for (let pass = 0; pass < 4; pass++) {
+    diagonal.set(penalty);
+    firstBand.set(neighborPenalty);
+    secondBand.set(skipPenalty);
+    const target = new Float64Array(size);
+    for (let i = 0; i < size; i++) {
+      if (!weights[i]) continue;
+      const residual = Math.abs(values[i] - estimate[i]);
+      // Huber weights limit the pull of an isolated reading. Inferred values never anchor the fit.
+      const weight = weights[i] * (residual > 9 ? 9 / residual : 1);
+      diagonal[i] += weight;
+      target[i] = weight * values[i];
+    }
+    if (!solveDriftCurve(diagonal, firstBand, secondBand, target)) return;
+    estimate = target;
+  }
+
+  for (let i = 0; i < size; i++) {
+    result[start + i] = driftAngleDelta(estimate[i] % 360, 0);
+  }
+}
+
+function fitAngularSeries(frames, baseline, options) {
+  const result = baseline.map(sample => sample.angle === null ? null : (sample[options.key] ?? null));
+  let start = 0;
+  for (let i = 0; i <= frames.length; i++) {
+    if (baseline[i]?.angle == null) {
+      if (i - start >= 3) fitAngularSection(frames, baseline, result, start, i, options);
+      start = i + 1;
+    } else if (i > start && (frames[i].t <= frames[i - 1].t || frames[i].t - frames[i - 1].t > .18 ||
+        (options.splitOnFrontFlip && Math.abs(driftAngleDelta(baseline[i].heading, baseline[i - 1].heading)) > 110))) {
+      if (i - start >= 3) fitAngularSection(frames, baseline, result, start, i, options);
+      start = i;
+    }
+  }
+  return result;
+}
+
+function fitDriftCurve(frames, baseline) {
+  const angles = fitAngularSeries(frames, baseline, { key: 'angle', measuredKey: 'measuredAngle', stiffnessTime: .055 });
+  return baseline.map((sample, i) => sample.angle === null ? sample : { ...sample, previousAngle: sample.angle,
+    angle: angles[i], heading: driftAngleDelta(sample.travel + angles[i], 0) });
+}
+
+function analyzeDriftDirections(frames) {
+  const previous = fitDriftCurve(frames, analyzeDriftFrames(frames));
+  const baseline = analyzeDriftFrames(frames, { refineDirections: true });
+  const heading = fitAngularSeries(frames, baseline, { key: 'heading', measuredKey: 'measuredHeading', stiffnessTime: .05,
+    observationWeight: frontObservationWeight, splitOnFrontFlip: true });
+  const travel = fitAngularSeries(frames, baseline, { key: 'travel', measuredKey: 'measuredTravel', stiffnessTime: .065 });
+  const directional = baseline.map((sample, i) => ({ ...sample, heading: heading[i], travel: travel[i],
+    angle: sample.angle === null ? null : driftAngleDelta(heading[i], travel[i]) }));
+  const angles = fitAngularSeries(frames, directional, { key: 'angle', stiffnessTime: .025, splitOnFrontFlip: true });
+  return directional.map((sample, i) => ({ ...sample, angle: angles[i], previousAngle: previous[i].angle }));
+}
+
 function formatTimelineTime(seconds) {
   const tenths = Math.round(seconds * 10);
   const minutes = Math.floor(tenths / 600);
@@ -2779,6 +3383,8 @@ function formatTimelineTime(seconds) {
 
 const detectionLabels = ['未検出', '車体のみ', '位置あり'];
 const detectionColors = ['#e4dccd', '#a0773e', '#517a79'];
+const visibleCorrectionDegrees = 5;
+const angleChangeColors = { corrected: ['#efd7c9', '#8a4332'], inferred: ['#d3e3dd', '#345f5d'] };
 
 function trackingReading(track) {
   const sample = track.samples.at(-1);
@@ -2792,7 +3398,7 @@ function trackingVectors(track, crop, includeRectangle = false) {
   const sample = track?.samples.at(-1);
   const rectangle = includeRectangle ? sample?.detectedRectangle : null;
   if (!sample || sample.t !== track.lastAnalyzedAt ||
-      (!sample.frontValid && !sample.travelValid && !rectangle)) return null;
+      (!sample.frontValid && !sample.travelValid && !sample.correctedDirections && !rectangle)) return null;
   const zoom = crop?.zoom ?? 1;
   const cropX = crop?.x ?? 0, cropY = crop?.y ?? 0;
   return {
@@ -2801,6 +3407,8 @@ function trackingVectors(track, crop, includeRectangle = false) {
     length: (sample.apparentLength ?? track.shape.length) * zoom,
     front: sample.frontValid ? sample.heading : null,
     travel: sample.travelValid ? sample.travel : null,
+    corrected: sample.correctedDirections,
+    compareDirections: track.driftCorrection?.previousAngle !== undefined,
     rectangle: rectangle?.corners ? {
       corners: rectangle.corners.map(point => ({ x: (point.x - cropX) * zoom, y: (point.y - cropY) * zoom })),
       orientationCandidate: rectangle.orientationCandidate,
@@ -2815,13 +3423,18 @@ function trackingVectors(track, crop, includeRectangle = false) {
   };
 }
 
-function createTrackingPlots(row, frames, duration) {
+function createTrackingPlots(row, frames, duration, comparison = null) {
   const detection = row.querySelector('.detectionPlot');
   const angle = row.querySelector('.anglePlot');
+  const originalAngle = comparison ? row.querySelector('.rawAnglePlot') : null;
   const width = 1440;
   detection.width = angle.width = width;
   detection.height = 10;
-  angle.height = 58;
+  angle.height = comparison ? 84 : 58;
+  if (originalAngle) {
+    originalAngle.width = width;
+    originalAngle.height = angle.height;
+  }
   const bar = detection.getContext('2d');
   const plot = angle.getContext('2d');
   const middle = angle.height / 2;
@@ -2841,6 +3454,11 @@ function createTrackingPlots(row, frames, duration) {
       const end = (frames[detectionIndex + 1]?.t ?? duration) / duration * width;
       bar.fillStyle = detectionColors[state];
       bar.fillRect(x, 0, end - x, detection.height);
+    }
+    if (comparison) {
+      paintReplayAngles(originalAngle, frames, comparison, duration, maxAngle, 'raw');
+      paintReplayAngles(angle, frames, comparison, duration, maxAngle, 'angle');
+      return;
     }
     if (maxAngle !== plottedMax) {
       // Earlier angles need new vertical coordinates when the scale grows.
@@ -2873,10 +3491,95 @@ function createTrackingPlots(row, frames, duration) {
   };
 }
 
+function paintReplayAngles(canvas, frames, comparison, duration, maxAngle, key) {
+  const ctx = canvas.getContext('2d');
+  const middle = canvas.height / 2;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  const scale = canvas.width / duration;
+  const original = key === 'raw';
+  if (!original) {
+    for (const [index, { change }] of comparison.entries()) {
+      if (!change) continue;
+      const x = frames[index].t * scale;
+      const next = (frames[index + 1]?.t ?? duration) * scale;
+      const left = Math.max(0, x - 3);
+      const width = Math.max(6, next - x + 3);
+      const [band, marker] = angleChangeColors[change];
+      ctx.fillStyle = band;
+      ctx.fillRect(left, 0, width, canvas.height);
+      ctx.fillStyle = marker;
+      ctx.fillRect(left, 0, width, 4);
+    }
+  }
+  ctx.fillStyle = '#c4b8a4';
+  ctx.fillRect(0, middle, canvas.width, 1);
+
+  if (!original && comparison.some(entry => entry.previousAngle !== undefined)) {
+    paintAngleTrace(ctx, frames, comparison, scale, middle, maxAngle, 'previousAngle');
+  }
+  paintAngleTrace(ctx, frames, comparison, scale, middle, maxAngle, key);
+  if (!original) paintAngleTrace(ctx, frames, comparison, scale, middle, maxAngle, key, true);
+  ctx.setLineDash([]);
+}
+
+function paintAngleTrace(ctx, frames, comparison, scale, middle, maxAngle, key, inferred = false) {
+  const corrected = key === 'angle';
+  ctx.fillStyle = ctx.strokeStyle = corrected ? '#345f5d' : '#71685c';
+  ctx.lineWidth = corrected ? 2.5 : 2;
+  ctx.setLineDash(inferred ? [5, 4] : []);
+  ctx.beginPath();
+  let previous = null;
+  for (const [index, entry] of comparison.entries()) {
+    const degrees = entry[key];
+    if (!Number.isFinite(degrees)) {
+      previous = null;
+      continue;
+    }
+    const t = frames[index].t;
+    const x = t * scale;
+    const y = middle - degrees / maxAngle * (middle - 3);
+    const connected = previous && t - previous.t <= .16 && Math.abs(degrees - previous.degrees) <= 180;
+    const dashed = entry.inferred || previous?.inferred;
+    if (connected && (!corrected || dashed === inferred)) {
+      ctx.moveTo(previous.x, previous.y);
+      ctx.lineTo(x, y);
+    } else if (!connected && (!corrected || entry.inferred === inferred)) {
+      ctx.fillRect(x, y, 2, 2);
+    }
+    previous = { t, x, y, degrees, inferred: entry.inferred };
+  }
+  ctx.stroke();
+}
+
+function compareRecordedAngles(frames) {
+  if (!frames.some(frame => frame.observation)) return null;
+  // Frame-by-frame export may reuse one decoded image on several output ticks.
+  const observations = frames.filter((frame, index) => index === 0 || frame.observedAt !== frames[index - 1].observedAt);
+  const analyzed = observations.every(frame => frame.correction)
+    ? observations.map(frame => ({ ...frame.correction })) : analyzeDriftFrames(observations);
+  const counts = { corrected: 0, inferred: 0 };
+  for (const entry of analyzed) {
+    if (entry.angle === null) continue;
+    const difference = entry.raw === null ? 0 : Math.abs(driftAngleDelta(entry.angle, entry.raw));
+    if (entry.inferred) entry.change = 'inferred';
+    else if (difference >= visibleCorrectionDegrees) entry.change = 'corrected';
+    if (entry.change) counts[entry.change]++;
+    if (difference >= visibleCorrectionDegrees) entry.difference = Math.round(difference);
+  }
+  const byTime = new Map(observations.map(({ observedAt }, index) => [observedAt, analyzed[index]]));
+  return { values: frames.map(frame => byTime.get(frame.observedAt)), counts };
+}
+
+function formatDriftDegrees(degrees) {
+  if (degrees === null) return '—';
+  const rounded = Math.round(degrees);
+  return `${rounded > 0 ? '+' : ''}${rounded}°`;
+}
+
 function createTrackingReadout(section, duration) {
   const trackingTime = section.querySelector('.trackingTime');
   const trackingValue = section.querySelector('.trackingValue');
-  return (time, reading, maxAngle) => {
+  return (time, reading, maxAngle, comparison) => {
     const label = `ドリフト角（−${maxAngle}°〜+${maxAngle}°）`;
     section.classList.toggle('has-tracking-cursor', time !== null);
     if (time === null) {
@@ -2887,9 +3590,12 @@ function createTrackingReadout(section, duration) {
     section.style.setProperty('--tracking-cursor', `${time / duration * 100}%`);
     trackingTime.textContent = `${formatTimelineTime(time)}　${label}`;
     const [state, degrees] = reading ?? [0, null];
-    const rounded = degrees === null ? null : Math.round(degrees);
-    const angle = rounded === null ? '—' : `${rounded > 0 ? '+' : ''}${rounded}°`;
-    trackingValue.textContent = `${detectionLabels[state]}　角度 ${angle}`;
+    if (comparison) {
+      const difference = comparison.difference ? `（差 ${comparison.difference}°）` : '';
+      trackingValue.textContent = `${detectionLabels[state]}　検出 ${formatDriftDegrees(comparison.raw)}　${comparison.inferred ? '補完' : '補正'} ${formatDriftDegrees(comparison.angle)}${difference}`;
+    } else {
+      trackingValue.textContent = `${detectionLabels[state]}　角度 ${formatDriftDegrees(degrees)}`;
+    }
   };
 }
 
@@ -2902,6 +3608,7 @@ function createCameraTimeline(section, duration, followZoom) {
   let nextPaintAt = 0;
   const shots = [];
   const trackingFrames = [];
+  let comparison = null;
   let maxAngle = 1;
   let previousAngleObservation = null;
   let pendingAngleIndex = Infinity;
@@ -2951,7 +3658,10 @@ function createCameraTimeline(section, duration, followZoom) {
         const held = track.driftReading?.held;
         if (held) pendingAngleIndex = Math.min(pendingAngleIndex, trackingFrames.length);
         else resolveHeldAngles(degrees, observedAt);
-        trackingFrames.push({ t: time, reading, directions: trackingVectors(track, crop) });
+        const sample = track.samples.at(-1);
+        const observation = sample?.t === observedAt ? (sample?.angleObservation ?? null) : null;
+        trackingFrames.push({ t: time, reading, directions: trackingVectors(track, crop, true), observedAt, observation,
+          correction: track.driftCorrection });
         const previous = previousAngleObservation;
         if (!held && observedAt !== previous?.t) {
           // Require support from a neighboring observation before rescaling for a new peak.
@@ -2999,6 +3709,7 @@ function createCameraTimeline(section, duration, followZoom) {
       prepareTracking();
       resolveHeldAngles(null, duration);
       paintTracking(maxAngle, pendingAngleIndex, true);
+      comparison = compareRecordedAngles(trackingFrames);
       const { t, reading } = trackingFrames.at(-1);
       showTracking(t, reading, maxAngle);
     },
@@ -3013,23 +3724,38 @@ function createCameraTimeline(section, duration, followZoom) {
       const replayDetail = replay.querySelector('.cameraTimelineDetail');
       const trackingPanel = replay.querySelector('.trackingTimeline');
       const showReplayTracking = createTrackingReadout(replay, duration);
+      replay.querySelector('.rectangleLegend').hidden = !trackingFrames.some(frame => frame.directions?.rectangle);
+      const comparisonMax = comparison?.values.reduce((max, frame) => Math.max(max, Math.ceil(Math.abs(frame.angle ?? 0)),
+        Math.ceil(Math.abs(frame.raw ?? 0)), Math.ceil(Math.abs(frame.previousAngle ?? 0))), 0);
+      const replayMax = comparisonMax || maxAngle;
       if (trackingFrames.length) {
-        createTrackingPlots(trackingPanel.querySelector('.trackingCar'), trackingFrames, duration)(maxAngle, Infinity, true);
+        const row = trackingPanel.querySelector('.trackingCar');
+        if (comparison) {
+          row.querySelector('.rawAnglePanel').hidden = false;
+          row.querySelector('.correctedAngleLabel').hidden = false;
+          row.querySelector('.previousAngleKey').hidden = !comparison.values.some(entry => entry.previousAngle !== undefined);
+          row.querySelector('.angleChanges').hidden = false;
+          row.querySelector('.angleChangedCount').textContent = `補正 ${comparison.counts.corrected}コマ（差 ${visibleCorrectionDegrees}°以上）`;
+          row.querySelector('.angleInferredCount').textContent = `補完 ${comparison.counts.inferred}コマ`;
+          replay.querySelector('.directionComparisonKey').hidden = !trackingFrames.some(frame => frame.directions?.compareDirections);
+        }
+        createTrackingPlots(row, trackingFrames, duration, comparison?.values)(replayMax, Infinity, true);
       }
       container.replaceChildren(replay);
       return (time, directionsOnly = false) => {
         const driving = time >= 0 && time < duration;
-        const frame = driving ? trackingFrames[sampleIndexAtOrBefore(trackingFrames, time)] : null;
+        const index = driving ? sampleIndexAtOrBefore(trackingFrames, time) : -1;
+        const frame = trackingFrames[index];
         if (replay.open) paintDirections?.(frame?.directions);
         if (directionsOnly) return;
         if (!driving) {
           replayDetail.textContent = time < 0 ? '開始演出' : '終了演出';
-          showReplayTracking(null, null, maxAngle);
+          showReplayTracking(null, null, replayMax);
           return;
         }
         const shot = shots[sampleIndexAtOrBefore(shots, time)];
         replayDetail.textContent = shot.element.title;
-        showReplayTracking(time, frame?.reading, maxAngle);
+        showReplayTracking(time, frame?.reading, replayMax, comparison?.values[index]);
       };
     },
   };
@@ -3234,7 +3960,7 @@ function createIntroCard({ width, height }, car, wordmark) {
   };
 }
 
-(()=>{const $=id=>document.getElementById(id),v=$('video'),ov=$('overlay'),o=ov.getContext('2d'),cv=document.createElement('canvas'),cx=cv.getContext('2d',{willReadFrequently:true}),pendingVideoFrames=new Set(),nativeVideoFrameCallback=v.requestVideoFrameCallback?.bind(v);if(nativeVideoFrameCallback)v.requestVideoFrameCallback=callback=>{let id=nativeVideoFrameCallback((...args)=>{pendingVideoFrames.delete(id);callback(...args)});pendingVideoFrames.add(id);return id};const clearPendingVideoFrames=()=>{pendingVideoFrames.forEach(id=>v.cancelVideoFrameCallback?.(id));pendingVideoFrames.clear()};let roi=null,mode=null,backgroundFrame=null,backgroundSurface=null,introOverlay=null;
+(()=>{const $=id=>document.getElementById(id),v=$('video'),ov=$('overlay'),o=ov.getContext('2d'),cv=document.createElement('canvas'),cx=cv.getContext('2d',{willReadFrequently:true}),pendingVideoFrames=new Set(),nativeVideoFrameCallback=v.requestVideoFrameCallback?.bind(v);if(nativeVideoFrameCallback)v.requestVideoFrameCallback=callback=>{let id=nativeVideoFrameCallback((...args)=>{pendingVideoFrames.delete(id);callback(...args)});pendingVideoFrames.add(id);return id};const clearPendingVideoFrames=()=>{pendingVideoFrames.forEach(id=>v.cancelVideoFrameCallback?.(id));pendingVideoFrames.clear()};let roi=null,backgroundFrame=null,backgroundSurface=null,introOverlay=null;
 function state(message, shownInViewer = false) {
   const status = $('setupStatus');
   status.textContent = message;
@@ -3446,20 +4172,17 @@ function paintTrackingRectangle(ctx, rectangle, scaleX, scaleY) {
   ctx.restore();
 }
 
-function paintTrackingVectors(ctx, vectors, scaleX, scaleY) {
+function paintTrackingVectors(ctx, vectors, scaleX, scaleY, compare = false) {
   if (!vectors || !scaleX || !scaleY) return;
   if (vectors.rectangle) paintTrackingRectangle(ctx, vectors.rectangle, scaleX, scaleY);
   const x = vectors.x * scaleX, y = vectors.y * scaleY;
   const size = Math.max(20, Math.min(110, vectors.length * Math.min(scaleX, scaleY)));
+  const comparison = compare && vectors.compareDirections;
   ctx.save();
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  // The travel arrow extends past the front arrow when both point the same way.
-  for (const [direction, length, color] of [
-    [vectors.travel, size * 1.25, '#1676d2'],
-    [vectors.front, size * .85, '#de7517'],
-  ]) {
-    if (!Number.isFinite(direction)) continue;
+  function paintArrow(direction, length, color, dashed) {
+    if (!Number.isFinite(direction)) return;
     const dx = Math.cos(direction) * scaleX, dy = Math.sin(direction) * scaleY;
     const screenDirection = Math.atan2(dy, dx);
     const tipX = x + Math.cos(screenDirection) * length;
@@ -3473,13 +4196,22 @@ function paintTrackingVectors(ctx, vectors, scaleX, scaleY) {
       ctx.moveTo(tipX, tipY);
       ctx.lineTo(tipX - Math.cos(angle) * head, tipY - Math.sin(angle) * head);
     }
-    ctx.lineWidth = 6;
+    if (comparison) ctx.setLineDash(dashed ? [3, 4] : []);
+    ctx.lineWidth = dashed ? 4 : 6;
     ctx.strokeStyle = '#fff';
     ctx.stroke();
-    ctx.lineWidth = 3.5;
+    ctx.lineWidth = dashed ? 2 : 3.5;
     ctx.strokeStyle = color;
     ctx.stroke();
   }
+  const corrected = comparison ? vectors.corrected : vectors;
+  // The travel arrow extends past the front arrow when both point the same way.
+  if (comparison) {
+    paintArrow(vectors.travel, size * 1.25, '#1676d2', true);
+    paintArrow(vectors.front, size * .85, '#de7517', true);
+  }
+  paintArrow(corrected?.travel, size * 1.25, '#1676d2', false);
+  paintArrow(corrected?.front, size * .85, '#de7517', false);
   ctx.restore();
 }
 
@@ -3679,7 +4411,7 @@ function draw(mediaTime, opacity = 1) {
   }
 
   if (!roi || (roi === selectedCar?.box && !viewingSelectedFrame())) return;
-  if (mode === 'tap' && roi === selectedCar?.box) {
+  if (roi === selectedCar?.box) {
     const corrected = selectedCar.groundRectangle;
     const raw = selectedCar.detectedRectangle;
     const rectangle = corrected ? { corners: corrected.corners, orientationCandidate: corrected.usable }
@@ -3717,9 +4449,9 @@ $('file').onchange = async event => {
   groundAngleSet = false;
   $('groundAngle').value = '0';
   showGroundAngle(0);
-  manualBoxStart = roi = null;
+  selectionGesture = roi = null;
   resetOutput();
-  setMode(null);
+  ready();
   $('saveStatus').textContent = $('progress').textContent = '';
   $('effectDetails').open = $('groundDetails').open = false;
   $('empty').classList.remove('hidden');
@@ -3742,7 +4474,7 @@ $('file').onchange = async event => {
     $('empty').classList.add('hidden');
     v.classList.remove('hidden');
     workspacePhase = 'ready';
-    setMode('tap');
+    showCarSelection();
     $('sourceTime').max = String(Math.max(0, v.duration - .001));
     updateSourceTime();
     size();
@@ -3785,7 +4517,7 @@ function updateSourceTime(time = v.currentTime) {
 }
 
 $('sourceTime').oninput = event => {
-  if (!canSelectCar() || manualBoxStart) return;
+  if (!canSelectCar() || selectionGesture) return;
   v.pause();
   const time = Number(event.target.value);
   if (time !== v.currentTime) v.currentTime = time;
@@ -3794,17 +4526,16 @@ $('sourceTime').oninput = event => {
   draw();
 };
 
-let manualBoxStart = null;
-function setMode(next) {
-  mode = next;
-  $('boxBtn').textContent = next === 'box' ? 'タップで指定' : '手動で囲む';
-  if (next === 'tap') state(selectedCar ? '車体を選択しました。' : '車の中央をタップしてください。', !selectedCar);
-  if (next === 'box') state('車体全体をドラッグして囲んでください。', true);
+let selectionGesture = null;
+const selectionDragThreshold = 8;
+
+function showCarSelection() {
+  state(selectedCar ? '車体を選択しました。' : '車の中央をタップするか、ドラッグで囲んでください。', !selectedCar);
   ready();
 }
 
 function ready() {
-  const selectable = canSelectCar() && Boolean(mode) && !v.seeking;
+  const selectable = canSelectCar() && !v.seeking;
   $('sourceView').hidden = showingOutput;
   $('outputView').hidden = !showingOutput;
   $('uploadActions').hidden = workspacePhase !== 'empty';
@@ -3813,16 +4544,12 @@ function ready() {
   $('returnToOutput').hidden = !outputUrl || showingOutput;
   $('sourceSeek').hidden = workspacePhase === 'empty' || workspacePhase === 'loading' || isExporting();
   $('sourceTime').disabled = !canSelectCar();
-  $('selectionHint').hidden = !selectable || (mode === 'tap' && viewingSelectedFrame());
-  $('selectionHint').textContent = mode === 'box' ? '車体をドラッグして囲む' : '車の中央をタップ';
+  $('selectionHint').hidden = !selectable || viewingSelectedFrame();
   $('box').classList.toggle('calibrate', selectable);
-  $('box').classList.toggle('manual-box', selectable && mode === 'box');
-  $('boxBtn').hidden = workspacePhase === 'empty' || workspacePhase === 'loading';
-  $('boxBtn').disabled = !selectable;
   $('groundAngle').disabled = !selectable;
   $('file').disabled = isExporting();
-  $('analyze').disabled = !selectable || mode !== 'tap' || !selectedCar;
-  $('analyze').hidden = isExporting() || mode !== 'tap' || !selectedCar;
+  $('analyze').disabled = !selectable || !selectedCar;
+  $('analyze').hidden = !canSelectCar() || !selectedCar;
   $('groundAnglePrompt').hidden = $('analyze').disabled || groundAngleSet;
   $('groundDetails').hidden = isExporting();
   $('adjustOutput').hidden = !outputUrl;
@@ -3921,7 +4648,7 @@ function confirmCar(box, heading, length, shape, sprite, cropOrigin, mask, frame
   if (!groundAngleSet) $('groundDetails').open = true;
   refreshSelectedCarRectangle();
   roi = selectedCar.box;
-  setMode('tap');
+  showCarSelection();
   draw();
 }
 
@@ -3930,7 +4657,7 @@ async function detectCarAt(tap) {
   const time = v.currentTime;
   const priorPhase = workspacePhase;
   workspacePhase = 'detecting';
-  setMode(null);
+  ready();
   state('前後のフレームから車体の輪郭を探しています…');
   draw();
   try {
@@ -3953,9 +4680,8 @@ async function detectCarAt(tap) {
     if (signal?.aborted) return;
     workspacePhase = priorPhase;
     if (!car) {
-      setMode('tap');
-      $('groundDetails').open = true;
-      state('輪郭を見つけられませんでした。車体をタップし直すか、手動で囲んでください。');
+      ready();
+      state('輪郭を見つけられませんでした。車体をタップし直すか、ドラッグで囲んでください。');
       return;
     }
     const s = reference.scale;
@@ -3971,46 +4697,48 @@ async function detectCarAt(tap) {
     if (signal?.aborted) return;
     console.warn(error);
     workspacePhase = priorPhase;
-    setMode('tap');
-    $('groundDetails').open = true;
-    state('前後の画像を読み込めませんでした。車体をタップし直すか、手動で囲んでください。');
+    ready();
+    state('前後の画像を読み込めませんでした。車体をタップし直すか、ドラッグで囲んでください。');
   }
 }
 
-$('boxBtn').onclick = () => {
-  manualBoxStart = null;
-  roi = selectedCar?.box ?? null;
-  setMode(mode === 'box' ? 'tap' : 'box');
-  draw();
-  $('box').focus({ preventScroll: true });
-  scrollToPreview($('box'));
-};
 ov.onpointerdown = event => {
-  if (!canSelectCar() || v.seeking || !event.isPrimary) return;
-  const point = pt(event);
-  if (mode === 'tap') {
-    void detectCarAt(point);
-  } else if (mode === 'box') {
-    manualBoxStart = point;
-    ov.setPointerCapture(event.pointerId);
-  }
+  if (!canSelectCar() || v.seeking || selectionGesture || !event.isPrimary || event.button !== 0) return;
+  selectionGesture = { pointerId: event.pointerId, clientX: event.clientX, clientY: event.clientY,
+    start: pt(event), dragging: false };
+  ov.setPointerCapture(event.pointerId);
 };
-ov.onpointermove = event => {
-  if (!manualBoxStart || mode !== 'box' || !event.isPrimary) return;
+
+function updateSelectionDrag(event, gesture) {
+  if (!gesture.dragging && Math.hypot(event.clientX - gesture.clientX, event.clientY - gesture.clientY) < selectionDragThreshold) return;
+  gesture.dragging = true;
+  const { start } = gesture;
   const point = pt(event);
   const x = Math.max(0, Math.min(v.videoWidth, point.x));
   const y = Math.max(0, Math.min(v.videoHeight, point.y));
-  roi = { x: Math.min(manualBoxStart.x, x), y: Math.min(manualBoxStart.y, y),
-    w: Math.abs(manualBoxStart.x - x), h: Math.abs(manualBoxStart.y - y) };
-  draw();
+  roi = { x: Math.min(start.x, x), y: Math.min(start.y, y), w: Math.abs(start.x - x), h: Math.abs(start.y - y) };
+}
+
+ov.onpointermove = event => {
+  if (selectionGesture?.pointerId !== event.pointerId || !canSelectCar() || v.seeking) return;
+  updateSelectionDrag(event, selectionGesture);
+  if (selectionGesture.dragging) draw();
 };
 ov.onpointerup = event => {
-  if (!manualBoxStart || !event.isPrimary) return;
-  ov.onpointermove(event);
-  manualBoxStart = null;
+  const gesture = selectionGesture;
+  if (gesture?.pointerId !== event.pointerId) return;
+  selectionGesture = null;
+  if (!canSelectCar() || v.seeking) {
+    roi = selectedCar?.box ?? null;
+    draw();
+    return;
+  }
+  updateSelectionDrag(event, gesture);
+  if (!gesture.dragging) return detectCarAt(gesture.start);
   if (!roi || roi.w < 5 || roi.h < 5) {
     roi = selectedCar?.box ?? null;
     draw();
+    state('車体全体をドラッグで囲んでください。');
     return;
   }
   try {
@@ -4031,8 +4759,9 @@ ov.onpointerup = event => {
     state('このフレームを読み取れませんでした。囲み直してください。');
   }
 };
-ov.onpointercancel = () => {
-  manualBoxStart = null;
+ov.onpointercancel = ov.onlostpointercapture = event => {
+  if (selectionGesture?.pointerId !== event.pointerId) return;
+  selectionGesture = null;
   roi = selectedCar?.box ?? null;
   draw();
 };
@@ -4272,7 +5001,7 @@ function paintOutputDirections(directions) {
   }
   outputVectorContext.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
   outputVectorContext.clearRect(0, 0, width, height);
-  paintTrackingVectors(outputVectorContext, directions, width / outputVideo.videoWidth, height / outputVideo.videoHeight);
+  paintTrackingVectors(outputVectorContext, directions, width / outputVideo.videoWidth, height / outputVideo.videoHeight, true);
 }
 
 function queueOutputVectorFrame() {
@@ -4379,17 +5108,29 @@ function updateCarEffects(track, sample) {
     isAutoSelected() && motion.driveStartedAt !== null, smokeAmount, smokeStartAngle, smokeColor.value === 'dust');
 }
 
-function createDriveTracker(interval) {
+function createDriveTrack() {
   const { box, shape, heading } = selectedCar;
-  cameraSchedule = new CameraSchedule(v.duration);
-  const track = {
+  return {
     box, shape, heading, samples: [], chase: [], spriteReleaseIndex: 0,
     strobe: { stamps: [], nextSlot: 1, expiredCount: 0 },
-    motion: new DriftMotion(shape.length),
-    director: new AutoDirector(shape.length, v.videoWidth, v.videoHeight),
-    smoke: new DriftSmoke(),
   };
+}
+
+function startDriveEffects(track) {
+  const length = track.shape.length;
+  cameraSchedule = new CameraSchedule(v.duration);
+  Object.assign(track, {
+    motion: new DriftMotion(length),
+    director: new AutoDirector(length, v.videoWidth, v.videoHeight),
+    smoke: new DriftSmoke(),
+  });
   driveTrack = track;
+}
+
+function createDriveTracker(interval, { analysisOnly = false } = {}) {
+  const track = createDriveTrack();
+  const { shape, heading } = track;
+  if (!analysisOnly) startDriveEffects(track);
   const observeCar = createCarObserver(track, interval);
   const filterDriftAngle = createDriftAngleFilter();
   const startFromObservedHeading = selectionPath.length > 0;
@@ -4409,12 +5150,16 @@ function createDriveTracker(interval) {
     const car = position && !nearPosition ? position : observed;
     if (!car) {
       track.driftReading = filterDriftAngle(time, null);
+      if (analysisOnly) return { reading: track.driftReading, sample: null };
       return;
     }
     const carLength = track.shape.length;
     const previous = track.samples.at(-1);
     const priorHeading = previous?.heading ?? track.heading;
-    const sprite = captureSprite(frame, { ...car, heading: position?.heading ?? priorHeading }, time, track);
+    const capturePosition = { x: car.x, y: car.y, heading: position?.heading ?? priorHeading };
+    const sprite = analysisOnly
+      ? captureSpritePixels(frame, capturePosition, time, track, { backgroundFrame, maskOnly: true })
+      : captureSprite(frame, capturePosition, time, track);
     const detected = fitCarRectangle(sprite, track.mask, carLength);
     const rectangle = detected?.usable ? detected : null;
     const orientationRectangle = detected?.apparentLength !== undefined ? detected : null;
@@ -4435,6 +5180,18 @@ function createDriveTracker(interval) {
     const trackingValid = sprite !== null && previewTravel !== undefined;
     track.driftReading = filterDriftAngle(time, trackingValid ? pose.drift : null);
     const drift = trackingValid ? track.driftReading.angle : null;
+    const geometry = corrected ? corrected.angleGeometry : {
+      x: center.x, y: center.y, length: detected?.apparentLength ?? carLength,
+      aspectRatio: detected && detected.length / detected.breadth, axis: orientationRectangle?.heading, travel: measuredTravel,
+    };
+    const angleObservation = sprite && geometry ? {
+      x: geometry.x, y: geometry.y, length: geometry.length,
+      aspectRatio: geometry.aspectRatio,
+      axis: Number.isFinite(geometry.axis) ? toDegrees(geometry.axis) : null,
+      travel: Number.isFinite(geometry.travel) ? toDegrees(geometry.travel) : null,
+      raw: Number.isFinite(geometry.axis) && Number.isFinite(pose.drift) ? pose.drift : null,
+      stopped: geometry.travel === undefined && previous !== undefined && elapsed <= .18 && speed <= Math.max(9, carLength * .45),
+    } : null;
     const inFrame = center.x >= 0 && center.x < v.videoWidth && center.y >= 0 && center.y < v.videoHeight;
     const zoomValid = detected?.apparentLength !== undefined && inFrame;
     let detectedRectangle = detected;
@@ -4443,8 +5200,93 @@ function createDriveTracker(interval) {
       else if (detected) detectedRectangle = { ...detected, orientationCandidate: false };
     }
     const sample = { index: track.samples.length, t: time, x: center.x, y: center.y, heading, travel, speed, pathDistance, drift,
-      quality: car.n, vx, vy, sprite, frontValid, travelValid: previewTravel !== undefined,
-      trackingValid, apparentLength: detected?.apparentLength, detectedRectangle, zoomValid };
+      quality: car.n, vx, vy, sprite: analysisOnly ? null : sprite, frontValid, travelValid: previewTravel !== undefined,
+      trackingValid, apparentLength: detected?.apparentLength, detectedRectangle, zoomValid, angleObservation };
+    track.samples.push(sample);
+    if (analysisOnly) return { reading: track.driftReading, sample, capturePosition };
+    updateCarEffects(track, sample);
+    if (sprite) track.chase.push(sample);
+  };
+}
+
+async function analyzeSourceFrames(session, frameCount, rate) {
+  const width = Math.min(640, v.videoWidth);
+  const height = Math.round(v.videoHeight * width / v.videoWidth);
+  const trackFrame = createDriveTracker(1 / rate, { analysisOnly: true });
+  const frames = new Map();
+  let index = 0, lastTimestamp, lastCanvas;
+  let nextProgressAt = performance.now();
+  const progress = $('analysisProgress');
+  const bar = $('analysisProgressBar');
+  const percent = $('analysisProgressPercent');
+  bar.value = 0;
+  percent.textContent = '0%';
+  progress.hidden = false;
+  state('車体とドリフト角を分析中…', true);
+  try {
+    for await (const decoded of session.frames(frameCount, { width, height })) {
+      if (decoded && decoded.timestamp !== lastTimestamp) {
+        lastCanvas = decoded.canvas;
+        lastTimestamp = decoded.timestamp;
+        frames.set(index, trackFrame(index / rate, lastCanvas));
+      }
+      index++;
+      const now = performance.now();
+      if (now >= nextProgressAt) {
+        bar.value = Math.min(99, Math.round(index / frameCount * 100));
+        percent.textContent = `${bar.value}%`;
+        nextProgressAt = now + 100;
+        // Yield for status painting, without waiting for source playback time.
+        await new Promise(resolve => setTimeout(resolve, 0));
+      }
+    }
+    if (index !== frameCount || !frames.size) throw new Error('Input ended before analysis finished');
+    const observations = Array.from(frames, ([index, entry]) => ({ t: index / rate, observation: entry.sample?.angleObservation }));
+    const corrections = analyzeDriftDirections(observations);
+    let analysisIndex = 0;
+    for (const entry of frames.values()) {
+      entry.correction = corrections[analysisIndex];
+      analysisIndex++;
+    }
+    return frames;
+  } finally {
+    progress.hidden = true;
+    releaseCanvas(lastCanvas);
+  }
+}
+
+function correctedImageDirections(correction, observation, projection) {
+  if (!correction || !observation || correction.angle === null) return null;
+  const origin = projection?.toImage(observation.x, observation.y);
+  function imageDirection(degrees) {
+    const angle = degrees * Math.PI / 180;
+    if (!projection) return angle;
+    const distance = observation.length / 4;
+    const tip = projection.toImage(observation.x + Math.cos(angle) * distance, observation.y + Math.sin(angle) * distance);
+    return origin && tip ? Math.atan2(tip.y - origin.y, tip.x - origin.x) : null;
+  }
+  return { front: imageDirection(correction.heading), travel: imageDirection(correction.travel) };
+}
+
+function createAnalyzedDriveReplay(frames) {
+  const track = createDriveTrack();
+  startDriveEffects(track);
+  return (index, time, source) => {
+    const entry = frames.get(index);
+    if (!entry) return;
+    track.lastAnalyzedAt = time;
+    track.driftCorrection = entry.correction;
+    track.driftReading = entry.correction ? { angle: entry.correction.angle } : entry.reading;
+    if (!entry.sample) return;
+    const sprite = entry.capturePosition ? captureSprite(grab(640, source), entry.capturePosition, time, track) : null;
+    const sample = { ...entry.sample, sprite };
+    if (entry.correction) {
+      sample.drift = entry.correction.angle;
+      sample.correctedDirections = correctedImageDirections(entry.correction, sample.angleObservation, groundProjection);
+      if (sample.detectedRectangle && frontObservationIsAmbiguous(sample.angleObservation)) {
+        sample.detectedRectangle = { ...sample.detectedRectangle, orientationCandidate: false };
+      }
+    }
     track.samples.push(sample);
     updateCarEffects(track, sample);
     if (sprite) track.chase.push(sample);
@@ -4565,7 +5407,10 @@ async function exportFrameByFrame(originalFile) {
     v.pause();
     frameExportInProgress = true;
     const ctx = canvas.getContext('2d');
-    let trackDriveFrame = createDriveTracker(1 / rate);
+    const frameCount = Math.max(1, Math.ceil(v.duration * rate - .000001));
+    const progress = $('progress');
+    const analysis = await analyzeSourceFrames(session, frameCount, rate);
+    let trackDriveFrame = createAnalyzedDriveReplay(analysis);
     const paceFrame = createFramePacer(rate);
     const timeline = startLiveCameraTimeline();
     const renderer = createDriveFrameRenderer(timeline);
@@ -4583,11 +5428,8 @@ async function exportFrameByFrame(originalFile) {
     const intro = prepareOutputIntro(canvas);
     await appendIntro(canvas, intro, animate);
     const driveStart = outputIndex / rate;
-    const frameCount = Math.max(1, Math.ceil(v.duration * rate - .000001));
     let index = 0, nextProgressAt = 0;
     let source = null;
-    let sourceTime;
-    const progress = $('progress');
     for await (const sample of session.frames(frameCount)) {
       if (index >= frameCount) break;
       await paceFrame();
@@ -4596,10 +5438,7 @@ async function exportFrameByFrame(originalFile) {
         source = sample.canvas;
       }
       if (!source) throw new Error('No source video frame could be decoded');
-      if (sample && sample.timestamp !== sourceTime) {
-        trackDriveFrame(time, source);
-        sourceTime = sample.timestamp;
-      }
+      trackDriveFrame(index, time, source);
       const frame = renderer.prepare(time);
       renderer.paintRecording(ctx, frame, { source, copyPreview: true, introElapsed: time * 1000 });
       await session.addFrame(outputIndex++);
@@ -5173,7 +6012,7 @@ function scrollToPreview(element, behavior = 'smooth') {
 }
 
 $('analyze').onclick = async () => {
-  if (!canSelectCar() || $('analyze').disabled) return;
+  if (!canSelectCar() || selectionGesture || $('analyze').disabled) return;
   const fileInput = $('file');
   const originalFile = fileInput.files[0];
   if (!originalFile || !selectedCar) return;

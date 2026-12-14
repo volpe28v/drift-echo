@@ -37,7 +37,7 @@
   </div>
   <video id="video" class="hidden" playsinline preload="auto"></video>
   <canvas id="overlay" aria-hidden="true"></canvas>
-  <span id="selectionHint" class="selectionHint" aria-hidden="true" hidden>車の中央をタップ</span>
+  <span id="selectionHint" class="selectionHint" aria-hidden="true" hidden>車体をタップ、またはドラッグで囲む</span>
   <div id="analysisProgress" class="analysisProgress" hidden>
     <div class="analysisProgressLabel">
       <label for="analysisProgressBar">走行を分析中</label>
@@ -94,9 +94,8 @@
 </div>
 </details>
 <details id="groundDetails" class="toolDetails">
-<summary>車体の枠を調整</summary>
+<summary>車体の枠と画角を調整</summary>
 <div id="groundSetup" class="groundSetup">
-  <button id="boxBtn" type="button" hidden>手動で囲む</button>
   <div class="setting">
     <label for="groundAngle">真上からの傾き</label>
     <input id="groundAngle" type="range" min="0" max="75" step="1" value="0" aria-valuetext="0度（補正なし）" disabled>
@@ -179,7 +178,7 @@
 <section class="releaseHistory" aria-labelledby="releaseHistoryTitle">
   <h2 id="releaseHistoryTitle">更新履歴</h2>
   <ul role="list">
-    <li><strong>v0.0.26</strong> 動画を中心に画面を整理し、走行の分析に方向矢印を追加しました。傾き調整の案内を表示し、トップ画像は7種類からランダムに表示されます。</li>
+    <li><strong>v0.0.26</strong> 動画を中心に画面を整理し、タップまたはドラッグで車体を指定できるようにしました。ドリフト角を事前に分析して演出に反映し、完成動画では補正前後の角度・方向と検出矩形を確認できます。</li>
   </ul>
   <details>
     <summary>過去の更新履歴</summary>
