@@ -5,7 +5,11 @@ function state(message, shownInViewer = false) {
   status.classList.toggle('statusInViewer', shownInViewer);
 }
 function size(){let r=v.getBoundingClientRect(),box=$('box').getBoundingClientRect();ov.width=Math.round(r.width*devicePixelRatio);ov.height=Math.round(r.height*devicePixelRatio);ov.style.width=r.width+'px';ov.style.height=r.height+'px';ov.style.left=(r.left-box.left)+'px';ov.style.top=(r.top-box.top)+'px';ov.style.right='auto';ov.style.bottom='auto';o.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);draw()}
-function pt(e){let r=ov.getBoundingClientRect();return{x:(e.clientX-r.left)/r.width*v.videoWidth,y:(e.clientY-r.top)/r.height*v.videoHeight}}
+function selectionPoint(event) {
+  const { left, top, width, height } = v.getBoundingClientRect();
+  if (!width || !height) return null;
+  return { x: (event.clientX - left) / width * v.videoWidth, y: (event.clientY - top) / height * v.videoHeight };
+}
 function screen(p){let r=ov.getBoundingClientRect();return{x:p.x/v.videoWidth*r.width,y:p.y/v.videoHeight*r.height}}
 const videoSource = createVideoSource(v);
 let workspacePhase = 'empty';
@@ -488,6 +492,7 @@ $('file').onchange = async event => {
   $('groundAngle').value = '0';
   showGroundAngle(0);
   selectionGesture = roi = null;
+  pendingCarSelection = selectionPointerRelease = null;
   resetOutput();
   ready();
   $('saveStatus').textContent = $('progress').textContent = '';
@@ -556,6 +561,7 @@ function updateSourceTime(time = v.currentTime) {
 
 $('sourceTime').oninput = event => {
   if (!canSelectCar() || selectionGesture) return;
+  pendingCarSelection = null;
   v.pause();
   const time = Number(event.target.value);
   if (time !== v.currentTime) v.currentTime = time;
@@ -565,6 +571,8 @@ $('sourceTime').oninput = event => {
 };
 
 let selectionGesture = null;
+let selectionPointerRelease = null;
+let pendingCarSelection = null;
 const selectionDragThreshold = 8;
 
 function showCarSelection() {
@@ -583,7 +591,7 @@ function ready() {
   $('sourceSeek').hidden = workspacePhase === 'empty' || workspacePhase === 'loading' || isExporting();
   $('sourceTime').disabled = !canSelectCar();
   $('selectionHint').hidden = !selectable || viewingSelectedFrame();
-  $('box').classList.toggle('calibrate', selectable);
+  $('box').classList.toggle('calibrate', canSelectCar());
   $('groundAngle').disabled = !selectable;
   $('file').disabled = isExporting();
   $('analyze').disabled = !selectable || !selectedCar;
@@ -747,69 +755,157 @@ async function detectCarAt(tap) {
   }
 }
 
-ov.onpointerdown = event => {
-  if (!canSelectCar() || v.seeking || selectionGesture || !event.isPrimary || event.button !== 0) return;
-  selectionGesture = { pointerId: event.pointerId, clientX: event.clientX, clientY: event.clientY,
-    start: pt(event), dragging: false };
-  ov.setPointerCapture(event.pointerId);
+const selectionSurface = $('box');
+const mouseSelection = Symbol('mouse selection');
+
+function pointInsideVideo(point) {
+  return point && point.x >= 0 && point.x < v.videoWidth && point.y >= 0 && point.y < v.videoHeight;
+}
+
+function beginSelectionGesture(event, pointerId, usesMouse) {
+  if (!canSelectCar() || event.button !== 0) return false;
+  const start = selectionPoint(event);
+  if (!pointInsideVideo(start)) return false;
+  // A new primary press can recover if the browser lost the previous release.
+  cancelSelectionGesture();
+  pendingCarSelection = null;
+  selectionPointerRelease = null;
+  selectionGesture = { pointerId, usesMouse, clientX: event.clientX, clientY: event.clientY, start, dragging: false };
+  return true;
+}
+
+selectionSurface.onpointerdown = event => {
+  if (event.isPrimary === false || !beginSelectionGesture(event, event.pointerId, event.pointerType === 'mouse')) return;
+  try {
+    selectionSurface.setPointerCapture?.(event.pointerId);
+  } catch {
+    // The window still receives movement and release if pointer capture is unavailable.
+  }
+};
+
+selectionSurface.onmousedown = event => {
+  // A normal mouse press follows pointerdown. Also support viewers that send only mouse events.
+  if (!selectionGesture || selectionGesture.pointerId === mouseSelection) beginSelectionGesture(event, mouseSelection, true);
+};
+selectionSurface.ondragstart = event => {
+  if (canSelectCar()) event.preventDefault();
+};
+
+selectionSurface.onclick = event => {
+  if (!canSelectCar() || event.button !== 0) return;
+  if (selectionPointerRelease && event.timeStamp - selectionPointerRelease.timeStamp <= 500 &&
+      Math.hypot(event.clientX - selectionPointerRelease.clientX, event.clientY - selectionPointerRelease.clientY) < 8) return;
+  const point = selectionPoint(event);
+  if (!pointInsideVideo(point)) return;
+  cancelSelectionGesture();
+  return selectOnCurrentFrame(() => detectCarAt(point));
 };
 
 function updateSelectionDrag(event, gesture) {
   if (!gesture.dragging && Math.hypot(event.clientX - gesture.clientX, event.clientY - gesture.clientY) < selectionDragThreshold) return;
+  const point = selectionPoint(event);
+  if (!point) return;
   gesture.dragging = true;
   const { start } = gesture;
-  const point = pt(event);
   const x = Math.max(0, Math.min(v.videoWidth, point.x));
   const y = Math.max(0, Math.min(v.videoHeight, point.y));
   roi = { x: Math.min(start.x, x), y: Math.min(start.y, y), w: Math.abs(start.x - x), h: Math.abs(start.y - y) };
 }
 
-ov.onpointermove = event => {
-  if (selectionGesture?.pointerId !== event.pointerId || !canSelectCar() || v.seeking) return;
+function moveSelectionGesture(event, pointerId) {
+  if (!selectionGesture || selectionGesture.pointerId !== pointerId || !canSelectCar()) return;
+  if (event.clientX === selectionGesture.lastX && event.clientY === selectionGesture.lastY) return;
+  selectionGesture.lastX = event.clientX;
+  selectionGesture.lastY = event.clientY;
   updateSelectionDrag(event, selectionGesture);
   if (selectionGesture.dragging) draw();
-};
-ov.onpointerup = event => {
+}
+
+function finishSelectionGesture(event, pointerId) {
   const gesture = selectionGesture;
-  if (gesture?.pointerId !== event.pointerId) return;
+  if (!gesture || gesture.pointerId !== pointerId) return;
+  selectionPointerRelease = { clientX: event.clientX, clientY: event.clientY, timeStamp: event.timeStamp };
   selectionGesture = null;
-  if (!canSelectCar() || v.seeking) {
+  if (!canSelectCar()) {
     roi = selectedCar?.box ?? null;
     draw();
     return;
   }
   updateSelectionDrag(event, gesture);
-  if (!gesture.dragging) return detectCarAt(gesture.start);
+  if (!gesture.dragging) return selectOnCurrentFrame(() => detectCarAt(gesture.start));
   if (!roi || roi.w < 5 || roi.h < 5) {
     roi = selectedCar?.box ?? null;
     draw();
     state('車体全体をドラッグで囲んでください。');
     return;
   }
+  const box = roi;
+  return selectOnCurrentFrame(() => confirmDraggedCar(box));
+}
+
+window.addEventListener('pointermove', event => moveSelectionGesture(event, event.pointerId), true);
+window.addEventListener('pointerup', event => finishSelectionGesture(event, event.pointerId), true);
+window.addEventListener('mousemove', event => {
+  if (selectionGesture?.usesMouse) moveSelectionGesture(event, selectionGesture.pointerId);
+}, true);
+window.addEventListener('mouseup', event => {
+  if (event.button === 0 && selectionGesture?.usesMouse) return finishSelectionGesture(event, selectionGesture.pointerId);
+}, true);
+
+async function selectOnCurrentFrame(select) {
+  const request = {};
+  pendingCarSelection = request;
+  const signal = videoSource.signal;
+  if (v.seeking) {
+    state('動画の位置を移動中です。表示でき次第、車体を選択します。');
+    try {
+      await videoSource.seek(v.currentTime, signal);
+    } catch (error) {
+      if (pendingCarSelection === request && !signal?.aborted) {
+        pendingCarSelection = null;
+        roi = selectedCar?.box ?? null;
+        draw();
+        state('この位置の映像を読み取れませんでした。別の位置で車体を選んでください。');
+      }
+      return;
+    }
+  }
+  if (pendingCarSelection !== request || signal?.aborted || !canSelectCar()) return;
+  pendingCarSelection = null;
+  return select();
+}
+
+function confirmDraggedCar(box) {
   try {
     const frame = grab();
-    const center = { x: roi.x + roi.w / 2, y: roi.y + roi.h / 2 };
-    const capture = { box: roi };
+    const center = { x: box.x + box.w / 2, y: box.y + box.h / 2 };
+    const capture = { box };
     const sprite = captureSprite(frame, center, undefined, capture);
     const detected = fitCarRectangle(sprite, capture.mask);
     const rectangle = detected?.usable ? detected : null;
-    const heading = rectangle?.heading ?? estimateBodyAxis(frame, center, roi);
+    const heading = rectangle?.heading ?? estimateBodyAxis(frame, center, box);
     const mask = capture.mask;
     const cropOrigin = mask ? { x: (mask.x - mask.w / 2) / frame.scale, y: (mask.y - mask.h / 2) / frame.scale } : null;
-    confirmCar(roi, heading, rectangle?.length ?? Math.max(roi.w, roi.h) * .88, rectangle, sprite, cropOrigin, mask, frame);
+    confirmCar(box, heading, rectangle?.length ?? Math.max(box.w, box.h) * .88, rectangle, sprite, cropOrigin, mask, frame);
   } catch (error) {
     console.warn(error);
     roi = selectedCar?.box ?? null;
     draw();
     state('このフレームを読み取れませんでした。囲み直してください。');
   }
-};
-ov.onpointercancel = ov.onlostpointercapture = event => {
-  if (selectionGesture?.pointerId !== event.pointerId) return;
+}
+
+function cancelSelectionGesture() {
+  if (!selectionGesture) return;
   selectionGesture = null;
   roi = selectedCar?.box ?? null;
   draw();
-};
+}
+
+window.addEventListener('pointercancel', event => {
+  if (selectionGesture?.pointerId === event.pointerId) cancelSelectionGesture();
+});
+window.addEventListener('blur', cancelSelectionGesture);
 function grab(maxWidth = 640, source = v) {
   const W = Math.min(maxWidth, v.videoWidth);
   const H = Math.round(v.videoHeight * W / v.videoWidth);

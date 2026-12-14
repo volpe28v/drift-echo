@@ -35,6 +35,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
   const limits = { chaseCount: '8', chaseDist: '8', trailLen: '8', strobeTime: '30' };
   const elements = {};
   const scrollTargets = [];
+  const windowEvents = new Map();
   function createTimelineSection() {
     const timelineChildren = [];
     const timelineParts = new Map();
@@ -161,7 +162,8 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
         return createCanvas();
       },
     },
-    window: { innerHeight: height * 2, addEventListener() {} }, ResizeObserver: class { observe() {} },
+    window: { innerHeight: height * 2, addEventListener(type, listener) { windowEvents.set(type, listener); } },
+    ResizeObserver: class { observe() {} },
     ImageData: class {
       constructor(data, width, height) { Object.assign(this, { data, width, height }); }
     },
@@ -239,7 +241,8 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
   runInContext([videoSourceScript, selectionSource, trackingSource, spriteSource, perspectiveSource, directorSource, driftAnalysisSource, cameraTimelineSource, introCardSource,
     'Math.random = () => 0;', 'if (mockVideoSource) createVideoSource = () => mockVideoSource;'].join('\n') + '\n' +
     appSource.replace(/\}\)\(\);\s*$/, hooks + '\n})();'), context);
-  return { ...context.app, video: element('video'), overlay: element('overlay'), element, timelineChildren, videoUrls, downloads, scrollTargets, reads: () => reads };
+  return { ...context.app, video: element('video'), overlay: element('overlay'), element, timelineChildren, videoUrls,
+    downloads, scrollTargets, reads: () => reads, dispatchPointer: (type, event) => windowEvents.get(type)(event) };
 }
 
 function carPosition(frame) {
@@ -379,37 +382,95 @@ test('drawing effect buttons open the matching settings and stay in sync with th
   assert.equal(app.element('analysisProgressBar').value, undefined);
 });
 
-test('the video overlay distinguishes a tap from a drag and restores selection on cancellation', async () => {
+test('the video viewer distinguishes a tap from a drag and restores selection on cancellation', async () => {
   const app = createApp();
   app.video.pixels = scene(0).pixels;
   app.addCar({ x: 40, y: 40, w: 60, h: 30 }, shape, heading, null);
   const confirmed = app.selectionBox();
   const taps = [], captures = [];
   app.setTapDetector(point => { taps.push({ ...point }); });
-  app.overlay.setPointerCapture = id => captures.push(id);
+  app.element('box').setPointerCapture = id => captures.push(id);
   const gesture = (clientX, clientY, pointerId = 1) => ({ clientX, clientY, pointerId, isPrimary: true, button: 0 });
 
-  app.overlay.onpointerdown(gesture(97, 105));
-  app.overlay.onpointermove(gesture(93, 108));
+  app.element('box').onpointerdown(gesture(97, 105));
+  app.dispatchPointer('pointermove', gesture(93, 108));
   assert.equal(taps.length, 0);
-  app.overlay.onpointerup(gesture(93, 108));
+  app.dispatchPointer('pointerup', gesture(93, 108));
   assert.deepEqual(taps, [{ x: 97, y: 105 }]);
   assert.equal(app.selectionBox(), confirmed);
 
-  app.overlay.onpointerdown(gesture(130, 135));
-  app.overlay.onpointermove(gesture(60, 82));
+  app.element('box').onpointerdown(gesture(130, 135));
+  app.dispatchPointer('pointermove', gesture(60, 82));
   assert.deepEqual({ ...app.selectionBox() }, { x: 60, y: 82, w: 70, h: 53 });
-  app.overlay.onpointercancel(gesture(60, 82, 2));
+  app.dispatchPointer('pointercancel', gesture(60, 82, 2));
   assert.deepEqual({ ...app.selectionBox() }, { x: 60, y: 82, w: 70, h: 53 });
-  app.overlay.onpointercancel(gesture(60, 82));
+  app.dispatchPointer('pointercancel', gesture(60, 82));
   assert.equal(app.selectionBox(), confirmed);
 
-  app.overlay.onpointerdown(gesture(130, 135));
-  app.overlay.onpointerup(gesture(60, 82));
-  app.overlay.onlostpointercapture(gesture(60, 82));
+  app.element('box').onpointerdown(gesture(130, 135));
+  app.dispatchPointer('pointerup', gesture(60, 82));
   assert.deepEqual({ ...app.selectionBox() }, { x: 60, y: 82, w: 70, h: 53 });
   assert.equal(taps.length, 1);
   assert.deepEqual(captures, [1, 1, 1]);
+
+  app.element('box').setPointerCapture = () => { throw new Error('Pointer capture unavailable'); };
+  app.element('box').onpointerdown(gesture(100, 100));
+  app.dispatchPointer('pointermove', gesture(65, 75));
+  // The previous release was lost. A fresh tap still starts detection.
+  app.element('box').onpointerdown(gesture(110, 105, 3));
+  app.dispatchPointer('pointerup', gesture(110, 105, 3));
+  assert.deepEqual(taps.at(-1), { x: 110, y: 105 });
+  assert.deepEqual({ ...app.selectionBox() }, { x: 60, y: 82, w: 70, h: 53 });
+
+  app.element('box').onpointerdown(gesture(35, 58));
+  app.dispatchPointer('pointerup', gesture(-10, 100));
+  assert.deepEqual({ ...app.selectionBox() }, { x: 0, y: 58, w: 35, h: 42 });
+});
+
+test('mouse-only drags commit the drawn rectangle without running tap detection', async () => {
+  const app = createApp();
+  app.video.pixels = scene(0).pixels;
+  app.addCar({ x: 40, y: 40, w: 60, h: 30 }, shape, heading, null);
+  const viewer = app.element('box');
+  app.setTapDetector(() => assert.fail('a drag must not start tap detection'));
+  const start = { clientX: 58, clientY: 77, button: 0, timeStamp: 1 };
+  const end = { clientX: 139, clientY: 142, button: 0, timeStamp: 10 };
+  const expected = { x: 58, y: 77, w: 81, h: 65 };
+  viewer.onmousedown(start);
+  app.dispatchPointer('mousemove', end);
+  assert.deepEqual({ ...app.selectionBox() }, expected);
+  await app.dispatchPointer('mouseup', end);
+  await viewer.onclick({ ...end, timeStamp: 11 });
+  assert.deepEqual({ ...app.selectionBox() }, expected);
+  assert.equal(app.element('analyze').disabled, false);
+
+  viewer.onpointerdown({ ...end, pointerId: 2, pointerType: 'mouse' });
+  viewer.onmousedown(end);
+  await app.dispatchPointer('mouseup', { ...start, clientX: 50, timeStamp: 30 });
+  assert.deepEqual({ ...app.selectionBox() }, { ...expected, x: 50, w: 89 });
+});
+
+test('a click by itself selects the car and waits for an in-progress seek', async () => {
+  let finishSeek;
+  const app = createApp({ mockVideoSource: { seek: () => new Promise(resolve => { finishSeek = resolve; }) } });
+  app.addCar({ x: 40, y: 40, w: 60, h: 30 }, shape, heading, null);
+  const taps = [];
+  app.setTapDetector(point => { taps.push({ ...point }); });
+  const viewer = app.element('box');
+  const click = { clientX: 95, clientY: 110, pointerId: 1, button: 0, timeStamp: 1000 };
+  app.video.seeking = true;
+  const pending = viewer.onclick(click);
+  assert.equal(taps.length, 0);
+  assert.match(app.element('setupStatus').textContent, /表示でき次第/);
+  app.video.seeking = false;
+  finishSeek();
+  await pending;
+  assert.deepEqual(taps, [{ x: 95, y: 110 }]);
+
+  viewer.onpointerdown(click);
+  await app.dispatchPointer('pointerup', { ...click, timeStamp: 1010 });
+  await viewer.onclick({ ...click, timeStamp: 1011 });
+  assert.equal(taps.length, 2);
 });
 
 test('the source slider moves the selection frame without requiring a new video', async () => {
