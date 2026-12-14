@@ -223,14 +223,8 @@ function createTrackingReadout(section, duration) {
   };
 }
 
-function createCameraTimeline(section, duration, followZoom) {
-  const bar = section.querySelector('.cameraTimelineBar');
-  const detail = section.querySelector('.cameraTimelineDetail');
-  section.querySelector('.cameraTimelineDuration').textContent = formatTimelineTime(duration);
-  let current = null;
+function createCameraTimeline(section, duration) {
   let lastTime = -Infinity;
-  let nextPaintAt = 0;
-  const shots = [];
   const trackingFrames = [];
   let comparison = null;
   let maxAngle = 1;
@@ -246,14 +240,6 @@ function createCameraTimeline(section, duration, followZoom) {
     trackingPanel.hidden = false;
     paintTracking = createTrackingPlots(trackingPanel.querySelector('.trackingCar'), trackingFrames, duration);
     showTracking = createTrackingReadout(section, duration);
-  }
-
-  function paint({ t: start, zoom, label, element }, end) {
-    element.style.width = `${(end - start) / duration * 100}%`;
-    const magnification = zoom.toFixed(2).replace(/0$/, '');
-    element.title = `${formatTimelineTime(start)}〜${formatTimelineTime(end)}　${label} ${magnification}倍`;
-    element.setAttribute('aria-label', element.title);
-    detail.textContent = element.title;
   }
 
   function resolveHeldAngles(nextAngle, observedAt) {
@@ -273,62 +259,37 @@ function createCameraTimeline(section, duration, followZoom) {
 
   return {
     record(time, crop, track) {
-      if (time <= lastTime || time >= duration) return;
+      if (!track || time <= lastTime || time >= duration) return;
       lastTime = time;
-      if (track) {
-        const reading = trackingReading(track);
-        const [, degrees] = reading;
-        const observedAt = track.lastAnalyzedAt;
-        const held = track.driftReading?.held;
-        if (held) pendingAngleIndex = Math.min(pendingAngleIndex, trackingFrames.length);
-        else resolveHeldAngles(degrees, observedAt);
-        const sample = track.samples.at(-1);
-        const observation = sample?.t === observedAt ? (sample?.angleObservation ?? null) : null;
-        trackingFrames.push({ t: time, reading, directions: trackingVectors(track, crop, true), observedAt, observation,
-          correction: track.driftCorrection });
-        const previous = previousAngleObservation;
-        if (!held && observedAt !== previous?.t) {
-          // Require support from a neighboring observation before rescaling for a new peak.
-          // Repeating one decoded frame cannot confirm a spike.
-          if (degrees !== null && previous && observedAt - previous.t <= .18 &&
-              Math.abs(degrees - previous.degrees) <= 30) {
-            maxAngle = Math.max(maxAngle, Math.ceil(Math.max(Math.abs(degrees), Math.abs(previous.degrees))));
-          }
-          previousAngleObservation = degrees === null ? null : { t: observedAt, degrees };
+      const reading = trackingReading(track);
+      const [, degrees] = reading;
+      const observedAt = track.lastAnalyzedAt;
+      const held = track.driftReading?.held;
+      if (held) pendingAngleIndex = Math.min(pendingAngleIndex, trackingFrames.length);
+      else resolveHeldAngles(degrees, observedAt);
+      const sample = track.samples.at(-1);
+      const observation = sample?.t === observedAt ? (sample?.angleObservation ?? null) : null;
+      trackingFrames.push({ t: time, reading, directions: trackingVectors(track, crop, true), observedAt, observation,
+        correction: track.driftCorrection });
+      const previous = previousAngleObservation;
+      if (!held && observedAt !== previous?.t) {
+        // Require support from a neighboring observation before rescaling for a new peak.
+        // Repeating one decoded frame cannot confirm a spike.
+        if (degrees !== null && previous && observedAt - previous.t <= .18 &&
+            Math.abs(degrees - previous.degrees) <= 30) {
+          maxAngle = Math.max(maxAngle, Math.ceil(Math.max(Math.abs(degrees), Math.abs(previous.degrees))));
         }
+        previousAngleObservation = degrees === null ? null : { t: observedAt, degrees };
       }
-      if (track && time >= nextTrackingAt) {
+      if (time >= nextTrackingAt) {
         prepareTracking();
         paintTracking(maxAngle, pendingAngleIndex);
         showTracking(time, trackingFrames.at(-1).reading, maxAngle);
         nextTrackingAt = time + .2;
       }
-      const zoom = crop?.zoom ?? 1;
-      if (current && current.zoom === zoom) {
-        if (time >= nextPaintAt) {
-          paint(current, time);
-          nextPaintAt = time + .2;
-        }
-        return;
-      }
-
-      if (current) paint(current, time);
-      const start = current ? time : 0;
-      const kind = zoom === 1 ? 'wide' : zoom === followZoom ? 'follow' : 'close';
-      const label = { wide: '全景', follow: '追従', close: '寄り' }[kind];
-      const element = section.ownerDocument.createElement('div');
-      element.className = `cameraTimelineSegment ${kind}`;
-      element.setAttribute('role', 'img');
-      element.style.left = `${start / duration * 100}%`;
-      current = { t: start, zoom, label, element };
-      shots.push(current);
-      bar.append(element);
-      paint(current, time);
-      nextPaintAt = time + .2;
     },
 
     finish() {
-      if (current) paint(current, duration);
       if (!trackingFrames.length) return;
       prepareTracking();
       resolveHeldAngles(null, duration);
@@ -339,32 +300,29 @@ function createCameraTimeline(section, duration, followZoom) {
     },
 
     mountReplay(container, paintDirections, setDirectionsVisible) {
-      if (!shots.length) return null;
+      if (!trackingFrames.length) return null;
       const replay = section.cloneNode(true);
       replay.removeAttribute('id');
       replay.hidden = false;
       replay.open = false;
       replay.ontoggle = () => setDirectionsVisible?.(replay.open);
-      const replayDetail = replay.querySelector('.cameraTimelineDetail');
       const trackingPanel = replay.querySelector('.trackingTimeline');
       const showReplayTracking = createTrackingReadout(replay, duration);
       replay.querySelector('.rectangleLegend').hidden = !trackingFrames.some(frame => frame.directions?.rectangle);
       const comparisonMax = comparison?.values.reduce((max, frame) => Math.max(max, Math.ceil(Math.abs(frame.angle ?? 0)),
         Math.ceil(Math.abs(frame.raw ?? 0)), Math.ceil(Math.abs(frame.previousAngle ?? 0))), 0);
       const replayMax = comparisonMax || maxAngle;
-      if (trackingFrames.length) {
-        const row = trackingPanel.querySelector('.trackingCar');
-        if (comparison) {
-          row.querySelector('.rawAnglePanel').hidden = false;
-          row.querySelector('.correctedAngleLabel').hidden = false;
-          row.querySelector('.previousAngleKey').hidden = !comparison.values.some(entry => entry.previousAngle !== undefined);
-          row.querySelector('.angleChanges').hidden = false;
-          row.querySelector('.angleChangedCount').textContent = `補正 ${comparison.counts.corrected}コマ（差 ${visibleCorrectionDegrees}°以上）`;
-          row.querySelector('.angleInferredCount').textContent = `補完 ${comparison.counts.inferred}コマ`;
-          replay.querySelector('.directionComparisonKey').hidden = !trackingFrames.some(frame => frame.directions?.compareDirections);
-        }
-        createTrackingPlots(row, trackingFrames, duration, comparison?.values)(replayMax, Infinity, true);
+      const row = trackingPanel.querySelector('.trackingCar');
+      if (comparison) {
+        row.querySelector('.rawAnglePanel').hidden = false;
+        row.querySelector('.correctedAngleLabel').hidden = false;
+        row.querySelector('.previousAngleKey').hidden = !comparison.values.some(entry => entry.previousAngle !== undefined);
+        row.querySelector('.angleChanges').hidden = false;
+        row.querySelector('.angleChangedCount').textContent = `補正 ${comparison.counts.corrected}コマ（差 ${visibleCorrectionDegrees}°以上）`;
+        row.querySelector('.angleInferredCount').textContent = `補完 ${comparison.counts.inferred}コマ`;
+        replay.querySelector('.directionComparisonKey').hidden = !trackingFrames.some(frame => frame.directions?.compareDirections);
       }
+      createTrackingPlots(row, trackingFrames, duration, comparison?.values)(replayMax, Infinity, true);
       container.replaceChildren(replay);
       return (time, directionsOnly = false) => {
         const driving = time >= 0 && time < duration;
@@ -373,12 +331,9 @@ function createCameraTimeline(section, duration, followZoom) {
         if (replay.open) paintDirections?.(frame?.directions);
         if (directionsOnly) return;
         if (!driving) {
-          replayDetail.textContent = time < 0 ? '開始演出' : '終了演出';
           showReplayTracking(null, null, replayMax);
           return;
         }
-        const shot = shots[sampleIndexAtOrBefore(shots, time)];
-        replayDetail.textContent = shot.element.title;
         showReplayTracking(time, frame?.reading, replayMax, comparison?.values[index]);
       };
     },

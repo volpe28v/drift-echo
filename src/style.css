@@ -404,26 +404,11 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 #openGroundAngle { min-height: 36px; }
 #groundDetails { scroll-margin-top: 12px; }
 
-.cameraTimeline {
-  --wide-shot: #b9ae99;
-  --follow-shot: #517a79;
-  --close-shot: #a04433;
-  margin-top: 14px;
-}
+.cameraTimeline { margin-top: 14px; }
 .cameraTimeline summary { width: fit-content; padding-block: 6px; cursor: pointer; font: 700 14px/1.4 var(--serif); }
 .cameraTimeline summary:focus-visible { outline: 2px solid var(--stamp); outline-offset: 2px; }
 .cameraTimeline[open] summary { margin-bottom: 6px; }
-.cameraTimelineBar { position: relative; height: 26px; border-radius: 3px; background: #eae4d9; }
-.cameraTimeline .wide { --shot-color: var(--wide-shot); }
-.cameraTimeline .follow { --shot-color: var(--follow-shot); }
-.cameraTimeline .close { --shot-color: var(--close-shot); }
-.cameraTimelineBar > .cameraTimelineSegment {
-  position: absolute;
-  inset-block: 0;
-  background: var(--shot-color);
-}
-.cameraTimelineScale { display: flex; justify-content: space-between; margin-top: 4px; }
-.cameraTimelineScale, .cameraTimelineLegend, .controlSheet .cameraTimelineDetail {
+.cameraTimelineLegend {
   color: var(--soft-ink);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
@@ -432,7 +417,6 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 .cameraTimelineLegend li { display: flex; align-items: center; gap: 4px; }
 .cameraTimelineLegend li::before { content: ""; width: 10px; height: 8px; border-radius: 2px; background: var(--shot-color); }
 .cameraTimeline > .vectorLegend { margin-bottom: 8px; }
-.controlSheet .cameraTimelineDetail { min-height: 1.5em; margin: 4px 0 0; color: var(--ink); }
 .trackingTimeline { margin-top: 12px; border-top: 1px solid var(--line); }
 .controlSheet .trackingTime, .controlSheet .trackingCar p { font-size: 12px; font-variant-numeric: tabular-nums; }
 .trackingCar p { display: flex; justify-content: space-between; gap: 8px; }
@@ -463,7 +447,7 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 .detectionPlot { height: 10px; }
 .anglePlot, .rawAnglePlot { height: 58px; background: #f1ebde; }
 .rawAnglePlot, .trackingCar:has(.rawAnglePanel:not([hidden])) .anglePlot { height: 84px; }
-.cameraTimeline.has-tracking-cursor :is(.cameraTimelineBar, .trackingPlotArea)::after {
+.cameraTimeline.has-tracking-cursor .trackingPlotArea::after {
   content: ""; position: absolute; inset-block: 0; left: var(--tracking-cursor);
   border-left: 1px solid var(--ink); z-index: 2; pointer-events: none;
 }

@@ -1486,8 +1486,6 @@ function resetCameraTimeline() {
   section.hidden = true;
   section.open = false;
   section.classList.remove('has-tracking-cursor');
-  section.querySelector('.cameraTimelineBar').replaceChildren();
-  section.querySelector('.cameraTimelineDetail').textContent = '';
   const trackingPanel = section.querySelector('.trackingTimeline');
   trackingPanel.hidden = true;
   for (const canvas of trackingPanel.querySelectorAll('canvas')) releaseCanvas(canvas);
@@ -1500,7 +1498,7 @@ function startLiveCameraTimeline() {
   const preview = $('box');
   const { top, bottom } = preview.getBoundingClientRect();
   if (top < 0 || bottom > window.innerHeight) scrollToPreview(preview, 'instant');
-  liveTimeline = createCameraTimeline(section, v.duration, autoZoomFollow);
+  liveTimeline = createCameraTimeline(section, v.duration);
   return liveTimeline;
 }
 

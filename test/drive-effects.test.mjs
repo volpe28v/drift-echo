@@ -37,7 +37,6 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
   const scrollTargets = [];
   const windowEvents = new Map();
   function createTimelineSection() {
-    const timelineChildren = [];
     const timelineParts = new Map();
     const value = { textContent: '' };
     const detection = { getContext: () => ({ fillRect() {} }) };
@@ -68,17 +67,14 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
       querySelectorAll: () => [detection, originalAngle, angle],
     };
     return {
-      timelineChildren,
       hidden: true,
       open: false,
       style: { setProperty(name, value) { this[name] = value; } },
       classList: { toggle() {}, remove() {} },
-      ownerDocument: { createElement: () => ({ style: {}, setAttribute() {} }) },
       querySelectorAll: () => trackingPanel.querySelectorAll('canvas'),
       removeAttribute() {},
       cloneNode() {
         const clone = createTimelineSection();
-        clone.timelineChildren.push(...timelineChildren.map(segment => ({ ...segment })));
         clone.querySelector('.trackingTimeline').hidden = trackingPanel.hidden;
         return clone;
       },
@@ -87,18 +83,13 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
         if (selector === '.trackingTime') return trackingTime;
         if (selector === '.trackingValue') return value;
         if (!timelineParts.has(selector)) {
-          timelineParts.set(selector, {
-            textContent: '',
-            append(child) { timelineChildren.push(child); },
-            replaceChildren() { timelineChildren.length = 0; },
-          });
+          timelineParts.set(selector, { textContent: '' });
         }
         return timelineParts.get(selector);
       },
     };
   }
   const timelineSection = createTimelineSection();
-  const timelineChildren = timelineSection.timelineChildren;
   const outputDiagnostics = {
     child: null,
     querySelectorAll(selector) { return this.child?.querySelectorAll(selector) ?? []; },
@@ -223,7 +214,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
           exportInRealTime = previousFallback;
         }
       },
-      updateCameraWork, zoomCropAt, createDriveFrameRenderer, createCameraTimeline, drawFollowers, drawStrobe,
+      updateCameraWork, zoomCropAt, createDriveFrameRenderer, drawFollowers, drawStrobe,
       startLiveCameraTimeline,
       appendIntro, appendEndCard,
       setCardWordmark(mark) { cardWordmark = mark; },
@@ -241,7 +232,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
   runInContext([videoSourceScript, selectionSource, trackingSource, spriteSource, perspectiveSource, directorSource, driftAnalysisSource, cameraTimelineSource, introCardSource,
     'Math.random = () => 0;', 'if (mockVideoSource) createVideoSource = () => mockVideoSource;'].join('\n') + '\n' +
     appSource.replace(/\}\)\(\);\s*$/, hooks + '\n})();'), context);
-  return { ...context.app, video: element('video'), overlay: element('overlay'), element, timelineChildren, videoUrls,
+  return { ...context.app, video: element('video'), overlay: element('overlay'), element, videoUrls,
     downloads, scrollTargets, reads: () => reads, dispatchPointer: (type, event) => windowEvents.get(type)(event) };
 }
 
@@ -1603,47 +1594,6 @@ test('preview stays capped at 15 fps but updates immediately on a zoom cut', () 
   assert.equal(follow.crop.zoom, 1.2);
 });
 
-test('camera timeline merges recorded runs and shows the time and actual magnification of each cut', () => {
-  const app = createApp();
-  start(app);
-  const track = app.track();
-  const panel = app.element('cameraTimeline');
-  const timeline = app.createCameraTimeline(panel, 20, 1.2);
-  const renderer = app.createDriveFrameRenderer(timeline);
-  const ctx = {
-    canvas: { width, height },
-    save() {}, restore() {}, scale() {}, translate() {}, drawImage() {},
-    measureText() { return { width: 20 }; }, fillRect() {}, fillText() {},
-  };
-  const record = time => {
-    app.observe(track, { ...driftSample(track, time, 0), x: 210 });
-    renderer.paintRecording(ctx, renderer.prepare(time), {});
-  };
-  renderer.prepare(0);
-  assert.equal(panel.hidden, true, 'preview preparation is not part of the recorded timeline');
-  record(0);
-  record(4);
-  track.director.startZoom(8, 210, 110);
-  record(8);
-  record(9);
-  record(10);
-  record(12);
-  record(18);
-  record(19);
-  timeline.finish();
-
-  const [wide, firstFollow, close, follow, ending] = app.timelineChildren;
-  assert.equal(app.timelineChildren.length, 5);
-  assert.deepEqual(app.timelineChildren.map(button => button.style.width), ['20%', '20%', '10%', '40%', '10%']);
-  assert.deepEqual(app.timelineChildren.map(button => button.style.left), ['0%', '20%', '40%', '50%', '90%']);
-  assert.match(wide.title, /0:00\.0〜0:04\.0　全景 1\.0倍/);
-  assert.match(firstFollow.title, /0:04\.0〜0:08\.0　追従 1\.2倍/);
-  assert.match(close.title, /0:08\.0〜0:10\.0　寄り 1\.5倍/);
-  assert.match(follow.title, /0:10\.0〜0:18\.0　追従 1\.2倍/);
-  assert.match(ending.title, /0:18\.0〜0:20\.0　全景 1\.0倍/);
-  assert.equal(panel.querySelector('.cameraTimelineDetail').textContent, ending.title);
-});
-
 test('drift angles reject isolated spikes and follow a sustained direction change', () => {
   const createFilter = runInContext(trackingSource + '\ncreateDriftAngleFilter', createContext({}));
   const filter = createFilter();
@@ -2420,7 +2370,6 @@ test('export controls recover after a failed repeat and a replacement clears the
   assert.equal(app.preparedVideo(), first);
   assert.equal(panel.hidden, false);
   assert.equal(panel.open, false);
-  assert.equal(app.timelineChildren.length, 2);
   assert.equal(panel.querySelector('.trackingTimeline').hidden, false);
   assert.equal(app.element('liveTrackingVectors').hidden, true);
   assert.equal(preview.hidden, false);
@@ -2456,12 +2405,9 @@ test('export controls recover after a failed repeat and a replacement clears the
   arrowsContext.stroke = function () { if (this.strokeStyle !== '#fff') colors.push(this.strokeStyle); };
   assert.equal(replay.open, false);
   assert.equal(arrows.hidden, true);
-  assert.equal(replay.timelineChildren.length, 2);
-  assert.equal(replay.querySelector('.cameraTimelineDetail').textContent, '開始演出');
 
   player.currentTime = 1.4;
   player.ontimeupdate();
-  assert.match(replay.querySelector('.cameraTimelineDetail').textContent, /追従 1.2倍/);
   assert.equal(replay.querySelector('.trackingTime').textContent, '0:00.5　ドリフト角（−18°〜+18°）');
   assert.equal(replay.querySelector('.trackingValue').textContent, '位置あり　角度 +18°');
   assert.ok(Math.abs(parseFloat(replay.style['--tracking-cursor']) - 2.5) < .001);
@@ -2475,11 +2421,9 @@ test('export controls recover after a failed repeat and a replacement clears the
   player.currentTime = 9;
   player.onseeked();
   assert.deepEqual(colors, []);
-  assert.match(replay.querySelector('.cameraTimelineDetail').textContent, /寄り 1.6倍/);
   assert.equal(replay.querySelector('.trackingValue').textContent, '未検出　角度 —');
   player.currentTime = 21;
   player.onseeked();
-  assert.equal(replay.querySelector('.cameraTimelineDetail').textContent, '終了演出');
   assert.equal(replay.querySelector('.trackingValue').textContent, '');
   player.currentTime = 1;
   player.onseeked();
@@ -2501,7 +2445,6 @@ test('export controls recover after a failed repeat and a replacement clears the
   adjust.onclick();
   assert.equal(app.scrollTargets.pop(), 'box');
   await app.analyzeWith(async () => {
-    assert.equal(app.timelineChildren.length, 0);
     assert.deepEqual(app.scrollTargets, ['box', 'outputPreview', 'box']);
     const box = app.element('box');
     const visibleBounds = box.getBoundingClientRect;
@@ -2520,7 +2463,6 @@ test('export controls recover after a failed repeat and a replacement clears the
   assert.deepEqual(app.scrollTargets, ['box', 'outputPreview', 'box', 'box']);
   assert.equal(panel.hidden, true);
   assert.equal(panel.open, false);
-  assert.equal(app.timelineChildren.length, 0);
   assert.equal(preview.hidden, true);
   assert.equal(app.videoUrls.size, 0);
   assert.equal(player.paused, true);
@@ -2545,7 +2487,6 @@ test('export controls recover after a failed repeat and a replacement clears the
   assert.equal(file.disabled, false);
   assert.equal(app.element('sourceTime').disabled, false);
   assert.equal(panel.hidden, true);
-  assert.equal(app.timelineChildren.length, 0);
   assert.equal(preview.hidden, true);
   assert.equal(player.src, undefined);
   assert.equal(app.videoUrls.size, 0);
