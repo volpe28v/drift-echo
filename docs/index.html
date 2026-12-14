@@ -126,7 +126,33 @@ body {
 .controlSheet p { margin: 7px 0; color: var(--soft-ink); font-size: 13px; }
 .uploadActions, .saveActions { display: grid; gap: 8px; }
 .editorOptions, .saveActions { margin-top: 10px; }
-#analyze { width: 100%; }
+#analyze {
+  width: 100%;
+  min-height: 56px;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  padding: 10px 12px;
+}
+.analyzeEffect {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #f2e7cf;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.analyzeEffect::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--stamp);
+}
 #setupStatus { margin: 0 0 10px; }
 #setupStatus:empty { display: none; }
 .statusInViewer {
@@ -286,17 +312,11 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 #box, #outputPreview { scroll-margin-top: 10px; }
 #box:focus, #outputPreview:focus { outline: none; }
 .analysisProgress {
-  position: absolute;
-  z-index: 1;
-  inset-inline: 14px;
-  inset-block-end: 14px;
-  width: min(360px, calc(100% - 28px));
-  margin-inline: auto;
+  margin: 6px 8px 0;
   padding: 9px 12px 11px;
   border-radius: 8px;
   background: var(--sheet);
   color: var(--ink);
-  pointer-events: none;
 }
 .analysisProgressLabel {
   display: flex;
@@ -319,6 +339,26 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 .analysisProgress progress::-webkit-progress-bar { background: var(--line); }
 .analysisProgress progress::-webkit-progress-value { background: var(--stamp); }
 .analysisProgress progress::-moz-progress-bar { background: var(--stamp); }
+.drawingEffect {
+  margin-top: 8px;
+  font-size: 12px;
+}
+.drawingEffectButtons {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  margin-top: 4px;
+}
+.drawingEffectButtons button {
+  min-height: 44px;
+  padding: 4px 2px;
+  font-size: 13px;
+}
+.drawingEffectButtons button[aria-pressed="true"] {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--sheet);
+}
 .sourceSeek {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
@@ -374,6 +414,9 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
   background: #f1eadd;
   color: var(--ink);
 }
+#groundAnglePrompt p { margin: 0 0 6px; }
+#openGroundAngle { min-height: 36px; }
+#groundDetails { scroll-margin-top: 12px; }
 
 .cameraTimeline {
   --wide-shot: #b9ae99;
@@ -485,7 +528,7 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 <header class="masthead">
   <h1 class="brandTitle">DRIFT <b>ECHO</b></h1>
   <div class="studioNavigation">
-    <button id="returnToOutput" type="button" hidden>完成動画を見る</button>
+    <button id="returnToOutput" type="button" hidden>前回の動画を見る</button>
     <button id="replaceVideo" type="button" hidden>動画を選び直す</button>
   </div>
 </header>
@@ -499,12 +542,21 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
   <video id="video" class="hidden" playsinline preload="auto"></video>
   <canvas id="overlay" aria-hidden="true"></canvas>
   <span id="selectionHint" class="selectionHint" aria-hidden="true" hidden>車体をタップ、またはドラッグで囲む</span>
-  <div id="analysisProgress" class="analysisProgress" hidden>
-    <div class="analysisProgressLabel">
-      <label for="analysisProgressBar">走行を分析中</label>
-      <span id="analysisProgressPercent" aria-hidden="true">0%</span>
+</div>
+<div id="analysisProgress" class="analysisProgress" hidden>
+  <div class="analysisProgressLabel">
+    <label id="workProgressLabel" for="analysisProgressBar" aria-live="polite"></label>
+    <span id="analysisProgressPercent" aria-hidden="true">0%</span>
+  </div>
+  <progress id="analysisProgressBar" max="100" value="0"></progress>
+  <div id="drawingEffect" class="drawingEffect" hidden>
+    <div id="drawingEffectLabel">描画中も演出を変えられます</div>
+    <div class="drawingEffectButtons" role="group" aria-labelledby="drawingEffectLabel">
+      <button id="autoQuickEffect" type="button" aria-pressed="true" aria-controls="autoSettings">煙</button>
+      <button id="trailQuickEffect" type="button" aria-pressed="false" aria-controls="trailSettings">残像</button>
+      <button id="strobeQuickEffect" type="button" aria-pressed="false" aria-controls="strobeSettings">ストロボ</button>
+      <button id="chaseQuickEffect" type="button" aria-pressed="false" aria-controls="chaseSettings">追走</button>
     </div>
-    <progress id="analysisProgressBar" max="100" value="0"></progress>
   </div>
 </div>
 <div id="sourceSeek" class="sourceSeek" hidden>
@@ -519,8 +571,14 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 </div>
 <div id="progress" class="status" role="status"></div>
 <div id="editorActions" hidden>
-<p id="groundAnglePrompt" role="status" hidden>傾きを自動推定できませんでした。斜めから撮った動画は、緑の枠が車体に沿うように傾きを調整してください。真上から撮った動画は0°のまま進めます。</p>
-<button id="analyze" class="primary" type="button" disabled>走りを描く</button>
+<div id="groundAnglePrompt" hidden>
+  <p role="status">斜めから撮った動画は、緑の枠が車体に沿うように傾きを調整できます。真上からなら0°のまま進めます。</p>
+  <button id="openGroundAngle" type="button" aria-controls="groundDetails">傾きを調整</button>
+</div>
+<button id="analyze" class="primary" type="button" aria-labelledby="analyzeLabel" aria-describedby="analyzeEffect" disabled>
+  <span id="analyzeLabel">走りを描く</span>
+  <span id="analyzeEffect" class="analyzeEffect">白煙で作成</span>
+</button>
 <div class="editorOptions">
 <details id="effectDetails" class="toolDetails">
 <summary>演出を変える <span id="activeEffect" class="effectValue">白煙</span></summary>
@@ -627,7 +685,7 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
   <div id="outputPreviewStatus" class="status" role="status"></div>
 <div class="row saveActions">
   <button id="webm" type="button" class="primary" disabled>動画を保存</button>
-  <button id="adjustOutput" type="button" hidden>調整する</button>
+  <button id="adjustOutput" type="button" hidden>再調整する</button>
   <span hidden><button id="csv" disabled>CSV</button><button id="png" disabled>PNG</button></span>
 </div>
 <div id="saveStatus" class="status" role="status"></div>
@@ -639,12 +697,12 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 <section class="releaseHistory" aria-labelledby="releaseHistoryTitle">
   <h2 id="releaseHistoryTitle">更新履歴</h2>
   <ul role="list">
-    <li><strong>v0.0.26</strong> 動画を中心に画面を整理し、タップまたはドラッグで車体を指定できるようにしました。ドリフト角を事前に分析して演出に反映し、完成動画では補正前後の角度・方向と検出矩形を確認できます。</li>
+    <li><strong>v0.0.26</strong> タップやドラッグでの車体指定、ドリフト角の事前補正、完成動画の走行分析を追加しました。描画中は動画の下で演出を切り替えられ、完成後は設定を調整して作り直せます。</li>
   </ul>
   <details>
     <summary>過去の更新履歴</summary>
     <ul role="list">
-        <li><strong>v0.0.25</strong> 円やタイルの目地から傾きを自動推定し、ドリフト角の短い誤検知を補正するようにしました。出力画面から「調整する」で車体指定に戻れます。</li>
+        <li><strong>v0.0.25</strong> 円やタイルの目地から傾きを自動推定し、ドリフト角の短い誤検知を補正するようにしました。出力画面から「再調整する」で車体指定に戻れます。</li>
         <li><strong>v0.0.24</strong> 煙モードに、直線でも速度に応じて巻き上がり、通過後に霞が残るラリーの砂ぼこりを追加しました。</li>
         <li><strong>v0.0.23</strong> 自動カメラと開始・終了演出を改善し、1台の車体追跡に傾き補正を追加しました。書き出し後も走行の分析を確認でき、完成動画を再生してから保存できます。</li>
         <li><strong>v0.0.22</strong> 動画の差し替えや書き出しの再試行を安定させ、車体検出後は元の再生位置へ戻るようにしました。</li>
@@ -4550,6 +4608,7 @@ function ready() {
   $('file').disabled = isExporting();
   $('analyze').disabled = !selectable || !selectedCar;
   $('analyze').hidden = !canSelectCar() || !selectedCar;
+  $('analyzeLabel').textContent = outputUrl ? 'この設定で作り直す' : '走りを描く';
   $('groundAnglePrompt').hidden = $('analyze').disabled || groundAngleSet;
   $('groundDetails').hidden = isExporting();
   $('adjustOutput').hidden = !outputUrl;
@@ -4589,6 +4648,12 @@ $('groundAngle').oninput = () => {
   setGroundAngle(Number($('groundAngle').value));
   refreshSelectedCarRectangle();
   draw();
+};
+$('openGroundAngle').onclick = () => {
+  const settings = $('groundDetails');
+  settings.open = true;
+  $('groundAngle').focus({ preventScroll: true });
+  scrollToPreview(settings);
 };
 $('replaceVideo').onclick = () => $('file').click();
 
@@ -4898,6 +4963,7 @@ function showActiveEffect() {
   $('activeEffect').textContent = mode === 'auto'
     ? (smokeColor.value === 'dust' ? '砂ぼこり' : '白煙')
     : $(mode + 'Tab').textContent;
+  $('analyzeEffect').textContent = `${$('activeEffect').textContent}で作成`;
 }
 smokeColor.onchange = showActiveEffect;
 
@@ -4920,6 +4986,7 @@ function selectVisualMode(mode) {
     const selected = key === mode;
     const tab = $(key + 'Tab');
     tab.setAttribute('aria-selected', String(selected));
+    $(key + 'QuickEffect').setAttribute('aria-pressed', String(selected));
     tab.tabIndex = selected ? 0 : -1;
     $(key + 'Settings').classList.toggle('hidden', !selected);
   }
@@ -4928,6 +4995,10 @@ function selectVisualMode(mode) {
 }
 
 for (const [index, key] of visualModes.entries()) {
+  $(key + 'QuickEffect').onclick = () => {
+    $('effectDetails').open = true;
+    selectVisualMode(key);
+  };
   const tab = $(key + 'Tab');
   tab.onclick = () => selectVisualMode(key);
   tab.onkeydown = event => {
@@ -4944,6 +5015,7 @@ for (const [index, key] of visualModes.entries()) {
   };
 }
 $('visualMode').onchange = event => selectVisualMode(event.target.value);
+showActiveEffect();
 $('autoZoom').onchange = () => draw();
 $('strobeLen').oninput = event => {
   $('strobeLenVal').textContent = `車体 ${event.target.value} 台分`;
@@ -5209,6 +5281,19 @@ function createDriveTracker(interval, { analysisOnly = false } = {}) {
   };
 }
 
+function showWorkProgress(message, value = null, drawing = false) {
+  const label = $('workProgressLabel');
+  if (label.textContent !== message) label.textContent = message;
+  const bar = $('analysisProgressBar');
+  const percent = $('analysisProgressPercent');
+  if (value === null) bar.removeAttribute('value');
+  else bar.value = value;
+  percent.hidden = value === null;
+  if (value !== null) percent.textContent = `${value}%`;
+  $('drawingEffect').hidden = !drawing;
+  $('analysisProgress').hidden = false;
+}
+
 async function analyzeSourceFrames(session, frameCount, rate) {
   const width = Math.min(640, v.videoWidth);
   const height = Math.round(v.videoHeight * width / v.videoWidth);
@@ -5216,13 +5301,7 @@ async function analyzeSourceFrames(session, frameCount, rate) {
   const frames = new Map();
   let index = 0, lastTimestamp, lastCanvas;
   let nextProgressAt = performance.now();
-  const progress = $('analysisProgress');
-  const bar = $('analysisProgressBar');
-  const percent = $('analysisProgressPercent');
-  bar.value = 0;
-  percent.textContent = '0%';
-  progress.hidden = false;
-  state('車体とドリフト角を分析中…', true);
+  showWorkProgress('走行を分析中', 0);
   try {
     for await (const decoded of session.frames(frameCount, { width, height })) {
       if (decoded && decoded.timestamp !== lastTimestamp) {
@@ -5233,8 +5312,7 @@ async function analyzeSourceFrames(session, frameCount, rate) {
       index++;
       const now = performance.now();
       if (now >= nextProgressAt) {
-        bar.value = Math.min(99, Math.round(index / frameCount * 100));
-        percent.textContent = `${bar.value}%`;
+        showWorkProgress('走行を分析中', Math.min(99, Math.round(index / frameCount * 100)));
         nextProgressAt = now + 100;
         // Yield for status painting, without waiting for source playback time.
         await new Promise(resolve => setTimeout(resolve, 0));
@@ -5250,7 +5328,7 @@ async function analyzeSourceFrames(session, frameCount, rate) {
     }
     return frames;
   } finally {
-    progress.hidden = true;
+    $('analysisProgress').hidden = true;
     releaseCanvas(lastCanvas);
   }
 }
@@ -5301,7 +5379,7 @@ async function completeVideoExport(originalFile, driveStart, sourceStart = 0) {
   }
   outputDriveStart = driveStart;
   // Keep the video available even if the source audio format is unsupported.
-  $('progress').textContent = '元の音声を合成中…';
+  showWorkProgress('音声を合成中…');
   try {
     const withAudio = await DriftAudio.addOriginalAudio(preparedMp4, originalFile, driveStart, v.duration, sourceStart);
     if (withAudio) preparedMp4 = withAudio;
@@ -5424,12 +5502,13 @@ async function exportFrameByFrame(originalFile) {
       }
     };
 
-    state('走行動画を作成中…');
+    showWorkProgress('動画を作成中…');
     const intro = prepareOutputIntro(canvas);
     await appendIntro(canvas, intro, animate);
     const driveStart = outputIndex / rate;
     let index = 0, nextProgressAt = 0;
     let source = null;
+    showWorkProgress('走行を描画中', 0, true);
     for await (const sample of session.frames(frameCount)) {
       if (index >= frameCount) break;
       await paceFrame();
@@ -5444,12 +5523,13 @@ async function exportFrameByFrame(originalFile) {
       await session.addFrame(outputIndex++);
       index++;
       if (time >= nextProgressAt) {
-        progress.textContent = `走行を描画中 ${Math.round(index / frameCount * 100)}%`;
+        showWorkProgress('走行を描画中', Math.round(index / frameCount * 100), true);
         nextProgressAt = time + .2;
         await new Promise(resolve => setTimeout(resolve, 0));
       }
     }
     if (index !== frameCount) throw new Error('Input ended before all output frames were written');
+    showWorkProgress('動画を仕上げ中…');
     timeline.finish();
     trackDriveFrame = null;
 
@@ -5547,6 +5627,7 @@ function openRealtimeRecorder(canvas, type, rate, openingFrame) {
 }
 
 async function exportInRealTime(originalFile) {
+  showWorkProgress('動画を作成中…');
   const rate = Number($('rate').value);
   const interval = 1 / rate;
   let trackDriveFrame = createDriveTracker(interval);
@@ -5562,7 +5643,6 @@ async function exportInRealTime(originalFile) {
   let driveStart;
   let lastSample = -Infinity;
   let nextProgressAt = 0;
-  const progress = $('progress');
   const timeline = startLiveCameraTimeline();
   const renderer = createDriveFrameRenderer(timeline);
   let lastExportSlot = -1;
@@ -5579,7 +5659,7 @@ async function exportInRealTime(originalFile) {
       await appendIntro(canvas, intro);
     }
 
-    state('走行動画を作成中…');
+    showWorkProgress('走行を描画中', 0, true);
     await new Promise((resolve, reject) => {
       const onError = () => reject(v.error || new Error('Video playback failed'));
       let playbackTimer;
@@ -5615,7 +5695,7 @@ async function exportInRealTime(originalFile) {
             trackDriveFrame(time, v);
             lastSample = time;
             if (time >= nextProgressAt) {
-              progress.textContent = `走行を描画中 ${Math.round(time / v.duration * 100)}%`;
+              showWorkProgress('走行を描画中', Math.round(time / v.duration * 100), true);
               nextProgressAt = time + .2;
             }
           }
@@ -5651,6 +5731,7 @@ async function exportInRealTime(originalFile) {
       }, reject);
     });
     removeListeners();
+    showWorkProgress('動画を仕上げ中…');
     trackDriveFrame = null;
     timeline.finish();
 
@@ -5759,7 +5840,7 @@ async function buildBackground() {
     for (let i = 0; i < count; i++) {
       await seek(Math.min(v.duration - .001, v.duration * (i + .5) / count));
       frames.push(grab());
-      $('progress').textContent = `背景を生成中… ${i + 1}/${count}`;
+      showWorkProgress('背景を準備中', Math.round((i + 1) / count * 100));
       await new Promise(resolve => setTimeout(resolve, 0));
     }
     return combineBackgroundFrames(frames);
@@ -5783,7 +5864,7 @@ async function backtrackSelection(car, background) {
         if (point) positions.push(point);
         misses = point ? 0 : misses + 1;
         if (index === 1 || index % 5 === 0) {
-          $('progress').textContent = `選んだコマから車体をさかのぼって確認中 ${Math.round((1 - time / car.time) * 100)}%`;
+          showWorkProgress('選んだコマより前の車体を確認中', Math.round((1 - time / car.time) * 100));
         }
         // Without a recent car location, a moving background or another car can take over the search.
         if (time === 0 || misses >= 5) break;
@@ -6028,15 +6109,15 @@ $('analyze').onclick = async () => {
   clearPendingVideoFrames();
   let finishedPhase = 'ready';
   try {
-    state('動画を初期状態へ戻しています…');
+    state('');
+    showWorkProgress('動画を準備中…');
     scrollToPreview($('box'), 'instant');
     await videoSource.reset();
-    state('動画から背景を生成中…');
+    showWorkProgress('背景を準備中', 0);
     backgroundFrame = await buildBackground();
     if (selectedCar.time > .05) {
-      state('選んだコマより前の車体を探しています…');
+      showWorkProgress('選んだコマより前の車体を確認中', 0);
       selectionPath = await backtrackSelection(selectedCar, backgroundFrame);
-      $('progress').textContent = '';
     }
     await loadCardWordmark();
     await analyzeAndExport(originalFile);
@@ -6048,6 +6129,8 @@ $('analyze').onclick = async () => {
     state('書き出しに失敗しました。もう一度お試しください。');
     $('progress').textContent = '';
   } finally {
+    $('analysisProgress').hidden = true;
+    $('drawingEffect').hidden = true;
     selectionPath = [];
     releaseAnalysisImages();
     releaseIntroOverlay();

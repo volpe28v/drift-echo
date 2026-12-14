@@ -24,7 +24,7 @@
 <header class="masthead">
   <h1 class="brandTitle">DRIFT <b>ECHO</b></h1>
   <div class="studioNavigation">
-    <button id="returnToOutput" type="button" hidden>完成動画を見る</button>
+    <button id="returnToOutput" type="button" hidden>前回の動画を見る</button>
     <button id="replaceVideo" type="button" hidden>動画を選び直す</button>
   </div>
 </header>
@@ -38,12 +38,21 @@
   <video id="video" class="hidden" playsinline preload="auto"></video>
   <canvas id="overlay" aria-hidden="true"></canvas>
   <span id="selectionHint" class="selectionHint" aria-hidden="true" hidden>車体をタップ、またはドラッグで囲む</span>
-  <div id="analysisProgress" class="analysisProgress" hidden>
-    <div class="analysisProgressLabel">
-      <label for="analysisProgressBar">走行を分析中</label>
-      <span id="analysisProgressPercent" aria-hidden="true">0%</span>
+</div>
+<div id="analysisProgress" class="analysisProgress" hidden>
+  <div class="analysisProgressLabel">
+    <label id="workProgressLabel" for="analysisProgressBar" aria-live="polite"></label>
+    <span id="analysisProgressPercent" aria-hidden="true">0%</span>
+  </div>
+  <progress id="analysisProgressBar" max="100" value="0"></progress>
+  <div id="drawingEffect" class="drawingEffect" hidden>
+    <div id="drawingEffectLabel">描画中も演出を変えられます</div>
+    <div class="drawingEffectButtons" role="group" aria-labelledby="drawingEffectLabel">
+      <button id="autoQuickEffect" type="button" aria-pressed="true" aria-controls="autoSettings">煙</button>
+      <button id="trailQuickEffect" type="button" aria-pressed="false" aria-controls="trailSettings">残像</button>
+      <button id="strobeQuickEffect" type="button" aria-pressed="false" aria-controls="strobeSettings">ストロボ</button>
+      <button id="chaseQuickEffect" type="button" aria-pressed="false" aria-controls="chaseSettings">追走</button>
     </div>
-    <progress id="analysisProgressBar" max="100" value="0"></progress>
   </div>
 </div>
 <div id="sourceSeek" class="sourceSeek" hidden>
@@ -58,8 +67,14 @@
 </div>
 <div id="progress" class="status" role="status"></div>
 <div id="editorActions" hidden>
-<p id="groundAnglePrompt" role="status" hidden>傾きを自動推定できませんでした。斜めから撮った動画は、緑の枠が車体に沿うように傾きを調整してください。真上から撮った動画は0°のまま進めます。</p>
-<button id="analyze" class="primary" type="button" disabled>走りを描く</button>
+<div id="groundAnglePrompt" hidden>
+  <p role="status">斜めから撮った動画は、緑の枠が車体に沿うように傾きを調整できます。真上からなら0°のまま進めます。</p>
+  <button id="openGroundAngle" type="button" aria-controls="groundDetails">傾きを調整</button>
+</div>
+<button id="analyze" class="primary" type="button" aria-labelledby="analyzeLabel" aria-describedby="analyzeEffect" disabled>
+  <span id="analyzeLabel">走りを描く</span>
+  <span id="analyzeEffect" class="analyzeEffect">白煙で作成</span>
+</button>
 <div class="editorOptions">
 <details id="effectDetails" class="toolDetails">
 <summary>演出を変える <span id="activeEffect" class="effectValue">白煙</span></summary>
@@ -166,7 +181,7 @@
   <div id="outputPreviewStatus" class="status" role="status"></div>
 <div class="row saveActions">
   <button id="webm" type="button" class="primary" disabled>動画を保存</button>
-  <button id="adjustOutput" type="button" hidden>調整する</button>
+  <button id="adjustOutput" type="button" hidden>再調整する</button>
   <span hidden><button id="csv" disabled>CSV</button><button id="png" disabled>PNG</button></span>
 </div>
 <div id="saveStatus" class="status" role="status"></div>
@@ -178,12 +193,12 @@
 <section class="releaseHistory" aria-labelledby="releaseHistoryTitle">
   <h2 id="releaseHistoryTitle">更新履歴</h2>
   <ul role="list">
-    <li><strong>v0.0.26</strong> 動画を中心に画面を整理し、タップまたはドラッグで車体を指定できるようにしました。ドリフト角を事前に分析して演出に反映し、完成動画では補正前後の角度・方向と検出矩形を確認できます。</li>
+    <li><strong>v0.0.26</strong> タップやドラッグでの車体指定、ドリフト角の事前補正、完成動画の走行分析を追加しました。描画中は動画の下で演出を切り替えられ、完成後は設定を調整して作り直せます。</li>
   </ul>
   <details>
     <summary>過去の更新履歴</summary>
     <ul role="list">
-        <li><strong>v0.0.25</strong> 円やタイルの目地から傾きを自動推定し、ドリフト角の短い誤検知を補正するようにしました。出力画面から「調整する」で車体指定に戻れます。</li>
+        <li><strong>v0.0.25</strong> 円やタイルの目地から傾きを自動推定し、ドリフト角の短い誤検知を補正するようにしました。出力画面から「再調整する」で車体指定に戻れます。</li>
         <li><strong>v0.0.24</strong> 煙モードに、直線でも速度に応じて巻き上がり、通過後に霞が残るラリーの砂ぼこりを追加しました。</li>
         <li><strong>v0.0.23</strong> 自動カメラと開始・終了演出を改善し、1台の車体追跡に傾き補正を追加しました。書き出し後も走行の分析を確認でき、完成動画を再生してから保存できます。</li>
         <li><strong>v0.0.22</strong> 動画の差し替えや書き出しの再試行を安定させ、車体検出後は元の再生位置へ戻るようにしました。</li>

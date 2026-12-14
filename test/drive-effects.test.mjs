@@ -140,7 +140,8 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
     classList: { add() {}, remove() {}, toggle() {} },
     scrollIntoView() { scrollTargets.push(id); },
     focus() {},
-    setAttribute() {}, getBoundingClientRect: () => ({ left: 0, top: 0, bottom: height, width, height }),
+    setAttribute() {}, removeAttribute(name) { delete this[name]; },
+    getBoundingClientRect: () => ({ left: 0, top: 0, bottom: height, width, height }),
   };
   const outputVideo = element('outputVideo');
   Object.assign(outputVideo, {
@@ -191,7 +192,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
         return createDriveTracker(1 / 30);
       },
       track: () => driveTrack,
-      analyzeSourceFrames, createAnalyzedDriveReplay,
+      analyzeSourceFrames, createAnalyzedDriveReplay, showWorkProgress,
       analysisBackground: () => backgroundFrame,
       preparedVideo: () => preparedMp4,
       async analyzeWith(exporter, { poster = '', driveStart = 0 } = {}) {
@@ -337,6 +338,45 @@ test('fast analysis skips duplicate decoded frames and replays corrected observa
   };
   await assert.rejects(app.analyzeSourceFrames(brokenDecoder, frameCount, 30), /decode failed/);
   assert.equal(progress.hidden, true);
+});
+
+test('drawing effect buttons open the matching settings and stay in sync with the tabs', () => {
+  const app = createApp();
+  const drawingControls = app.element('drawingEffect');
+  const title = app.element('workProgressLabel');
+  const settings = app.element('effectDetails');
+  const attributes = {};
+  for (const id of ['strobeQuickEffect', 'strobeTab', 'chaseQuickEffect', 'chaseTab']) {
+    app.element(id).setAttribute = (name, value) => { attributes[id] = value; };
+  }
+  assert.equal(app.element('analyzeEffect').textContent, '白煙で作成');
+  app.showWorkProgress('背景を準備中', 60);
+  assert.equal(title.textContent, '背景を準備中');
+  assert.equal(app.element('analysisProgressBar').value, 60);
+  assert.equal(drawingControls.hidden, true);
+
+  app.showWorkProgress('走行を描画中', 0, true);
+  assert.equal(drawingControls.hidden, false);
+  assert.equal(app.element('visualMode').value, 'auto');
+  settings.open = false;
+  app.element('strobeTab').textContent = 'ストロボ';
+  app.element('strobeQuickEffect').onclick();
+  assert.equal(settings.open, true);
+  assert.equal(app.element('visualMode').value, 'strobe');
+  assert.equal(attributes.strobeQuickEffect, 'true');
+  assert.equal(attributes.strobeTab, 'true');
+  assert.equal(app.element('strobeTab').tabIndex, 0);
+  assert.equal(app.element('analyzeEffect').textContent, 'ストロボで作成');
+  app.element('chaseTab').onclick();
+  assert.equal(attributes.chaseQuickEffect, 'true');
+  assert.equal(attributes.chaseTab, 'true');
+  assert.equal(attributes.strobeQuickEffect, 'false');
+  assert.equal(attributes.strobeTab, 'false');
+
+  app.showWorkProgress('動画を仕上げ中…');
+  assert.equal(drawingControls.hidden, true);
+  assert.equal(app.element('analysisProgressPercent').hidden, true);
+  assert.equal(app.element('analysisProgressBar').value, undefined);
 });
 
 test('the video overlay distinguishes a tap from a drag and restores selection on cancellation', async () => {
@@ -1046,6 +1086,13 @@ test('tile seams set an initial tilt when no floor circle is visible', async () 
   assert.equal(prompt.hidden, false);
   assert.equal(details.open, true);
   assert.equal(app.element('analyze').disabled, false);
+  details.open = false;
+  let focused = false;
+  slider.focus = () => { focused = true; };
+  app.element('openGroundAngle').onclick();
+  assert.equal(details.open, true);
+  assert.equal(focused, true);
+  assert.equal(app.scrollTargets.at(-1), 'groundDetails');
   slider.value = '24';
   slider.oninput();
   assert.equal(prompt.hidden, true);
@@ -2277,6 +2324,7 @@ test('export controls recover after a failed repeat and a replacement clears the
   assert.deepEqual(app.scrollTargets.splice(0), ['box']);
   app.addCar({ x: 40, y: 40, w: 60, h: 30 }, shape, heading, null);
   assert.equal(analyze.hidden, false);
+  assert.equal(app.element('analyzeLabel').textContent, '走りを描く');
   assert.equal(app.element('selectionHint').hidden, true);
 
   const first = new Blob(['first result']);
@@ -2330,6 +2378,7 @@ test('export controls recover after a failed repeat and a replacement clears the
   assert.equal(outputView.hidden, true);
   assert.equal(returnToOutput.hidden, false);
   assert.equal(analyze.disabled, false);
+  assert.equal(app.element('analyzeLabel').textContent, 'この設定で作り直す');
   assert.equal(app.preparedVideo(), first);
   assert.equal(preview.hidden, false);
   assert.equal(player.currentTime, 0);
