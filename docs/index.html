@@ -368,9 +368,10 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
   color: var(--sheet);
   font-size: 12px;
 }
-.sourceSeek input { accent-color: var(--sheet); }
+.sourceSeek input { min-width: 0; accent-color: var(--sheet); }
 .sourceSeek input:focus-visible { outline-color: var(--sheet); }
-.sourceSeek .value { color: var(--sheet); min-width: 4em; }
+.sourceSeek .value { min-width: 4em; color: var(--sheet); text-align: end; }
+#groundAnglePrompt { grid-column: 1 / -1; margin: 0 0 4px; color: #ffe691; }
 
 .empty { width: 100%; background: #fbf4e6; }
 .empty img {
@@ -411,17 +412,6 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
   -webkit-user-select: none;
   user-select: none;
 }
-.groundSetup { padding: 2px 2px 12px; }
-#groundAnglePrompt {
-  margin: 0 0 10px;
-  padding: 8px 12px;
-  border-inline-start: 3px solid var(--stamp);
-  background: #f1eadd;
-  color: var(--ink);
-}
-#groundAnglePrompt p { margin: 0 0 6px; }
-#openGroundAngle { min-height: 36px; }
-#groundDetails { scroll-margin-top: 12px; }
 
 .cameraTimeline { margin-top: 14px; }
 .cameraTimeline summary { width: fit-content; padding-block: 6px; cursor: pointer; font: 700 14px/1.4 var(--serif); }
@@ -565,6 +555,10 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
   <label for="sourceTime">車体を選ぶ位置</label>
   <input id="sourceTime" type="range" min="0" max="0" step="any" value="0" disabled>
   <span id="sourceTimeValue" class="value">0:00.0</span>
+  <label for="groundAngle">真上からの傾き</label>
+  <input id="groundAngle" type="range" min="0" max="75" step="1" value="0" aria-valuetext="0度（補正なし）" disabled>
+  <span id="groundAngleValue" class="value">0°</span>
+  <p id="groundAnglePrompt" role="status" hidden>斜めから撮った動画は、緑の枠が車体に沿うように傾きを調整してください。</p>
 </div>
 <div class="controlSheet">
 <p class="status" id="setupStatus" role="status"></p>
@@ -573,10 +567,6 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 </div>
 <div id="progress" class="status" role="status"></div>
 <div id="editorActions" hidden>
-<div id="groundAnglePrompt" hidden>
-  <p role="status">斜めから撮った動画は、緑の枠が車体に沿うように傾きを調整できます。真上からなら0°のまま進めます。</p>
-  <button id="openGroundAngle" type="button" aria-controls="groundDetails">傾きを調整</button>
-</div>
 <button id="analyze" class="primary" type="button" aria-labelledby="analyzeLabel" aria-describedby="analyzeEffect" disabled>
   <span id="analyzeLabel">走りを描く</span>
   <span id="analyzeEffect" class="analyzeEffect">白煙で作成</span>
@@ -609,20 +599,8 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
   <div class="setting smokeColorSetting"><label for="smokeColor">煙の色</label><select id="smokeColor"><option value="white" selected>白煙</option><option value="dust">ラリー（砂ぼこり）</option></select></div>
   <div class="setting"><label for="smokeAmount">煙の量</label><input id="smokeAmount" type="range" min="1" max="5" value="3" step="1" aria-valuetext="標準"><span id="smokeAmountVal" class="value">標準</span></div>
   <div class="setting"><label for="smokeSensitivity">煙の出やすさ</label><input id="smokeSensitivity" type="range" min="1" max="5" value="3" step="1" aria-valuetext="標準"><span id="smokeSensitivityVal" class="value">標準</span></div>
-  <p>ドリフトが深いほど、走ったラインに煙が濃く残ります。</p>
 </div>
 <label class="zoomOption"><input id="autoZoom" type="checkbox" checked>自動拡大</label>
-</div>
-</details>
-<details id="groundDetails" class="toolDetails">
-<summary>車体の枠と画角を調整</summary>
-<div id="groundSetup" class="groundSetup">
-  <div class="setting">
-    <label for="groundAngle">真上からの傾き</label>
-    <input id="groundAngle" type="range" min="0" max="75" step="1" value="0" aria-valuetext="0度（補正なし）" disabled>
-    <span id="groundAngleValue" class="value">0°</span>
-  </div>
-  <p>使った床の目印は黄色で表示されます。緑の枠が車体に沿うように傾きを調整できます。</p>
 </div>
 </details>
 </div>
@@ -4194,6 +4172,8 @@ let outputVectorFrame = null;
 const isExporting = () => workspacePhase === 'exporting';
 const canSelectCar = () => workspacePhase === 'ready' || workspacePhase === 'complete' || workspacePhase === 'failed';
 let selectedCar = null;
+let cachedDriveAnalysis = null;
+let cachedBackground = null;
 let cardWordmark;
 let selectionPath = [];
 let groundGuide = [];
@@ -4649,6 +4629,8 @@ $('file').onchange = async event => {
   driveTrack = null;
   releaseSelectedCar(selectedCar);
   selectedCar = null;
+  cachedDriveAnalysis = null;
+  cachedBackground = null;
   groundGuide = [];
   groundProjection = null;
   groundMarker = null;
@@ -4660,7 +4642,7 @@ $('file').onchange = async event => {
   resetOutput();
   ready();
   $('saveStatus').textContent = $('progress').textContent = '';
-  $('effectDetails').open = $('groundDetails').open = false;
+  $('effectDetails').open = false;
   $('empty').classList.remove('hidden');
   v.classList.add('hidden');
   state('動画を読み込み中…');
@@ -4762,7 +4744,6 @@ function ready() {
   $('analyze').hidden = !canSelectCar() || !selectedCar;
   $('analyzeLabel').textContent = outputUrl ? 'この設定で作り直す' : '走りを描く';
   $('groundAnglePrompt').hidden = $('analyze').disabled || groundAngleSet;
-  $('groundDetails').hidden = isExporting();
   $('adjustOutput').hidden = !outputUrl;
   $('webm').disabled = !outputUrl || isExporting() || sharingOutputUrl === outputUrl;
   $('png').disabled = $('csv').disabled = !selectable || !driveTrack?.samples.length;
@@ -4775,6 +4756,7 @@ function showGroundAngle(angle, estimated = false) {
 }
 
 function setGroundAngle(angle, estimated = false) {
+  if (cachedDriveAnalysis?.tilt !== angle) cachedDriveAnalysis = null;
   groundAngleSet = true;
   $('groundAnglePrompt').hidden = true;
   $('groundAngle').value = String(angle);
@@ -4800,12 +4782,6 @@ $('groundAngle').oninput = () => {
   setGroundAngle(Number($('groundAngle').value));
   refreshSelectedCarRectangle();
   draw();
-};
-$('openGroundAngle').onclick = () => {
-  const settings = $('groundDetails');
-  settings.open = true;
-  $('groundAngle').focus({ preventScroll: true });
-  scrollToPreview(settings);
 };
 $('replaceVideo').onclick = () => $('file').click();
 
@@ -4855,6 +4831,7 @@ function captureSelectionImage(frame, car) {
 
 function confirmCar(box, heading, length, shape, sprite, cropOrigin, mask, frame) {
   releaseSelectedCar(selectedCar);
+  cachedDriveAnalysis = null;
   selectedCar = {
     box: { ...box }, heading, sprite, mask, time: v.currentTime,
     detectedRectangle: fitCarRectangle(sprite, mask, length), groundWorkspace: {},
@@ -4862,7 +4839,6 @@ function confirmCar(box, heading, length, shape, sprite, cropOrigin, mask, frame
     shape: { length, breadth: shape?.breadth ?? Math.min(box.w, box.h, length * .72) },
   };
   applyEstimatedGroundAngle(frame, box);
-  if (!groundAngleSet) $('groundDetails').open = true;
   refreshSelectedCarRectangle();
   roi = selectedCar.box;
   showCarSelection();
@@ -5574,6 +5550,22 @@ async function analyzeSourceFrames(session, frameCount, rate) {
   }
 }
 
+async function getDriveAnalysis(file, session, frameCount, rate) {
+  const tilt = Number($('groundAngle').value) || 0;
+  const { sourceStart } = session;
+  const cached = cachedDriveAnalysis;
+  if (cached && cached.file === file && cached.car === selectedCar && cached.tilt === tilt &&
+      cached.frameCount === frameCount && cached.rate === rate && cached.sourceStart === sourceStart) {
+    return cached.frames;
+  }
+  cachedDriveAnalysis = null;
+  const car = selectedCar;
+  const frames = await analyzeSourceFrames(session, frameCount, rate);
+  // These entries contain tracking and effect inputs without decoded images or sprites.
+  cachedDriveAnalysis = { file, car, tilt, frameCount, rate, sourceStart, frames };
+  return frames;
+}
+
 function correctedImageDirections(correction, observation, projection) {
   if (!correction || !observation || correction.angle === null) return null;
   const origin = projection?.toImage(observation.x, observation.y);
@@ -5726,7 +5718,7 @@ async function exportFrameByFrame(originalFile) {
     const ctx = canvas.getContext('2d');
     const frameCount = Math.max(1, Math.ceil(v.duration * rate - .000001));
     const progress = $('progress');
-    const analysis = await analyzeSourceFrames(session, frameCount, rate);
+    const analysis = await getDriveAnalysis(originalFile, session, frameCount, rate);
     let trackDriveFrame = createAnalyzedDriveReplay(analysis);
     const paceFrame = createFramePacer(rate);
     const timeline = startLiveCameraTimeline();
@@ -6352,8 +6344,11 @@ $('analyze').onclick = async () => {
     showWorkProgress('動画を準備中…');
     scrollToPreview($('box'), 'instant');
     await videoSource.reset();
-    showWorkProgress('背景を準備中', 0);
-    backgroundFrame = await buildBackground();
+    if (cachedBackground?.file !== originalFile) {
+      showWorkProgress('背景を準備中', 0);
+      cachedBackground = { file: originalFile, frame: await buildBackground() };
+    }
+    backgroundFrame = cachedBackground.frame;
     if (selectedCar.time > .05) {
       showWorkProgress('選んだコマより前の車体を確認中', 0);
       selectionPath = await backtrackSelection(selectedCar, backgroundFrame);
