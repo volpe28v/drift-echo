@@ -110,10 +110,12 @@
 <div class="diagnostics">
 <details id="cameraTimeline" class="cameraTimeline" hidden>
   <summary>走行の分析</summary>
-  <ul class="cameraTimelineLegend vectorLegend" aria-label="矢印の色">
+  <ul class="cameraTimelineLegend vectorLegend" aria-label="検出表示の凡例">
     <li class="frontVector">前方</li>
     <li class="travelVector">進行方向</li>
+    <li class="rectangleLegend" hidden>検出矩形（破線は向きの推定対象外）</li>
   </ul>
+  <p class="directionComparisonKey" hidden>矢印の破線は検出時、実線は補正後</p>
   <div class="cameraTimelineBar" role="group" aria-label="画角の区間"></div>
   <div class="cameraTimelineScale"><span>0:00</span><span class="cameraTimelineDuration"></span></div>
   <ul class="cameraTimelineLegend" role="list">
@@ -138,7 +140,10 @@
           <div class="anglePlotLabel">オリジナル（検出値）</div>
           <div class="trackingPlotArea"><canvas class="rawAnglePlot" aria-hidden="true"></canvas></div>
         </div>
-        <div class="anglePlotLabel correctedAngleLabel" hidden><span>補正後</span><span class="anglePlotKey">破線は補完</span></div>
+        <div class="anglePlotLabel correctedAngleLabel" hidden>
+          <span>補正後</span>
+          <span class="anglePlotKey"><span class="previousAngleKey" hidden>灰色は従来の補正 · </span>破線は補完</span>
+        </div>
         <div class="trackingPlotArea"><canvas class="anglePlot" aria-hidden="true"></canvas></div>
       </div>
     </div>

@@ -368,7 +368,7 @@ function fitGroundRectangle(sprite, mask, projection, workspace, includeUncertai
   const corners = [[minX, minY], [maxX, minY], [maxX, maxY], [minX, maxY]].map(([x, y]) =>
     projection.toImage(x * cos - y * sin, x * sin + y * cos));
   if (corners.some(point => !point)) return null;
-  return { x: centerX * cos - centerY * sin, y: centerX * sin + centerY * cos, heading, length, corners, usable };
+  return { x: centerX * cos - centerY * sin, y: centerX * sin + centerY * cos, heading, length, breadth, corners, usable };
 }
 
 function createGroundOrientation(projection, car, startFromObservedHeading = false) {
@@ -413,6 +413,7 @@ function createGroundOrientation(projection, car, startFromObservedHeading = fal
     const heading = toImageAngle(pose.heading);
     return { heading, frontValid: pose.frontValid && heading !== undefined, drift: pose.drift,
       travel: imageTravel, corners: rectangle?.corners,
-      angleGeometry: { x: point.x, y: point.y, length: rectangle?.length ?? groundLength, axis: rectangle?.heading, travel } };
+      angleGeometry: { x: point.x, y: point.y, length: rectangle?.length ?? groundLength,
+        aspectRatio: rectangle && rectangle.length / rectangle.breadth, axis: rectangle?.heading, travel } };
   };
 }

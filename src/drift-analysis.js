@@ -1,4 +1,4 @@
-// This pass only uses saved observations. It does not run the detector or change the export.
+// Angle analysis uses recorded observations without decoding or detecting the car again.
 const analysisGapSeconds = .28;
 const movingAnalysisGapSeconds = .82;
 const toDegrees = radians => radians * 180 / Math.PI;
@@ -14,7 +14,7 @@ function nearbyPosition(frames, index, direction) {
   return null;
 }
 
-function analysisTravel(frames, index) {
+function analysisTravel(frames, index, preferTrajectory) {
   const observation = frames[index].observation;
   if (!observation || observation.stopped) return null;
   const { x, y, length, travel } = observation;
@@ -26,25 +26,86 @@ function analysisTravel(frames, index) {
   const localTurn = Math.abs(driftAngleDelta(toDegrees(Math.atan2(outY, outX)), toDegrees(Math.atan2(inY, inX))));
   if (localTurn > 65) return travel;
   const centered = toDegrees(Math.atan2(after.y - before.y, after.x - before.x));
+  if (preferTrajectory && localTurn <= 40) return centered;
   if (travel === null) return centered;
   const difference = driftAngleDelta(centered, travel);
   if (Math.abs(difference) <= 25) return driftAngleDelta(travel + difference * .5, 0);
   return localTurn <= 32 ? centered : travel;
 }
 
-function chooseAnalysisFronts(section, frames, result) {
+function supportedFrontAnchor(section, frames, index, observedHeadings) {
+  const heading = observedHeadings[index];
+  if (heading === null) return null;
+  const time = frames[section[index].index].t;
+  for (const adjacent of [index - 1, index + 1]) {
+    const other = section[adjacent];
+    if (!other || observedHeadings[adjacent] === null) continue;
+    const elapsed = Math.abs(frames[other.index].t - time);
+    if (elapsed <= .12 && Math.abs(driftAngleDelta(heading, observedHeadings[adjacent])) <= 12 + 360 * elapsed) return heading;
+  }
+  return null;
+}
+
+function nearbyFrontSupport(section, frames, anchors, index) {
+  const current = section[index];
+  const observedTravel = frames[current.index].observation.travel;
+  if (!Number.isFinite(observedTravel) || Math.abs(driftAngleDelta(observedTravel, current.travel)) > 20) return null;
+  const forwardSide = Math.abs(driftAngleDelta(current.axis, current.travel)) <= 55 ? 0
+    : Math.abs(driftAngleDelta(current.axis + 180, current.travel)) <= 55 ? 1 : null;
+  if (forwardSide === null) return null;
+  const candidate = current.axis + forwardSide * 180;
+  let support = 0;
+  for (const step of [-1, 1]) {
+    for (let i = index + step; i >= 0 && i < section.length; i += step) {
+      const other = section[i];
+      const elapsed = Math.abs(frames[other.index].t - frames[current.index].t);
+      if (elapsed > .65) break;
+      if (anchors[i] === null) continue;
+      const turn = driftAngleDelta(current.travel, other.travel);
+      const expected = anchors[i] + turn;
+      if (Math.abs(turn) <= 65 && Math.abs(driftAngleDelta(candidate, expected)) <= 35 &&
+          Math.abs(driftAngleDelta(candidate, anchors[i])) <= 18 + 200 * elapsed) support++;
+      break;
+    }
+  }
+  return support ? { forwardSide, support } : null;
+}
+
+function chooseAnalysisFronts(section, frames, result, refineDirections) {
   if (!section.some(sample => sample.raw !== null)) return;
+  const observedHeadings = refineDirections ? section.map(sample => {
+    const observedTravel = frames[sample.index].observation.travel;
+    if (sample.raw === null || Math.abs(sample.raw) > 75 || sample.frontWeight < .3 || !Number.isFinite(observedTravel) ||
+        Math.abs(driftAngleDelta(observedTravel, sample.travel)) > 25) return null;
+    const heading = driftAngleDelta(observedTravel + sample.raw, 0);
+    const axialDifference = Math.abs(driftAngleDelta(heading, sample.axis));
+    return Math.min(axialDifference, 180 - axialDifference) <= 30 ? heading : null;
+  }) : null;
+  const anchors = observedHeadings?.map((_, i) => supportedFrontAnchor(section, frames, i, observedHeadings));
   const back = new Uint8Array(section.length * 2);
   let costs = [0, 0];
   for (const [i, current] of section.entries()) {
     const previous = section[i - 1];
     const limit = previous ? 10 + 430 * (frames[current.index].t - frames[previous.index].t) : 1;
     const next = [0, 0];
+    const anchor = anchors?.[i] ?? null;
+    const support = anchors && anchor === null && (current.raw === null || Math.abs(current.raw) >= 125)
+      ? nearbyFrontSupport(section, frames, anchors, i) : null;
     for (let side = 0; side < 2; side++) {
       const heading = current.axis + side * 180;
       const drift = driftAngleDelta(heading, current.travel);
-      const evidence = current.raw === null ? .14 * (1 - Math.cos(drift * Math.PI / 180))
+      let evidence = current.raw === null ? .14 * (1 - Math.cos(drift * Math.PI / 180))
         : .95 * (Math.abs(driftAngleDelta(drift, current.raw)) / 180) ** 2;
+      if (refineDirections) {
+        const sideAgreement = Math.max(0, (Math.abs(drift) - 100) / 80);
+        evidence = evidence * current.frontWeight + .32 * sideAgreement ** 2;
+      }
+      if (support) {
+        evidence *= support.support === 2 ? .45 : .6;
+        if (side !== support.forwardSide) evidence += support.support === 2 ? .9 : .65;
+      }
+      // Multiple aligned observations fix the front side even when distant frames favor the opposite side.
+      if (anchor !== null && Math.abs(driftAngleDelta(heading, anchor)) > 90) evidence = Infinity;
       if (!previous) {
         next[side] = evidence;
         continue;
@@ -217,6 +278,33 @@ function hasReliableGapEdges(frames, result, start, end) {
   return (left.supported && right.supported) || change <= 24;
 }
 
+function frontObservationIsAmbiguous(observation) {
+  return Boolean(observation) && (!Number.isFinite(observation.raw) || !Number.isFinite(observation.axis) ||
+    (Number.isFinite(observation.aspectRatio) && observation.aspectRatio < 1.25));
+}
+
+function canResolveAmbiguousFront(frames, result, start, end) {
+  let hasAmbiguousFront = false;
+  for (let i = start + 1; i < end; i++) {
+    if (frontObservationIsAmbiguous(frames[i].observation)) {
+      hasAmbiguousFront = true;
+      break;
+    }
+  }
+  if (!hasAmbiguousFront) return true;
+
+  const before = result[start], after = result[end];
+  const span = frames[end].t - frames[start].t;
+  const frontChange = Math.abs(driftAngleDelta(after.heading, before.heading));
+  const travelChange = Math.abs(driftAngleDelta(after.travel, before.travel));
+  const driftChange = Math.abs(driftAngleDelta(after.angle, before.angle));
+  // A real cutback can cross zero quickly. A nearly opposite front across a short gap is ambiguous.
+  return !before.inferred && !after.inferred &&
+    gapEdgeEvidence(frames, result, start, -1).supported && gapEdgeEvidence(frames, result, end, 1).supported &&
+    frontChange <= Math.min(90, 18 + 300 * span) && travelChange <= Math.min(85, 16 + 300 * span) &&
+    driftChange <= Math.min(85, 18 + 300 * span);
+}
+
 function directionCurve(frames, result, start, end, key) {
   const from = result[start][key];
   const delta = driftAngleDelta(result[end][key], from);
@@ -274,26 +362,29 @@ function smoothDriftAnalysis(frames, result) {
         : point[direction] + Math.sign(adjustment) * Math.min(10, Math.abs(adjustment) * .65);
     }
     const heading = smooth('heading'), travel = smooth('travel');
-    return { ...point, heading, travel, angle: driftAngleDelta(heading, travel) };
+    return { ...point, measuredAngle: point.angle, measuredHeading: point.heading, measuredTravel: point.travel,
+      heading, travel, angle: driftAngleDelta(heading, travel) };
   });
 }
 
-function analyzeDriftFrames(frames) {
+function analyzeDriftFrames(frames, { refineDirections = false } = {}) {
   let result = frames.map(({ observation }) => ({ raw: observation?.raw ?? null, angle: null, inferred: false }));
-  const travel = frames.map((_, index) => analysisTravel(frames, index));
+  const travel = frames.map((_, index) => analysisTravel(frames, index, refineDirections));
   let section = [];
   for (const [index, { observation }] of frames.entries()) {
     const previous = section.at(-1);
-    const usable = !observation?.stopped && Number.isFinite(observation?.axis) && travel[index] !== null;
+    const usable = !observation?.stopped && Number.isFinite(observation?.axis) && travel[index] !== null &&
+      (!refineDirections || !frontObservationIsAmbiguous(observation));
     if (observation?.stopped || (usable && previous && !canBridgeAngleGap(frames, previous.index, index))) {
-      chooseAnalysisFronts(section, frames, result);
+      chooseAnalysisFronts(section, frames, result, refineDirections);
       section = [];
     }
     if (usable) {
-      section.push({ index, axis: observation.axis, travel: travel[index], raw: observation.raw });
+      section.push({ index, axis: observation.axis, travel: travel[index], raw: observation.raw,
+        frontWeight: frontObservationWeight(observation) });
     }
   }
-  chooseAnalysisFronts(section, frames, result);
+  chooseAnalysisFronts(section, frames, result, refineDirections);
 
   suppressDriftSpikes(frames, result);
   suppressIsolatedDriftRuns(frames, result);
@@ -307,7 +398,8 @@ function analyzeDriftFrames(frames) {
     if (result[index].angle === null) continue;
     if (start >= 0 && index - start > 1) {
       const span = frame.t - frames[start].t;
-      if (hasReliableGapEdges(frames, result, start, index) && canInterpolateDirections(frames, result, start, index)) {
+      if (hasReliableGapEdges(frames, result, start, index) && canInterpolateDirections(frames, result, start, index) &&
+          (!refineDirections || canResolveAmbiguousFront(frames, result, start, index))) {
         const angleAt = directionCurve(frames, result, start, index, 'angle');
         const directionAt = directionCurve(frames, result, start, index, 'travel');
         for (let i = start + 1; i < index; i++) {
@@ -322,4 +414,117 @@ function analyzeDriftFrames(frames) {
     start = index;
   }
   return result;
+}
+
+function frontObservationWeight(observation) {
+  if (!Number.isFinite(observation?.aspectRatio)) return 1;
+  return Math.max(.15, Math.min(1, (observation.aspectRatio - 1) / .6));
+}
+
+function solveDriftCurve(diagonal, firstBand, secondBand, target) {
+  // Cholesky factorization of the five-diagonal normal equations.
+  for (let i = 0; i < target.length; i++) {
+    if (i >= 2) secondBand[i] /= diagonal[i - 2];
+    if (i >= 1) firstBand[i] = (firstBand[i] - secondBand[i] * firstBand[i - 1]) / diagonal[i - 1];
+    diagonal[i] = Math.sqrt(diagonal[i] - firstBand[i] ** 2 - secondBand[i] ** 2);
+    if (!Number.isFinite(diagonal[i]) || diagonal[i] <= 0) return false;
+    if (i >= 1) target[i] -= firstBand[i] * target[i - 1];
+    if (i >= 2) target[i] -= secondBand[i] * target[i - 2];
+    target[i] /= diagonal[i];
+  }
+  for (let i = target.length - 1; i >= 0; i--) {
+    if (i + 1 < target.length) target[i] -= firstBand[i + 1] * target[i + 1];
+    if (i + 2 < target.length) target[i] -= secondBand[i + 2] * target[i + 2];
+    target[i] /= diagonal[i];
+  }
+  return true;
+}
+
+function fitAngularSection(frames, baseline, result, start, end, { key, measuredKey, stiffnessTime, observationWeight }) {
+  const size = end - start;
+  const values = new Float64Array(size);
+  const weights = new Float64Array(size);
+  let observations = 0;
+  for (let i = 0; i < size; i++) {
+    const sample = baseline[start + i];
+    const angle = sample[measuredKey] ?? sample[key];
+    values[i] = i === 0 ? angle : values[i - 1] + driftAngleDelta(angle, values[i - 1] % 360);
+    if (!sample.inferred) {
+      weights[i] = observationWeight?.(frames[start + i].observation) ?? 1;
+      observations++;
+    }
+  }
+  if (observations < 3) return;
+
+  const penalty = new Float64Array(size), neighborPenalty = new Float64Array(size), skipPenalty = new Float64Array(size);
+  for (let i = 1; i < size - 1; i++) {
+    const left = (frames[start + i].t - frames[start + i - 1].t) / stiffnessTime;
+    const right = (frames[start + i + 1].t - frames[start + i].t) / stiffnessTime;
+    // Penalize angular acceleration using the actual spacing of the decoded observations.
+    const scale = 2 / (left + right);
+    const a = scale / left, c = scale / right, b = -a - c;
+    penalty[i - 1] += a * a;
+    penalty[i] += b * b;
+    penalty[i + 1] += c * c;
+    neighborPenalty[i] += a * b;
+    neighborPenalty[i + 1] += b * c;
+    skipPenalty[i + 1] += a * c;
+  }
+
+  const diagonal = new Float64Array(size), firstBand = new Float64Array(size), secondBand = new Float64Array(size);
+  let estimate = values;
+  for (let pass = 0; pass < 4; pass++) {
+    diagonal.set(penalty);
+    firstBand.set(neighborPenalty);
+    secondBand.set(skipPenalty);
+    const target = new Float64Array(size);
+    for (let i = 0; i < size; i++) {
+      if (!weights[i]) continue;
+      const residual = Math.abs(values[i] - estimate[i]);
+      // Huber weights limit the pull of an isolated reading. Inferred values never anchor the fit.
+      const weight = weights[i] * (residual > 9 ? 9 / residual : 1);
+      diagonal[i] += weight;
+      target[i] = weight * values[i];
+    }
+    if (!solveDriftCurve(diagonal, firstBand, secondBand, target)) return;
+    estimate = target;
+  }
+
+  for (let i = 0; i < size; i++) {
+    result[start + i] = driftAngleDelta(estimate[i] % 360, 0);
+  }
+}
+
+function fitAngularSeries(frames, baseline, options) {
+  const result = baseline.map(sample => sample.angle === null ? null : (sample[options.key] ?? null));
+  let start = 0;
+  for (let i = 0; i <= frames.length; i++) {
+    if (baseline[i]?.angle == null) {
+      if (i - start >= 3) fitAngularSection(frames, baseline, result, start, i, options);
+      start = i + 1;
+    } else if (i > start && (frames[i].t <= frames[i - 1].t || frames[i].t - frames[i - 1].t > .18 ||
+        (options.splitOnFrontFlip && Math.abs(driftAngleDelta(baseline[i].heading, baseline[i - 1].heading)) > 110))) {
+      if (i - start >= 3) fitAngularSection(frames, baseline, result, start, i, options);
+      start = i;
+    }
+  }
+  return result;
+}
+
+function fitDriftCurve(frames, baseline) {
+  const angles = fitAngularSeries(frames, baseline, { key: 'angle', measuredKey: 'measuredAngle', stiffnessTime: .055 });
+  return baseline.map((sample, i) => sample.angle === null ? sample : { ...sample, previousAngle: sample.angle,
+    angle: angles[i], heading: driftAngleDelta(sample.travel + angles[i], 0) });
+}
+
+function analyzeDriftDirections(frames) {
+  const previous = fitDriftCurve(frames, analyzeDriftFrames(frames));
+  const baseline = analyzeDriftFrames(frames, { refineDirections: true });
+  const heading = fitAngularSeries(frames, baseline, { key: 'heading', measuredKey: 'measuredHeading', stiffnessTime: .05,
+    observationWeight: frontObservationWeight, splitOnFrontFlip: true });
+  const travel = fitAngularSeries(frames, baseline, { key: 'travel', measuredKey: 'measuredTravel', stiffnessTime: .065 });
+  const directional = baseline.map((sample, i) => ({ ...sample, heading: heading[i], travel: travel[i],
+    angle: sample.angle === null ? null : driftAngleDelta(heading[i], travel[i]) }));
+  const angles = fitAngularSeries(frames, directional, { key: 'angle', stiffnessTime: .025, splitOnFrontFlip: true });
+  return directional.map((sample, i) => ({ ...sample, angle: angles[i], previousAngle: previous[i].angle }));
 }

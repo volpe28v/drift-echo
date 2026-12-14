@@ -429,6 +429,7 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 .vectorOption { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 13px; }
 .vectorLegend .frontVector { --shot-color: #de7517; }
 .vectorLegend .travelVector { --shot-color: #1676d2; }
+.vectorLegend .rectangleLegend { --shot-color: #138665; }
 .trackingPlots { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .trackingPlotArea { position: relative; }
 .trackingPlots canvas { display: block; width: 100%; }
@@ -572,10 +573,12 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 <div class="diagnostics">
 <details id="cameraTimeline" class="cameraTimeline" hidden>
   <summary>走行の分析</summary>
-  <ul class="cameraTimelineLegend vectorLegend" aria-label="矢印の色">
+  <ul class="cameraTimelineLegend vectorLegend" aria-label="検出表示の凡例">
     <li class="frontVector">前方</li>
     <li class="travelVector">進行方向</li>
+    <li class="rectangleLegend" hidden>検出矩形（破線は向きの推定対象外）</li>
   </ul>
+  <p class="directionComparisonKey" hidden>矢印の破線は検出時、実線は補正後</p>
   <div class="cameraTimelineBar" role="group" aria-label="画角の区間"></div>
   <div class="cameraTimelineScale"><span>0:00</span><span class="cameraTimelineDuration"></span></div>
   <ul class="cameraTimelineLegend" role="list">
@@ -600,7 +603,10 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
           <div class="anglePlotLabel">オリジナル（検出値）</div>
           <div class="trackingPlotArea"><canvas class="rawAnglePlot" aria-hidden="true"></canvas></div>
         </div>
-        <div class="anglePlotLabel correctedAngleLabel" hidden><span>補正後</span><span class="anglePlotKey">破線は補完</span></div>
+        <div class="anglePlotLabel correctedAngleLabel" hidden>
+          <span>補正後</span>
+          <span class="anglePlotKey"><span class="previousAngleKey" hidden>灰色は従来の補正 · </span>破線は補完</span>
+        </div>
         <div class="trackingPlotArea"><canvas class="anglePlot" aria-hidden="true"></canvas></div>
       </div>
     </div>
@@ -2337,7 +2343,7 @@ function fitGroundRectangle(sprite, mask, projection, workspace, includeUncertai
   const corners = [[minX, minY], [maxX, minY], [maxX, maxY], [minX, maxY]].map(([x, y]) =>
     projection.toImage(x * cos - y * sin, x * sin + y * cos));
   if (corners.some(point => !point)) return null;
-  return { x: centerX * cos - centerY * sin, y: centerX * sin + centerY * cos, heading, length, corners, usable };
+  return { x: centerX * cos - centerY * sin, y: centerX * sin + centerY * cos, heading, length, breadth, corners, usable };
 }
 
 function createGroundOrientation(projection, car, startFromObservedHeading = false) {
@@ -2382,7 +2388,8 @@ function createGroundOrientation(projection, car, startFromObservedHeading = fal
     const heading = toImageAngle(pose.heading);
     return { heading, frontValid: pose.frontValid && heading !== undefined, drift: pose.drift,
       travel: imageTravel, corners: rectangle?.corners,
-      angleGeometry: { x: point.x, y: point.y, length: rectangle?.length ?? groundLength, axis: rectangle?.heading, travel } };
+      angleGeometry: { x: point.x, y: point.y, length: rectangle?.length ?? groundLength,
+        aspectRatio: rectangle && rectangle.length / rectangle.breadth, axis: rectangle?.heading, travel } };
   };
 }
 
@@ -2839,7 +2846,7 @@ class DriftSmoke {
   }
 }
 
-// This pass only uses saved observations. It does not run the detector or change the export.
+// Angle analysis uses recorded observations without decoding or detecting the car again.
 const analysisGapSeconds = .28;
 const movingAnalysisGapSeconds = .82;
 const toDegrees = radians => radians * 180 / Math.PI;
@@ -2855,7 +2862,7 @@ function nearbyPosition(frames, index, direction) {
   return null;
 }
 
-function analysisTravel(frames, index) {
+function analysisTravel(frames, index, preferTrajectory) {
   const observation = frames[index].observation;
   if (!observation || observation.stopped) return null;
   const { x, y, length, travel } = observation;
@@ -2867,25 +2874,86 @@ function analysisTravel(frames, index) {
   const localTurn = Math.abs(driftAngleDelta(toDegrees(Math.atan2(outY, outX)), toDegrees(Math.atan2(inY, inX))));
   if (localTurn > 65) return travel;
   const centered = toDegrees(Math.atan2(after.y - before.y, after.x - before.x));
+  if (preferTrajectory && localTurn <= 40) return centered;
   if (travel === null) return centered;
   const difference = driftAngleDelta(centered, travel);
   if (Math.abs(difference) <= 25) return driftAngleDelta(travel + difference * .5, 0);
   return localTurn <= 32 ? centered : travel;
 }
 
-function chooseAnalysisFronts(section, frames, result) {
+function supportedFrontAnchor(section, frames, index, observedHeadings) {
+  const heading = observedHeadings[index];
+  if (heading === null) return null;
+  const time = frames[section[index].index].t;
+  for (const adjacent of [index - 1, index + 1]) {
+    const other = section[adjacent];
+    if (!other || observedHeadings[adjacent] === null) continue;
+    const elapsed = Math.abs(frames[other.index].t - time);
+    if (elapsed <= .12 && Math.abs(driftAngleDelta(heading, observedHeadings[adjacent])) <= 12 + 360 * elapsed) return heading;
+  }
+  return null;
+}
+
+function nearbyFrontSupport(section, frames, anchors, index) {
+  const current = section[index];
+  const observedTravel = frames[current.index].observation.travel;
+  if (!Number.isFinite(observedTravel) || Math.abs(driftAngleDelta(observedTravel, current.travel)) > 20) return null;
+  const forwardSide = Math.abs(driftAngleDelta(current.axis, current.travel)) <= 55 ? 0
+    : Math.abs(driftAngleDelta(current.axis + 180, current.travel)) <= 55 ? 1 : null;
+  if (forwardSide === null) return null;
+  const candidate = current.axis + forwardSide * 180;
+  let support = 0;
+  for (const step of [-1, 1]) {
+    for (let i = index + step; i >= 0 && i < section.length; i += step) {
+      const other = section[i];
+      const elapsed = Math.abs(frames[other.index].t - frames[current.index].t);
+      if (elapsed > .65) break;
+      if (anchors[i] === null) continue;
+      const turn = driftAngleDelta(current.travel, other.travel);
+      const expected = anchors[i] + turn;
+      if (Math.abs(turn) <= 65 && Math.abs(driftAngleDelta(candidate, expected)) <= 35 &&
+          Math.abs(driftAngleDelta(candidate, anchors[i])) <= 18 + 200 * elapsed) support++;
+      break;
+    }
+  }
+  return support ? { forwardSide, support } : null;
+}
+
+function chooseAnalysisFronts(section, frames, result, refineDirections) {
   if (!section.some(sample => sample.raw !== null)) return;
+  const observedHeadings = refineDirections ? section.map(sample => {
+    const observedTravel = frames[sample.index].observation.travel;
+    if (sample.raw === null || Math.abs(sample.raw) > 75 || sample.frontWeight < .3 || !Number.isFinite(observedTravel) ||
+        Math.abs(driftAngleDelta(observedTravel, sample.travel)) > 25) return null;
+    const heading = driftAngleDelta(observedTravel + sample.raw, 0);
+    const axialDifference = Math.abs(driftAngleDelta(heading, sample.axis));
+    return Math.min(axialDifference, 180 - axialDifference) <= 30 ? heading : null;
+  }) : null;
+  const anchors = observedHeadings?.map((_, i) => supportedFrontAnchor(section, frames, i, observedHeadings));
   const back = new Uint8Array(section.length * 2);
   let costs = [0, 0];
   for (const [i, current] of section.entries()) {
     const previous = section[i - 1];
     const limit = previous ? 10 + 430 * (frames[current.index].t - frames[previous.index].t) : 1;
     const next = [0, 0];
+    const anchor = anchors?.[i] ?? null;
+    const support = anchors && anchor === null && (current.raw === null || Math.abs(current.raw) >= 125)
+      ? nearbyFrontSupport(section, frames, anchors, i) : null;
     for (let side = 0; side < 2; side++) {
       const heading = current.axis + side * 180;
       const drift = driftAngleDelta(heading, current.travel);
-      const evidence = current.raw === null ? .14 * (1 - Math.cos(drift * Math.PI / 180))
+      let evidence = current.raw === null ? .14 * (1 - Math.cos(drift * Math.PI / 180))
         : .95 * (Math.abs(driftAngleDelta(drift, current.raw)) / 180) ** 2;
+      if (refineDirections) {
+        const sideAgreement = Math.max(0, (Math.abs(drift) - 100) / 80);
+        evidence = evidence * current.frontWeight + .32 * sideAgreement ** 2;
+      }
+      if (support) {
+        evidence *= support.support === 2 ? .45 : .6;
+        if (side !== support.forwardSide) evidence += support.support === 2 ? .9 : .65;
+      }
+      // Multiple aligned observations fix the front side even when distant frames favor the opposite side.
+      if (anchor !== null && Math.abs(driftAngleDelta(heading, anchor)) > 90) evidence = Infinity;
       if (!previous) {
         next[side] = evidence;
         continue;
@@ -3058,6 +3126,33 @@ function hasReliableGapEdges(frames, result, start, end) {
   return (left.supported && right.supported) || change <= 24;
 }
 
+function frontObservationIsAmbiguous(observation) {
+  return Boolean(observation) && (!Number.isFinite(observation.raw) || !Number.isFinite(observation.axis) ||
+    (Number.isFinite(observation.aspectRatio) && observation.aspectRatio < 1.25));
+}
+
+function canResolveAmbiguousFront(frames, result, start, end) {
+  let hasAmbiguousFront = false;
+  for (let i = start + 1; i < end; i++) {
+    if (frontObservationIsAmbiguous(frames[i].observation)) {
+      hasAmbiguousFront = true;
+      break;
+    }
+  }
+  if (!hasAmbiguousFront) return true;
+
+  const before = result[start], after = result[end];
+  const span = frames[end].t - frames[start].t;
+  const frontChange = Math.abs(driftAngleDelta(after.heading, before.heading));
+  const travelChange = Math.abs(driftAngleDelta(after.travel, before.travel));
+  const driftChange = Math.abs(driftAngleDelta(after.angle, before.angle));
+  // A real cutback can cross zero quickly. A nearly opposite front across a short gap is ambiguous.
+  return !before.inferred && !after.inferred &&
+    gapEdgeEvidence(frames, result, start, -1).supported && gapEdgeEvidence(frames, result, end, 1).supported &&
+    frontChange <= Math.min(90, 18 + 300 * span) && travelChange <= Math.min(85, 16 + 300 * span) &&
+    driftChange <= Math.min(85, 18 + 300 * span);
+}
+
 function directionCurve(frames, result, start, end, key) {
   const from = result[start][key];
   const delta = driftAngleDelta(result[end][key], from);
@@ -3115,26 +3210,29 @@ function smoothDriftAnalysis(frames, result) {
         : point[direction] + Math.sign(adjustment) * Math.min(10, Math.abs(adjustment) * .65);
     }
     const heading = smooth('heading'), travel = smooth('travel');
-    return { ...point, heading, travel, angle: driftAngleDelta(heading, travel) };
+    return { ...point, measuredAngle: point.angle, measuredHeading: point.heading, measuredTravel: point.travel,
+      heading, travel, angle: driftAngleDelta(heading, travel) };
   });
 }
 
-function analyzeDriftFrames(frames) {
+function analyzeDriftFrames(frames, { refineDirections = false } = {}) {
   let result = frames.map(({ observation }) => ({ raw: observation?.raw ?? null, angle: null, inferred: false }));
-  const travel = frames.map((_, index) => analysisTravel(frames, index));
+  const travel = frames.map((_, index) => analysisTravel(frames, index, refineDirections));
   let section = [];
   for (const [index, { observation }] of frames.entries()) {
     const previous = section.at(-1);
-    const usable = !observation?.stopped && Number.isFinite(observation?.axis) && travel[index] !== null;
+    const usable = !observation?.stopped && Number.isFinite(observation?.axis) && travel[index] !== null &&
+      (!refineDirections || !frontObservationIsAmbiguous(observation));
     if (observation?.stopped || (usable && previous && !canBridgeAngleGap(frames, previous.index, index))) {
-      chooseAnalysisFronts(section, frames, result);
+      chooseAnalysisFronts(section, frames, result, refineDirections);
       section = [];
     }
     if (usable) {
-      section.push({ index, axis: observation.axis, travel: travel[index], raw: observation.raw });
+      section.push({ index, axis: observation.axis, travel: travel[index], raw: observation.raw,
+        frontWeight: frontObservationWeight(observation) });
     }
   }
-  chooseAnalysisFronts(section, frames, result);
+  chooseAnalysisFronts(section, frames, result, refineDirections);
 
   suppressDriftSpikes(frames, result);
   suppressIsolatedDriftRuns(frames, result);
@@ -3148,7 +3246,8 @@ function analyzeDriftFrames(frames) {
     if (result[index].angle === null) continue;
     if (start >= 0 && index - start > 1) {
       const span = frame.t - frames[start].t;
-      if (hasReliableGapEdges(frames, result, start, index) && canInterpolateDirections(frames, result, start, index)) {
+      if (hasReliableGapEdges(frames, result, start, index) && canInterpolateDirections(frames, result, start, index) &&
+          (!refineDirections || canResolveAmbiguousFront(frames, result, start, index))) {
         const angleAt = directionCurve(frames, result, start, index, 'angle');
         const directionAt = directionCurve(frames, result, start, index, 'travel');
         for (let i = start + 1; i < index; i++) {
@@ -3163,6 +3262,119 @@ function analyzeDriftFrames(frames) {
     start = index;
   }
   return result;
+}
+
+function frontObservationWeight(observation) {
+  if (!Number.isFinite(observation?.aspectRatio)) return 1;
+  return Math.max(.15, Math.min(1, (observation.aspectRatio - 1) / .6));
+}
+
+function solveDriftCurve(diagonal, firstBand, secondBand, target) {
+  // Cholesky factorization of the five-diagonal normal equations.
+  for (let i = 0; i < target.length; i++) {
+    if (i >= 2) secondBand[i] /= diagonal[i - 2];
+    if (i >= 1) firstBand[i] = (firstBand[i] - secondBand[i] * firstBand[i - 1]) / diagonal[i - 1];
+    diagonal[i] = Math.sqrt(diagonal[i] - firstBand[i] ** 2 - secondBand[i] ** 2);
+    if (!Number.isFinite(diagonal[i]) || diagonal[i] <= 0) return false;
+    if (i >= 1) target[i] -= firstBand[i] * target[i - 1];
+    if (i >= 2) target[i] -= secondBand[i] * target[i - 2];
+    target[i] /= diagonal[i];
+  }
+  for (let i = target.length - 1; i >= 0; i--) {
+    if (i + 1 < target.length) target[i] -= firstBand[i + 1] * target[i + 1];
+    if (i + 2 < target.length) target[i] -= secondBand[i + 2] * target[i + 2];
+    target[i] /= diagonal[i];
+  }
+  return true;
+}
+
+function fitAngularSection(frames, baseline, result, start, end, { key, measuredKey, stiffnessTime, observationWeight }) {
+  const size = end - start;
+  const values = new Float64Array(size);
+  const weights = new Float64Array(size);
+  let observations = 0;
+  for (let i = 0; i < size; i++) {
+    const sample = baseline[start + i];
+    const angle = sample[measuredKey] ?? sample[key];
+    values[i] = i === 0 ? angle : values[i - 1] + driftAngleDelta(angle, values[i - 1] % 360);
+    if (!sample.inferred) {
+      weights[i] = observationWeight?.(frames[start + i].observation) ?? 1;
+      observations++;
+    }
+  }
+  if (observations < 3) return;
+
+  const penalty = new Float64Array(size), neighborPenalty = new Float64Array(size), skipPenalty = new Float64Array(size);
+  for (let i = 1; i < size - 1; i++) {
+    const left = (frames[start + i].t - frames[start + i - 1].t) / stiffnessTime;
+    const right = (frames[start + i + 1].t - frames[start + i].t) / stiffnessTime;
+    // Penalize angular acceleration using the actual spacing of the decoded observations.
+    const scale = 2 / (left + right);
+    const a = scale / left, c = scale / right, b = -a - c;
+    penalty[i - 1] += a * a;
+    penalty[i] += b * b;
+    penalty[i + 1] += c * c;
+    neighborPenalty[i] += a * b;
+    neighborPenalty[i + 1] += b * c;
+    skipPenalty[i + 1] += a * c;
+  }
+
+  const diagonal = new Float64Array(size), firstBand = new Float64Array(size), secondBand = new Float64Array(size);
+  let estimate = values;
+  for (let pass = 0; pass < 4; pass++) {
+    diagonal.set(penalty);
+    firstBand.set(neighborPenalty);
+    secondBand.set(skipPenalty);
+    const target = new Float64Array(size);
+    for (let i = 0; i < size; i++) {
+      if (!weights[i]) continue;
+      const residual = Math.abs(values[i] - estimate[i]);
+      // Huber weights limit the pull of an isolated reading. Inferred values never anchor the fit.
+      const weight = weights[i] * (residual > 9 ? 9 / residual : 1);
+      diagonal[i] += weight;
+      target[i] = weight * values[i];
+    }
+    if (!solveDriftCurve(diagonal, firstBand, secondBand, target)) return;
+    estimate = target;
+  }
+
+  for (let i = 0; i < size; i++) {
+    result[start + i] = driftAngleDelta(estimate[i] % 360, 0);
+  }
+}
+
+function fitAngularSeries(frames, baseline, options) {
+  const result = baseline.map(sample => sample.angle === null ? null : (sample[options.key] ?? null));
+  let start = 0;
+  for (let i = 0; i <= frames.length; i++) {
+    if (baseline[i]?.angle == null) {
+      if (i - start >= 3) fitAngularSection(frames, baseline, result, start, i, options);
+      start = i + 1;
+    } else if (i > start && (frames[i].t <= frames[i - 1].t || frames[i].t - frames[i - 1].t > .18 ||
+        (options.splitOnFrontFlip && Math.abs(driftAngleDelta(baseline[i].heading, baseline[i - 1].heading)) > 110))) {
+      if (i - start >= 3) fitAngularSection(frames, baseline, result, start, i, options);
+      start = i;
+    }
+  }
+  return result;
+}
+
+function fitDriftCurve(frames, baseline) {
+  const angles = fitAngularSeries(frames, baseline, { key: 'angle', measuredKey: 'measuredAngle', stiffnessTime: .055 });
+  return baseline.map((sample, i) => sample.angle === null ? sample : { ...sample, previousAngle: sample.angle,
+    angle: angles[i], heading: driftAngleDelta(sample.travel + angles[i], 0) });
+}
+
+function analyzeDriftDirections(frames) {
+  const previous = fitDriftCurve(frames, analyzeDriftFrames(frames));
+  const baseline = analyzeDriftFrames(frames, { refineDirections: true });
+  const heading = fitAngularSeries(frames, baseline, { key: 'heading', measuredKey: 'measuredHeading', stiffnessTime: .05,
+    observationWeight: frontObservationWeight, splitOnFrontFlip: true });
+  const travel = fitAngularSeries(frames, baseline, { key: 'travel', measuredKey: 'measuredTravel', stiffnessTime: .065 });
+  const directional = baseline.map((sample, i) => ({ ...sample, heading: heading[i], travel: travel[i],
+    angle: sample.angle === null ? null : driftAngleDelta(heading[i], travel[i]) }));
+  const angles = fitAngularSeries(frames, directional, { key: 'angle', stiffnessTime: .025, splitOnFrontFlip: true });
+  return directional.map((sample, i) => ({ ...sample, angle: angles[i], previousAngle: previous[i].angle }));
 }
 
 function formatTimelineTime(seconds) {
@@ -3189,7 +3401,7 @@ function trackingVectors(track, crop, includeRectangle = false) {
   const sample = track?.samples.at(-1);
   const rectangle = includeRectangle ? sample?.detectedRectangle : null;
   if (!sample || sample.t !== track.lastAnalyzedAt ||
-      (!sample.frontValid && !sample.travelValid && !rectangle)) return null;
+      (!sample.frontValid && !sample.travelValid && !sample.correctedDirections && !rectangle)) return null;
   const zoom = crop?.zoom ?? 1;
   const cropX = crop?.x ?? 0, cropY = crop?.y ?? 0;
   return {
@@ -3198,6 +3410,8 @@ function trackingVectors(track, crop, includeRectangle = false) {
     length: (sample.apparentLength ?? track.shape.length) * zoom,
     front: sample.frontValid ? sample.heading : null,
     travel: sample.travelValid ? sample.travel : null,
+    corrected: sample.correctedDirections,
+    compareDirections: track.driftCorrection?.previousAngle !== undefined,
     rectangle: rectangle?.corners ? {
       corners: rectangle.corners.map(point => ({ x: (point.x - cropX) * zoom, y: (point.y - cropY) * zoom })),
       orientationCandidate: rectangle.orientationCandidate,
@@ -3303,34 +3517,41 @@ function paintReplayAngles(canvas, frames, comparison, duration, maxAngle, key) 
   ctx.fillStyle = '#c4b8a4';
   ctx.fillRect(0, middle, canvas.width, 1);
 
-  ctx.fillStyle = ctx.strokeStyle = original ? '#71685c' : '#345f5d';
-  ctx.lineWidth = original ? 2 : 2.5;
-  for (const inferred of original ? [false] : [false, true]) {
-    ctx.setLineDash(inferred ? [5, 4] : []);
-    ctx.beginPath();
-    let previous = null;
-    for (const [index, entry] of comparison.entries()) {
-      const degrees = entry[key];
-      if (degrees === null) {
-        previous = null;
-        continue;
-      }
-      const t = frames[index].t;
-      const x = t * scale;
-      const y = middle - degrees / maxAngle * (middle - 3);
-      const connected = previous && t - previous.t <= .16 && Math.abs(degrees - previous.degrees) <= 180;
-      const dashed = entry.inferred || previous?.inferred;
-      if (connected && (original || dashed === inferred)) {
-        ctx.moveTo(previous.x, previous.y);
-        ctx.lineTo(x, y);
-      } else if (!connected && (original || entry.inferred === inferred)) {
-        ctx.fillRect(x, y, 2, 2);
-      }
-      previous = { t, x, y, degrees, inferred: entry.inferred };
-    }
-    ctx.stroke();
+  if (!original && comparison.some(entry => entry.previousAngle !== undefined)) {
+    paintAngleTrace(ctx, frames, comparison, scale, middle, maxAngle, 'previousAngle');
   }
+  paintAngleTrace(ctx, frames, comparison, scale, middle, maxAngle, key);
+  if (!original) paintAngleTrace(ctx, frames, comparison, scale, middle, maxAngle, key, true);
   ctx.setLineDash([]);
+}
+
+function paintAngleTrace(ctx, frames, comparison, scale, middle, maxAngle, key, inferred = false) {
+  const corrected = key === 'angle';
+  ctx.fillStyle = ctx.strokeStyle = corrected ? '#345f5d' : '#71685c';
+  ctx.lineWidth = corrected ? 2.5 : 2;
+  ctx.setLineDash(inferred ? [5, 4] : []);
+  ctx.beginPath();
+  let previous = null;
+  for (const [index, entry] of comparison.entries()) {
+    const degrees = entry[key];
+    if (!Number.isFinite(degrees)) {
+      previous = null;
+      continue;
+    }
+    const t = frames[index].t;
+    const x = t * scale;
+    const y = middle - degrees / maxAngle * (middle - 3);
+    const connected = previous && t - previous.t <= .16 && Math.abs(degrees - previous.degrees) <= 180;
+    const dashed = entry.inferred || previous?.inferred;
+    if (connected && (!corrected || dashed === inferred)) {
+      ctx.moveTo(previous.x, previous.y);
+      ctx.lineTo(x, y);
+    } else if (!connected && (!corrected || entry.inferred === inferred)) {
+      ctx.fillRect(x, y, 2, 2);
+    }
+    previous = { t, x, y, degrees, inferred: entry.inferred };
+  }
+  ctx.stroke();
 }
 
 function compareRecordedAngles(frames) {
@@ -3442,7 +3663,7 @@ function createCameraTimeline(section, duration, followZoom) {
         else resolveHeldAngles(degrees, observedAt);
         const sample = track.samples.at(-1);
         const observation = sample?.t === observedAt ? (sample?.angleObservation ?? null) : null;
-        trackingFrames.push({ t: time, reading, directions: trackingVectors(track, crop), observedAt, observation,
+        trackingFrames.push({ t: time, reading, directions: trackingVectors(track, crop, true), observedAt, observation,
           correction: track.driftCorrection });
         const previous = previousAngleObservation;
         if (!held && observedAt !== previous?.t) {
@@ -3506,17 +3727,20 @@ function createCameraTimeline(section, duration, followZoom) {
       const replayDetail = replay.querySelector('.cameraTimelineDetail');
       const trackingPanel = replay.querySelector('.trackingTimeline');
       const showReplayTracking = createTrackingReadout(replay, duration);
-      const comparisonMax = comparison?.values.reduce((max, frame) =>
-        Math.max(max, Math.ceil(Math.abs(frame.angle ?? 0)), Math.ceil(Math.abs(frame.raw ?? 0))), 0);
+      replay.querySelector('.rectangleLegend').hidden = !trackingFrames.some(frame => frame.directions?.rectangle);
+      const comparisonMax = comparison?.values.reduce((max, frame) => Math.max(max, Math.ceil(Math.abs(frame.angle ?? 0)),
+        Math.ceil(Math.abs(frame.raw ?? 0)), Math.ceil(Math.abs(frame.previousAngle ?? 0))), 0);
       const replayMax = comparisonMax || maxAngle;
       if (trackingFrames.length) {
         const row = trackingPanel.querySelector('.trackingCar');
         if (comparison) {
           row.querySelector('.rawAnglePanel').hidden = false;
           row.querySelector('.correctedAngleLabel').hidden = false;
+          row.querySelector('.previousAngleKey').hidden = !comparison.values.some(entry => entry.previousAngle !== undefined);
           row.querySelector('.angleChanges').hidden = false;
           row.querySelector('.angleChangedCount').textContent = `補正 ${comparison.counts.corrected}コマ（差 ${visibleCorrectionDegrees}°以上）`;
           row.querySelector('.angleInferredCount').textContent = `補完 ${comparison.counts.inferred}コマ`;
+          replay.querySelector('.directionComparisonKey').hidden = !trackingFrames.some(frame => frame.directions?.compareDirections);
         }
         createTrackingPlots(row, trackingFrames, duration, comparison?.values)(replayMax, Infinity, true);
       }
@@ -3951,20 +4175,17 @@ function paintTrackingRectangle(ctx, rectangle, scaleX, scaleY) {
   ctx.restore();
 }
 
-function paintTrackingVectors(ctx, vectors, scaleX, scaleY) {
+function paintTrackingVectors(ctx, vectors, scaleX, scaleY, compare = false) {
   if (!vectors || !scaleX || !scaleY) return;
   if (vectors.rectangle) paintTrackingRectangle(ctx, vectors.rectangle, scaleX, scaleY);
   const x = vectors.x * scaleX, y = vectors.y * scaleY;
   const size = Math.max(20, Math.min(110, vectors.length * Math.min(scaleX, scaleY)));
+  const comparison = compare && vectors.compareDirections;
   ctx.save();
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  // The travel arrow extends past the front arrow when both point the same way.
-  for (const [direction, length, color] of [
-    [vectors.travel, size * 1.25, '#1676d2'],
-    [vectors.front, size * .85, '#de7517'],
-  ]) {
-    if (!Number.isFinite(direction)) continue;
+  function paintArrow(direction, length, color, dashed) {
+    if (!Number.isFinite(direction)) return;
     const dx = Math.cos(direction) * scaleX, dy = Math.sin(direction) * scaleY;
     const screenDirection = Math.atan2(dy, dx);
     const tipX = x + Math.cos(screenDirection) * length;
@@ -3978,13 +4199,22 @@ function paintTrackingVectors(ctx, vectors, scaleX, scaleY) {
       ctx.moveTo(tipX, tipY);
       ctx.lineTo(tipX - Math.cos(angle) * head, tipY - Math.sin(angle) * head);
     }
-    ctx.lineWidth = 6;
+    if (comparison) ctx.setLineDash(dashed ? [3, 4] : []);
+    ctx.lineWidth = dashed ? 4 : 6;
     ctx.strokeStyle = '#fff';
     ctx.stroke();
-    ctx.lineWidth = 3.5;
+    ctx.lineWidth = dashed ? 2 : 3.5;
     ctx.strokeStyle = color;
     ctx.stroke();
   }
+  const corrected = comparison ? vectors.corrected : vectors;
+  // The travel arrow extends past the front arrow when both point the same way.
+  if (comparison) {
+    paintArrow(vectors.travel, size * 1.25, '#1676d2', true);
+    paintArrow(vectors.front, size * .85, '#de7517', true);
+  }
+  paintArrow(corrected?.travel, size * 1.25, '#1676d2', false);
+  paintArrow(corrected?.front, size * .85, '#de7517', false);
   ctx.restore();
 }
 
@@ -4777,7 +5007,7 @@ function paintOutputDirections(directions) {
   }
   outputVectorContext.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
   outputVectorContext.clearRect(0, 0, width, height);
-  paintTrackingVectors(outputVectorContext, directions, width / outputVideo.videoWidth, height / outputVideo.videoHeight);
+  paintTrackingVectors(outputVectorContext, directions, width / outputVideo.videoWidth, height / outputVideo.videoHeight, true);
 }
 
 function queueOutputVectorFrame() {
@@ -4958,10 +5188,11 @@ function createDriveTracker(interval, { analysisOnly = false } = {}) {
     const drift = trackingValid ? track.driftReading.angle : null;
     const geometry = corrected ? corrected.angleGeometry : {
       x: center.x, y: center.y, length: detected?.apparentLength ?? carLength,
-      axis: orientationRectangle?.heading, travel: measuredTravel,
+      aspectRatio: detected && detected.length / detected.breadth, axis: orientationRectangle?.heading, travel: measuredTravel,
     };
     const angleObservation = sprite && geometry ? {
       x: geometry.x, y: geometry.y, length: geometry.length,
+      aspectRatio: geometry.aspectRatio,
       axis: Number.isFinite(geometry.axis) ? toDegrees(geometry.axis) : null,
       travel: Number.isFinite(geometry.travel) ? toDegrees(geometry.travel) : null,
       raw: Number.isFinite(geometry.axis) && Number.isFinite(pose.drift) ? pose.drift : null,
@@ -5017,11 +5248,10 @@ async function analyzeSourceFrames(session, frameCount, rate) {
     }
     if (index !== frameCount || !frames.size) throw new Error('Input ended before analysis finished');
     const observations = Array.from(frames, ([index, entry]) => ({ t: index / rate, observation: entry.sample?.angleObservation }));
-    const corrections = analyzeDriftFrames(observations);
-    const hasAngles = corrections.some(({ angle }) => angle !== null);
+    const corrections = analyzeDriftDirections(observations);
     let analysisIndex = 0;
     for (const entry of frames.values()) {
-      entry.correction = hasAngles ? corrections[analysisIndex] : null;
+      entry.correction = corrections[analysisIndex];
       analysisIndex++;
     }
     return frames;
@@ -5029,6 +5259,19 @@ async function analyzeSourceFrames(session, frameCount, rate) {
     progress.hidden = true;
     releaseCanvas(lastCanvas);
   }
+}
+
+function correctedImageDirections(correction, observation, projection) {
+  if (!correction || !observation || correction.angle === null) return null;
+  const origin = projection?.toImage(observation.x, observation.y);
+  function imageDirection(degrees) {
+    const angle = degrees * Math.PI / 180;
+    if (!projection) return angle;
+    const distance = observation.length / 4;
+    const tip = projection.toImage(observation.x + Math.cos(angle) * distance, observation.y + Math.sin(angle) * distance);
+    return origin && tip ? Math.atan2(tip.y - origin.y, tip.x - origin.x) : null;
+  }
+  return { front: imageDirection(correction.heading), travel: imageDirection(correction.travel) };
 }
 
 function createAnalyzedDriveReplay(frames) {
@@ -5043,7 +5286,13 @@ function createAnalyzedDriveReplay(frames) {
     if (!entry.sample) return;
     const sprite = entry.capturePosition ? captureSprite(grab(640, source), entry.capturePosition, time, track) : null;
     const sample = { ...entry.sample, sprite };
-    if (entry.correction) sample.drift = entry.correction.angle;
+    if (entry.correction) {
+      sample.drift = entry.correction.angle;
+      sample.correctedDirections = correctedImageDirections(entry.correction, sample.angleObservation, groundProjection);
+      if (sample.detectedRectangle && frontObservationIsAmbiguous(sample.angleObservation)) {
+        sample.detectedRectangle = { ...sample.detectedRectangle, orientationCandidate: false };
+      }
+    }
     track.samples.push(sample);
     updateCarEffects(track, sample);
     if (sprite) track.chase.push(sample);

@@ -410,6 +410,7 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 .vectorOption { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 13px; }
 .vectorLegend .frontVector { --shot-color: #de7517; }
 .vectorLegend .travelVector { --shot-color: #1676d2; }
+.vectorLegend .rectangleLegend { --shot-color: #138665; }
 .trackingPlots { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .trackingPlotArea { position: relative; }
 .trackingPlots canvas { display: block; width: 100%; }

@@ -57,7 +57,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
     }
     const angle = createAnglePlot(), originalAngle = createAnglePlot();
     const parts = { '.trackingValue': value, '.detectionPlot': detection, '.anglePlot': angle, '.rawAnglePlot': originalAngle,
-      '.rawAnglePanel': { hidden: true }, '.correctedAngleLabel': { hidden: true },
+      '.rawAnglePanel': { hidden: true }, '.correctedAngleLabel': { hidden: true }, '.previousAngleKey': { hidden: true },
       '.angleChanges': { hidden: true }, '.angleChangedCount': {}, '.angleInferredCount': {} };
     const trackingRow = { querySelector: selector => parts[selector] };
     const trackingTime = { textContent: '' };
@@ -300,9 +300,25 @@ test('fast analysis skips duplicate decoded frames and replays corrected observa
   const measured = [...analysis.values()].filter(entry => Number.isFinite(entry.correction?.angle));
   assert.ok(measured.length > 10);
   assert.ok(measured.every(entry => entry.sample.sprite === null));
+  assert.ok(measured.some(entry => Number.isFinite(entry.correction.previousAngle)));
 
   const replay = app.createAnalyzedDriveReplay(analysis);
-  for (let i = 0; i < frameCount; i++) replay(i, i / 30, scene(i));
+  const timeline = app.startLiveCameraTimeline();
+  for (let i = 0; i < frameCount; i++) {
+    replay(i, i / 30, scene(i));
+    timeline.record(i / 30, null, app.track());
+  }
+  timeline.finish();
+  const output = app.element('outputDiagnostics');
+  let directions;
+  const sync = timeline.mountReplay(output, value => { directions = value; });
+  const row = output.child.querySelector('.trackingTimeline').querySelector('.trackingCar');
+  assert.equal(row.querySelector('.previousAngleKey').hidden, false);
+  assert.equal(output.child.querySelector('.directionComparisonKey').hidden, false);
+  output.child.open = true;
+  sync(measured.at(-1).sample.t);
+  assert.equal(directions.compareDirections, true);
+  assert.ok(Number.isFinite(directions.corrected.front) && Number.isFinite(directions.corrected.travel));
   const rendered = app.track().samples;
   assert.equal(rendered.length, [...analysis.values()].filter(entry => entry.sample).length);
   for (const { sample, correction } of measured) {
@@ -1651,6 +1667,115 @@ test('drift analysis uses supported gap edges and leaves an uncertain join empty
   assert.ok(wrapped.slice(2, 4).every(point => point.inferred && Math.abs(point.angle) > 175));
 });
 
+test('the robust drift curve reduces isolated outliers and follows the timing of figure-eight turns', () => {
+  const fit = runInContext(trackingSource + driftAnalysisSource + '\nfitDriftCurve', createContext({}));
+  const frames = Array.from({ length: 101 }, (_, i) => ({ t: i * .04 + (i % 2) * .004 }));
+  const sample = (angle, inferred = false) => ({ raw: inferred ? null : angle, angle, inferred, travel: 0 });
+  const circle = frames.map((_, i) => sample(i === 30 ? -65 : -28 + (i % 2 ? 4 : -4)));
+  const circleFit = fit(frames, circle);
+  assert.ok(Math.abs(circleFit[30].angle + 28) < 5);
+  assert.equal(circleFit[30].previousAngle, -65);
+  assert.ok(Math.abs(circleFit[51].angle - circleFit[50].angle) < 1);
+
+  const expected = ({ t }) => 36 * Math.sin(2 * Math.PI * t);
+  const turns = frames.map((frame, i) => sample(i >= 11 && i <= 14 ? 130 : expected(frame), i >= 11 && i <= 14));
+  const turnFit = fit(frames, turns);
+  assert.ok(Math.abs(turnFit[12].angle) < 10);
+  assert.ok(turnFit[12].angle > 0 && turnFit[13].angle < 0);
+  assert.ok(Math.min(...turnFit.map(point => point.angle)) < -32);
+  assert.ok(Math.max(...turnFit.map(point => point.angle)) > 32);
+});
+
+test('the drift curve leaves unsupported gaps empty and unwraps angles when a spin crosses 180 degrees', () => {
+  const fit = runInContext(trackingSource + driftAnalysisSource + '\nfitDriftCurve', createContext({}));
+  const angles = [25, 28, 30, null, null, null, -38, -35, -32];
+  const toSamples = values => values.map(angle => ({ raw: angle, angle, inferred: false, travel: 0 }));
+  const toFrames = values => values.map((_, i) => ({ t: i * .04 }));
+  const split = fit(toFrames(angles), toSamples(angles));
+  assert.deepEqual(Array.from(split.slice(3, 6), point => point.angle), [null, null, null]);
+  assert.ok(split[2].angle > 28 && split[6].angle < -36);
+
+  const wrapped = [159, 167, 175, -177, -169, -161];
+  const smooth = fit(toFrames(wrapped), toSamples(wrapped));
+  assert.ok(smooth.every((point, i) => Math.abs(point.angle - wrapped[i]) < .01));
+  const rotations = Array.from({ length: 115 }, (_, i) => ((157 - 8 * i) % 360 + 540) % 360 - 180);
+  const rotating = fit(toFrames(rotations), toSamples(rotations));
+  assert.ok(rotating.every((point, i) => Math.abs(point.angle - rotations[i]) < .01));
+});
+
+test('direction-first analysis separates trajectory and heading errors and preserves a real switch', () => {
+  const analyze = runInContext(trackingSource + driftAnalysisSource + '\nanalyzeDriftDirections', createContext({}));
+  const frames = Array.from({ length: 45 }, (_, i) => {
+    const t = i * .04;
+    const heading = Math.max(-37, Math.min(37, (20 - i) * 7));
+    const observation = driftObservation(t, heading);
+    if (i >= 7 && i <= 11) {
+      observation.travel = 95;
+      observation.raw = heading - 180;
+      observation.aspectRatio = 1.2;
+    }
+    if (i === 29) Object.assign(observation, { stopped: true, travel: null, raw: null });
+    return { t, observation };
+  });
+  const result = analyze(frames);
+  assert.ok(result.slice(7, 12).every(point => Math.abs(point.travel) < 1 && point.heading > 29 && point.angle > 29));
+  assert.equal(result[9].raw, -143);
+  assert.ok(result[19].angle > 0 && result[21].angle < 0);
+  assert.equal(result[29].angle, null);
+  assert.equal(result[29].heading, null);
+  assert.equal(result[29].travel, null);
+});
+
+test('consecutive forward readings prevent a supported car front from being reversed', () => {
+  const analyze = runInContext(trackingSource + driftAnalysisSource + '\nanalyzeDriftDirections', createContext({}));
+  const frames = Array.from({ length: 38 }, (_, i) => {
+    const t = i / 30;
+    const raw = i >= 24 && i <= 30 ? -39 : 141;
+    return { t, observation: { ...driftObservation(t, raw), aspectRatio: 1.7 } };
+  });
+  const sample = analyze(frames)[27];
+  assert.equal(sample.raw, -39);
+  assert.ok(Math.abs(sample.previousAngle - 141) < 1);
+  assert.ok(Math.abs(sample.travel) < 1);
+  assert.ok(Math.abs(sample.heading + 39) < 1);
+  assert.ok(Math.abs(sample.angle + 39) < 1);
+});
+
+test('consistent travel helps recover an isolated reversed-front segment without flipping backward motion', () => {
+  const analyze = runInContext(trackingSource + driftAnalysisSource + '\nanalyzeDriftDirections', createContext({}));
+  const frames = Array.from({ length: 18 }, (_, i) => {
+    const t = i < 3 ? i / 30 : i < 15 ? .25 + (i - 3) / 30 : .25 + 11 / 30 + .22 + (i - 15) / 30;
+    const raw = i < 3 || i >= 15 ? -34 : 146;
+    return { t, observation: { ...driftObservation(t, raw), aspectRatio: 1.8 } };
+  });
+  const result = analyze(frames);
+  assert.ok(result.slice(3, 15).every(point => point.raw === 146 && Math.abs(point.angle + 34) < 1));
+  assert.ok(result.every(point => Math.abs(point.travel) < 1));
+
+  const backwards = frames.map(({ t }) => ({ t, observation: driftObservation(t, 146) }));
+  assert.ok(analyze(backwards).every(point => Math.abs(point.angle - 146) < 1));
+});
+
+test('ambiguous front observations only fill in between two supported directions', () => {
+  const analyze = runInContext(trackingSource + driftAnalysisSource + '\nanalyzeDriftDirections', createContext({}));
+  const angles = [-29, -31, -33, -35, 144, 142, -39, -41, -43, -45];
+  const frames = angles.map((raw, i) => {
+    const t = i / 30;
+    return { t, observation: { ...driftObservation(t, raw), aspectRatio: i === 4 || i === 5 ? 1.20 : 1.7 } };
+  });
+  const result = analyze(frames);
+  assert.equal(result[4].raw, 144);
+  assert.ok(result.slice(4, 6).every(point => point.inferred && point.angle < -32 && point.angle > -42));
+  const unconfirmed = analyze(frames.slice(0, 7));
+  assert.deepEqual(Array.from(unconfirmed.slice(4, 6), point => point.angle), [null, null]);
+  const compromised = frames.map((frame, i) => i < 6 ? frame : {
+    ...frame, observation: { ...driftObservation(frame.t, angles[i] + 180), aspectRatio: 1.7 },
+  });
+  // With the same rectangular axis on both sides, reliable near-side data can resolve the front.
+  const resultWithReverse = analyze(compromised);
+  assert.ok(resultWithReverse.slice(4, 6).every(point => point.angle === null || Math.abs(point.angle) < 90));
+});
+
 test('the finished graphs separate original and corrected angles on a shared scale and replay cursor', () => {
   const app = createApp();
   const timeline = app.startLiveCameraTimeline();
@@ -1668,6 +1793,7 @@ test('the finished graphs separate original and corrected angles on a shared sca
   const row = panel.querySelector('.trackingCar');
   assert.equal(row.querySelector('.rawAnglePanel').hidden, false);
   assert.equal(row.querySelector('.correctedAngleLabel').hidden, false);
+  assert.equal(row.querySelector('.previousAngleKey').hidden, true);
   assert.equal(row.querySelector('.angleChanges').hidden, false);
   assert.equal(row.querySelector('.angleChangedCount').textContent, '補正 1コマ（差 5°以上）');
   assert.equal(row.querySelector('.angleInferredCount').textContent, '補完 1コマ');
@@ -1685,6 +1811,32 @@ test('the finished graphs separate original and corrected angles on a shared sca
   replay(.08);
   assert.equal(row.querySelector('.trackingValue').textContent, '位置あり　検出 —　補完 +37°');
   assert.match(container.child.querySelector('.trackingTime').textContent, /−145°〜\+145°/);
+});
+
+test('the completed replay shows the detected rectangle at the current crop even without direction arrows', () => {
+  const app = createApp();
+  const timeline = app.startLiveCameraTimeline();
+  const track = { lastAnalyzedAt: 0, shape: { length: 30 }, samples: [{ t: 0, x: 30, y: 30,
+    detectedRectangle: { corners: [{ x: 25, y: 27 }, { x: 40, y: 27 }, { x: 40, y: 33 }, { x: 25, y: 33 }],
+      orientationCandidate: false } }] };
+  timeline.record(0, { x: 20, y: 25, zoom: 2 }, track);
+  track.lastAnalyzedAt = .5;
+  timeline.record(.5, null, track);
+  timeline.finish();
+
+  const output = app.element('outputDiagnostics');
+  let directions;
+  const sync = timeline.mountReplay(output, value => { directions = value; });
+  assert.equal(output.child.querySelector('.rectangleLegend').hidden, false);
+  sync(0);
+  assert.equal(directions, undefined);
+  output.child.open = true;
+  sync(0);
+  assert.equal(directions.front, null);
+  assert.equal(directions.rectangle.orientationCandidate, false);
+  assert.deepEqual({ ...directions.rectangle.corners[0] }, { x: 10, y: 4 });
+  sync(.5);
+  assert.equal(directions, null);
 });
 
 test('the replay interpolates a short angle gap while retaining the detection status', () => {

@@ -22,7 +22,7 @@ function trackingVectors(track, crop, includeRectangle = false) {
   const sample = track?.samples.at(-1);
   const rectangle = includeRectangle ? sample?.detectedRectangle : null;
   if (!sample || sample.t !== track.lastAnalyzedAt ||
-      (!sample.frontValid && !sample.travelValid && !rectangle)) return null;
+      (!sample.frontValid && !sample.travelValid && !sample.correctedDirections && !rectangle)) return null;
   const zoom = crop?.zoom ?? 1;
   const cropX = crop?.x ?? 0, cropY = crop?.y ?? 0;
   return {
@@ -31,6 +31,8 @@ function trackingVectors(track, crop, includeRectangle = false) {
     length: (sample.apparentLength ?? track.shape.length) * zoom,
     front: sample.frontValid ? sample.heading : null,
     travel: sample.travelValid ? sample.travel : null,
+    corrected: sample.correctedDirections,
+    compareDirections: track.driftCorrection?.previousAngle !== undefined,
     rectangle: rectangle?.corners ? {
       corners: rectangle.corners.map(point => ({ x: (point.x - cropX) * zoom, y: (point.y - cropY) * zoom })),
       orientationCandidate: rectangle.orientationCandidate,
@@ -136,34 +138,41 @@ function paintReplayAngles(canvas, frames, comparison, duration, maxAngle, key) 
   ctx.fillStyle = '#c4b8a4';
   ctx.fillRect(0, middle, canvas.width, 1);
 
-  ctx.fillStyle = ctx.strokeStyle = original ? '#71685c' : '#345f5d';
-  ctx.lineWidth = original ? 2 : 2.5;
-  for (const inferred of original ? [false] : [false, true]) {
-    ctx.setLineDash(inferred ? [5, 4] : []);
-    ctx.beginPath();
-    let previous = null;
-    for (const [index, entry] of comparison.entries()) {
-      const degrees = entry[key];
-      if (degrees === null) {
-        previous = null;
-        continue;
-      }
-      const t = frames[index].t;
-      const x = t * scale;
-      const y = middle - degrees / maxAngle * (middle - 3);
-      const connected = previous && t - previous.t <= .16 && Math.abs(degrees - previous.degrees) <= 180;
-      const dashed = entry.inferred || previous?.inferred;
-      if (connected && (original || dashed === inferred)) {
-        ctx.moveTo(previous.x, previous.y);
-        ctx.lineTo(x, y);
-      } else if (!connected && (original || entry.inferred === inferred)) {
-        ctx.fillRect(x, y, 2, 2);
-      }
-      previous = { t, x, y, degrees, inferred: entry.inferred };
-    }
-    ctx.stroke();
+  if (!original && comparison.some(entry => entry.previousAngle !== undefined)) {
+    paintAngleTrace(ctx, frames, comparison, scale, middle, maxAngle, 'previousAngle');
   }
+  paintAngleTrace(ctx, frames, comparison, scale, middle, maxAngle, key);
+  if (!original) paintAngleTrace(ctx, frames, comparison, scale, middle, maxAngle, key, true);
   ctx.setLineDash([]);
+}
+
+function paintAngleTrace(ctx, frames, comparison, scale, middle, maxAngle, key, inferred = false) {
+  const corrected = key === 'angle';
+  ctx.fillStyle = ctx.strokeStyle = corrected ? '#345f5d' : '#71685c';
+  ctx.lineWidth = corrected ? 2.5 : 2;
+  ctx.setLineDash(inferred ? [5, 4] : []);
+  ctx.beginPath();
+  let previous = null;
+  for (const [index, entry] of comparison.entries()) {
+    const degrees = entry[key];
+    if (!Number.isFinite(degrees)) {
+      previous = null;
+      continue;
+    }
+    const t = frames[index].t;
+    const x = t * scale;
+    const y = middle - degrees / maxAngle * (middle - 3);
+    const connected = previous && t - previous.t <= .16 && Math.abs(degrees - previous.degrees) <= 180;
+    const dashed = entry.inferred || previous?.inferred;
+    if (connected && (!corrected || dashed === inferred)) {
+      ctx.moveTo(previous.x, previous.y);
+      ctx.lineTo(x, y);
+    } else if (!connected && (!corrected || entry.inferred === inferred)) {
+      ctx.fillRect(x, y, 2, 2);
+    }
+    previous = { t, x, y, degrees, inferred: entry.inferred };
+  }
+  ctx.stroke();
 }
 
 function compareRecordedAngles(frames) {
@@ -275,7 +284,7 @@ function createCameraTimeline(section, duration, followZoom) {
         else resolveHeldAngles(degrees, observedAt);
         const sample = track.samples.at(-1);
         const observation = sample?.t === observedAt ? (sample?.angleObservation ?? null) : null;
-        trackingFrames.push({ t: time, reading, directions: trackingVectors(track, crop), observedAt, observation,
+        trackingFrames.push({ t: time, reading, directions: trackingVectors(track, crop, true), observedAt, observation,
           correction: track.driftCorrection });
         const previous = previousAngleObservation;
         if (!held && observedAt !== previous?.t) {
@@ -339,17 +348,20 @@ function createCameraTimeline(section, duration, followZoom) {
       const replayDetail = replay.querySelector('.cameraTimelineDetail');
       const trackingPanel = replay.querySelector('.trackingTimeline');
       const showReplayTracking = createTrackingReadout(replay, duration);
-      const comparisonMax = comparison?.values.reduce((max, frame) =>
-        Math.max(max, Math.ceil(Math.abs(frame.angle ?? 0)), Math.ceil(Math.abs(frame.raw ?? 0))), 0);
+      replay.querySelector('.rectangleLegend').hidden = !trackingFrames.some(frame => frame.directions?.rectangle);
+      const comparisonMax = comparison?.values.reduce((max, frame) => Math.max(max, Math.ceil(Math.abs(frame.angle ?? 0)),
+        Math.ceil(Math.abs(frame.raw ?? 0)), Math.ceil(Math.abs(frame.previousAngle ?? 0))), 0);
       const replayMax = comparisonMax || maxAngle;
       if (trackingFrames.length) {
         const row = trackingPanel.querySelector('.trackingCar');
         if (comparison) {
           row.querySelector('.rawAnglePanel').hidden = false;
           row.querySelector('.correctedAngleLabel').hidden = false;
+          row.querySelector('.previousAngleKey').hidden = !comparison.values.some(entry => entry.previousAngle !== undefined);
           row.querySelector('.angleChanges').hidden = false;
           row.querySelector('.angleChangedCount').textContent = `補正 ${comparison.counts.corrected}コマ（差 ${visibleCorrectionDegrees}°以上）`;
           row.querySelector('.angleInferredCount').textContent = `補完 ${comparison.counts.inferred}コマ`;
+          replay.querySelector('.directionComparisonKey').hidden = !trackingFrames.some(frame => frame.directions?.compareDirections);
         }
         createTrackingPlots(row, trackingFrames, duration, comparison?.values)(replayMax, Infinity, true);
       }

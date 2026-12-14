@@ -210,20 +210,17 @@ function paintTrackingRectangle(ctx, rectangle, scaleX, scaleY) {
   ctx.restore();
 }
 
-function paintTrackingVectors(ctx, vectors, scaleX, scaleY) {
+function paintTrackingVectors(ctx, vectors, scaleX, scaleY, compare = false) {
   if (!vectors || !scaleX || !scaleY) return;
   if (vectors.rectangle) paintTrackingRectangle(ctx, vectors.rectangle, scaleX, scaleY);
   const x = vectors.x * scaleX, y = vectors.y * scaleY;
   const size = Math.max(20, Math.min(110, vectors.length * Math.min(scaleX, scaleY)));
+  const comparison = compare && vectors.compareDirections;
   ctx.save();
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  // The travel arrow extends past the front arrow when both point the same way.
-  for (const [direction, length, color] of [
-    [vectors.travel, size * 1.25, '#1676d2'],
-    [vectors.front, size * .85, '#de7517'],
-  ]) {
-    if (!Number.isFinite(direction)) continue;
+  function paintArrow(direction, length, color, dashed) {
+    if (!Number.isFinite(direction)) return;
     const dx = Math.cos(direction) * scaleX, dy = Math.sin(direction) * scaleY;
     const screenDirection = Math.atan2(dy, dx);
     const tipX = x + Math.cos(screenDirection) * length;
@@ -237,13 +234,22 @@ function paintTrackingVectors(ctx, vectors, scaleX, scaleY) {
       ctx.moveTo(tipX, tipY);
       ctx.lineTo(tipX - Math.cos(angle) * head, tipY - Math.sin(angle) * head);
     }
-    ctx.lineWidth = 6;
+    if (comparison) ctx.setLineDash(dashed ? [3, 4] : []);
+    ctx.lineWidth = dashed ? 4 : 6;
     ctx.strokeStyle = '#fff';
     ctx.stroke();
-    ctx.lineWidth = 3.5;
+    ctx.lineWidth = dashed ? 2 : 3.5;
     ctx.strokeStyle = color;
     ctx.stroke();
   }
+  const corrected = comparison ? vectors.corrected : vectors;
+  // The travel arrow extends past the front arrow when both point the same way.
+  if (comparison) {
+    paintArrow(vectors.travel, size * 1.25, '#1676d2', true);
+    paintArrow(vectors.front, size * .85, '#de7517', true);
+  }
+  paintArrow(corrected?.travel, size * 1.25, '#1676d2', false);
+  paintArrow(corrected?.front, size * .85, '#de7517', false);
   ctx.restore();
 }
 
@@ -1036,7 +1042,7 @@ function paintOutputDirections(directions) {
   }
   outputVectorContext.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
   outputVectorContext.clearRect(0, 0, width, height);
-  paintTrackingVectors(outputVectorContext, directions, width / outputVideo.videoWidth, height / outputVideo.videoHeight);
+  paintTrackingVectors(outputVectorContext, directions, width / outputVideo.videoWidth, height / outputVideo.videoHeight, true);
 }
 
 function queueOutputVectorFrame() {
@@ -1217,10 +1223,11 @@ function createDriveTracker(interval, { analysisOnly = false } = {}) {
     const drift = trackingValid ? track.driftReading.angle : null;
     const geometry = corrected ? corrected.angleGeometry : {
       x: center.x, y: center.y, length: detected?.apparentLength ?? carLength,
-      axis: orientationRectangle?.heading, travel: measuredTravel,
+      aspectRatio: detected && detected.length / detected.breadth, axis: orientationRectangle?.heading, travel: measuredTravel,
     };
     const angleObservation = sprite && geometry ? {
       x: geometry.x, y: geometry.y, length: geometry.length,
+      aspectRatio: geometry.aspectRatio,
       axis: Number.isFinite(geometry.axis) ? toDegrees(geometry.axis) : null,
       travel: Number.isFinite(geometry.travel) ? toDegrees(geometry.travel) : null,
       raw: Number.isFinite(geometry.axis) && Number.isFinite(pose.drift) ? pose.drift : null,
@@ -1276,11 +1283,10 @@ async function analyzeSourceFrames(session, frameCount, rate) {
     }
     if (index !== frameCount || !frames.size) throw new Error('Input ended before analysis finished');
     const observations = Array.from(frames, ([index, entry]) => ({ t: index / rate, observation: entry.sample?.angleObservation }));
-    const corrections = analyzeDriftFrames(observations);
-    const hasAngles = corrections.some(({ angle }) => angle !== null);
+    const corrections = analyzeDriftDirections(observations);
     let analysisIndex = 0;
     for (const entry of frames.values()) {
-      entry.correction = hasAngles ? corrections[analysisIndex] : null;
+      entry.correction = corrections[analysisIndex];
       analysisIndex++;
     }
     return frames;
@@ -1288,6 +1294,19 @@ async function analyzeSourceFrames(session, frameCount, rate) {
     progress.hidden = true;
     releaseCanvas(lastCanvas);
   }
+}
+
+function correctedImageDirections(correction, observation, projection) {
+  if (!correction || !observation || correction.angle === null) return null;
+  const origin = projection?.toImage(observation.x, observation.y);
+  function imageDirection(degrees) {
+    const angle = degrees * Math.PI / 180;
+    if (!projection) return angle;
+    const distance = observation.length / 4;
+    const tip = projection.toImage(observation.x + Math.cos(angle) * distance, observation.y + Math.sin(angle) * distance);
+    return origin && tip ? Math.atan2(tip.y - origin.y, tip.x - origin.x) : null;
+  }
+  return { front: imageDirection(correction.heading), travel: imageDirection(correction.travel) };
 }
 
 function createAnalyzedDriveReplay(frames) {
@@ -1302,7 +1321,13 @@ function createAnalyzedDriveReplay(frames) {
     if (!entry.sample) return;
     const sprite = entry.capturePosition ? captureSprite(grab(640, source), entry.capturePosition, time, track) : null;
     const sample = { ...entry.sample, sprite };
-    if (entry.correction) sample.drift = entry.correction.angle;
+    if (entry.correction) {
+      sample.drift = entry.correction.angle;
+      sample.correctedDirections = correctedImageDirections(entry.correction, sample.angleObservation, groundProjection);
+      if (sample.detectedRectangle && frontObservationIsAmbiguous(sample.angleObservation)) {
+        sample.detectedRectangle = { ...sample.detectedRectangle, orientationCandidate: false };
+      }
+    }
     track.samples.push(sample);
     updateCarEffects(track, sample);
     if (sprite) track.chase.push(sample);
