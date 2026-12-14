@@ -103,7 +103,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
     const canvas = { width: 0, height: 0 };
     const context = {
       canvas,
-      drawImage(source) { image = source; onCanvasDraw?.(canvas, source); },
+      drawImage(source) { image = source; onCanvasDraw?.(canvas, source, context); },
       getImageData() {
         reads++;
         return { data: image.pixelsForSize?.(canvas.width, canvas.height) ?? image.pixels };
@@ -119,6 +119,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
       },
       putImageData(data) { canvas.pixels = data.data.slice(); },
       save() {}, restore() {}, scale() {}, translate() {}, rotate() {}, setTransform() {},
+      transform(...matrix) { this.lastTransform = matrix; },
       clearRect() {}, fillRect() {}, strokeRect() {}, setLineDash() {}, fillText() {},
       beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, ellipse() {}, stroke() {},
     };
@@ -2263,6 +2264,52 @@ test('the end card reveals stamps in drive order and paints each stamp once', as
     assert.deepEqual(logos, [1]);
   });
   assert.equal(trailCanvas.width, 0);
+});
+
+test('the end-card car stamps unfold onto the same uniformly scaled course as the line', async () => {
+  const { groundGuideForTilt, createGroundProjection } = runInContext(
+    perspectiveSource + '\n({ groundGuideForTilt, createGroundProjection })', createContext({}),
+  );
+  const stamps = [];
+  const app = createApp({ onCanvasDraw(canvas, source, ctx) {
+    if (source?.stamp) stamps.push({ number: source.stamp, matrix: ctx.lastTransform });
+  } });
+  start(app);
+  const tilt = app.element('groundAngle');
+  tilt.value = '56';
+  tilt.oninput();
+  const guide = groundGuideForTilt(width, height, 56);
+  const projection = createGroundProjection(guide.corners, guide.ratio);
+  const floor = [[100, 50], [220, 50], [220, 170], [100, 170], [135, 170]];
+  for (const [i, [x, y]] of floor.entries()) {
+    const screen = projection.toImage(x, y);
+    const t = i * .1 + (i >= 3 ? .5 : 0);
+    app.track().samples.push({ ...screen, angleObservation: { x, y }, t, trackingValid: i !== 3,
+      sprite: { ...screen, canvas: { stamp: i + 1 }, w: 24, h: 14 } }, { t: t + .03 }, { t: t + .06 });
+  }
+  const ctx = {
+    createRadialGradient: () => ({ addColorStop() {} }),
+    save() {}, restore() {}, drawImage() {}, fillRect() {}, translate() {}, scale() {}, fillText() {},
+  };
+  await app.appendEndCard({ width, height, getContext: () => ctx }, async (_, __, paint) => {
+    paint(550);
+    assert.deepEqual(stamps.map(stamp => stamp.number), [1, 2]);
+    assert.ok(stamps.every(stamp => !stamp.matrix));
+    paint(1450);
+    const midway = stamps.find(stamp => stamp.matrix).matrix;
+    stamps.length = 0;
+    paint(3400);
+    assert.deepEqual(stamps.map(stamp => stamp.number), [1, 2, 3, 5]);
+    const [first, second, third] = stamps.map(stamp => ({ x: stamp.matrix[4], y: stamp.matrix[5] }));
+    const horizontal = second.x - first.x;
+    const vertical = third.y - second.y;
+    assert.ok(Math.abs(horizontal - height * .68) < 1e-6 && Math.abs(horizontal - vertical) < 1e-6);
+    assert.ok(Math.abs((first.x + second.x) / 2 - width / 2) < 1e-6);
+    assert.ok(Math.abs((first.y + third.y) / 2 - height * .44) < 1e-6);
+    const original = projection.toImage(...floor[0]);
+    assert.ok(Math.abs(midway[4] - (original.x + first.x) / 2) < 1e-6);
+    assert.ok(Math.abs(midway[5] - (original.y + first.y) / 2) < 1e-6);
+  });
 });
 
 test('the first frame shows the banner wordmark and the car cutout while the ink trail animates in', () => {

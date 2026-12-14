@@ -368,6 +368,12 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
   color: var(--sheet);
   font-size: 12px;
 }
+.sourceSeek label {
+  font-family: "Hiragino Sans", "Noto Sans JP", "Yu Gothic", sans-serif;
+  font-size: inherit;
+  font-weight: 600;
+  line-height: 1.35;
+}
 .sourceSeek input { min-width: 0; accent-color: var(--sheet); }
 .sourceSeek input:focus-visible { outline-color: var(--sheet); }
 .sourceSeek .value { min-width: 4em; color: var(--sheet); text-align: end; }
@@ -6203,31 +6209,48 @@ function paintEndTitle(ctx, width, height) {
   }
   ctx.restore();
 }
-function createEndTrail(canvas) {
+function createEndTrail(canvas, samples, course) {
   const trail = document.createElement('canvas');
   trail.width = canvas.width;
   trail.height = canvas.height;
   const ctx = trail.getContext('2d');
   ctx.globalCompositeOperation = 'multiply';
 
-  const samples = driveTrack?.samples ?? [];
   let index = 0;
   while (index < samples.length && !samples[index].sprite) index += endTrailStride;
+  const first = index;
   const firstTime = samples[index]?.t;
   let last = Math.floor((samples.length - 1) / endTrailStride) * endTrailStride;
   while (last >= index && !samples[last].sprite) last -= endTrailStride;
   const lastTime = samples[last]?.t;
+  let previousUnfold = 0;
 
   return {
     canvas: trail,
-    paint(progress) {
+    paint(progress, unfold) {
       if (firstTime === undefined) return;
+      if (unfold !== previousUnfold) {
+        ctx.clearRect(0, 0, trail.width, trail.height);
+        index = first;
+        previousUnfold = unfold;
+      }
       const time = progress >= 1 ? lastTime : firstTime + (lastTime - firstTime) * progress;
       while (index < samples.length && samples[index].t <= time) {
         const { sprite } = samples[index];
         if (sprite) {
           ctx.globalAlpha = .15 + .24 * index / samples.length;
-          ctx.drawImage(sprite.canvas, sprite.x - sprite.w / 2, sprite.y - sprite.h / 2, sprite.w, sprite.h);
+          const target = unfold > 0 ? course.get(index) : null;
+          if (target) {
+            const { x, y, a, b, c, d } = target;
+            ctx.save();
+            ctx.transform(1 + (a - 1) * unfold, b * unfold, c * unfold, 1 + (d - 1) * unfold,
+              sprite.x + (x - sprite.x) * unfold, sprite.y + (y - sprite.y) * unfold);
+            ctx.drawImage(sprite.canvas, -sprite.w / 2, -sprite.h / 2, sprite.w, sprite.h);
+            ctx.restore();
+          } else if (unfold < 1) {
+            ctx.globalAlpha *= 1 - unfold;
+            ctx.drawImage(sprite.canvas, sprite.x - sprite.w / 2, sprite.y - sprite.h / 2, sprite.w, sprite.h);
+          }
         }
         index += endTrailStride;
       }
@@ -6235,9 +6258,52 @@ function createEndTrail(canvas) {
   };
 }
 
+function createEndCourse(canvas, samples, projection) {
+  const { width, height } = canvas;
+  const points = [];
+  let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+  let previousTime = -Infinity;
+  let hasLine = false;
+  for (const [index, { x, y, t, trackingValid, angleObservation }] of samples.entries()) {
+    if (!trackingValid || x < 0 || x > width || y < 0 || y > height) continue;
+    const floor = projection ? (angleObservation ?? projection.toGround(x, y)) : { x, y };
+    if (!floor || !Number.isFinite(floor.x) || !Number.isFinite(floor.y)) continue;
+    const start = t - previousTime > .22;
+    if (!start) hasLine = true;
+    if (index % endTrailStride === 0 && samples[index].sprite) points.push({ index, x, y, floor });
+    previousTime = t;
+    left = Math.min(left, floor.x);
+    right = Math.max(right, floor.x);
+    top = Math.min(top, floor.y);
+    bottom = Math.max(bottom, floor.y);
+  }
+  const shortEdge = Math.min(width, height);
+  if (!hasLine || points.length < 2 || Math.max(right - left, bottom - top) < shortEdge * .025) return null;
+
+  // Fit the overhead view uniformly and leave room below the line for the wordmark.
+  const scale = Math.min(width * .80 / Math.max(1, right - left), height * .68 / Math.max(1, bottom - top));
+  const centerX = (left + right) / 2, centerY = (top + bottom) / 2;
+  const course = new Map();
+  for (const { index, x, y, floor } of points) {
+    const center = projection ? projection.toGround(x, y) : { x, y };
+    const east = projection ? projection.toGround(x + 1, y) : { x: x + 1, y };
+    const south = projection ? projection.toGround(x, y + 1) : { x, y: y + 1 };
+    if (!center || !east || !south) continue;
+    course.set(index, {
+      x: width / 2 + (floor.x - centerX) * scale,
+      y: height * .44 + (floor.y - centerY) * scale,
+      a: (east.x - center.x) * scale, b: (east.y - center.y) * scale,
+      c: (south.x - center.x) * scale, d: (south.y - center.y) * scale,
+    });
+  }
+  return course.size >= 2 ? course : null;
+}
+
 async function appendEndCard(canvas, animate = animateFrames) {
   const { width, height } = canvas;
-  const trail = createEndTrail(canvas);
+  const samples = driveTrack?.samples ?? [];
+  const course = createEndCourse(canvas, samples, groundProjection);
+  const trail = createEndTrail(canvas, samples, course);
   const last = document.createElement('canvas');
   last.width = width;
   last.height = height;
@@ -6252,7 +6318,9 @@ async function appendEndCard(canvas, animate = animateFrames) {
     await animate(3400, 30, elapsed => {
       const revealStart = 320;
       const revealDuration = 1500;
-      if (elapsed >= revealStart) trail.paint(Math.min(1, (elapsed - revealStart) / revealDuration));
+      if (elapsed >= revealStart) {
+        trail.paint(Math.min(1, (elapsed - revealStart) / revealDuration), course ? fade(elapsed, 620, 1660) : 0);
+      }
       // Let the trail come into focus while the room can still be recognized.
       const paperOpacity = fade(elapsed, 420, 1950);
       if (paperOpacity < 1) ctx.drawImage(last, 0, 0);
