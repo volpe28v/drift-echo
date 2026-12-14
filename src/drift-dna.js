@@ -30,6 +30,8 @@ let outputVectorFrame = null;
 const isExporting = () => workspacePhase === 'exporting';
 const canSelectCar = () => workspacePhase === 'ready' || workspacePhase === 'complete' || workspacePhase === 'failed';
 let selectedCar = null;
+let cachedDriveAnalysis = null;
+let cachedBackground = null;
 let cardWordmark;
 let selectionPath = [];
 let groundGuide = [];
@@ -485,6 +487,8 @@ $('file').onchange = async event => {
   driveTrack = null;
   releaseSelectedCar(selectedCar);
   selectedCar = null;
+  cachedDriveAnalysis = null;
+  cachedBackground = null;
   groundGuide = [];
   groundProjection = null;
   groundMarker = null;
@@ -496,7 +500,7 @@ $('file').onchange = async event => {
   resetOutput();
   ready();
   $('saveStatus').textContent = $('progress').textContent = '';
-  $('effectDetails').open = $('groundDetails').open = false;
+  $('effectDetails').open = false;
   $('empty').classList.remove('hidden');
   v.classList.add('hidden');
   state('動画を読み込み中…');
@@ -598,7 +602,6 @@ function ready() {
   $('analyze').hidden = !canSelectCar() || !selectedCar;
   $('analyzeLabel').textContent = outputUrl ? 'この設定で作り直す' : '走りを描く';
   $('groundAnglePrompt').hidden = $('analyze').disabled || groundAngleSet;
-  $('groundDetails').hidden = isExporting();
   $('adjustOutput').hidden = !outputUrl;
   $('webm').disabled = !outputUrl || isExporting() || sharingOutputUrl === outputUrl;
   $('png').disabled = $('csv').disabled = !selectable || !driveTrack?.samples.length;
@@ -611,6 +614,7 @@ function showGroundAngle(angle, estimated = false) {
 }
 
 function setGroundAngle(angle, estimated = false) {
+  if (cachedDriveAnalysis?.tilt !== angle) cachedDriveAnalysis = null;
   groundAngleSet = true;
   $('groundAnglePrompt').hidden = true;
   $('groundAngle').value = String(angle);
@@ -636,12 +640,6 @@ $('groundAngle').oninput = () => {
   setGroundAngle(Number($('groundAngle').value));
   refreshSelectedCarRectangle();
   draw();
-};
-$('openGroundAngle').onclick = () => {
-  const settings = $('groundDetails');
-  settings.open = true;
-  $('groundAngle').focus({ preventScroll: true });
-  scrollToPreview(settings);
 };
 $('replaceVideo').onclick = () => $('file').click();
 
@@ -691,6 +689,7 @@ function captureSelectionImage(frame, car) {
 
 function confirmCar(box, heading, length, shape, sprite, cropOrigin, mask, frame) {
   releaseSelectedCar(selectedCar);
+  cachedDriveAnalysis = null;
   selectedCar = {
     box: { ...box }, heading, sprite, mask, time: v.currentTime,
     detectedRectangle: fitCarRectangle(sprite, mask, length), groundWorkspace: {},
@@ -698,7 +697,6 @@ function confirmCar(box, heading, length, shape, sprite, cropOrigin, mask, frame
     shape: { length, breadth: shape?.breadth ?? Math.min(box.w, box.h, length * .72) },
   };
   applyEstimatedGroundAngle(frame, box);
-  if (!groundAngleSet) $('groundDetails').open = true;
   refreshSelectedCarRectangle();
   roi = selectedCar.box;
   showCarSelection();
@@ -1410,6 +1408,22 @@ async function analyzeSourceFrames(session, frameCount, rate) {
   }
 }
 
+async function getDriveAnalysis(file, session, frameCount, rate) {
+  const tilt = Number($('groundAngle').value) || 0;
+  const { sourceStart } = session;
+  const cached = cachedDriveAnalysis;
+  if (cached && cached.file === file && cached.car === selectedCar && cached.tilt === tilt &&
+      cached.frameCount === frameCount && cached.rate === rate && cached.sourceStart === sourceStart) {
+    return cached.frames;
+  }
+  cachedDriveAnalysis = null;
+  const car = selectedCar;
+  const frames = await analyzeSourceFrames(session, frameCount, rate);
+  // These entries contain tracking and effect inputs without decoded images or sprites.
+  cachedDriveAnalysis = { file, car, tilt, frameCount, rate, sourceStart, frames };
+  return frames;
+}
+
 function correctedImageDirections(correction, observation, projection) {
   if (!correction || !observation || correction.angle === null) return null;
   const origin = projection?.toImage(observation.x, observation.y);
@@ -1562,7 +1576,7 @@ async function exportFrameByFrame(originalFile) {
     const ctx = canvas.getContext('2d');
     const frameCount = Math.max(1, Math.ceil(v.duration * rate - .000001));
     const progress = $('progress');
-    const analysis = await analyzeSourceFrames(session, frameCount, rate);
+    const analysis = await getDriveAnalysis(originalFile, session, frameCount, rate);
     let trackDriveFrame = createAnalyzedDriveReplay(analysis);
     const paceFrame = createFramePacer(rate);
     const timeline = startLiveCameraTimeline();
@@ -2188,8 +2202,11 @@ $('analyze').onclick = async () => {
     showWorkProgress('動画を準備中…');
     scrollToPreview($('box'), 'instant');
     await videoSource.reset();
-    showWorkProgress('背景を準備中', 0);
-    backgroundFrame = await buildBackground();
+    if (cachedBackground?.file !== originalFile) {
+      showWorkProgress('背景を準備中', 0);
+      cachedBackground = { file: originalFile, frame: await buildBackground() };
+    }
+    backgroundFrame = cachedBackground.frame;
     if (selectedCar.time > .05) {
       showWorkProgress('選んだコマより前の車体を確認中', 0);
       selectionPath = await backtrackSelection(selectedCar, backgroundFrame);

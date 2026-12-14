@@ -187,17 +187,17 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
         return createDriveTracker(1 / 30);
       },
       track: () => driveTrack,
-      analyzeSourceFrames, createAnalyzedDriveReplay, showWorkProgress,
+      analyzeSourceFrames, getDriveAnalysis, createAnalyzedDriveReplay, showWorkProgress,
       analysisBackground: () => backgroundFrame,
       preparedVideo: () => preparedMp4,
-      async analyzeWith(exporter, { poster = '', driveStart = 0 } = {}) {
+      async analyzeWith(exporter, { poster = '', driveStart = 0, prepareBackground = async () => ({}) } = {}) {
         const previousExport = analyzeAndExport, previousBackground = buildBackground;
         analyzeAndExport = async () => {
           preparedMp4 = await exporter();
           outputPoster = poster;
           outputDriveStart = driveStart;
         };
-        buildBackground = async () => ({});
+        buildBackground = prepareBackground;
         try {
           await $('analyze').onclick();
         } finally {
@@ -334,6 +334,48 @@ test('fast analysis skips duplicate decoded frames and replays corrected observa
   };
   await assert.rejects(app.analyzeSourceFrames(brokenDecoder, frameCount, 30), /decode failed/);
   assert.equal(progress.hidden, true);
+});
+
+test('a repeat export reuses completed analysis until a tracking input changes', async () => {
+  const app = createApp();
+  start(app);
+  const file = {};
+  let passes = 0;
+  const decoder = {
+    sourceStart: 0,
+    async *frames(count) {
+      passes++;
+      for (let i = 0; i < count; i++) yield { timestamp: i / 30, canvas: { ...scene(i), width, height } };
+    },
+  };
+  const analyze = (original = file, session = decoder, rate = 30) => app.getDriveAnalysis(original, session, 12, rate);
+  const first = await analyze();
+  app.element('visualMode').value = 'strobe';
+  app.element('autoZoom').checked = false;
+  assert.equal(await analyze(), first);
+  assert.equal(passes, 1);
+
+  const tilt = app.element('groundAngle');
+  tilt.value = '15';
+  tilt.oninput();
+  const tilted = await analyze();
+  assert.notEqual(tilted, first);
+  assert.equal(await analyze(), tilted);
+  start(app);
+  assert.notEqual(await analyze(), tilted);
+  assert.equal(passes, 3);
+
+  const otherFile = {};
+  await analyze(otherFile);
+  await analyze(otherFile, decoder, 24);
+  const newGrid = { ...decoder, sourceStart: .1 };
+  await analyze(otherFile, newGrid, 24);
+  assert.equal(passes, 6);
+
+  const broken = { sourceStart: .2, async *frames() { throw new Error('decode failed'); } };
+  await assert.rejects(analyze(otherFile, broken, 24), /decode failed/);
+  await analyze(otherFile, { ...decoder, sourceStart: .2 }, 24);
+  assert.equal(passes, 7);
 });
 
 test('drawing effect buttons open the matching settings and stay in sync with the tabs', () => {
@@ -995,7 +1037,7 @@ test('the largest usable floor circle sets the tilt and stays outlined during ma
   assert.equal(app.element('groundAngleValue').textContent, '0°（自動）');
   app.addCar(car, shape, heading, null, null, frame);
   assert.equal(app.element('groundAnglePrompt').hidden, true);
-  assert.equal(app.element('groundDetails').open, false);
+  assert.equal(app.element('sourceSeek').hidden, false);
 
   frame.p.fill(110);
   drawCircle(25, { x: 150, y: 150 }, [232, 232, 232, 255], 10);
@@ -1123,10 +1165,10 @@ test('tile seams set an initial tilt when no floor circle is visible', async () 
   assert.equal(strokes.filter(([, , color]) => color === '#ffe691').length >= 4, true);
   const car = { x: 135, y: 115, w: 66, h: 56 };
   const prompt = app.element('groundAnglePrompt');
-  const details = app.element('groundDetails');
+  const previewControls = app.element('sourceSeek');
   app.addCar(car, shape, heading, null);
   assert.equal(prompt.hidden, true);
-  assert.equal(details.open, false);
+  assert.equal(previewControls.hidden, false);
   slider.value = '35';
   slider.oninput();
   assert.equal(app.element('groundAngleValue').textContent, '35°');
@@ -1135,18 +1177,12 @@ test('tile seams set an initial tilt when no floor circle is visible', async () 
   await file.onchange({ target: file });
   assert.equal(app.element('groundAngleValue').textContent, '0°');
   assert.equal(prompt.hidden, true);
-  assert.equal(details.open, false);
+  assert.equal(previewControls.hidden, false);
+  assert.equal(slider.disabled, false);
   app.addCar(car, shape, heading, null);
   assert.equal(prompt.hidden, false);
-  assert.equal(details.open, true);
+  assert.equal(slider.disabled, false);
   assert.equal(app.element('analyze').disabled, false);
-  details.open = false;
-  let focused = false;
-  slider.focus = () => { focused = true; };
-  app.element('openGroundAngle').onclick();
-  assert.equal(details.open, true);
-  assert.equal(focused, true);
-  assert.equal(app.scrollTargets.at(-1), 'groundDetails');
   slider.value = '24';
   slider.oninput();
   assert.equal(prompt.hidden, true);
@@ -2434,6 +2470,41 @@ test('real-time recording captures the painted opening and returns its last chun
   assert.equal(recorderStops, 1);
   assert.equal(streamStops, 1);
   assert.equal(canvas.width, 0);
+});
+
+test('repeat exports reuse one background for the source video even after changing car and tilt', async () => {
+  const mockVideoSource = { async open() {}, async reset() {}, async seek() {} };
+  const app = createApp({ mockVideoSource, warn() {} });
+  const file = app.element('file');
+  const selectCar = () => app.addCar({ x: 40, y: 40, w: 60, h: 30 }, shape, heading, null);
+  let preparations = 0;
+  const prepareBackground = async () => ({ preparation: ++preparations });
+  async function exportVideo(prepared) {
+    await app.analyzeWith(async () => {
+      assert.equal(app.analysisBackground().preparation, prepared);
+      return new Blob(['finished video'], { type: 'video/mp4' });
+    }, { prepareBackground });
+    assert.ok(app.preparedVideo());
+    assert.equal(app.analysisBackground(), null);
+  }
+
+  file.files = [{ name: 'same-name.mp4' }];
+  await file.onchange({ target: file });
+  selectCar();
+  await exportVideo(1);
+  app.element('adjustOutput').onclick();
+  selectCar();
+  const tilt = app.element('groundAngle');
+  tilt.value = '20';
+  tilt.oninput();
+  await exportVideo(1);
+  assert.equal(preparations, 1);
+
+  file.files = [{ name: 'same-name.mp4' }];
+  await file.onchange({ target: file });
+  selectCar();
+  await exportVideo(2);
+  assert.equal(preparations, 2);
 });
 
 test('export controls recover after a failed repeat and a replacement clears the old result', async () => {

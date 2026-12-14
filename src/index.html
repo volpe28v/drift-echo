@@ -59,6 +59,10 @@
   <label for="sourceTime">車体を選ぶ位置</label>
   <input id="sourceTime" type="range" min="0" max="0" step="any" value="0" disabled>
   <span id="sourceTimeValue" class="value">0:00.0</span>
+  <label for="groundAngle">真上からの傾き</label>
+  <input id="groundAngle" type="range" min="0" max="75" step="1" value="0" aria-valuetext="0度（補正なし）" disabled>
+  <span id="groundAngleValue" class="value">0°</span>
+  <p id="groundAnglePrompt" role="status" hidden>斜めから撮った動画は、緑の枠が車体に沿うように傾きを調整してください。</p>
 </div>
 <div class="controlSheet">
 <p class="status" id="setupStatus" role="status"></p>
@@ -67,10 +71,6 @@
 </div>
 <div id="progress" class="status" role="status"></div>
 <div id="editorActions" hidden>
-<div id="groundAnglePrompt" hidden>
-  <p role="status">斜めから撮った動画は、緑の枠が車体に沿うように傾きを調整できます。真上からなら0°のまま進めます。</p>
-  <button id="openGroundAngle" type="button" aria-controls="groundDetails">傾きを調整</button>
-</div>
 <button id="analyze" class="primary" type="button" aria-labelledby="analyzeLabel" aria-describedby="analyzeEffect" disabled>
   <span id="analyzeLabel">走りを描く</span>
   <span id="analyzeEffect" class="analyzeEffect">白煙で作成</span>
@@ -103,20 +103,8 @@
   <div class="setting smokeColorSetting"><label for="smokeColor">煙の色</label><select id="smokeColor"><option value="white" selected>白煙</option><option value="dust">ラリー（砂ぼこり）</option></select></div>
   <div class="setting"><label for="smokeAmount">煙の量</label><input id="smokeAmount" type="range" min="1" max="5" value="3" step="1" aria-valuetext="標準"><span id="smokeAmountVal" class="value">標準</span></div>
   <div class="setting"><label for="smokeSensitivity">煙の出やすさ</label><input id="smokeSensitivity" type="range" min="1" max="5" value="3" step="1" aria-valuetext="標準"><span id="smokeSensitivityVal" class="value">標準</span></div>
-  <p>ドリフトが深いほど、走ったラインに煙が濃く残ります。</p>
 </div>
 <label class="zoomOption"><input id="autoZoom" type="checkbox" checked>自動拡大</label>
-</div>
-</details>
-<details id="groundDetails" class="toolDetails">
-<summary>車体の枠と画角を調整</summary>
-<div id="groundSetup" class="groundSetup">
-  <div class="setting">
-    <label for="groundAngle">真上からの傾き</label>
-    <input id="groundAngle" type="range" min="0" max="75" step="1" value="0" aria-valuetext="0度（補正なし）" disabled>
-    <span id="groundAngleValue" class="value">0°</span>
-  </div>
-  <p>使った床の目印は黄色で表示されます。緑の枠が車体に沿うように傾きを調整できます。</p>
 </div>
 </details>
 </div>
