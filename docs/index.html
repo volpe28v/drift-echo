@@ -468,6 +468,14 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 .rawAnglePlot, .trackingCar:has(.rawAnglePanel:not([hidden])) .anglePlot { height: 84px; }
 .directionPlots { margin-top: 10px; }
 .directionPlots .anglePlotLabel { flex-wrap: wrap; }
+.rawDirectionKey::before {
+  content: "";
+  display: inline-block;
+  width: 14px;
+  margin-inline-end: 4px;
+  vertical-align: middle;
+  border-top: 2px dashed #71685c;
+}
 .travelDirectionLabel { color: #1676d2; }
 .frontDirectionLabel { color: #a84d08; }
 .travelDirectionPlot, .frontDirectionPlot { height: 72px; background: #f1ebde; }
@@ -652,7 +660,7 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
         <div class="directionPlots" hidden>
           <div class="anglePlotLabel">
             <span>画面上の向き（−180°〜+180°）</span>
-            <span class="anglePlotKey">破線は検出値・実線は補正後</span>
+            <span class="anglePlotKey"><span class="rawDirectionKey">灰色の破線は検出値</span> · 色付きの実線は補正後</span>
           </div>
           <div class="anglePlotLabel travelDirectionLabel">進行方向</div>
           <div class="trackingPlotArea"><canvas class="travelDirectionPlot" role="img" aria-label="進行方向の時系列グラフ"></canvas></div>
@@ -3684,12 +3692,11 @@ function createDirectionPlots(row, frames, duration, width) {
     const ctx = canvas.getContext('2d');
     ctx.fillStyle = '#c4b8a4';
     ctx.fillRect(0, canvas.height / 2, width, 1);
-    ctx.fillStyle = ctx.strokeStyle = color;
     const yAt = degrees => canvas.height / 2 - degrees / 180 * (canvas.height / 2 - 3);
     const previous = [null, null];
     return limit => {
       for (const [series, corrected] of [false, true].entries()) {
-        ctx.globalAlpha = corrected ? 1 : .6;
+        ctx.fillStyle = ctx.strokeStyle = corrected ? color : '#71685c';
         ctx.lineWidth = corrected ? 2.5 : 2;
         ctx.setLineDash(corrected ? [] : [4, 3]);
         ctx.beginPath();

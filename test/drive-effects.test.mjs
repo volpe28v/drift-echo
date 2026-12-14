@@ -41,19 +41,19 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
     const value = { textContent: '' };
     const detection = { getContext: () => ({ fillRect() {} }) };
     function createAnglePlot() {
-      const marks = [], lineStyles = [], highlightColors = [], points = [];
+      const marks = [], lineStyles = [], strokeColors = [], highlightColors = [], points = [];
       const plot = {
         clearRect() { marks.length = points.length = 0; },
         fillRect(x, y, width, height) {
           if (height === 2) marks.push({ x, y });
           if (height === 4) highlightColors.push(this.fillStyle);
         },
-        beginPath() {}, stroke() {},
+        beginPath() {}, stroke() { strokeColors.push(this.strokeStyle); },
         moveTo(x, y) { points.push({ x, y }); },
         lineTo(x, y) { points.push({ x, y }); },
         setLineDash(pattern) { lineStyles.push(Array.from(pattern)); },
       };
-      return { width: 300, height: 150, marks, lineStyles, highlightColors, points, getContext: () => plot };
+      return { width: 300, height: 150, marks, lineStyles, strokeColors, highlightColors, points, getContext: () => plot };
     }
     const angle = createAnglePlot(), originalAngle = createAnglePlot();
     const travelDirection = createAnglePlot(), frontDirection = createAnglePlot();
@@ -2021,6 +2021,8 @@ test('direction graphs show raw and corrected vectors and split a continuous 180
   assert.ok(front.points.some(point => point.y < 36));
   assert.ok(front.lineStyles.some(style => style.length));
   assert.ok(front.lineStyles.some(style => !style.length));
+  assert.deepEqual(travel.strokeColors, ['#71685c', '#1676d2']);
+  assert.deepEqual(front.strokeColors, ['#71685c', '#de7517']);
   sync(.04);
   assert.ok(parseFloat(output.child.style['--tracking-cursor']) > 0);
 });

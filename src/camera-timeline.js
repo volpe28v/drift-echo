@@ -131,12 +131,11 @@ function createDirectionPlots(row, frames, duration, width) {
     const ctx = canvas.getContext('2d');
     ctx.fillStyle = '#c4b8a4';
     ctx.fillRect(0, canvas.height / 2, width, 1);
-    ctx.fillStyle = ctx.strokeStyle = color;
     const yAt = degrees => canvas.height / 2 - degrees / 180 * (canvas.height / 2 - 3);
     const previous = [null, null];
     return limit => {
       for (const [series, corrected] of [false, true].entries()) {
-        ctx.globalAlpha = corrected ? 1 : .6;
+        ctx.fillStyle = ctx.strokeStyle = corrected ? color : '#71685c';
         ctx.lineWidth = corrected ? 2.5 : 2;
         ctx.setLineDash(corrected ? [] : [4, 3]);
         ctx.beginPath();
