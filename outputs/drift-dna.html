@@ -83,8 +83,7 @@ body {
 }
 
 .brandTitle b { font-weight: inherit; }
-.studio:has(#uploadActions:not([hidden])) .masthead { justify-content: flex-end; }
-.studio:has(#uploadActions:not([hidden])) .brandTitle {
+.studio:has(#uploadActions:not([hidden])) .masthead {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -103,16 +102,7 @@ body {
   transform: rotate(-2deg);
 }
 
-.studioNavigation { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; }
-#uiLanguage {
-  min-height: 34px;
-  padding: 3px 6px;
-  border: 1px solid var(--line);
-  border-radius: 5px;
-  background: var(--sheet);
-  color: var(--ink);
-  font-size: 12px;
-}
+.studioNavigation { display: flex; flex-wrap: wrap; gap: 0 12px; }
 .studioNavigation button {
   padding: 4px 0;
   border: 0;
@@ -500,8 +490,24 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 }
 .status, .controlSheet p.status { margin: 8px 0 0; color: #625138; font-size: 13px; }
 .status:empty, .controlSheet p.status:empty { margin: 0; }
-.localNote { margin: 14px 0 0; color: var(--soft-ink); font-size: 12px; text-align: center; }
-.version { margin-left: 6px; font-size: 11px; letter-spacing: .05em; }
+.localNote {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin: 14px 0 0;
+  color: var(--soft-ink);
+}
+.version { font-size: 11px; letter-spacing: .05em; }
+#uiLanguage {
+  min-height: 34px;
+  padding: 3px 6px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: 12px;
+}
 .diagnostics:not(:has(.cameraTimeline[open])) #liveTrackingVectors { display: none; }
 .releaseHistory {
   max-width: 560px;
@@ -545,10 +551,6 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 <header class="masthead">
   <h1 class="brandTitle">DRIFT <b>ECHO</b></h1>
   <div class="studioNavigation">
-    <select id="uiLanguage" aria-label="表示言語" data-i18n-aria-label="language">
-      <option value="ja">日本語</option>
-      <option value="en">English</option>
-    </select>
     <button id="returnToOutput" type="button" hidden data-i18n="previousVideo">前回の動画を見る</button>
     <button id="replaceVideo" type="button" hidden data-i18n="replaceVideo">動画を選び直す</button>
   </div>
@@ -718,7 +720,13 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 </div>
 </section>
 </div>
-<p class="localNote"><span class="version">v0.1.0</span></p>
+<div class="localNote">
+  <span class="version">v0.1.0</span>
+  <select id="uiLanguage" aria-label="表示言語" data-i18n-aria-label="language">
+    <option value="ja" lang="en">Japanese</option>
+    <option value="en" lang="en">English</option>
+  </select>
+</div>
 <section class="releaseHistory" aria-labelledby="releaseHistoryTitle">
   <h2 id="releaseHistoryTitle" data-i18n="releases">更新履歴</h2>
   <ul role="list">

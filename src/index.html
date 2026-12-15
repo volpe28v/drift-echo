@@ -24,10 +24,6 @@
 <header class="masthead">
   <h1 class="brandTitle">DRIFT <b>ECHO</b></h1>
   <div class="studioNavigation">
-    <select id="uiLanguage" aria-label="表示言語" data-i18n-aria-label="language">
-      <option value="ja">日本語</option>
-      <option value="en">English</option>
-    </select>
     <button id="returnToOutput" type="button" hidden data-i18n="previousVideo">前回の動画を見る</button>
     <button id="replaceVideo" type="button" hidden data-i18n="replaceVideo">動画を選び直す</button>
   </div>
@@ -197,7 +193,13 @@
 </div>
 </section>
 </div>
-<p class="localNote"><span class="version">v0.1.0</span></p>
+<div class="localNote">
+  <span class="version">v0.1.0</span>
+  <select id="uiLanguage" aria-label="表示言語" data-i18n-aria-label="language">
+    <option value="ja" lang="en">Japanese</option>
+    <option value="en" lang="en">English</option>
+  </select>
+</div>
 <section class="releaseHistory" aria-labelledby="releaseHistoryTitle">
   <h2 id="releaseHistoryTitle" data-i18n="releases">更新履歴</h2>
   <ul role="list">
