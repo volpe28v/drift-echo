@@ -1142,27 +1142,38 @@ $('chaseCount').oninput = event => {
   setUiText($('chaseCountVal'), 'cars', event.target.value);
   draw();
 };
-$('smokeAmount').oninput = () => {
-  const input = $('smokeAmount');
-  const [label, amount] = smokeAmountLevels[Number(input.value) - 1];
-  smokeAmount = amount;
-  bindUiText(input, () => input.setAttribute('aria-valuetext', uiText(label)));
-  setUiText($('smokeAmountVal'), label);
-};
-
-const smokeAmountLevels = [
-  ['minimum', .45], ['less', .70], ['normal', 1], ['more', 1.28], ['maximum', 1.58],
-];
-let smokeAmount = smokeAmountLevels[Number($('smokeAmount').value) - 1][1];
-
 const smokeColor = $('smokeColor');
+const smokeAmountInput = $('smokeAmount');
+const smokeAmountLevels = [
+  ['minimum', .45], ['less', .70], ['normal', 1], ['more', 1.28], ['muchMore', 1.58],
+  ['maximum', 1.58 * 1.5],
+];
+let smokeAmount;
+
+function updateSmokeAmount() {
+  const max = smokeAmountLevels.length - (smokeColor.value === 'dust' ? 1 : 0);
+  smokeAmountInput.max = max;
+  const level = Math.min(Number(smokeAmountInput.value), max);
+  smokeAmountInput.value = String(level);
+  const [label, amount] = smokeAmountLevels[level - 1];
+  const amountLabel = level === max ? 'maximum' : label;
+  smokeAmount = amount;
+  bindUiText(smokeAmountInput, () => smokeAmountInput.setAttribute('aria-valuetext', uiText(amountLabel)));
+  setUiText($('smokeAmountVal'), amountLabel);
+}
+smokeAmountInput.oninput = updateSmokeAmount;
+updateSmokeAmount();
+
 function showActiveEffect() {
   const mode = $('visualMode').value;
   const effect = mode === 'auto' ? (smokeColor.value === 'dust' ? 'dust' : 'whiteSmoke') : mode;
   setUiText($('activeEffect'), effect);
   bindUiText($('analyzeEffect'), () => { $('analyzeEffect').textContent = uiText('createWith', uiText(effect)); });
 }
-smokeColor.onchange = showActiveEffect;
+smokeColor.onchange = () => {
+  updateSmokeAmount();
+  showActiveEffect();
+};
 
 const smokeSensitivityLevels = [
   ['hardest', 23], ['harder', 19], ['normal', 14], ['easier', 10], ['easiest', 7],
@@ -1239,12 +1250,13 @@ function readEditEffects() {
 const defaultEditEffects = readEditEffects();
 
 function applyEditEffects(effects) {
+  smokeColor.value = effects.smokeColor;
+  updateSmokeAmount();
   for (const id of editEffectSliders) {
     const input = $(id);
     input.value = effects.sliders[id];
     input.oninput({ target: input });
   }
-  smokeColor.value = effects.smokeColor;
   $('autoZoom').checked = effects.autoZoom;
   selectVisualMode(effects.mode);
 }

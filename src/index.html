@@ -119,7 +119,7 @@
 </div>
 <div id="autoSettings" class="modeSettings" role="tabpanel" aria-labelledby="autoTab">
   <div class="setting smokeColorSetting"><label for="smokeColor" data-i18n="smokeColor">煙の色</label><select id="smokeColor"><option value="white" selected data-i18n="whiteSmoke">白煙</option><option value="dust" data-i18n="rallyDust">ラリー（砂ぼこり）</option></select></div>
-  <div class="setting"><label for="smokeAmount" data-i18n="smokeVolume">煙の量</label><input id="smokeAmount" type="range" min="1" max="5" value="3" step="1" aria-valuetext="標準" data-i18n-aria-valuetext="normal"><span id="smokeAmountVal" class="value" data-i18n="normal">標準</span></div>
+  <div class="setting"><label for="smokeAmount" data-i18n="smokeVolume">煙の量</label><input id="smokeAmount" type="range" min="1" max="6" value="3" step="1" aria-valuetext="標準" data-i18n-aria-valuetext="normal"><span id="smokeAmountVal" class="value" data-i18n="normal">標準</span></div>
   <div class="setting"><label for="smokeSensitivity" data-i18n="smokeSensitivity">煙の出やすさ</label><input id="smokeSensitivity" type="range" min="1" max="5" value="3" step="1" aria-valuetext="標準" data-i18n-aria-valuetext="normal"><span id="smokeSensitivityVal" class="value" data-i18n="normal">標準</span></div>
 </div>
 <label class="zoomOption"><input id="autoZoom" type="checkbox" checked><span data-i18n="autoZoom">自動拡大</span></label>
@@ -197,15 +197,16 @@
 </div>
 </section>
 </div>
-<p class="localNote"><span class="version">v0.0.27</span></p>
+<p class="localNote"><span class="version">v0.1.0</span></p>
 <section class="releaseHistory" aria-labelledby="releaseHistoryTitle">
   <h2 id="releaseHistoryTitle" data-i18n="releases">更新履歴</h2>
   <ul role="list">
-    <li><strong>v0.0.27</strong> <span data-i18n="r27">部屋が消えていく間に視点が真上へ移り、車体の残像で走ったコースを描く終了演出を追加しました。</span></li>
+    <li><strong>v0.1.0</strong> <span data-i18n="r010">試作リリース。日本語・英語の切り替えに対応し、白煙の量の上限を従来の1.5倍にしました。</span></li>
   </ul>
   <details>
     <summary data-i18n="olderReleases">過去の更新履歴</summary>
     <ul role="list">
+        <li><strong>v0.0.27</strong> <span data-i18n="r27">部屋が消えていく間に視点が真上へ移り、車体の残像で走ったコースを描く終了演出を追加しました。</span></li>
         <li><strong>v0.0.26</strong> <span data-i18n="r26">タップやドラッグでの車体指定、ドリフト角の事前補正、完成動画の走行分析を追加しました。描画中は動画の下で演出を切り替えられ、完成後は設定を調整して作り直せます。</span></li>
         <li><strong>v0.0.25</strong> <span data-i18n="r25">円やタイルの目地から傾きを自動推定し、ドリフト角の短い誤検知を補正するようにしました。出力画面から「再調整する」で車体指定に戻れます。</span></li>
         <li><strong>v0.0.24</strong> <span data-i18n="r24">煙モードに、直線でも速度に応じて巻き上がり、通過後に霞が残るラリーの砂ぼこりを追加しました。</span></li>

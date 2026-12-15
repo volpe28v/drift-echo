@@ -200,6 +200,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
       },
       track: () => driveTrack,
       analyzeSourceFrames, getDriveAnalysis, createAnalyzedDriveReplay, showWorkProgress, draw,
+      readEditEffects, applyEditEffects, smokeVolume: () => smokeAmount,
       analysisBackground: () => backgroundFrame,
       preparedVideo: () => preparedMp4,
       async analyzeWith(exporter, { poster = '', driveStart = 0, prepareBackground = async () => ({}) } = {}) {
@@ -1724,6 +1725,30 @@ test('rally dust leaves pale haze after the dense clouds fade in recorded frames
   assert.ok(later.w > first.w);
   assert.ok(later.x > first.x);
   assert.ok(later.y - haze.vy * .8 < first.y - haze.vy * .2);
+});
+
+test('white smoke has an extra amount level that survives restoring a saved edit', () => {
+  const app = createApp();
+  const color = app.element('smokeColor');
+  const amount = app.element('smokeAmount');
+  amount.value = '5';
+  amount.oninput();
+  const previousMax = app.smokeVolume();
+  amount.value = '6';
+  amount.oninput();
+  assert.equal(app.smokeVolume(), previousMax * 1.5);
+  const whiteEdit = app.readEditEffects();
+
+  color.value = 'dust';
+  color.onchange();
+  assert.equal(Number(amount.max), 5);
+  assert.equal(amount.value, '5');
+  assert.equal(app.smokeVolume(), previousMax);
+
+  app.applyEditEffects(whiteEdit);
+  assert.equal(Number(amount.max), 6);
+  assert.equal(amount.value, '6');
+  assert.equal(app.smokeVolume(), previousMax * 1.5);
 });
 
 test('rally dust grows with straight-line speed and becomes denser during a slide', () => {
