@@ -2,20 +2,20 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>DRIFT ECHO — ローカル動画解析</title>
-<meta name="description" content="ラジコンのドリフトを、煙や残像で演出。走った軌跡を、あなただけの作品に。">
+<title data-i18n="pageTitle">DRIFT ECHO — ローカル動画解析</title>
+<meta name="description" content="ラジコンのドリフトを、煙や残像で演出。走った軌跡を、あなただけの作品に。" data-i18n-content="description">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://volpe28v.github.io/drift-echo/">
 <meta property="og:title" content="DRIFT ECHO">
-<meta property="og:description" content="ラジコンのドリフトを、煙や残像で演出。走った軌跡を、あなただけの作品に。">
+<meta property="og:description" content="ラジコンのドリフトを、煙や残像で演出。走った軌跡を、あなただけの作品に。" data-i18n-content="description">
 <meta property="og:image" content="https://volpe28v.github.io/drift-echo/drift-echo-cover.jpg">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="DRIFT ECHOの筆文字を、かすれて消える墨の軌跡が包む">
+<meta property="og:image:alt" content="DRIFT ECHOの筆文字を、かすれて消える墨の軌跡が包む" data-i18n-content="socialAlt">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="DRIFT ECHO">
 <meta name="twitter:image" content="https://volpe28v.github.io/drift-echo/drift-echo-cover.jpg">
-<meta name="twitter:image:alt" content="DRIFT ECHOの筆文字を、かすれて消える墨の軌跡が包む">
+<meta name="twitter:image:alt" content="DRIFT ECHOの筆文字を、かすれて消える墨の軌跡が包む" data-i18n-content="socialAlt">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -24,16 +24,20 @@
 <header class="masthead">
   <h1 class="brandTitle">DRIFT <b>ECHO</b></h1>
   <div class="studioNavigation">
-    <button id="returnToOutput" type="button" hidden>前回の動画を見る</button>
-    <button id="replaceVideo" type="button" hidden>動画を選び直す</button>
+    <select id="uiLanguage" aria-label="表示言語" data-i18n-aria-label="language">
+      <option value="ja">日本語</option>
+      <option value="en">English</option>
+    </select>
+    <button id="returnToOutput" type="button" hidden data-i18n="previousVideo">前回の動画を見る</button>
+    <button id="replaceVideo" type="button" hidden data-i18n="replaceVideo">動画を選び直す</button>
   </div>
 </header>
-<section id="sourceView" aria-label="動画を編集">
+<section id="sourceView" aria-label="動画を編集" data-i18n-aria-label="editVideo">
 <input id="carLen" type="hidden" value="155">
 <div id="box" class="videoBox" tabindex="-1">
   <div id="empty" class="empty">
-    <img id="studioCover" src="drift-echo-cover.jpg" alt="かすれて消える墨のカーブ" width="1200" height="630" fetchpriority="high">
-    <p>走った軌跡を、あなただけの作品に。</p>
+    <img id="studioCover" src="drift-echo-cover.jpg" alt="かすれて消える墨のカーブ" data-i18n-alt="coverAlt" width="1200" height="630" fetchpriority="high">
+    <p data-i18n="tagline">走った軌跡を、あなただけの作品に。</p>
   </div>
   <video id="video" class="hidden" playsinline preload="auto"></video>
   <canvas id="overlay" aria-hidden="true"></canvas>
@@ -47,97 +51,97 @@
   <div class="workProgressTrack">
     <progress id="analysisProgressBar" max="200" value="0"></progress>
   </div>
-  <ol class="workProgressStages" aria-label="作成の工程">
-    <li id="workStagePrepare">準備</li>
-    <li id="workStageDraw">描画</li>
+  <ol class="workProgressStages" aria-label="作成の工程" data-i18n-aria-label="workSteps">
+    <li id="workStagePrepare" data-i18n="prepare">準備</li>
+    <li id="workStageDraw" data-i18n="render">描画</li>
   </ol>
   <div id="drawingEffect" class="drawingEffect" hidden>
-    <div id="drawingEffectLabel">描画中も演出を変えられます</div>
+    <div id="drawingEffectLabel" data-i18n="liveEffects">描画中も演出を変えられます</div>
     <div class="drawingEffectButtons" role="group" aria-labelledby="drawingEffectLabel">
-      <button id="autoQuickEffect" type="button" aria-pressed="true" aria-controls="autoSettings">煙</button>
-      <button id="trailQuickEffect" type="button" aria-pressed="false" aria-controls="trailSettings">残像</button>
-      <button id="strobeQuickEffect" type="button" aria-pressed="false" aria-controls="strobeSettings">ストロボ</button>
-      <button id="chaseQuickEffect" type="button" aria-pressed="false" aria-controls="chaseSettings">追走</button>
+      <button id="autoQuickEffect" type="button" aria-pressed="true" aria-controls="autoSettings" data-i18n="smoke">煙</button>
+      <button id="trailQuickEffect" type="button" aria-pressed="false" aria-controls="trailSettings" data-i18n="trail">残像</button>
+      <button id="strobeQuickEffect" type="button" aria-pressed="false" aria-controls="strobeSettings" data-i18n="strobe">ストロボ</button>
+      <button id="chaseQuickEffect" type="button" aria-pressed="false" aria-controls="chaseSettings" data-i18n="chase">追走</button>
     </div>
   </div>
 </div>
 <div id="sourceSeek" class="sourceSeek" hidden>
-  <label for="sourceTime">車体を選ぶ位置</label>
+  <label for="sourceTime" data-i18n="selectFrame">車体を選ぶ位置</label>
   <input id="sourceTime" type="range" min="0" max="0" step="any" value="0" disabled>
   <span id="sourceTimeValue" class="value">0:00.0</span>
-  <label for="groundAngle">傾き補正（任意）</label>
-  <input id="groundAngle" type="range" min="0" max="75" step="1" value="0" aria-valuetext="0度（補正なし）" disabled>
+  <label for="groundAngle" data-i18n="tilt">傾き補正（任意）</label>
+  <input id="groundAngle" type="range" min="0" max="75" step="1" value="0" aria-valuetext="0度（補正なし）" data-i18n-aria-valuetext="noTilt" disabled>
   <span id="groundAngleValue" class="value">0°</span>
-  <p id="groundAnglePrompt" role="status" hidden>斜めから撮った動画は、緑の枠が車体に沿うように調整できます。</p>
+  <p id="groundAnglePrompt" role="status" hidden data-i18n="tiltHint">斜めから撮った動画は、緑の枠が車体に沿うように調整できます。</p>
 </div>
 <div class="controlSheet">
 <section id="previousEdit" aria-labelledby="previousEditTitle" hidden>
-  <h2 id="previousEditTitle">前回の編集が見つかりました</h2>
+  <h2 id="previousEditTitle" data-i18n="recentEdit">前回の編集が見つかりました</h2>
   <div class="row previousEditActions">
-    <button id="restoreEdit" class="primary" type="button">前回の設定を使う</button>
-    <button id="startFreshEdit" type="button">最初から設定</button>
+    <button id="restoreEdit" class="primary" type="button" data-i18n="restoreEdit">前回の設定を使う</button>
+    <button id="startFreshEdit" type="button" data-i18n="freshEdit">最初から設定</button>
   </div>
 </section>
 <div id="uploadActions" class="uploadActions">
-  <p>カメラを固定し、車体が見えるように撮った動画がおすすめです。</p>
-  <label class="fileLabel primary">動画を選ぶ<input id="file" type="file" accept="video/mp4,video/quicktime,video/*" aria-describedby="uploadPrivacy"></label>
-  <p id="uploadPrivacy">動画は端末内で処理されます。</p>
+  <p data-i18n="uploadHint">カメラを固定し、車体が見えるように撮った動画がおすすめです。</p>
+  <label class="fileLabel primary"><span data-i18n="chooseVideo">動画を選ぶ</span><input id="file" type="file" accept="video/mp4,video/quicktime,video/*" aria-describedby="uploadPrivacy"></label>
+  <p id="uploadPrivacy" data-i18n="privacy">動画は端末内で処理されます。</p>
 </div>
 <div id="progress" class="status" role="status"></div>
 <div id="editorActions" hidden>
 <button id="analyze" class="primary" type="button" aria-labelledby="analyzeLabel" aria-describedby="analyzeEffect" disabled>
-  <span id="analyzeLabel">走りを描く</span>
-  <span id="analyzeEffect" class="analyzeEffect">白煙で作成</span>
+  <span id="analyzeLabel" data-i18n="create">走りを描く</span>
+  <span id="analyzeEffect" class="analyzeEffect" data-i18n="defaultEffect">白煙で作成</span>
 </button>
 <div class="editorOptions">
 <details id="effectDetails" class="toolDetails">
-<summary>演出を変える <span id="activeEffect" class="effectValue">白煙</span></summary>
+<summary><span data-i18n="changeEffect">演出を変える</span> <span id="activeEffect" class="effectValue" data-i18n="whiteSmoke">白煙</span></summary>
 <div class="toolContents">
 <input id="rate" type="hidden" value="30">
-<div class="modeTabs" role="tablist" aria-label="表示モード">
-  <button id="autoTab" class="modeTab" type="button" role="tab" aria-controls="autoSettings" aria-selected="true">煙</button>
-  <button id="trailTab" class="modeTab" type="button" role="tab" aria-controls="trailSettings" aria-selected="false" tabindex="-1">残像</button>
-  <button id="strobeTab" class="modeTab" type="button" role="tab" aria-controls="strobeSettings" aria-selected="false" tabindex="-1">ストロボ</button>
-  <button id="chaseTab" class="modeTab" type="button" role="tab" aria-controls="chaseSettings" aria-selected="false" tabindex="-1">追走</button>
+<div class="modeTabs" role="tablist" aria-label="表示モード" data-i18n-aria-label="effectModes">
+  <button id="autoTab" class="modeTab" type="button" role="tab" aria-controls="autoSettings" aria-selected="true" data-i18n="smoke">煙</button>
+  <button id="trailTab" class="modeTab" type="button" role="tab" aria-controls="trailSettings" aria-selected="false" tabindex="-1" data-i18n="trail">残像</button>
+  <button id="strobeTab" class="modeTab" type="button" role="tab" aria-controls="strobeSettings" aria-selected="false" tabindex="-1" data-i18n="strobe">ストロボ</button>
+  <button id="chaseTab" class="modeTab" type="button" role="tab" aria-controls="chaseSettings" aria-selected="false" tabindex="-1" data-i18n="chase">追走</button>
 </div>
-<select id="visualMode" hidden><option value="auto" selected>煙</option><option value="trail">残像</option><option value="strobe">ストロボ</option><option value="chase">追走</option></select>
+<select id="visualMode" hidden><option value="auto" selected data-i18n="smoke">煙</option><option value="trail" data-i18n="trail">残像</option><option value="strobe" data-i18n="strobe">ストロボ</option><option value="chase" data-i18n="chase">追走</option></select>
 <div id="trailSettings" class="modeSettings hidden" role="tabpanel" aria-labelledby="trailTab">
-  <div class="setting"><label for="trailLen">残像の長さ</label><input id="trailLen" type="range" min="1" max="8" value="6" step="1"><span id="trailLenVal" class="value">車体 6 台分</span></div>
-  <div class="setting"><label for="trailDensity">残像の密度</label><input id="trailDensity" type="range" min="0" max="5" value="0" step="1"><span id="trailDensityVal" class="value">極薄</span></div>
+  <div class="setting"><label for="trailLen" data-i18n="trailLength">残像の長さ</label><input id="trailLen" type="range" min="1" max="8" value="6" step="1"><span id="trailLenVal" class="value" data-i18n="trailDefault">車体 6 台分</span></div>
+  <div class="setting"><label for="trailDensity" data-i18n="trailDensity">残像の密度</label><input id="trailDensity" type="range" min="0" max="5" value="0" step="1"><span id="trailDensityVal" class="value" data-i18n="veryFaint">極薄</span></div>
 </div>
 <div id="strobeSettings" class="modeSettings hidden" role="tabpanel" aria-labelledby="strobeTab">
-  <div class="setting"><label for="strobeLen">残像の長さ</label><input id="strobeLen" type="range" min="2" max="20" value="8" step="1"><span id="strobeLenVal" class="value">車体 8 台分</span></div>
-  <div class="setting"><label for="strobeTime">残る時間</label><input id="strobeTime" type="range" min="2" max="30" value="5" step="1"><span id="strobeTimeVal" class="value">5 秒</span></div>
+  <div class="setting"><label for="strobeLen" data-i18n="trailLength">残像の長さ</label><input id="strobeLen" type="range" min="2" max="20" value="8" step="1"><span id="strobeLenVal" class="value" data-i18n="strobeDefault">車体 8 台分</span></div>
+  <div class="setting"><label for="strobeTime" data-i18n="duration">残る時間</label><input id="strobeTime" type="range" min="2" max="30" value="5" step="1"><span id="strobeTimeVal" class="value" data-i18n="durationDefault">5 秒</span></div>
 </div>
 <div id="chaseSettings" class="modeSettings hidden" role="tabpanel" aria-labelledby="chaseTab">
-  <div class="setting"><label for="chaseCount">追走車の台数</label><input id="chaseCount" type="range" min="1" max="8" value="1" step="1"><span id="chaseCountVal" class="value">1 台</span></div>
-  <div class="setting"><label for="chaseDist">追走遅延</label><input id="chaseDist" type="range" min="1" max="8" value="4" step="1"><span id="chaseDistVal" class="value">0.4 秒間隔</span></div>
+  <div class="setting"><label for="chaseCount" data-i18n="chaseCount">追走車の台数</label><input id="chaseCount" type="range" min="1" max="8" value="1" step="1"><span id="chaseCountVal" class="value" data-i18n="oneCar">1 台</span></div>
+  <div class="setting"><label for="chaseDist" data-i18n="chaseDelay">追走遅延</label><input id="chaseDist" type="range" min="1" max="8" value="4" step="1"><span id="chaseDistVal" class="value" data-i18n="intervalDefault">0.4 秒間隔</span></div>
 </div>
 <div id="autoSettings" class="modeSettings" role="tabpanel" aria-labelledby="autoTab">
-  <div class="setting smokeColorSetting"><label for="smokeColor">煙の色</label><select id="smokeColor"><option value="white" selected>白煙</option><option value="dust">ラリー（砂ぼこり）</option></select></div>
-  <div class="setting"><label for="smokeAmount">煙の量</label><input id="smokeAmount" type="range" min="1" max="5" value="3" step="1" aria-valuetext="標準"><span id="smokeAmountVal" class="value">標準</span></div>
-  <div class="setting"><label for="smokeSensitivity">煙の出やすさ</label><input id="smokeSensitivity" type="range" min="1" max="5" value="3" step="1" aria-valuetext="標準"><span id="smokeSensitivityVal" class="value">標準</span></div>
+  <div class="setting smokeColorSetting"><label for="smokeColor" data-i18n="smokeColor">煙の色</label><select id="smokeColor"><option value="white" selected data-i18n="whiteSmoke">白煙</option><option value="dust" data-i18n="rallyDust">ラリー（砂ぼこり）</option></select></div>
+  <div class="setting"><label for="smokeAmount" data-i18n="smokeVolume">煙の量</label><input id="smokeAmount" type="range" min="1" max="5" value="3" step="1" aria-valuetext="標準" data-i18n-aria-valuetext="normal"><span id="smokeAmountVal" class="value" data-i18n="normal">標準</span></div>
+  <div class="setting"><label for="smokeSensitivity" data-i18n="smokeSensitivity">煙の出やすさ</label><input id="smokeSensitivity" type="range" min="1" max="5" value="3" step="1" aria-valuetext="標準" data-i18n-aria-valuetext="normal"><span id="smokeSensitivityVal" class="value" data-i18n="normal">標準</span></div>
 </div>
-<label class="zoomOption"><input id="autoZoom" type="checkbox" checked>自動拡大</label>
+<label class="zoomOption"><input id="autoZoom" type="checkbox" checked><span data-i18n="autoZoom">自動拡大</span></label>
 </div>
 </details>
 </div>
 </div>
 <div class="diagnostics">
 <details id="cameraTimeline" class="cameraTimeline" hidden>
-  <summary>走行の分析</summary>
-  <ul class="cameraTimelineLegend vectorLegend" aria-label="検出表示の凡例">
-    <li class="frontVector">前方</li>
-    <li class="travelVector">進行方向</li>
-    <li class="rectangleLegend" hidden>検出矩形（破線は向きの推定対象外）</li>
+  <summary data-i18n="analysis">走行の分析</summary>
+  <ul class="cameraTimelineLegend vectorLegend" aria-label="検出表示の凡例" data-i18n-aria-label="vectorLegend">
+    <li class="frontVector" data-i18n="heading">前方</li>
+    <li class="travelVector" data-i18n="travel">進行方向</li>
+    <li class="rectangleLegend" hidden data-i18n="boxLegend">検出矩形（破線は向きの推定対象外）</li>
   </ul>
-  <p class="directionComparisonKey" hidden>矢印の破線は検出時、実線は補正後</p>
+  <p class="directionComparisonKey" hidden data-i18n="arrowLegend">矢印の破線は検出時、実線は補正後</p>
   <div class="trackingTimeline" hidden>
     <p class="trackingTime"></p>
-    <ul class="cameraTimelineLegend trackingLegend" aria-label="車体の検出状況">
-      <li class="positionDetected">位置あり</li>
-      <li class="bodyDetected">車体のみ</li>
-      <li class="notDetected">未検出</li>
+    <ul class="cameraTimelineLegend trackingLegend" aria-label="車体の検出状況" data-i18n-aria-label="trackingLegend">
+      <li class="positionDetected" data-i18n="positionTracked">位置あり</li>
+      <li class="bodyDetected" data-i18n="bodyOnly">車体のみ</li>
+      <li class="notDetected" data-i18n="notTracked">未検出</li>
     </ul>
     <div class="trackingCar">
       <p class="trackingValue"></p>
@@ -145,30 +149,30 @@
       <div class="trackingPlots">
         <div class="trackingPlotArea"><canvas class="detectionPlot" aria-hidden="true"></canvas></div>
         <div class="rawAnglePanel" hidden>
-          <div class="anglePlotLabel">オリジナル（検出値）</div>
+          <div class="anglePlotLabel" data-i18n="detectedAngle">オリジナル（検出値）</div>
           <div class="trackingPlotArea"><canvas class="rawAnglePlot" aria-hidden="true"></canvas></div>
         </div>
         <div class="anglePlotLabel correctedAngleLabel" hidden>
-          <span>補正後</span>
-          <span class="anglePlotKey"><span class="previousAngleKey" hidden>灰色は従来の補正 · </span>破線は補完</span>
+          <span data-i18n="correctedAngle">補正後</span>
+          <span class="anglePlotKey"><span class="previousAngleKey" hidden data-i18n="legacyAngle">灰色は従来の補正 · </span><span data-i18n="estimatedAngle">破線は補完</span></span>
         </div>
         <div class="trackingPlotArea"><canvas class="anglePlot" aria-hidden="true"></canvas></div>
         <div class="directionPlots" hidden>
           <div class="anglePlotLabel">
-            <span>画面上の向き（−180°〜+180°）</span>
-            <span class="anglePlotKey"><span class="rawDirectionKey">灰色の破線は検出値</span> · 色付きの実線は補正後</span>
+            <span data-i18n="screenAngle">画面上の向き（−180°〜+180°）</span>
+            <span class="anglePlotKey"><span class="rawDirectionKey" data-i18n="detectedDirection">灰色の破線は検出値</span> <span data-i18n="correctedDirection">· 色付きの実線は補正後</span></span>
           </div>
-          <div class="anglePlotLabel travelDirectionLabel">進行方向</div>
-          <div class="trackingPlotArea"><canvas class="travelDirectionPlot" role="img" aria-label="進行方向の時系列グラフ"></canvas></div>
-          <div class="anglePlotLabel frontDirectionLabel">車体前方</div>
-          <div class="trackingPlotArea"><canvas class="frontDirectionPlot" role="img" aria-label="車体前方の時系列グラフ"></canvas></div>
+          <div class="anglePlotLabel travelDirectionLabel" data-i18n="travel">進行方向</div>
+          <div class="trackingPlotArea"><canvas class="travelDirectionPlot" role="img" aria-label="進行方向の時系列グラフ" data-i18n-aria-label="travelChart"></canvas></div>
+          <div class="anglePlotLabel frontDirectionLabel" data-i18n="bodyHeading">車体前方</div>
+          <div class="trackingPlotArea"><canvas class="frontDirectionPlot" role="img" aria-label="車体前方の時系列グラフ" data-i18n-aria-label="headingChart"></canvas></div>
         </div>
       </div>
     </div>
   </div>
 </details>
 <div id="liveTrackingVectors" hidden>
-  <label class="vectorOption"><input id="showTrackingRectangle" type="checkbox"> 検出矩形も表示</label>
+  <label class="vectorOption"><input id="showTrackingRectangle" type="checkbox"> <span data-i18n="showBoxes">検出矩形も表示</span></label>
 </div>
 </div>
 </div>
@@ -176,16 +180,16 @@
 <section id="outputView" aria-labelledby="outputHeading" hidden>
 <div id="outputPreview" tabindex="-1" hidden>
   <div class="videoBox"><div class="outputMedia">
-    <video id="outputVideo" controls playsinline preload="metadata" aria-label="完成した動画"></video>
+    <video id="outputVideo" controls playsinline preload="metadata" aria-label="完成した動画" data-i18n-aria-label="videoAlt"></video>
     <canvas id="outputVectors" aria-hidden="true" hidden></canvas>
   </div></div>
 </div>
 <div class="controlSheet">
-  <h2 id="outputHeading">完成動画</h2>
+  <h2 id="outputHeading" data-i18n="videoReady">完成動画</h2>
   <div id="outputPreviewStatus" class="status" role="status"></div>
 <div class="row saveActions">
-  <button id="webm" type="button" class="primary" disabled>動画を保存</button>
-  <button id="adjustOutput" type="button" hidden>設定を調整して作り直す</button>
+  <button id="webm" type="button" class="primary" disabled data-i18n="save">動画を保存</button>
+  <button id="adjustOutput" type="button" hidden data-i18n="readjust">設定を調整して作り直す</button>
   <span hidden><button id="csv" disabled>CSV</button><button id="png" disabled>PNG</button></span>
 </div>
 <div id="saveStatus" class="status" role="status"></div>
@@ -195,41 +199,41 @@
 </div>
 <p class="localNote"><span class="version">v0.0.27</span></p>
 <section class="releaseHistory" aria-labelledby="releaseHistoryTitle">
-  <h2 id="releaseHistoryTitle">更新履歴</h2>
+  <h2 id="releaseHistoryTitle" data-i18n="releases">更新履歴</h2>
   <ul role="list">
-    <li><strong>v0.0.27</strong> 部屋が消えていく間に視点が真上へ移り、車体の残像で走ったコースを描く終了演出を追加しました。</li>
+    <li><strong>v0.0.27</strong> <span data-i18n="r27">部屋が消えていく間に視点が真上へ移り、車体の残像で走ったコースを描く終了演出を追加しました。</span></li>
   </ul>
   <details>
-    <summary>過去の更新履歴</summary>
+    <summary data-i18n="olderReleases">過去の更新履歴</summary>
     <ul role="list">
-        <li><strong>v0.0.26</strong> タップやドラッグでの車体指定、ドリフト角の事前補正、完成動画の走行分析を追加しました。描画中は動画の下で演出を切り替えられ、完成後は設定を調整して作り直せます。</li>
-        <li><strong>v0.0.25</strong> 円やタイルの目地から傾きを自動推定し、ドリフト角の短い誤検知を補正するようにしました。出力画面から「再調整する」で車体指定に戻れます。</li>
-        <li><strong>v0.0.24</strong> 煙モードに、直線でも速度に応じて巻き上がり、通過後に霞が残るラリーの砂ぼこりを追加しました。</li>
-        <li><strong>v0.0.23</strong> 自動カメラと開始・終了演出を改善し、1台の車体追跡に傾き補正を追加しました。書き出し後も走行の分析を確認でき、完成動画を再生してから保存できます。</li>
-        <li><strong>v0.0.22</strong> 動画の差し替えや書き出しの再試行を安定させ、車体検出後は元の再生位置へ戻るようにしました。</li>
-        <li><strong>v0.0.21</strong> タップ時の車体検出と近接する2台の分離を改善し、ズームの維持と煙の減衰を調整しました。</li>
-        <li><strong>v0.0.20</strong> 2台の車体追跡と煙の出やすさ調整に対応し、自動拡大を安定させました。</li>
-        <li><strong>v0.0.19</strong> 煙モードを追加し、煙の量と自動拡大を調整できるようにしました。</li>
-        <li><strong>v0.0.18</strong> フレーム単位の書き出しと等速プレビューを標準にし、過去の更新履歴を折りたたみました。</li>
-        <li><strong>v0.0.17</strong> フレーム単位の書き出しと等速プレビューを追加しました。</li>
-        <li><strong>v0.0.16</strong> 全演出に自動拡大を追加し、終了演出・車体抽出・処理速度を改善しました。</li>
-        <li><strong>v0.0.15</strong> 書き出し時の描画と車体抽出を軽量化しました。</li>
-        <li><strong>v0.0.14</strong> ズームの上限を2倍にしました。</li>
-        <li><strong>v0.0.13</strong> ズーム描画と車体解析を軽量化しました。</li>
-        <li><strong>v0.0.12</strong> ボタンを「走りを描く」に変更しました。</li>
-        <li><strong>v0.0.11</strong> 残像に連動するズームを追加しました。</li>
-        <li><strong>v0.0.10</strong> 履歴を追加し、残像を濃くしました。</li>
-        <li><strong>v0.0.9</strong> 自動演出を追加しました。</li>
-        <li><strong>v0.0.8</strong> タップでの車体検出を改善しました。</li>
-        <li><strong>v0.0.7</strong> 最大8台の追走に対応しました。</li>
-        <li><strong>v0.0.6</strong> ストロボ演出を追加しました。</li>
-        <li><strong>v0.0.5</strong> 画面を水墨画風にしました。</li>
-        <li><strong>v0.0.4</strong> 開始画面のロゴを見やすくしました。</li>
-        <li><strong>v0.0.3</strong> 動画保存時にメッセージを表示しました。</li>
-        <li><strong>v0.0.2</strong> 音声付きMP4の保存に対応しました。</li>
-        <li><strong>v0.0.1</strong> 残像・追走モードを公開しました。</li>
+        <li><strong>v0.0.26</strong> <span data-i18n="r26">タップやドラッグでの車体指定、ドリフト角の事前補正、完成動画の走行分析を追加しました。描画中は動画の下で演出を切り替えられ、完成後は設定を調整して作り直せます。</span></li>
+        <li><strong>v0.0.25</strong> <span data-i18n="r25">円やタイルの目地から傾きを自動推定し、ドリフト角の短い誤検知を補正するようにしました。出力画面から「再調整する」で車体指定に戻れます。</span></li>
+        <li><strong>v0.0.24</strong> <span data-i18n="r24">煙モードに、直線でも速度に応じて巻き上がり、通過後に霞が残るラリーの砂ぼこりを追加しました。</span></li>
+        <li><strong>v0.0.23</strong> <span data-i18n="r23">自動カメラと開始・終了演出を改善し、1台の車体追跡に傾き補正を追加しました。書き出し後も走行の分析を確認でき、完成動画を再生してから保存できます。</span></li>
+        <li><strong>v0.0.22</strong> <span data-i18n="r22">動画の差し替えや書き出しの再試行を安定させ、車体検出後は元の再生位置へ戻るようにしました。</span></li>
+        <li><strong>v0.0.21</strong> <span data-i18n="r21">タップ時の車体検出と近接する2台の分離を改善し、ズームの維持と煙の減衰を調整しました。</span></li>
+        <li><strong>v0.0.20</strong> <span data-i18n="r20">2台の車体追跡と煙の出やすさ調整に対応し、自動拡大を安定させました。</span></li>
+        <li><strong>v0.0.19</strong> <span data-i18n="r19">煙モードを追加し、煙の量と自動拡大を調整できるようにしました。</span></li>
+        <li><strong>v0.0.18</strong> <span data-i18n="r18">フレーム単位の書き出しと等速プレビューを標準にし、過去の更新履歴を折りたたみました。</span></li>
+        <li><strong>v0.0.17</strong> <span data-i18n="r17">フレーム単位の書き出しと等速プレビューを追加しました。</span></li>
+        <li><strong>v0.0.16</strong> <span data-i18n="r16">全演出に自動拡大を追加し、終了演出・車体抽出・処理速度を改善しました。</span></li>
+        <li><strong>v0.0.15</strong> <span data-i18n="r15">書き出し時の描画と車体抽出を軽量化しました。</span></li>
+        <li><strong>v0.0.14</strong> <span data-i18n="r14">ズームの上限を2倍にしました。</span></li>
+        <li><strong>v0.0.13</strong> <span data-i18n="r13">ズーム描画と車体解析を軽量化しました。</span></li>
+        <li><strong>v0.0.12</strong> <span data-i18n="r12">ボタンを「走りを描く」に変更しました。</span></li>
+        <li><strong>v0.0.11</strong> <span data-i18n="r11">残像に連動するズームを追加しました。</span></li>
+        <li><strong>v0.0.10</strong> <span data-i18n="r10">履歴を追加し、残像を濃くしました。</span></li>
+        <li><strong>v0.0.9</strong> <span data-i18n="r9">自動演出を追加しました。</span></li>
+        <li><strong>v0.0.8</strong> <span data-i18n="r8">タップでの車体検出を改善しました。</span></li>
+        <li><strong>v0.0.7</strong> <span data-i18n="r7">最大8台の追走に対応しました。</span></li>
+        <li><strong>v0.0.6</strong> <span data-i18n="r6">ストロボ演出を追加しました。</span></li>
+        <li><strong>v0.0.5</strong> <span data-i18n="r5">画面を水墨画風にしました。</span></li>
+        <li><strong>v0.0.4</strong> <span data-i18n="r4">開始画面のロゴを見やすくしました。</span></li>
+        <li><strong>v0.0.3</strong> <span data-i18n="r3">動画保存時にメッセージを表示しました。</span></li>
+        <li><strong>v0.0.2</strong> <span data-i18n="r2">音声付きMP4の保存に対応しました。</span></li>
+        <li><strong>v0.0.1</strong> <span data-i18n="r1">残像・追走モードを公開しました。</span></li>
     </ul>
   </details>
 </section>
 </main>
-<script src="video-source.js"></script><script src="car-selection.js"></script><script src="car-tracking.js"></script><script src="car-sprite.js"></script><script src="perspective.js"></script><script src="auto-director.js"></script><script src="drift-analysis.js"></script><script src="camera-timeline.js"></script><script src="intro-card.js"></script><script src="edit-history.js"></script><script src="drift-dna.js"></script></body></html>
+<script src="i18n.js"></script><script src="video-source.js"></script><script src="car-selection.js"></script><script src="car-tracking.js"></script><script src="car-sprite.js"></script><script src="perspective.js"></script><script src="auto-director.js"></script><script src="drift-analysis.js"></script><script src="camera-timeline.js"></script><script src="intro-card.js"></script><script src="edit-history.js"></script><script src="drift-dna.js"></script></body></html>

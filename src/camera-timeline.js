@@ -5,7 +5,7 @@ function formatTimelineTime(seconds) {
   return `${minutes}:${withinMinute}`;
 }
 
-const detectionLabels = ['未検出', '車体のみ', '位置あり'];
+const detectionLabels = ['notTracked', 'bodyOnly', 'positionTracked'];
 const detectionColors = ['#e4dccd', '#a0773e', '#517a79'];
 const visibleCorrectionDegrees = 5;
 const angleChangeColors = { corrected: ['#efd7c9', '#8a4332'], inferred: ['#d3e3dd', '#345f5d'] };
@@ -266,22 +266,25 @@ function createTrackingReadout(section, duration) {
   const trackingTime = section.querySelector('.trackingTime');
   const trackingValue = section.querySelector('.trackingValue');
   return (time, reading, maxAngle, comparison) => {
-    const label = `ドリフト角（−${maxAngle}°〜+${maxAngle}°）`;
     section.classList.toggle('has-tracking-cursor', time !== null);
+    bindUiText(trackingTime, () => {
+      const label = uiText('angleScale', maxAngle);
+      trackingTime.textContent = time === null ? label : `${formatTimelineTime(time)}　${label}`;
+    });
     if (time === null) {
-      trackingTime.textContent = label;
-      trackingValue.textContent = '';
+      setUiText(trackingValue, '');
       return;
     }
     section.style.setProperty('--tracking-cursor', `${time / duration * 100}%`);
-    trackingTime.textContent = `${formatTimelineTime(time)}　${label}`;
     const [state, degrees] = reading ?? [0, null];
-    if (comparison) {
-      const difference = comparison.difference ? `（差 ${comparison.difference}°）` : '';
-      trackingValue.textContent = `${detectionLabels[state]}　検出 ${formatDriftDegrees(comparison.raw)}　${comparison.inferred ? '補完' : '補正'} ${formatDriftDegrees(comparison.angle)}${difference}`;
-    } else {
-      trackingValue.textContent = `${detectionLabels[state]}　角度 ${formatDriftDegrees(degrees)}`;
-    }
+    bindUiText(trackingValue, () => {
+      const detection = uiText(detectionLabels[state]);
+      const difference = comparison?.difference ? uiText('difference', comparison.difference) : '';
+      trackingValue.textContent = comparison
+        ? uiText('comparisonReading', detection, formatDriftDegrees(comparison.raw),
+          uiText(comparison.inferred ? 'estimated' : 'corrected'), formatDriftDegrees(comparison.angle), difference)
+        : uiText('angleReading', detection, formatDriftDegrees(degrees));
+    });
   };
 }
 
@@ -380,8 +383,8 @@ function createCameraTimeline(section, duration) {
         row.querySelector('.correctedAngleLabel').hidden = false;
         row.querySelector('.previousAngleKey').hidden = !comparison.values.some(entry => entry.previousAngle !== undefined);
         row.querySelector('.angleChanges').hidden = false;
-        row.querySelector('.angleChangedCount').textContent = `補正 ${comparison.counts.corrected}コマ（差 ${visibleCorrectionDegrees}°以上）`;
-        row.querySelector('.angleInferredCount').textContent = `補完 ${comparison.counts.inferred}コマ`;
+        setUiText(row.querySelector('.angleChangedCount'), 'correctedFrames', comparison.counts.corrected, visibleCorrectionDegrees);
+        setUiText(row.querySelector('.angleInferredCount'), 'estimatedFrames', comparison.counts.inferred);
         replay.querySelector('.directionComparisonKey').hidden = !trackingFrames.some(frame => frame.directions?.compareDirections);
       }
       createTrackingPlots(row, trackingFrames, duration, comparison?.values)(replayMax, Infinity, true);

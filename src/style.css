@@ -64,7 +64,8 @@ body {
 }
 
 .brandTitle b { font-weight: inherit; }
-.studio:has(#uploadActions:not([hidden])) .masthead {
+.studio:has(#uploadActions:not([hidden])) .masthead { justify-content: flex-end; }
+.studio:has(#uploadActions:not([hidden])) .brandTitle {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -83,7 +84,16 @@ body {
   transform: rotate(-2deg);
 }
 
-.studioNavigation { display: flex; flex-wrap: wrap; gap: 0 12px; }
+.studioNavigation { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; }
+#uiLanguage {
+  min-height: 34px;
+  padding: 3px 6px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: 12px;
+}
 .studioNavigation button {
   padding: 4px 0;
   border: 0;

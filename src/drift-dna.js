@@ -1,6 +1,6 @@
 (()=>{const $=id=>document.getElementById(id),v=$('video'),ov=$('overlay'),o=ov.getContext('2d'),cv=document.createElement('canvas'),cx=cv.getContext('2d',{willReadFrequently:true}),pendingVideoFrames=new Set(),nativeVideoFrameCallback=v.requestVideoFrameCallback?.bind(v);if(nativeVideoFrameCallback)v.requestVideoFrameCallback=callback=>{let id=nativeVideoFrameCallback((...args)=>{pendingVideoFrames.delete(id);callback(...args)});pendingVideoFrames.add(id);return id};const clearPendingVideoFrames=()=>{pendingVideoFrames.forEach(id=>v.cancelVideoFrameCallback?.(id));pendingVideoFrames.clear()};let roi=null,backgroundFrame=null,backgroundSurface=null,introOverlay=null;
 function state(message) {
-  $('setupStatus').textContent = message;
+  setUiText($('setupStatus'), message);
 }
 function size(){let r=v.getBoundingClientRect(),box=$('box').getBoundingClientRect();ov.width=Math.round(r.width*devicePixelRatio);ov.height=Math.round(r.height*devicePixelRatio);ov.style.width=r.width+'px';ov.style.height=r.height+'px';ov.style.left=(r.left-box.left)+'px';ov.style.top=(r.top-box.top)+'px';ov.style.right='auto';ov.style.bottom='auto';o.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);draw()}
 function selectionPoint(event) {
@@ -518,11 +518,12 @@ $('file').onchange = async event => {
   pendingCarSelection = selectionPointerRelease = null;
   resetOutput();
   ready();
-  $('saveStatus').textContent = $('progress').textContent = '';
+  setUiText($('saveStatus'), '');
+  setUiText($('progress'), '');
   $('effectDetails').open = false;
   $('empty').classList.remove('hidden');
   v.classList.add('hidden');
-  state('動画を読み込み中…');
+  state('loadingVideo');
   const loading = videoSource.open(file);
   const signal = videoSource.signal;
   try {
@@ -541,7 +542,7 @@ $('file').onchange = async event => {
     v.classList.remove('hidden');
     $('sourceTime').max = String(Math.max(0, v.duration - .001));
     updateSourceTime();
-    state('前回の編集を確認中…');
+    state('checkingHistory');
     await pendingEditSaves.get(file.size);
     if (signal?.aborted || activeEdit !== edit) return;
     try {
@@ -576,7 +577,7 @@ $('file').onchange = async event => {
     fileInput.value = '';
     $('empty').classList.remove('hidden');
     v.classList.add('hidden');
-    state('動画を読み込めませんでした。動画ファイルを選び直してください。');
+    state('unreadableVideo');
   }
 };
 window.addEventListener('resize', size);
@@ -621,9 +622,9 @@ let pendingCarSelection = null;
 const selectionDragThreshold = 8;
 
 function showCarSelection() {
-  if (!selectedCar) state('車体の中央をタップしてください。');
-  else if (viewingSelectedFrame()) state('車体を選択しました。');
-  else state('このコマの車体をタップすると、選び直せます。');
+  if (!selectedCar) state('tapCar');
+  else if (viewingSelectedFrame()) state('carSelected');
+  else state('reselectCar');
   ready();
 }
 
@@ -644,7 +645,8 @@ function ready() {
   $('file').disabled = isExporting();
   $('analyze').disabled = !selectable || !selectedCar;
   $('analyze').hidden = !canSelectCar() || !selectedCar;
-  $('analyzeLabel').textContent = outputUrl ? 'この設定で作り直す' : '走りを描く';
+  setUiText($('analyzeLabel'), outputUrl ? 'remake' : 'create');
+  $('uiLanguage').disabled = isExporting();
   $('groundAnglePrompt').hidden = $('analyze').disabled || groundAngleSet;
   $('adjustOutput').hidden = !outputUrl;
   $('webm').disabled = !outputUrl || isExporting() || sharingOutputUrl === outputUrl;
@@ -653,9 +655,13 @@ function ready() {
 
 function showGroundAngle(angle, estimated = false) {
   groundAngleEstimated = estimated;
-  $('groundAngleValue').textContent = `${angle}°${estimated ? '（自動）' : ''}`;
-  const degrees = angle ? `${angle}度` : '0度（補正なし）';
-  $('groundAngle').setAttribute('aria-valuetext', estimated ? `${degrees}、自動推定` : degrees);
+  bindUiText($('groundAngleValue'), () => {
+    $('groundAngleValue').textContent = estimated ? uiText('autoDegrees', angle) : `${angle}°`;
+  });
+  bindUiText($('groundAngle'), () => {
+    const degrees = angle ? uiText('degreeText', angle) : uiText('noTilt');
+    $('groundAngle').setAttribute('aria-valuetext', estimated ? uiText('autoTiltText', degrees) : degrees);
+  });
 }
 
 function setGroundAngle(angle, estimated = false) {
@@ -716,7 +722,7 @@ $('restoreEdit').onclick = async () => {
   const { selection, effects, tilt, marker } = edit.previous;
   const signal = videoSource.signal;
   workspacePhase = 'restoring';
-  state('前回の設定を読み込み中…');
+  state('loadingSettings');
   ready();
   try {
     await videoSource.seek(selection.time, signal);
@@ -732,14 +738,14 @@ $('restoreEdit').onclick = async () => {
       sprite, selection.cropOrigin, selection.mask);
     selectedCar.time = selection.time;
     updateSourceTime();
-    state('前回の設定を反映しました。');
+    state('settingsRestored');
     $('analyze').focus({ preventScroll: true });
   } catch (error) {
     if (signal?.aborted || activeEdit !== edit) return;
     console.warn('Could not restore the previous edit:', error);
     workspacePhase = 'ready';
     ready();
-    state('前回の設定を復元できませんでした。車体をタップしてください。');
+    state('restoreFailed');
   }
 };
 
@@ -827,7 +833,7 @@ async function detectCarAt(tap) {
   const priorPhase = workspacePhase;
   workspacePhase = 'detecting';
   ready();
-  state('前後のフレームから車体の輪郭を探しています…');
+  state('findingCar');
   draw();
   try {
     const reference = grabSelectionFrame();
@@ -836,7 +842,7 @@ async function detectCarAt(tap) {
       const stages = selectionSearchStages(time, v.duration);
       for (const [stage, times] of stages.entries()) {
         if (!times.length) continue;
-        if (stage > 0) state('探索範囲を広げて車体の輪郭を探しています…');
+        if (stage > 0) state('widenSearch');
         for (const target of times) {
           await seek(target);
           selection.compare(grabSelectionFrame());
@@ -850,7 +856,7 @@ async function detectCarAt(tap) {
     workspacePhase = priorPhase;
     if (!car) {
       ready();
-      state('車体を見つけられませんでした。車体全体をドラッグで囲んでください。');
+      state('carNotFound');
       return;
     }
     const s = reference.scale;
@@ -867,7 +873,7 @@ async function detectCarAt(tap) {
     console.warn(error);
     workspacePhase = priorPhase;
     ready();
-    state('車体を自動で選べませんでした。車体全体をドラッグで囲んでください。');
+    state('autoSelectFailed');
   }
 }
 
@@ -952,7 +958,7 @@ function finishSelectionGesture(event, pointerId) {
   if (!roi || roi.w < 5 || roi.h < 5) {
     roi = selectedCar?.box ?? null;
     draw();
-    state('車体全体をドラッグで囲んでください。');
+    state('boxCar');
     return;
   }
   const box = roi;
@@ -973,7 +979,7 @@ async function selectOnCurrentFrame(select) {
   pendingCarSelection = request;
   const signal = videoSource.signal;
   if (v.seeking) {
-    state('動画の位置を移動中です。表示でき次第、車体を選択します。');
+    state('seeking');
     try {
       await videoSource.seek(v.currentTime, signal);
     } catch (error) {
@@ -981,7 +987,7 @@ async function selectOnCurrentFrame(select) {
         pendingCarSelection = null;
         roi = selectedCar?.box ?? null;
         draw();
-        state('この位置の映像を読み取れませんでした。別の位置で車体を選んでください。');
+        state('seekFailed');
       }
       return;
     }
@@ -1007,7 +1013,7 @@ function confirmDraggedCar(box) {
     console.warn(error);
     roi = selectedCar?.box ?? null;
     draw();
-    state('このフレームを読み取れませんでした。囲み直してください。');
+    state('frameUnreadable');
   }
 }
 
@@ -1120,55 +1126,54 @@ function releaseIntroOverlay() {
   introOverlay = null;
 }
 $('trailLen').oninput = event => {
-  $('trailLenVal').textContent = `車体 ${event.target.value} 台分`;
+  setUiText($('trailLenVal'), 'carLengths', event.target.value);
   draw();
 };
 $('trailDensity').oninput = event => {
-  const labels = ['極薄', 'かなり薄い', '薄い', '標準', '濃い', '連続写真'];
-  $('trailDensityVal').textContent = labels[event.target.value];
+  const labels = ['veryFaint', 'quiteFaint', 'faint', 'normal', 'dense', 'sequence'];
+  setUiText($('trailDensityVal'), labels[event.target.value]);
   draw();
 };
 $('chaseDist').oninput = event => {
-  $('chaseDistVal').textContent = `${(Number(event.target.value) / 10).toFixed(1)} 秒間隔`;
+  setUiText($('chaseDistVal'), 'interval', (Number(event.target.value) / 10).toFixed(1));
   draw();
 };
 $('chaseCount').oninput = event => {
-  $('chaseCountVal').textContent = `${event.target.value} 台`;
+  setUiText($('chaseCountVal'), 'cars', event.target.value);
   draw();
 };
 $('smokeAmount').oninput = () => {
   const input = $('smokeAmount');
   const [label, amount] = smokeAmountLevels[Number(input.value) - 1];
   smokeAmount = amount;
-  input.setAttribute('aria-valuetext', label);
-  $('smokeAmountVal').textContent = label;
+  bindUiText(input, () => input.setAttribute('aria-valuetext', uiText(label)));
+  setUiText($('smokeAmountVal'), label);
 };
 
 const smokeAmountLevels = [
-  ['最少', .45], ['少なめ', .70], ['標準', 1], ['多め', 1.28], ['最大', 1.58],
+  ['minimum', .45], ['less', .70], ['normal', 1], ['more', 1.28], ['maximum', 1.58],
 ];
 let smokeAmount = smokeAmountLevels[Number($('smokeAmount').value) - 1][1];
 
 const smokeColor = $('smokeColor');
 function showActiveEffect() {
   const mode = $('visualMode').value;
-  $('activeEffect').textContent = mode === 'auto'
-    ? (smokeColor.value === 'dust' ? '砂ぼこり' : '白煙')
-    : $(mode + 'Tab').textContent;
-  $('analyzeEffect').textContent = `${$('activeEffect').textContent}で作成`;
+  const effect = mode === 'auto' ? (smokeColor.value === 'dust' ? 'dust' : 'whiteSmoke') : mode;
+  setUiText($('activeEffect'), effect);
+  bindUiText($('analyzeEffect'), () => { $('analyzeEffect').textContent = uiText('createWith', uiText(effect)); });
 }
 smokeColor.onchange = showActiveEffect;
 
 const smokeSensitivityLevels = [
-  ['かなり出にくい', 23], ['出にくい', 19], ['標準', 14], ['出やすい', 10], ['かなり出やすい', 7],
+  ['hardest', 23], ['harder', 19], ['normal', 14], ['easier', 10], ['easiest', 7],
 ];
 const smokeSensitivity = $('smokeSensitivity');
 let smokeStartAngle = smokeSensitivityLevels[Number(smokeSensitivity.value) - 1][1];
 smokeSensitivity.oninput = () => {
   const [label, startAngle] = smokeSensitivityLevels[Number(smokeSensitivity.value) - 1];
   smokeStartAngle = startAngle;
-  smokeSensitivity.setAttribute('aria-valuetext', label);
-  $('smokeSensitivityVal').textContent = label;
+  bindUiText(smokeSensitivity, () => smokeSensitivity.setAttribute('aria-valuetext', uiText(label)));
+  setUiText($('smokeSensitivityVal'), label);
 };
 
 const visualModes = ['auto', 'trail', 'strobe', 'chase'];
@@ -1210,11 +1215,11 @@ $('visualMode').onchange = event => selectVisualMode(event.target.value);
 showActiveEffect();
 $('autoZoom').onchange = () => draw();
 $('strobeLen').oninput = event => {
-  $('strobeLenVal').textContent = `車体 ${event.target.value} 台分`;
+  setUiText($('strobeLenVal'), 'carLengths', event.target.value);
   draw();
 };
 $('strobeTime').oninput = event => {
-  $('strobeTimeVal').textContent = `${Number(event.target.value)} 秒`;
+  setUiText($('strobeTimeVal'), 'seconds', Number(event.target.value));
   draw();
 };
 selectVisualMode($('visualMode').value);
@@ -1255,7 +1260,7 @@ function resetOutput() {
   for (const canvas of diagnostics.querySelectorAll('canvas')) releaseCanvas(canvas);
   diagnostics.replaceChildren();
   $('outputPreview').hidden = true;
-  $('outputPreviewStatus').textContent = '';
+  setUiText($('outputPreviewStatus'), '');
   if (!outputUrl) return;
   const previousUrl = outputUrl;
   outputUrl = null;
@@ -1326,7 +1331,7 @@ new ResizeObserver(syncOutputDiagnostics).observe(outputVideo);
 
 outputVideo.onerror = () => {
   if (outputUrl && outputVideo.error) {
-    $('outputPreviewStatus').textContent = 'プレビューを再生できませんでした。完成した動画は保存できます。';
+    setUiText($('outputPreviewStatus'), 'previewFailed');
   }
 };
 
@@ -1345,7 +1350,7 @@ $('adjustOutput').onclick = () => {
   if (!outputUrl) return;
   outputVideo.pause();
   showingOutput = false;
-  state('設定を変えたら「この設定で作り直す」を押してください。');
+  state('adjustHelp');
   ready();
   size();
   $('analyze').focus({ preventScroll: true });
@@ -1361,7 +1366,7 @@ $('webm').onclick = async () => {
   const url = outputUrl;
   if (!url || $('webm').disabled) return;
   const status = $('saveStatus');
-  status.textContent = '';
+  setUiText(status, '');
 
   if (usesMobileSaveMenu() && navigator.share && navigator.canShare) {
     const file = new File([preparedMp4], outputFilename, { type: 'video/mp4' });
@@ -1369,15 +1374,15 @@ $('webm').onclick = async () => {
     if (navigator.canShare(data)) {
       sharingOutputUrl = url;
       ready();
-      status.textContent = '開いたメニューで動画の保存先を選んでください。';
+      setUiText(status, 'chooseSavePlace');
       try {
         await navigator.share(data);
-        if (outputUrl === url) status.textContent = '選択した保存先で動画を確認してください。';
+        if (outputUrl === url) setUiText(status, 'checkSaved');
         return;
       } catch (error) {
         if (outputUrl !== url) return;
         if (error.name === 'AbortError') {
-          status.textContent = '';
+          setUiText(status, '');
           return;
         }
       } finally {
@@ -1388,7 +1393,7 @@ $('webm').onclick = async () => {
   }
 
   downloadFromUrl(url, outputFilename);
-  status.textContent = '動画のダウンロードを開始しました。';
+  setUiText(status, 'downloadStarted');
 };
 
 function updateCarEffects(track, sample) {
@@ -1519,15 +1524,14 @@ function showWorkProgress(message, value = null, stage = 'prepare', from = 0, to
     workStage = stage;
     if (stage === 'prepare' && preparationPreview) draw();
   }
-  const label = $('workProgressLabel');
-  if (label.textContent !== message) label.textContent = message;
+  setUiText($('workProgressLabel'), message);
   const bar = $('analysisProgressBar');
   const percent = $('analysisProgressPercent');
   const position = stage === 'prepare' ? from + (to - from) * (value ?? 0) / 100
     : stage === 'draw' ? 100 + (value ?? 0) : 200;
   workProgressPosition = Math.max(workProgressPosition, position);
   bar.value = workProgressPosition;
-  bar.setAttribute('aria-valuetext', value === null ? message : `${message} ${value}%`);
+  bindUiText(bar, () => bar.setAttribute('aria-valuetext', value === null ? uiText(message) : `${uiText(message)} ${value}%`));
   percent.hidden = value === null;
   if (value !== null) percent.textContent = `${value}%`;
   $('drawingEffect').hidden = stage !== 'draw';
@@ -1541,7 +1545,7 @@ async function analyzeSourceFrames(session, frameCount, rate) {
   const frames = new Map();
   let index = 0, lastTimestamp, lastCanvas;
   let nextProgressAt = performance.now();
-  showWorkProgress('車体を追跡中', 0, 'prepare', 50, 96);
+  showWorkProgress('trackingCar', 0, 'prepare', 50, 96);
   try {
     for await (const decoded of session.frames(frameCount, { width, height })) {
       if (decoded && decoded.timestamp !== lastTimestamp) {
@@ -1552,7 +1556,7 @@ async function analyzeSourceFrames(session, frameCount, rate) {
       index++;
       const now = performance.now();
       if (now >= nextProgressAt) {
-        showWorkProgress('車体を追跡中', Math.min(99, Math.round(index / frameCount * 100)), 'prepare', 50, 96);
+        showWorkProgress('trackingCar', Math.min(99, Math.round(index / frameCount * 100)), 'prepare', 50, 96);
         nextProgressAt = now + 100;
         // Yield for status painting, without waiting for source playback time.
         await new Promise(resolve => setTimeout(resolve, 0));
@@ -1676,14 +1680,14 @@ async function completeVideoExport(originalFile, driveStart, sourceStart = 0) {
   }
   outputDriveStart = driveStart;
   // Keep the video available even if the source audio format is unsupported.
-  showWorkProgress('音声を合成中…', null, 'finish');
+  showWorkProgress('mixingAudio', null, 'finish');
   try {
     const withAudio = await DriftAudio.addOriginalAudio(preparedMp4, originalFile, driveStart, v.duration, sourceStart);
     if (withAudio) preparedMp4 = withAudio;
-    message = withAudio ? '音声付きの動画を保存できます。' : '元動画に音声トラックがありません。動画を保存できます。';
+    message = withAudio ? 'withAudio' : 'noSourceAudio';
   } catch (error) {
     console.warn('Audio could not be added:', error);
-    message = '元動画の音声を合成できませんでした。無音の動画を保存できます。';
+    message = 'audioFailed';
   }
   return message;
 }
@@ -1797,7 +1801,7 @@ async function exportFrameByFrame(originalFile) {
       }
     };
 
-    showWorkProgress('動画を作成中…');
+    showWorkProgress('creatingVideo');
     const intro = prepareOutputIntro(canvas);
     await appendIntro(canvas, intro, animate);
     const driveStart = outputIndex / rate;
@@ -1811,20 +1815,20 @@ async function exportFrameByFrame(originalFile) {
         source = sample.canvas;
       }
       if (!source) throw new Error('No source video frame could be decoded');
-      if (index === 0) showWorkProgress('演出を描画中', 0, 'draw');
+      if (index === 0) showWorkProgress('drawingEffects', 0, 'draw');
       trackDriveFrame(index, time, source);
       const frame = renderer.prepare(time);
       renderer.paintRecording(ctx, frame, { source, copyPreview: true, introElapsed: time * 1000 });
       await session.addFrame(outputIndex++);
       index++;
       if (time >= nextProgressAt) {
-        showWorkProgress('演出を描画中', Math.round(index / frameCount * 100), 'draw');
+        showWorkProgress('drawingEffects', Math.round(index / frameCount * 100), 'draw');
         nextProgressAt = time + .2;
         await new Promise(resolve => setTimeout(resolve, 0));
       }
     }
     if (index !== frameCount) throw new Error('Input ended before all output frames were written');
-    showWorkProgress('動画を仕上げ中…', null, 'finish');
+    showWorkProgress('finishingVideo', null, 'finish');
     timeline.finish();
     trackDriveFrame = null;
 
@@ -1838,7 +1842,7 @@ async function exportFrameByFrame(originalFile) {
     await session.close();
     session = null;
     releaseCanvas(canvas);
-    progress.textContent = await completeVideoExport(originalFile, driveStart, sourceStart);
+    setUiText(progress, await completeVideoExport(originalFile, driveStart, sourceStart));
     return true;
   } finally {
     frameExportInProgress = false;
@@ -1922,7 +1926,7 @@ function openRealtimeRecorder(canvas, type, rate, openingFrame) {
 }
 
 async function exportInRealTime(originalFile) {
-  showWorkProgress('動画を作成中…');
+  showWorkProgress('creatingVideo');
   const rate = Number($('rate').value);
   const interval = 1 / rate;
   let trackDriveFrame = createDriveTracker(interval);
@@ -1989,7 +1993,7 @@ async function exportInRealTime(originalFile) {
             trackDriveFrame(time, v);
             lastSample = time;
             if (time >= nextProgressAt) {
-              showWorkProgress('演出を描画中', Math.round(time / v.duration * 100), 'draw');
+              showWorkProgress('drawingEffects', Math.round(time / v.duration * 100), 'draw');
               nextProgressAt = time + .2;
             }
           }
@@ -2025,11 +2029,11 @@ async function exportInRealTime(originalFile) {
       }, reject);
     });
     removeListeners();
-    showWorkProgress('動画を仕上げ中…', null, 'finish');
+    showWorkProgress('finishingVideo', null, 'finish');
     trackDriveFrame = null;
     timeline.finish();
 
-    let message = 'このブラウザではMP4を書き出せません。';
+    let message = 'unsupportedExport';
     if (exporter) {
       releaseIntroOverlay();
       await fadeTrailOut(exporter.canvas, rate);
@@ -2042,7 +2046,7 @@ async function exportInRealTime(originalFile) {
     if (!exporter && isStrobeSelected()) {
       await animateFrames(strobeFinishDuration(), rate, elapsed => draw(v.duration, strobeFinishOpacity(elapsed)));
     }
-    $('progress').textContent = message;
+    setUiText($('progress'), message);
     draw();
   } finally {
     removeListeners();
@@ -2134,7 +2138,7 @@ async function buildBackground() {
     for (let i = 0; i < count; i++) {
       await seek(Math.min(v.duration - .001, v.duration * (i + .5) / count));
       frames.push(grab());
-      showWorkProgress('背景を準備中', Math.round((i + 1) / count * 100), 'prepare', 0, 25);
+      showWorkProgress('preparingBackground', Math.round((i + 1) / count * 100), 'prepare', 0, 25);
       await new Promise(resolve => setTimeout(resolve, 0));
     }
     return combineBackgroundFrames(frames);
@@ -2158,7 +2162,7 @@ async function backtrackSelection(car, background) {
         if (point) positions.push(point);
         misses = point ? 0 : misses + 1;
         if (index === 1 || index % 5 === 0) {
-          showWorkProgress('選んだコマより前の車体を確認中', Math.round((1 - time / car.time) * 100), 'prepare', 25, 50);
+          showWorkProgress('checkingEarlierFrames', Math.round((1 - time / car.time) * 100), 'prepare', 25, 50);
         }
         // Without a recent car location, a moving background or another car can take over the search.
         if (time === 0 || misses >= 5) break;
@@ -2214,7 +2218,8 @@ async function fadeTrailOut(canvas, rate, { source = v, animate = animateFrames,
   } finally { releaseCanvas(lead); }
 }
 function paintModeLabel(ctx, labelWidths) {
-  const label = $('visualMode').selectedOptions[0]?.label;
+  const mode = $('visualMode').value;
+  const label = uiText(mode === 'auto' ? 'smoke' : mode);
   if (!label) return;
   const { width, height } = ctx.canvas;
   const size = Math.min(width, height);
@@ -2472,8 +2477,8 @@ $('analyze').onclick = async () => {
   const originalFile = activeEdit?.file ?? fileInput.files[0];
   if (!originalFile || !selectedCar) return;
 
-  $('progress').textContent = '';
-  $('saveStatus').textContent = '';
+  setUiText($('progress'), '');
+  setUiText($('saveStatus'), '');
   resetCameraTimeline();
   resetOutput();
   releaseIntroOverlay();
@@ -2485,17 +2490,17 @@ $('analyze').onclick = async () => {
   let finishedPhase = 'ready';
   try {
     state('');
-    showWorkProgress('動画を準備中…');
+    showWorkProgress('preparingVideo');
     scrollToPreview($('box'), 'instant');
     await holdPreparationPreview();
     await videoSource.reset();
     if (cachedBackground?.file !== originalFile) {
-      showWorkProgress('背景を準備中', 0, 'prepare', 0, 25);
+      showWorkProgress('preparingBackground', 0, 'prepare', 0, 25);
       cachedBackground = { file: originalFile, frame: await buildBackground() };
     }
     backgroundFrame = cachedBackground.frame;
     if (selectedCar.time > .05) {
-      showWorkProgress('選んだコマより前の車体を確認中', 0, 'prepare', 25, 50);
+      showWorkProgress('checkingEarlierFrames', 0, 'prepare', 25, 50);
       selectionPath = await backtrackSelection(selectedCar, backgroundFrame);
     }
     await loadCardWordmark();
@@ -2508,8 +2513,8 @@ $('analyze').onclick = async () => {
     console.error(error);
     resetOutput();
     finishedPhase = 'failed';
-    state('書き出しに失敗しました。もう一度お試しください。');
-    $('progress').textContent = '';
+    state('exportFailed');
+    setUiText($('progress'), '');
   } finally {
     $('analysisProgress').hidden = true;
     $('drawingEffect').hidden = true;
@@ -2531,8 +2536,8 @@ $('analyze').onclick = async () => {
     if (preparedMp4) {
       $('liveTrackingVectors').hidden = true;
       showOutputPreview();
-      $('outputPreviewStatus').textContent = $('progress').textContent;
-      $('progress').textContent = '';
+      copyUiText($('outputPreviewStatus'), $('progress'));
+      setUiText($('progress'), '');
       showCompletedVideo();
     } else {
       resetCameraTimeline();
@@ -2541,4 +2546,5 @@ $('analyze').onclick = async () => {
     draw();
   }
 };
+connectLanguageControl($('uiLanguage'));
 })();

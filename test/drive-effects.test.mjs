@@ -19,13 +19,14 @@ const perspectiveSource = readFileSync(new URL('../src/perspective.js', import.m
 const selectionSource = readFileSync(new URL('../src/car-selection.js', import.meta.url), 'utf8');
 const videoSourceScript = readFileSync(new URL('../src/video-source.js', import.meta.url), 'utf8');
 const driftAnalysisSource = readFileSync(new URL('../src/drift-analysis.js', import.meta.url), 'utf8');
+const i18nSource = readFileSync(new URL('../src/i18n.js', import.meta.url), 'utf8');
 const cameraTimelineSource = readFileSync(new URL('../src/camera-timeline.js', import.meta.url), 'utf8');
 const introCardSource = readFileSync(new URL('../src/intro-card.js', import.meta.url), 'utf8');
 const editHistorySource = readFileSync(new URL('../src/edit-history.js', import.meta.url), 'utf8');
 const appSource = readFileSync(new URL('../src/drift-dna.js', import.meta.url), 'utf8');
 
 function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSource, mockEditHistory, onCanvasDraw,
-  navigator = {} } = {}) {
+  navigator = {}, localStorage } = {}) {
   const video = {
     videoWidth: width, videoHeight: height, duration: 20, currentTime: 0, ended: false,
     addEventListener() {}, pause() {},
@@ -138,7 +139,9 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
     classList: { add() {}, remove() {}, toggle() {} },
     scrollIntoView() { scrollTargets.push(id); },
     focus() {},
-    setAttribute() {}, removeAttribute(name) { delete this[name]; },
+    setAttribute(name, value) { (this.attributes ??= {})[name] = value; },
+    getAttribute(name) { return this.attributes?.[name] ?? null; },
+    removeAttribute(name) { delete this[name]; if (this.attributes) delete this.attributes[name]; },
     getBoundingClientRect: () => ({ left: 0, top: 0, bottom: height, width, height }),
   };
   const outputVideo = element('outputVideo');
@@ -153,13 +156,18 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
   let nextVideoUrl = 0;
   const context = createContext({
     document: {
+      documentElement: { lang: 'ja' },
       getElementById: element,
+      querySelectorAll(selector) {
+        const name = selector.slice(1, -1);
+        return Object.values(elements).filter(node => node.getAttribute(name) !== null);
+      },
       createElement(tag) {
         if (tag === 'a') return { click() { downloads.push({ href: this.href, filename: this.download }); } };
         return createCanvas();
       },
     },
-    window: { innerHeight: height * 2, addEventListener(type, listener) { windowEvents.set(type, listener); } },
+    window: { localStorage, innerHeight: height * 2, addEventListener(type, listener) { windowEvents.set(type, listener); } },
     ResizeObserver: class { observe() {} },
     ImageData: class {
       constructor(data, width, height) { Object.assign(this, { data, width, height }); }
@@ -235,7 +243,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
       DriftSmoke, openRealtimeRecorder,
     };
   `;
-  runInContext([videoSourceScript, selectionSource, trackingSource, spriteSource, perspectiveSource, directorSource, driftAnalysisSource, cameraTimelineSource,
+  runInContext([i18nSource, videoSourceScript, selectionSource, trackingSource, spriteSource, perspectiveSource, directorSource, driftAnalysisSource, cameraTimelineSource,
     introCardSource, editHistorySource, 'Math.random = () => 0;', 'if (mockVideoSource) createVideoSource = () => mockVideoSource;',
     'if (mockEditHistory) createEditHistory = () => mockEditHistory;'].join('\n') + '\n' +
     appSource.replace(/\}\)\(\);\s*$/, hooks + '\n})();'), context);
@@ -508,17 +516,17 @@ test('drawing effect buttons open the matching settings and stay in sync with th
     app.element(id).setAttribute = (name, value) => { attributes[id] = value; };
   }
   assert.equal(app.element('analyzeEffect').textContent, '白煙で作成');
-  app.showWorkProgress('背景を準備中', 60, 'prepare', 0, 25);
+  app.showWorkProgress('preparingBackground', 60, 'prepare', 0, 25);
   assert.equal(title.textContent, '背景を準備中');
   assert.equal(bar.value, 15);
   assert.equal(panel['data-stage'], 'prepare');
   assert.equal(drawingControls.hidden, true);
-  app.showWorkProgress('車体を追跡中', 0, 'prepare', 50, 96);
+  app.showWorkProgress('trackingCar', 0, 'prepare', 50, 96);
   assert.equal(bar.value, 50);
-  app.showWorkProgress('動画を作成中…');
+  app.showWorkProgress('creatingVideo');
   assert.equal(bar.value, 50);
 
-  app.showWorkProgress('演出を描画中', 0, 'draw');
+  app.showWorkProgress('drawingEffects', 0, 'draw');
   assert.equal(drawingControls.hidden, false);
   assert.equal(panel['data-stage'], 'draw');
   assert.equal(bar.value, 100);
@@ -538,11 +546,34 @@ test('drawing effect buttons open the matching settings and stay in sync with th
   assert.equal(attributes.strobeQuickEffect, 'false');
   assert.equal(attributes.strobeTab, 'false');
 
-  app.showWorkProgress('動画を仕上げ中…', null, 'finish');
+  app.showWorkProgress('finishingVideo', null, 'finish');
   assert.equal(drawingControls.hidden, true);
   assert.equal(app.element('analysisProgressPercent').hidden, true);
   assert.equal(panel['data-stage'], 'finish');
   assert.equal(bar.value, 200);
+});
+
+test('switching languages updates existing labels and saves the choice', () => {
+  const stored = new Map();
+  const localStorage = { getItem: key => stored.get(key), setItem: (key, value) => stored.set(key, value) };
+  const app = createApp({ localStorage });
+  const language = app.element('uiLanguage');
+  const title = app.element('workProgressLabel');
+  const save = app.element('save');
+  save.setAttribute('data-i18n', 'save');
+  app.showWorkProgress('drawingEffects', 25, 'draw');
+  assert.equal(title.textContent, '演出を描画中');
+
+  language.value = 'en';
+  language.onchange();
+  assert.equal(title.textContent, 'Rendering effects');
+  assert.equal(save.textContent, 'Save video');
+  assert.equal(createApp({ localStorage }).element('uiLanguage').value, 'en');
+
+  language.value = 'ja';
+  language.onchange();
+  assert.equal(title.textContent, '演出を描画中');
+  assert.equal(save.textContent, '動画を保存');
 });
 
 test('the video viewer distinguishes a tap from a drag and restores selection on cancellation', async () => {
@@ -687,7 +718,7 @@ test('the source slider moves the selection frame without requiring a new video'
     const draws = frozenPreviewDraws;
     app.draw();
     assert.equal(frozenPreviewDraws, draws + 1);
-    app.showWorkProgress('演出を描画中', 0, 'draw');
+    app.showWorkProgress('drawingEffects', 0, 'draw');
     app.draw();
     assert.equal(frozenPreviewDraws, draws + 1);
     return new Blob(['result']);
