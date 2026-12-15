@@ -106,6 +106,9 @@ body {
 .controlSheet h2 { margin: 0 0 10px; font: 700 20px/1.4 var(--serif); }
 .controlSheet p { margin: 7px 0; color: var(--soft-ink); font-size: 13px; }
 .uploadActions, .saveActions { display: grid; gap: 8px; }
+.previousEditActions > button { flex: 1 1 11em; }
+.uploadActions p { margin: 0; text-align: center; }
+.uploadActions #uploadPrivacy { font-size: 12px; }
 .editorOptions, .saveActions { margin-top: 10px; }
 #analyze {
   width: 100%;
@@ -134,16 +137,8 @@ body {
   border-radius: 50%;
   background: var(--stamp);
 }
-#setupStatus { margin: 0 0 10px; }
+#setupStatus { margin: 0; padding: 8px 14px; color: var(--sheet); }
 #setupStatus:empty { display: none; }
-.statusInViewer {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
 
 .toolDetails {
   border-bottom: 1px solid var(--line);
@@ -293,12 +288,14 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 #box, #outputPreview { scroll-margin-top: 10px; }
 #box:focus, #outputPreview:focus { outline: none; }
 .analysisProgress {
+  --progress-ink: var(--ink);
   margin: 6px 8px 0;
   padding: 9px 12px 11px;
   border-radius: 8px;
   background: var(--sheet);
   color: var(--ink);
 }
+.analysisProgress[data-stage="draw"], .analysisProgress[data-stage="finish"] { --progress-ink: var(--stamp); }
 .analysisProgressLabel {
   display: flex;
   justify-content: space-between;
@@ -306,20 +303,48 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
+.workProgressTrack {
+  position: relative;
+  margin-top: 5px;
+}
+.workProgressTrack::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  width: 2px;
+  left: calc(50% - 1px);
+  background: var(--sheet);
+  pointer-events: none;
+}
 .analysisProgress progress {
   display: block;
   width: 100%;
   height: 8px;
-  margin-top: 5px;
   overflow: hidden;
   border: 0;
   border-radius: 4px;
   appearance: none;
   background: var(--line);
+  accent-color: var(--progress-ink);
 }
 .analysisProgress progress::-webkit-progress-bar { background: var(--line); }
-.analysisProgress progress::-webkit-progress-value { background: var(--stamp); }
-.analysisProgress progress::-moz-progress-bar { background: var(--stamp); }
+.analysisProgress progress::-webkit-progress-value { background: var(--progress-ink); transition: background-color .25s; }
+.analysisProgress progress::-moz-progress-bar { background: var(--progress-ink); transition: background-color .25s; }
+.workProgressStages {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 3px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--soft-ink);
+  font-size: 11px;
+  text-align: center;
+}
+.workProgressStages [aria-current="step"] { color: var(--progress-ink); font-weight: 700; }
+@media (prefers-reduced-motion: reduce) {
+  .analysisProgress progress::-webkit-progress-value { transition: none; }
+  .analysisProgress progress::-moz-progress-bar { transition: none; }
+}
 .drawingEffect {
   margin-top: 8px;
   font-size: 12px;
@@ -374,22 +399,6 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
   color: var(--ink);
   font: 650 clamp(14px, 3vw, 18px)/1.4 var(--serif);
   text-align: center;
-}
-.selectionHint {
-  position: absolute;
-  z-index: 1;
-  top: 12px;
-  left: 50%;
-  translate: -50%;
-  max-width: calc(100% - 20px);
-  padding: 6px 13px;
-  border-radius: 999px;
-  background: #21211eea;
-  color: #fffaf0;
-  font-size: 13px;
-  font-weight: 650;
-  text-align: center;
-  pointer-events: none;
 }
 
 #overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }

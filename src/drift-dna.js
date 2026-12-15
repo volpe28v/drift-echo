@@ -1,8 +1,6 @@
 (()=>{const $=id=>document.getElementById(id),v=$('video'),ov=$('overlay'),o=ov.getContext('2d'),cv=document.createElement('canvas'),cx=cv.getContext('2d',{willReadFrequently:true}),pendingVideoFrames=new Set(),nativeVideoFrameCallback=v.requestVideoFrameCallback?.bind(v);if(nativeVideoFrameCallback)v.requestVideoFrameCallback=callback=>{let id=nativeVideoFrameCallback((...args)=>{pendingVideoFrames.delete(id);callback(...args)});pendingVideoFrames.add(id);return id};const clearPendingVideoFrames=()=>{pendingVideoFrames.forEach(id=>v.cancelVideoFrameCallback?.(id));pendingVideoFrames.clear()};let roi=null,backgroundFrame=null,backgroundSurface=null,introOverlay=null;
-function state(message, shownInViewer = false) {
-  const status = $('setupStatus');
-  status.textContent = message;
-  status.classList.toggle('statusInViewer', shownInViewer);
+function state(message) {
+  $('setupStatus').textContent = message;
 }
 function size(){let r=v.getBoundingClientRect(),box=$('box').getBoundingClientRect();ov.width=Math.round(r.width*devicePixelRatio);ov.height=Math.round(r.height*devicePixelRatio);ov.style.width=r.width+'px';ov.style.height=r.height+'px';ov.style.left=(r.left-box.left)+'px';ov.style.top=(r.top-box.top)+'px';ov.style.right='auto';ov.style.bottom='auto';o.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);draw()}
 function selectionPoint(event) {
@@ -12,6 +10,11 @@ function selectionPoint(event) {
 }
 function screen(p){let r=ov.getBoundingClientRect();return{x:p.x/v.videoWidth*r.width,y:p.y/v.videoHeight*r.height}}
 const videoSource = createVideoSource(v);
+const editHistory = createEditHistory(window);
+const historyAnalysisVersion = 1;
+const historyBackgroundVersion = 1;
+let activeEdit;
+const pendingEditSaves = new Map();
 let workspacePhase = 'empty';
 let showingOutput = false;
 let preparedMp4 = null;
@@ -38,9 +41,13 @@ let groundGuide = [];
 let groundProjection = null;
 let groundMarker = null;
 let groundAngleSet = false;
+let groundAngleEstimated = false;
 let driveTrack = null;
 let cameraSchedule = null;
 let frameExportInProgress = false;
+let preparationPreview = null;
+let workStage;
+let workProgressPosition = 0;
 const smokeTextures = new Map();
 
 function isAutoSelected() {
@@ -409,7 +416,14 @@ function strobeFinishOpacity(elapsed) {
 }
 
 function draw(mediaTime, opacity = 1) {
-  if (frameExportInProgress || !v.videoWidth) return;
+  if (!v.videoWidth) return;
+  if (workStage === 'prepare' && preparationPreview) {
+    o.clearRect(0, 0, ov.width, ov.height);
+    o.drawImage(preparationPreview, 0, 0, ov.width / devicePixelRatio, ov.height / devicePixelRatio);
+    paintSelectionBox(selectedCar.box);
+    return;
+  }
+  if (frameExportInProgress) return;
   o.clearRect(0, 0, ov.width, ov.height);
   if (isExporting()) {
     const time = typeof mediaTime === 'number' ? mediaTime : v.currentTime;
@@ -455,7 +469,11 @@ function draw(mediaTime, opacity = 1) {
   }
 
   if (!roi || (roi === selectedCar?.box && !viewingSelectedFrame())) return;
-  if (roi === selectedCar?.box) {
+  paintSelectionBox(roi);
+}
+
+function paintSelectionBox(box) {
+  if (box === selectedCar?.box) {
     const corrected = selectedCar.groundRectangle;
     const raw = selectedCar.detectedRectangle;
     const rectangle = corrected ? { corners: corrected.corners, orientationCandidate: corrected.usable }
@@ -467,7 +485,7 @@ function draw(mediaTime, opacity = 1) {
       return;
     }
   }
-  const a = screen(roi), b = screen({ x: roi.x + roi.w, y: roi.y + roi.h });
+  const a = screen(box), b = screen({ x: box.x + box.w, y: box.y + box.h });
   o.save();
   o.strokeStyle = '#b7ff3c';
   o.lineWidth = 2;
@@ -480,6 +498,7 @@ $('file').onchange = async event => {
   const fileInput = event.target;
   const file = fileInput.files[0];
   if (!file || isExporting()) return;
+  const edit = activeEdit = { file };
   workspacePhase = 'loading';
   showingOutput = false;
   resetCameraTimeline();
@@ -508,7 +527,7 @@ $('file').onchange = async event => {
   const signal = videoSource.signal;
   try {
     await loading;
-    if (signal?.aborted) return;
+    if (signal?.aborted || activeEdit !== edit) return;
     try {
       const frame = grabSelectionFrame();
       applyEstimatedGroundAngle(frame);
@@ -520,15 +539,37 @@ $('file').onchange = async event => {
     $('studio').style.setProperty('--video-aspect', String(v.videoWidth / v.videoHeight));
     $('empty').classList.add('hidden');
     v.classList.remove('hidden');
-    workspacePhase = 'ready';
-    showCarSelection();
     $('sourceTime').max = String(Math.max(0, v.duration - .001));
     updateSourceTime();
+    state('前回の編集を確認中…');
+    await pendingEditSaves.get(file.size);
+    if (signal?.aborted || activeEdit !== edit) return;
+    try {
+      const remembered = await editHistory.find(file, signal);
+      edit.id = remembered?.id;
+      edit.previous = remembered?.record;
+    } catch (error) {
+      if (error.name !== 'AbortError') console.warn('Could not open the previous edit:', error);
+    }
+    if (signal?.aborted || activeEdit !== edit) return;
+    const previous = edit.previous;
+    const canRestore = previous?.selection && previous.effects && previous.tilt &&
+      previous.width === v.videoWidth && previous.height === v.videoHeight;
+    if (canRestore) {
+      workspacePhase = 'history';
+      state('');
+      ready();
+      $('restoreEdit').focus({ preventScroll: true });
+    } else {
+      edit.previous = null;
+      workspacePhase = 'ready';
+      showCarSelection();
+      $('box').focus({ preventScroll: true });
+    }
     size();
-    $('box').focus({ preventScroll: true });
     scrollToPreview($('box'));
   } catch (error) {
-    if (signal?.aborted) return;
+    if (signal?.aborted || activeEdit !== edit) return;
     console.warn(error);
     workspacePhase = 'empty';
     ready();
@@ -570,7 +611,7 @@ $('sourceTime').oninput = event => {
   const time = Number(event.target.value);
   if (time !== v.currentTime) v.currentTime = time;
   updateSourceTime(time);
-  ready();
+  showCarSelection();
   draw();
 };
 
@@ -580,7 +621,9 @@ let pendingCarSelection = null;
 const selectionDragThreshold = 8;
 
 function showCarSelection() {
-  state(selectedCar ? '車体を選択しました。' : '車の中央をタップするか、ドラッグで囲んでください。', !selectedCar);
+  if (!selectedCar) state('車体の中央をタップしてください。');
+  else if (viewingSelectedFrame()) state('車体を選択しました。');
+  else state('このコマの車体をタップすると、選び直せます。');
   ready();
 }
 
@@ -589,12 +632,13 @@ function ready() {
   $('sourceView').hidden = showingOutput;
   $('outputView').hidden = !showingOutput;
   $('uploadActions').hidden = workspacePhase !== 'empty';
-  $('editorActions').hidden = workspacePhase === 'empty' || workspacePhase === 'loading';
+  const choosingHistory = workspacePhase === 'history' || workspacePhase === 'restoring';
+  $('previousEdit').hidden = workspacePhase !== 'history';
+  $('editorActions').hidden = workspacePhase === 'empty' || workspacePhase === 'loading' || choosingHistory;
   $('replaceVideo').hidden = workspacePhase === 'empty' || isExporting();
   $('returnToOutput').hidden = !outputUrl || showingOutput;
-  $('sourceSeek').hidden = workspacePhase === 'empty' || workspacePhase === 'loading' || isExporting();
+  $('sourceSeek').hidden = workspacePhase === 'empty' || workspacePhase === 'loading' || choosingHistory || isExporting();
   $('sourceTime').disabled = !canSelectCar();
-  $('selectionHint').hidden = !selectable || viewingSelectedFrame();
   $('box').classList.toggle('calibrate', canSelectCar());
   $('groundAngle').disabled = !selectable;
   $('file').disabled = isExporting();
@@ -608,6 +652,7 @@ function ready() {
 }
 
 function showGroundAngle(angle, estimated = false) {
+  groundAngleEstimated = estimated;
   $('groundAngleValue').textContent = `${angle}°${estimated ? '（自動）' : ''}`;
   const degrees = angle ? `${angle}度` : '0度（補正なし）';
   $('groundAngle').setAttribute('aria-valuetext', estimated ? `${degrees}、自動推定` : degrees);
@@ -641,7 +686,80 @@ $('groundAngle').oninput = () => {
   refreshSelectedCarRectangle();
   draw();
 };
-$('replaceVideo').onclick = () => $('file').click();
+$('replaceVideo').onclick = () => {
+  const input = $('file');
+  // Browsers otherwise ignore selecting the same file twice in a row.
+  input.value = '';
+  input.click();
+};
+
+function reusePreviousBackground(edit) {
+  const background = edit.previous?.background;
+  if (background?.version === historyBackgroundVersion && background.frame?.p && background.frame?.noise) {
+    cachedBackground = { file: edit.file, frame: background.frame };
+  }
+}
+
+$('startFreshEdit').onclick = () => {
+  if (workspacePhase !== 'history') return;
+  reusePreviousBackground(activeEdit);
+  activeEdit.previous = null;
+  applyEditEffects(defaultEditEffects);
+  workspacePhase = 'ready';
+  showCarSelection();
+  $('box').focus({ preventScroll: true });
+};
+
+$('restoreEdit').onclick = async () => {
+  if (workspacePhase !== 'history') return;
+  const edit = activeEdit;
+  const { selection, effects, tilt, marker } = edit.previous;
+  const signal = videoSource.signal;
+  workspacePhase = 'restoring';
+  state('前回の設定を読み込み中…');
+  ready();
+  try {
+    await videoSource.seek(selection.time, signal);
+    if (signal?.aborted || activeEdit !== edit) return;
+    const sprite = restoreSelectionSprite(selection);
+    groundMarker = marker;
+    setGroundAngle(tilt.degrees, tilt.estimated);
+    groundAngleSet = tilt.confirmed;
+    reusePreviousBackground(edit);
+    applyEditEffects(effects);
+    workspacePhase = 'ready';
+    confirmCar(selection.box, selection.heading, selection.shape.length, selection.shape,
+      sprite, selection.cropOrigin, selection.mask);
+    selectedCar.time = selection.time;
+    updateSourceTime();
+    state('前回の設定を反映しました。');
+    $('analyze').focus({ preventScroll: true });
+  } catch (error) {
+    if (signal?.aborted || activeEdit !== edit) return;
+    console.warn('Could not restore the previous edit:', error);
+    workspacePhase = 'ready';
+    ready();
+    state('前回の設定を復元できませんでした。車体をタップしてください。');
+  }
+};
+
+function restoreSelectionSprite({ sprite, mask, cropOrigin }) {
+  if (!sprite || !mask || !cropOrigin) return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = mask.w;
+  canvas.height = mask.h;
+  try {
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(v, cropOrigin.x, cropOrigin.y, sprite.w, sprite.h, 0, 0, mask.w, mask.h);
+    const image = ctx.getImageData(0, 0, mask.w, mask.h);
+    for (let i = 0; i < mask.p.length && i < mask.w * mask.h; i++) image.data[i * 4 + 3] = mask.p[i] ? 235 : 0;
+    ctx.putImageData(image, 0, 0);
+    return { ...sprite, canvas };
+  } catch (error) {
+    releaseCanvas(canvas);
+    throw error;
+  }
+}
 
 function refreshSelectedCarRectangle() {
   if (!selectedCar) return;
@@ -691,7 +809,7 @@ function confirmCar(box, heading, length, shape, sprite, cropOrigin, mask, frame
   releaseSelectedCar(selectedCar);
   cachedDriveAnalysis = null;
   selectedCar = {
-    box: { ...box }, heading, sprite, mask, time: v.currentTime,
+    box: { ...box }, heading, sprite, mask, cropOrigin, time: v.currentTime,
     detectedRectangle: fitCarRectangle(sprite, mask, length), groundWorkspace: {},
     introSprite: sprite && cropOrigin ? captureIntroSprite(v, sprite, cropOrigin.x, cropOrigin.y) : null,
     shape: { length, breadth: shape?.breadth ?? Math.min(box.w, box.h, length * .72) },
@@ -732,7 +850,7 @@ async function detectCarAt(tap) {
     workspacePhase = priorPhase;
     if (!car) {
       ready();
-      state('輪郭を見つけられませんでした。車体をタップし直すか、ドラッグで囲んでください。');
+      state('車体を見つけられませんでした。車体全体をドラッグで囲んでください。');
       return;
     }
     const s = reference.scale;
@@ -749,7 +867,7 @@ async function detectCarAt(tap) {
     console.warn(error);
     workspacePhase = priorPhase;
     ready();
-    state('前後の画像を読み込めませんでした。車体をタップし直すか、ドラッグで囲んでください。');
+    state('車体を自動で選べませんでした。車体全体をドラッグで囲んでください。');
   }
 }
 
@@ -1100,6 +1218,31 @@ $('strobeTime').oninput = event => {
   draw();
 };
 selectVisualMode($('visualMode').value);
+
+const editEffectSliders = ['trailLen', 'trailDensity', 'strobeLen', 'strobeTime', 'chaseCount', 'chaseDist',
+  'smokeAmount', 'smokeSensitivity'];
+
+function readEditEffects() {
+  return {
+    mode: $('visualMode').value,
+    smokeColor: smokeColor.value,
+    autoZoom: isAutoZoomEnabled(),
+    sliders: Object.fromEntries(editEffectSliders.map(id => [id, $(id).value])),
+  };
+}
+
+const defaultEditEffects = readEditEffects();
+
+function applyEditEffects(effects) {
+  for (const id of editEffectSliders) {
+    const input = $(id);
+    input.value = effects.sliders[id];
+    input.oninput({ target: input });
+  }
+  smokeColor.value = effects.smokeColor;
+  $('autoZoom').checked = effects.autoZoom;
+  selectVisualMode(effects.mode);
+}
 $('png').onclick=()=>{let c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;let z=c.getContext('2d');z.drawImage(v,0,0);paintAfterimages(z,v.currentTime);download(new Promise(r=>c.toBlob(r,'image/png')),'drift-afterimage.png')};
 function resetOutput() {
   preparedMp4 = null;
@@ -1202,7 +1345,7 @@ $('adjustOutput').onclick = () => {
   if (!outputUrl) return;
   outputVideo.pause();
   showingOutput = false;
-  state('車体を選択しました。');
+  state('設定を変えたら「この設定で作り直す」を押してください。');
   ready();
   size();
   $('analyze').focus({ preventScroll: true });
@@ -1226,12 +1369,17 @@ $('webm').onclick = async () => {
     if (navigator.canShare(data)) {
       sharingOutputUrl = url;
       ready();
+      status.textContent = '開いたメニューで動画の保存先を選んでください。';
       try {
         await navigator.share(data);
         if (outputUrl === url) status.textContent = '選択した保存先で動画を確認してください。';
         return;
       } catch (error) {
-        if (error.name === 'AbortError' || outputUrl !== url) return;
+        if (outputUrl !== url) return;
+        if (error.name === 'AbortError') {
+          status.textContent = '';
+          return;
+        }
       } finally {
         if (sharingOutputUrl === url) sharingOutputUrl = null;
         ready();
@@ -1356,17 +1504,34 @@ function createDriveTracker(interval, { analysisOnly = false } = {}) {
   };
 }
 
-function showWorkProgress(message, value = null, drawing = false) {
+const workStages = { prepare: 'workStagePrepare', draw: 'workStageDraw' };
+
+function showWorkProgress(message, value = null, stage = 'prepare', from = 0, to = 100) {
+  const panel = $('analysisProgress');
+  if (stage !== workStage) {
+    if (stage === 'prepare') workProgressPosition = 0;
+    const visibleStage = stage === 'finish' ? 'draw' : stage;
+    for (const [name, id] of Object.entries(workStages)) {
+      if (name === visibleStage) $(id).setAttribute('aria-current', 'step');
+      else $(id).removeAttribute('aria-current');
+    }
+    panel.setAttribute('data-stage', stage);
+    workStage = stage;
+    if (stage === 'prepare' && preparationPreview) draw();
+  }
   const label = $('workProgressLabel');
   if (label.textContent !== message) label.textContent = message;
   const bar = $('analysisProgressBar');
   const percent = $('analysisProgressPercent');
-  if (value === null) bar.removeAttribute('value');
-  else bar.value = value;
+  const position = stage === 'prepare' ? from + (to - from) * (value ?? 0) / 100
+    : stage === 'draw' ? 100 + (value ?? 0) : 200;
+  workProgressPosition = Math.max(workProgressPosition, position);
+  bar.value = workProgressPosition;
+  bar.setAttribute('aria-valuetext', value === null ? message : `${message} ${value}%`);
   percent.hidden = value === null;
   if (value !== null) percent.textContent = `${value}%`;
-  $('drawingEffect').hidden = !drawing;
-  $('analysisProgress').hidden = false;
+  $('drawingEffect').hidden = stage !== 'draw';
+  panel.hidden = false;
 }
 
 async function analyzeSourceFrames(session, frameCount, rate) {
@@ -1376,7 +1541,7 @@ async function analyzeSourceFrames(session, frameCount, rate) {
   const frames = new Map();
   let index = 0, lastTimestamp, lastCanvas;
   let nextProgressAt = performance.now();
-  showWorkProgress('走行を分析中', 0);
+  showWorkProgress('車体を追跡中', 0, 'prepare', 50, 96);
   try {
     for await (const decoded of session.frames(frameCount, { width, height })) {
       if (decoded && decoded.timestamp !== lastTimestamp) {
@@ -1387,7 +1552,7 @@ async function analyzeSourceFrames(session, frameCount, rate) {
       index++;
       const now = performance.now();
       if (now >= nextProgressAt) {
-        showWorkProgress('走行を分析中', Math.min(99, Math.round(index / frameCount * 100)));
+        showWorkProgress('車体を追跡中', Math.min(99, Math.round(index / frameCount * 100)), 'prepare', 50, 96);
         nextProgressAt = now + 100;
         // Yield for status painting, without waiting for source playback time.
         await new Promise(resolve => setTimeout(resolve, 0));
@@ -1403,7 +1568,6 @@ async function analyzeSourceFrames(session, frameCount, rate) {
     }
     return frames;
   } finally {
-    $('analysisProgress').hidden = true;
     releaseCanvas(lastCanvas);
   }
 }
@@ -1418,10 +1582,52 @@ async function getDriveAnalysis(file, session, frameCount, rate) {
   }
   cachedDriveAnalysis = null;
   const car = selectedCar;
-  const frames = await analyzeSourceFrames(session, frameCount, rate);
+  const key = driveAnalysisKey(car, tilt, frameCount, rate, sourceStart);
+  const previous = activeEdit?.file === file ? activeEdit.previous?.analysis : null;
+  const frames = previous?.version === historyAnalysisVersion && previous.key === key && previous.frames?.size
+    ? previous.frames : await analyzeSourceFrames(session, frameCount, rate);
   // These entries contain tracking and effect inputs without decoded images or sprites.
   cachedDriveAnalysis = { file, car, tilt, frameCount, rate, sourceStart, frames };
   return frames;
+}
+
+function driveAnalysisKey(car, tilt, frameCount, rate, sourceStart) {
+  const { box, shape, heading, time, groundRectangle } = car;
+  const orientation = groundRectangle?.usable ? [groundRectangle.heading, groundRectangle.length] : null;
+  return JSON.stringify([time, box.x, box.y, box.w, box.h, shape.length, shape.breadth, heading,
+    orientation, tilt, frameCount, rate, sourceStart]);
+}
+
+function rememberFinishedEdit(file) {
+  const edit = activeEdit;
+  if (edit?.file !== file) return;
+  const car = selectedCar;
+  const { time, box, shape, heading, mask, cropOrigin } = car;
+  const { x, y, w, h } = car.sprite ?? {};
+  const degrees = Number($('groundAngle').value) || 0;
+  const cached = cachedDriveAnalysis;
+  const analysis = cached?.file === file && cached.car === car && cached.tilt === degrees ? {
+    version: historyAnalysisVersion,
+    key: driveAnalysisKey(car, degrees, cached.frameCount, cached.rate, cached.sourceStart),
+    frames: cached.frames,
+  } : null;
+  const record = {
+    width: v.videoWidth,
+    height: v.videoHeight,
+    selection: { time, box, shape, heading, mask, cropOrigin, sprite: car.sprite && { x, y, w, h } },
+    tilt: { degrees, estimated: groundAngleEstimated, confirmed: groundAngleSet },
+    marker: groundMarker,
+    effects: readEditEffects(),
+    analysis,
+    background: cachedBackground?.file === file
+      ? { version: historyBackgroundVersion, frame: cachedBackground.frame } : null,
+  };
+  const saving = Promise.resolve(pendingEditSaves.get(file.size))
+    .then(() => editHistory.save(file, edit.id, record))
+    .then(id => { if (id) edit.id = id; })
+    .catch(error => console.warn('Could not save this edit locally:', error))
+    .finally(() => { if (pendingEditSaves.get(file.size) === saving) pendingEditSaves.delete(file.size); });
+  pendingEditSaves.set(file.size, saving);
 }
 
 function correctedImageDirections(correction, observation, projection) {
@@ -1470,7 +1676,7 @@ async function completeVideoExport(originalFile, driveStart, sourceStart = 0) {
   }
   outputDriveStart = driveStart;
   // Keep the video available even if the source audio format is unsupported.
-  showWorkProgress('音声を合成中…');
+  showWorkProgress('音声を合成中…', null, 'finish');
   try {
     const withAudio = await DriftAudio.addOriginalAudio(preparedMp4, originalFile, driveStart, v.duration, sourceStart);
     if (withAudio) preparedMp4 = withAudio;
@@ -1597,7 +1803,6 @@ async function exportFrameByFrame(originalFile) {
     const driveStart = outputIndex / rate;
     let index = 0, nextProgressAt = 0;
     let source = null;
-    showWorkProgress('走行を描画中', 0, true);
     for await (const sample of session.frames(frameCount)) {
       if (index >= frameCount) break;
       await paceFrame();
@@ -1606,19 +1811,20 @@ async function exportFrameByFrame(originalFile) {
         source = sample.canvas;
       }
       if (!source) throw new Error('No source video frame could be decoded');
+      if (index === 0) showWorkProgress('演出を描画中', 0, 'draw');
       trackDriveFrame(index, time, source);
       const frame = renderer.prepare(time);
       renderer.paintRecording(ctx, frame, { source, copyPreview: true, introElapsed: time * 1000 });
       await session.addFrame(outputIndex++);
       index++;
       if (time >= nextProgressAt) {
-        showWorkProgress('走行を描画中', Math.round(index / frameCount * 100), true);
+        showWorkProgress('演出を描画中', Math.round(index / frameCount * 100), 'draw');
         nextProgressAt = time + .2;
         await new Promise(resolve => setTimeout(resolve, 0));
       }
     }
     if (index !== frameCount) throw new Error('Input ended before all output frames were written');
-    showWorkProgress('動画を仕上げ中…');
+    showWorkProgress('動画を仕上げ中…', null, 'finish');
     timeline.finish();
     trackDriveFrame = null;
 
@@ -1748,7 +1954,6 @@ async function exportInRealTime(originalFile) {
       await appendIntro(canvas, intro);
     }
 
-    showWorkProgress('走行を描画中', 0, true);
     await new Promise((resolve, reject) => {
       const onError = () => reject(v.error || new Error('Video playback failed'));
       let playbackTimer;
@@ -1784,7 +1989,7 @@ async function exportInRealTime(originalFile) {
             trackDriveFrame(time, v);
             lastSample = time;
             if (time >= nextProgressAt) {
-              showWorkProgress('走行を描画中', Math.round(time / v.duration * 100), true);
+              showWorkProgress('演出を描画中', Math.round(time / v.duration * 100), 'draw');
               nextProgressAt = time + .2;
             }
           }
@@ -1820,7 +2025,7 @@ async function exportInRealTime(originalFile) {
       }, reject);
     });
     removeListeners();
-    showWorkProgress('動画を仕上げ中…');
+    showWorkProgress('動画を仕上げ中…', null, 'finish');
     trackDriveFrame = null;
     timeline.finish();
 
@@ -1929,7 +2134,7 @@ async function buildBackground() {
     for (let i = 0; i < count; i++) {
       await seek(Math.min(v.duration - .001, v.duration * (i + .5) / count));
       frames.push(grab());
-      showWorkProgress('背景を準備中', Math.round((i + 1) / count * 100));
+      showWorkProgress('背景を準備中', Math.round((i + 1) / count * 100), 'prepare', 0, 25);
       await new Promise(resolve => setTimeout(resolve, 0));
     }
     return combineBackgroundFrames(frames);
@@ -1953,7 +2158,7 @@ async function backtrackSelection(car, background) {
         if (point) positions.push(point);
         misses = point ? 0 : misses + 1;
         if (index === 1 || index % 5 === 0) {
-          showWorkProgress('選んだコマより前の車体を確認中', Math.round((1 - time / car.time) * 100));
+          showWorkProgress('選んだコマより前の車体を確認中', Math.round((1 - time / car.time) * 100), 'prepare', 25, 50);
         }
         // Without a recent car location, a moving background or another car can take over the search.
         if (time === 0 || misses >= 5) break;
@@ -2243,10 +2448,28 @@ function scrollToPreview(element, behavior = 'smooth') {
   element.scrollIntoView({ behavior: reduceMotion ? 'instant' : behavior, block: 'start' });
 }
 
+async function holdPreparationPreview() {
+  let preview;
+  try {
+    v.pause();
+    if (Math.abs(v.currentTime - selectedCar.time) > .001) await videoSource.seek(selectedCar.time);
+    preview = document.createElement('canvas');
+    preview.width = Math.min(960, v.videoWidth);
+    preview.height = Math.round(v.videoHeight * preview.width / v.videoWidth);
+    preview.getContext('2d').drawImage(v, 0, 0, preview.width, preview.height);
+    preparationPreview = preview;
+    draw();
+  } catch (error) {
+    releaseCanvas(preview);
+    preparationPreview = null;
+    console.warn('Could not hold the selected frame for the preview:', error);
+  }
+}
+
 $('analyze').onclick = async () => {
   if (!canSelectCar() || selectionGesture || $('analyze').disabled) return;
   const fileInput = $('file');
-  const originalFile = fileInput.files[0];
+  const originalFile = activeEdit?.file ?? fileInput.files[0];
   if (!originalFile || !selectedCar) return;
 
   $('progress').textContent = '';
@@ -2255,6 +2478,7 @@ $('analyze').onclick = async () => {
   resetOutput();
   releaseIntroOverlay();
   driveTrack = null;
+  workStage = undefined;
   workspacePhase = 'exporting';
   ready();
   clearPendingVideoFrames();
@@ -2263,19 +2487,23 @@ $('analyze').onclick = async () => {
     state('');
     showWorkProgress('動画を準備中…');
     scrollToPreview($('box'), 'instant');
+    await holdPreparationPreview();
     await videoSource.reset();
     if (cachedBackground?.file !== originalFile) {
-      showWorkProgress('背景を準備中', 0);
+      showWorkProgress('背景を準備中', 0, 'prepare', 0, 25);
       cachedBackground = { file: originalFile, frame: await buildBackground() };
     }
     backgroundFrame = cachedBackground.frame;
     if (selectedCar.time > .05) {
-      showWorkProgress('選んだコマより前の車体を確認中', 0);
+      showWorkProgress('選んだコマより前の車体を確認中', 0, 'prepare', 25, 50);
       selectionPath = await backtrackSelection(selectedCar, backgroundFrame);
     }
     await loadCardWordmark();
     await analyzeAndExport(originalFile);
-    if (preparedMp4) finishedPhase = 'complete';
+    if (preparedMp4) {
+      finishedPhase = 'complete';
+      rememberFinishedEdit(originalFile);
+    }
   } catch (error) {
     console.error(error);
     resetOutput();
@@ -2285,6 +2513,8 @@ $('analyze').onclick = async () => {
   } finally {
     $('analysisProgress').hidden = true;
     $('drawingEffect').hidden = true;
+    releaseCanvas(preparationPreview);
+    preparationPreview = null;
     selectionPath = [];
     releaseAnalysisImages();
     releaseIntroOverlay();

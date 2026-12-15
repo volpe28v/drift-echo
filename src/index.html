@@ -37,14 +37,20 @@
   </div>
   <video id="video" class="hidden" playsinline preload="auto"></video>
   <canvas id="overlay" aria-hidden="true"></canvas>
-  <span id="selectionHint" class="selectionHint" aria-hidden="true" hidden>車体をタップ、またはドラッグで囲む</span>
 </div>
+<p class="status" id="setupStatus" role="status"></p>
 <div id="analysisProgress" class="analysisProgress" hidden>
   <div class="analysisProgressLabel">
     <label id="workProgressLabel" for="analysisProgressBar" aria-live="polite"></label>
     <span id="analysisProgressPercent" aria-hidden="true">0%</span>
   </div>
-  <progress id="analysisProgressBar" max="100" value="0"></progress>
+  <div class="workProgressTrack">
+    <progress id="analysisProgressBar" max="200" value="0"></progress>
+  </div>
+  <ol class="workProgressStages" aria-label="作成の工程">
+    <li id="workStagePrepare">準備</li>
+    <li id="workStageDraw">描画</li>
+  </ol>
   <div id="drawingEffect" class="drawingEffect" hidden>
     <div id="drawingEffectLabel">描画中も演出を変えられます</div>
     <div class="drawingEffectButtons" role="group" aria-labelledby="drawingEffectLabel">
@@ -59,15 +65,23 @@
   <label for="sourceTime">車体を選ぶ位置</label>
   <input id="sourceTime" type="range" min="0" max="0" step="any" value="0" disabled>
   <span id="sourceTimeValue" class="value">0:00.0</span>
-  <label for="groundAngle">真上からの傾き</label>
+  <label for="groundAngle">傾き補正（任意）</label>
   <input id="groundAngle" type="range" min="0" max="75" step="1" value="0" aria-valuetext="0度（補正なし）" disabled>
   <span id="groundAngleValue" class="value">0°</span>
-  <p id="groundAnglePrompt" role="status" hidden>斜めから撮った動画は、緑の枠が車体に沿うように傾きを調整してください。</p>
+  <p id="groundAnglePrompt" role="status" hidden>斜めから撮った動画は、緑の枠が車体に沿うように調整できます。</p>
 </div>
 <div class="controlSheet">
-<p class="status" id="setupStatus" role="status"></p>
+<section id="previousEdit" aria-labelledby="previousEditTitle" hidden>
+  <h2 id="previousEditTitle">前回の編集が見つかりました</h2>
+  <div class="row previousEditActions">
+    <button id="restoreEdit" class="primary" type="button">前回の設定を使う</button>
+    <button id="startFreshEdit" type="button">最初から設定</button>
+  </div>
+</section>
 <div id="uploadActions" class="uploadActions">
-  <label class="fileLabel primary">動画を選ぶ<input id="file" type="file" accept="video/mp4,video/quicktime,video/*"></label>
+  <p>カメラを固定し、車体が見えるように撮った動画がおすすめです。</p>
+  <label class="fileLabel primary">動画を選ぶ<input id="file" type="file" accept="video/mp4,video/quicktime,video/*" aria-describedby="uploadPrivacy"></label>
+  <p id="uploadPrivacy">動画は端末内で処理されます。</p>
 </div>
 <div id="progress" class="status" role="status"></div>
 <div id="editorActions" hidden>
@@ -171,7 +185,7 @@
   <div id="outputPreviewStatus" class="status" role="status"></div>
 <div class="row saveActions">
   <button id="webm" type="button" class="primary" disabled>動画を保存</button>
-  <button id="adjustOutput" type="button" hidden>再調整する</button>
+  <button id="adjustOutput" type="button" hidden>設定を調整して作り直す</button>
   <span hidden><button id="csv" disabled>CSV</button><button id="png" disabled>PNG</button></span>
 </div>
 <div id="saveStatus" class="status" role="status"></div>
@@ -179,7 +193,7 @@
 </div>
 </section>
 </div>
-<p class="localNote">動画は端末内で処理されます <span class="version">v0.0.27</span></p>
+<p class="localNote"><span class="version">v0.0.27</span></p>
 <section class="releaseHistory" aria-labelledby="releaseHistoryTitle">
   <h2 id="releaseHistoryTitle">更新履歴</h2>
   <ul role="list">
@@ -218,4 +232,4 @@
   </details>
 </section>
 </main>
-<script src="video-source.js"></script><script src="car-selection.js"></script><script src="car-tracking.js"></script><script src="car-sprite.js"></script><script src="perspective.js"></script><script src="auto-director.js"></script><script src="drift-analysis.js"></script><script src="camera-timeline.js"></script><script src="intro-card.js"></script><script src="drift-dna.js"></script></body></html>
+<script src="video-source.js"></script><script src="car-selection.js"></script><script src="car-tracking.js"></script><script src="car-sprite.js"></script><script src="perspective.js"></script><script src="auto-director.js"></script><script src="drift-analysis.js"></script><script src="camera-timeline.js"></script><script src="intro-card.js"></script><script src="edit-history.js"></script><script src="drift-dna.js"></script></body></html>

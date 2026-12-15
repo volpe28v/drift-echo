@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { webcrypto } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { createContext, runInContext } from 'node:vm';
@@ -20,9 +21,11 @@ const videoSourceScript = readFileSync(new URL('../src/video-source.js', import.
 const driftAnalysisSource = readFileSync(new URL('../src/drift-analysis.js', import.meta.url), 'utf8');
 const cameraTimelineSource = readFileSync(new URL('../src/camera-timeline.js', import.meta.url), 'utf8');
 const introCardSource = readFileSync(new URL('../src/intro-card.js', import.meta.url), 'utf8');
+const editHistorySource = readFileSync(new URL('../src/edit-history.js', import.meta.url), 'utf8');
 const appSource = readFileSync(new URL('../src/drift-dna.js', import.meta.url), 'utf8');
 
-function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSource, onCanvasDraw, navigator = {} } = {}) {
+function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSource, mockEditHistory, onCanvasDraw,
+  navigator = {} } = {}) {
   const video = {
     videoWidth: width, videoHeight: height, duration: 20, currentTime: 0, ended: false,
     addEventListener() {}, pause() {},
@@ -162,7 +165,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
       constructor(data, width, height) { Object.assign(this, { data, width, height }); }
     },
     devicePixelRatio: 1, console: { ...console, warn, error: warn },
-    MediaRecorder: Recorder, Blob, File, navigator, performance, setTimeout, clearTimeout, AbortController, mockVideoSource,
+    MediaRecorder: Recorder, Blob, File, navigator, performance, setTimeout, clearTimeout, AbortController, mockVideoSource, mockEditHistory,
     URL: {
       createObjectURL(blob) {
         const url = `blob:video-${nextVideoUrl++}`;
@@ -188,7 +191,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
         return createDriveTracker(1 / 30);
       },
       track: () => driveTrack,
-      analyzeSourceFrames, getDriveAnalysis, createAnalyzedDriveReplay, showWorkProgress,
+      analyzeSourceFrames, getDriveAnalysis, createAnalyzedDriveReplay, showWorkProgress, draw,
       analysisBackground: () => backgroundFrame,
       preparedVideo: () => preparedMp4,
       async analyzeWith(exporter, { poster = '', driveStart = 0, prepareBackground = async () => ({}) } = {}) {
@@ -232,8 +235,9 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
       DriftSmoke, openRealtimeRecorder,
     };
   `;
-  runInContext([videoSourceScript, selectionSource, trackingSource, spriteSource, perspectiveSource, directorSource, driftAnalysisSource, cameraTimelineSource, introCardSource,
-    'Math.random = () => 0;', 'if (mockVideoSource) createVideoSource = () => mockVideoSource;'].join('\n') + '\n' +
+  runInContext([videoSourceScript, selectionSource, trackingSource, spriteSource, perspectiveSource, directorSource, driftAnalysisSource, cameraTimelineSource,
+    introCardSource, editHistorySource, 'Math.random = () => 0;', 'if (mockVideoSource) createVideoSource = () => mockVideoSource;',
+    'if (mockEditHistory) createEditHistory = () => mockEditHistory;'].join('\n') + '\n' +
     appSource.replace(/\}\)\(\);\s*$/, hooks + '\n})();'), context);
   return { ...context.app, video: element('video'), overlay: element('overlay'), element, videoUrls,
     downloads, scrollTargets, reads: () => reads, dispatchPointer: (type, event) => windowEvents.get(type)(event) };
@@ -263,6 +267,115 @@ function start(app) {
   return app.begin({ W: width, H: height, p: background, scale: 1 });
 }
 
+test('the edit fingerprint uses the whole video and ignores its filename', async () => {
+  const hash = runInContext(editHistorySource + '\nhashEditVideo', createContext({}));
+  const head = new Uint8Array(4 * 1024 * 1024);
+  const original = new File([head, 'a'], 'drive.mp4');
+  const renamed = new File([head, 'a'], 'different-name.mp4');
+  const changed = new File([head, 'b'], 'drive.mp4');
+  const id = await hash(original, webcrypto.subtle);
+  assert.equal(await hash(renamed, webcrypto.subtle), id);
+  assert.notEqual(await hash(changed, webcrypto.subtle), id);
+});
+
+test('a reopened edit restores car and effects, reuses matching analysis, and can start fresh', async () => {
+  let saved;
+  const history = {
+    async find() { return saved && { id: 'same-video', record: structuredClone(saved) }; },
+    async save(file, id, record) { saved = structuredClone(record); return 'same-video'; },
+  };
+  function openApp() {
+    const mockVideoSource = { async open() {}, async reset() { app.video.currentTime = 0; },
+      async seek(time) { app.video.currentTime = time; } };
+    const app = createApp({ mockVideoSource, mockEditHistory: history, warn() {} });
+    app.video.pixels = background;
+    return app;
+  }
+  async function load(app, name) {
+    const chooser = app.element('file');
+    const file = new File(['same video data'], name);
+    chooser.files = [file];
+    await chooser.onchange({ target: chooser });
+    return file;
+  }
+  const box = { x: 62, y: 81, w: 66, h: 56 };
+  const chooseCar = app => app.addCar(box, shape, heading, null);
+  const setTilt = (app, degrees) => {
+    const tilt = app.element('groundAngle');
+    tilt.value = String(degrees);
+    tilt.oninput();
+  };
+  const floor = { W: width, H: height, p: background, noise: new Uint8Array(width * height), scale: 1 };
+  const count = 12;
+  let decodes = 0, backgrounds = 0;
+  const session = {
+    sourceStart: 0,
+    async *frames() {
+      decodes++;
+      for (let i = 0; i < count; i++) yield { timestamp: i / 30, canvas: { ...scene(i), width, height } };
+    },
+  };
+  async function exportEdit(app, file) {
+    let frames;
+    await app.analyzeWith(async () => {
+      frames = await app.getDriveAnalysis(file, session, count, 30);
+      return new Blob(['result']);
+    }, { prepareBackground: async () => { backgrounds++; return floor; } });
+    assert.ok(app.preparedVideo());
+    return frames;
+  }
+
+  const first = openApp();
+  const original = await load(first, 'drive.mp4');
+  assert.equal(first.element('previousEdit').hidden, true);
+  first.video.currentTime = .5;
+  chooseCar(first);
+  setTilt(first, 23);
+  first.element('trailTab').onclick();
+  first.element('trailLen').value = '4';
+  first.element('autoZoom').checked = false;
+  const analyzed = await exportEdit(first, original);
+  assert.equal(decodes, 1);
+  assert.equal(backgrounds, 1);
+  assert.ok(saved.analysis && saved.background);
+
+  const replay = openApp();
+  const renamed = await load(replay, 'renamed.mp4');
+  assert.equal(replay.element('previousEdit').hidden, false);
+  assert.equal(replay.element('sourceSeek').hidden, true);
+  await replay.element('restoreEdit').onclick();
+  assert.equal(replay.element('previousEdit').hidden, true);
+  assert.deepEqual({ ...replay.selectionBox() }, box);
+  assert.equal(replay.video.currentTime, .5);
+  assert.equal(replay.element('groundAngle').value, '23');
+  assert.equal(replay.element('visualMode').value, 'trail');
+  assert.equal(replay.element('trailLen').value, '4');
+  assert.equal(replay.element('autoZoom').checked, false);
+  assert.equal(replay.element('analyze').disabled, false);
+  replay.element('strobeTab').onclick();
+  const restored = await exportEdit(replay, renamed);
+  assert.deepEqual(structuredClone([...restored]), structuredClone([...analyzed]));
+  assert.equal(decodes, 1);
+  assert.equal(backgrounds, 1);
+
+  replay.element('adjustOutput').onclick();
+  setTilt(replay, 32);
+  await exportEdit(replay, renamed);
+  assert.equal(decodes, 2);
+  assert.equal(backgrounds, 1);
+
+  await load(replay, 'renamed.mp4');
+  replay.element('startFreshEdit').onclick();
+  assert.equal(replay.selectionBox(), null);
+  assert.equal(replay.element('visualMode').value, 'auto');
+  assert.equal(replay.element('analyze').disabled, true);
+  chooseCar(replay);
+  setTilt(replay, 32);
+  await exportEdit(replay, replay.element('file').files[0]);
+  assert.equal(decodes, 3);
+  assert.equal(backgrounds, 1);
+});
+
 test('fast analysis skips duplicate decoded frames and replays corrected observations without retaining sprites', async () => {
   const app = createApp();
   start(app);
@@ -275,14 +388,16 @@ test('fast analysis skips duplicate decoded frames and replays corrected observa
   const decoder = {
     async *frames(count, dimensions) {
       assert.equal(progress.hidden, false);
-      assert.equal(progressBar.value, 0);
+      assert.equal(app.element('workProgressLabel').textContent, '車体を追跡中');
+      assert.equal(app.element('drawingEffect').hidden, true);
+      assert.equal(progressBar.value, 50);
       assert.equal(count, frameCount);
       assert.equal(dimensions.width, Math.min(640, width));
       assert.equal(dimensions.height, Math.round(height * dimensions.width / width));
       for (let index = 0; index < count; index++) {
         if (index > 0) {
           assert.ok(progressBar.value > 0 && progressBar.value < 100);
-          assert.equal(progressPercent.textContent, `${progressBar.value}%`);
+          assert.ok(Math.abs(progressBar.value - (50 + .46 * parseFloat(progressPercent.textContent))) < 1e-9);
         }
         const frame = index === 8 ? 7 : index;
         finalCanvas = { ...scene(frame), width, height };
@@ -291,7 +406,7 @@ test('fast analysis skips duplicate decoded frames and replays corrected observa
     },
   };
   const analysis = await app.analyzeSourceFrames(decoder, frameCount, 30);
-  assert.equal(progress.hidden, true);
+  assert.equal(progress.hidden, false);
   assert.equal(app.track(), previousTrack);
   assert.equal(analysis.size, frameCount - 1);
   assert.equal(analysis.has(8), false);
@@ -326,15 +441,16 @@ test('fast analysis skips duplicate decoded frames and replays corrected observa
     assert.ok(rendered[sample.index].sprite?.canvas);
   }
 
+  const lastProgress = progressBar.value;
   const brokenDecoder = {
     async *frames() {
       assert.equal(progress.hidden, false);
-      assert.equal(progressBar.value, 0);
+      assert.equal(progressBar.value, lastProgress);
       throw new Error('decode failed');
     },
   };
   await assert.rejects(app.analyzeSourceFrames(brokenDecoder, frameCount, 30), /decode failed/);
-  assert.equal(progress.hidden, true);
+  assert.equal(progress.hidden, false);
 });
 
 test('a repeat export reuses completed analysis until a tracking input changes', async () => {
@@ -384,18 +500,28 @@ test('drawing effect buttons open the matching settings and stay in sync with th
   const drawingControls = app.element('drawingEffect');
   const title = app.element('workProgressLabel');
   const settings = app.element('effectDetails');
+  const panel = app.element('analysisProgress');
+  const bar = app.element('analysisProgressBar');
+  panel.setAttribute = (name, value) => { panel[name] = value; };
   const attributes = {};
   for (const id of ['strobeQuickEffect', 'strobeTab', 'chaseQuickEffect', 'chaseTab']) {
     app.element(id).setAttribute = (name, value) => { attributes[id] = value; };
   }
   assert.equal(app.element('analyzeEffect').textContent, '白煙で作成');
-  app.showWorkProgress('背景を準備中', 60);
+  app.showWorkProgress('背景を準備中', 60, 'prepare', 0, 25);
   assert.equal(title.textContent, '背景を準備中');
-  assert.equal(app.element('analysisProgressBar').value, 60);
+  assert.equal(bar.value, 15);
+  assert.equal(panel['data-stage'], 'prepare');
   assert.equal(drawingControls.hidden, true);
+  app.showWorkProgress('車体を追跡中', 0, 'prepare', 50, 96);
+  assert.equal(bar.value, 50);
+  app.showWorkProgress('動画を作成中…');
+  assert.equal(bar.value, 50);
 
-  app.showWorkProgress('走行を描画中', 0, true);
+  app.showWorkProgress('演出を描画中', 0, 'draw');
   assert.equal(drawingControls.hidden, false);
+  assert.equal(panel['data-stage'], 'draw');
+  assert.equal(bar.value, 100);
   assert.equal(app.element('visualMode').value, 'auto');
   settings.open = false;
   app.element('strobeTab').textContent = 'ストロボ';
@@ -412,10 +538,11 @@ test('drawing effect buttons open the matching settings and stay in sync with th
   assert.equal(attributes.strobeQuickEffect, 'false');
   assert.equal(attributes.strobeTab, 'false');
 
-  app.showWorkProgress('動画を仕上げ中…');
+  app.showWorkProgress('動画を仕上げ中…', null, 'finish');
   assert.equal(drawingControls.hidden, true);
   assert.equal(app.element('analysisProgressPercent').hidden, true);
-  assert.equal(app.element('analysisProgressBar').value, undefined);
+  assert.equal(panel['data-stage'], 'finish');
+  assert.equal(bar.value, 200);
 });
 
 test('the video viewer distinguishes a tap from a drag and restores selection on cancellation', async () => {
@@ -520,7 +647,16 @@ test('the source slider moves the selection frame without requiring a new video'
       finally { await this.seek(start); }
     },
   };
-  const app = createApp({ mockVideoSource });
+  let measuring = false;
+  let snapshot, snapshotTime, frozenPreviewDraws = 0;
+  const app = createApp({ mockVideoSource, onCanvasDraw(canvas, source) {
+    if (!measuring) return;
+    if (source === app.video && !snapshot) {
+      snapshot = canvas;
+      snapshotTime = app.video.currentTime;
+    }
+    if (canvas === app.overlay.getContext().canvas && source === snapshot) frozenPreviewDraws++;
+  } });
   app.video.pixels = background;
   const file = app.element('file');
   file.files = [{ name: 'drive.mp4', size: 20 }];
@@ -532,27 +668,36 @@ test('the source slider moves the selection frame without requiring a new video'
   slider.oninput({ target: slider });
   assert.equal(app.video.currentTime, 2.5);
   assert.equal(app.element('sourceTimeValue').textContent, '0:02.5');
-  assert.equal(app.element('selectionHint').hidden, false);
+  assert.equal(app.element('setupStatus').textContent, '車体の中央をタップしてください。');
 
   app.addCar({ x: 110, y: 80, w: 66, h: 56 }, shape, heading, null);
   assert.equal(app.element('analyze').disabled, false);
-  assert.equal(app.element('selectionHint').hidden, true);
+  assert.equal(app.element('setupStatus').textContent, '車体を選択しました。');
   slider.value = '3';
   slider.oninput({ target: slider });
-  assert.equal(app.element('selectionHint').hidden, false);
+  assert.match(app.element('setupStatus').textContent, /選び直せます/);
   slider.value = '2.5';
   slider.oninput({ target: slider });
-  assert.equal(app.element('selectionHint').hidden, true);
+  assert.equal(app.element('setupStatus').textContent, '車体を選択しました。');
+  measuring = true;
   await app.analyzeWith(async () => {
     assert.equal(app.video.currentTime, 0);
     assert.equal(app.element('sourceSeek').hidden, true);
+    assert.equal(snapshotTime, 2.5);
+    const draws = frozenPreviewDraws;
+    app.draw();
+    assert.equal(frozenPreviewDraws, draws + 1);
+    app.showWorkProgress('演出を描画中', 0, 'draw');
+    app.draw();
+    assert.equal(frozenPreviewDraws, draws + 1);
     return new Blob(['result']);
   });
+  assert.equal(snapshot.width, 0);
   assert.equal(app.video.currentTime, 2.5);
   assert.equal(slider.value, '2.5');
   app.element('adjustOutput').onclick();
   assert.equal(app.element('sourceSeek').hidden, false);
-  assert.equal(app.element('selectionHint').hidden, true);
+  assert.match(app.element('setupStatus').textContent, /この設定で作り直す/);
 });
 
 test('reverse search follows a later selection back to the start of the clip', () => {
@@ -2571,12 +2716,12 @@ test('export controls recover after a failed repeat and a replacement clears the
   assert.equal(adjust.hidden, true);
   assert.equal(sourceView.hidden, false);
   assert.equal(outputView.hidden, true);
-  assert.equal(app.element('selectionHint').hidden, false);
+  assert.equal(app.element('setupStatus').textContent, '車体の中央をタップしてください。');
   assert.deepEqual(app.scrollTargets.splice(0), ['box']);
   app.addCar({ x: 40, y: 40, w: 60, h: 30 }, shape, heading, null);
   assert.equal(analyze.hidden, false);
   assert.equal(app.element('analyzeLabel').textContent, '走りを描く');
-  assert.equal(app.element('selectionHint').hidden, true);
+  assert.equal(app.element('setupStatus').textContent, '車体を選択しました。');
 
   const first = new Blob(['first result']);
   function recordTimeline() {
@@ -2750,6 +2895,7 @@ test('mobile save opens the device menu for the finished MP4 and respects cancel
     const save = app.element('webm');
     const saving = save.onclick();
     assert.equal(save.disabled, true);
+    assert.match(app.element('saveStatus').textContent, /保存先を選んでください/);
     await saving;
     assert.equal(save.disabled, false);
     assert.equal(shared[0].name, 'drift-afterimage.mp4');
