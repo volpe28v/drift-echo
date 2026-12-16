@@ -676,7 +676,16 @@ function replaySteerAt(course, time) {
 }
 
 // How far each view leans into a bend, relative to how far the body rolls out of it.
-const replayViewLean = { onboard: 1, chase: .2, orbit: 0 };
+const replayViewLean = { onboard: 1, road: 1, chase: .2 };
+
+// Cameras fixed to the car: their place in car lengths, the downward pitch, and the lens.
+// The driver cannot look further back than `reach`, where the opened cabin would show.
+// The road view leaves the car out, and the wheel view looks along its right side instead of into the bend.
+const replayMounts = {
+  onboard: { along: .09, up: .34, across: 0, pitch: .15, lens: .61, reach: 95 * replayRadians },
+  road: { along: .30, up: .20, across: 0, pitch: .18, lens: .61 },
+  wheel: { along: -.78, up: .20, across: .40, pitch: .12, lens: .61, turn: -.24 },
+};
 
 // Follow the direction of travel rather than the nose, so a drifting car shows its angle.
 // The camera swings round a beat late, but only by a limited angle so a fast spin cannot leave it behind.
@@ -691,27 +700,31 @@ function replayFollowAt(course, time) {
   return (body + limitReplaySlide(slide)) * replayRadians;
 }
 
-function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, car = null, smoke = null) {
+function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, car = null, smoke = null, look = null) {
   const { width, height } = ctx.canvas;
   const pose = replayPoseAt(course, time);
-  const onboard = view === 'onboard';
+  const mount = replayMounts[view];
   const free = view === 'orbit';
-  const follow = onboard ? pose.heading : replayFollowAt(course, time);
-  const earlier = onboard ? pose : replayPoseAt(course, time - .15);
+  const follow = mount ? pose.heading : replayFollowAt(course, time);
+  const earlier = mount ? pose : replayPoseAt(course, time - .15);
   const anchor = pose.gap || earlier.gap || Math.hypot(pose.x - earlier.x, pose.z - earlier.z) > 1.5 ? pose : earlier;
   // Trail the car along the viewing direction and drop back a little with speed.
-  const offset = onboard ? .09 * carScale : -2.45 - Math.hypot(pose.x - anchor.x, pose.z - anchor.z);
+  const offset = mount ? mount.along * carScale : -2.45 - Math.hypot(pose.x - anchor.x, pose.z - anchor.z);
+  const aside = mount ? mount.across * carScale : 0;
   const orbitDistance = free ? 3.35 * Math.cos(orbit.pitch) : 0;
-  const eyeX = free ? pose.x - Math.cos(orbit.yaw) * orbitDistance : pose.x + Math.cos(follow) * offset;
-  const eyeZ = free ? pose.z - Math.sin(orbit.yaw) * orbitDistance : pose.z + Math.sin(follow) * offset;
-  const yaw = free ? orbit.yaw : onboard ? (pose.gaze ?? follow) : follow;
+  const eyeX = free ? pose.x - Math.cos(orbit.yaw) * orbitDistance : pose.x + Math.cos(follow) * offset - Math.sin(follow) * aside;
+  const eyeZ = free ? pose.z - Math.sin(orbit.yaw) * orbitDistance : pose.z + Math.sin(follow) * offset + Math.cos(follow) * aside;
+  const ahead = mount && mount.turn === undefined ? pose.gaze ?? follow : follow + (mount?.turn ?? 0);
+  const glance = mixReplayAngle(follow, ahead, 1) - follow + (mount && look ? look.yaw : 0);
+  const reachable = mount?.reach ?? Infinity;
+  const yaw = free ? orbit.yaw : follow + Math.max(-reachable, Math.min(reachable, glance));
   const forwardX = Math.cos(yaw), forwardZ = Math.sin(yaw);
-  const eyeHeight = free ? .17 + 3.35 * Math.sin(orbit.pitch) : onboard ? .34 * carScale : 1.16;
+  const eyeHeight = free ? .17 + 3.35 * Math.sin(orbit.pitch) : mount ? mount.up * carScale : 1.16;
   const tilt = -(pose.roll ?? 0) * (replayViewLean[view] ?? 0);
   const tiltCos = Math.cos(tilt), tiltSin = Math.sin(tilt);
-  const pitch = free ? orbit.pitch : onboard ? .15 : .33;
+  const pitch = free ? orbit.pitch : mount ? mount.pitch + (look ? look.pitch : 0) : .33;
   const pitchCos = Math.cos(pitch), pitchSin = Math.sin(pitch);
-  const focal = width * (onboard ? .61 : .77);
+  const focal = width * (mount ? mount.lens : .77);
   const near = .12, reach = 34;
 
   function camera(x, y, z) {
@@ -786,9 +799,11 @@ function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, ca
   const breadthScale = Math.max(.92, Math.min(1.1, course.breadth / .43));
   if (car?.paint(ctx, ([along, y, across]) => carPoint([along, y, across * breadthScale]), {
     focal, near, reach, heading: pose.heading, paint: course.paint[4], steer: replaySteerAt(course, time),
-    distance: (pose.distance ?? 0) / carScale, open: onboard, roll: pose.roll ?? 0, pitch: pose.pitch ?? 0,
+    distance: (pose.distance ?? 0) / carScale, open: view === 'onboard', hidden: view === 'road', roll: pose.roll ?? 0, pitch: pose.pitch ?? 0,
     smoke: smoke ? replaySmokeAt(smoke, time, camera, carScale) : [],
   })) return;
+
+  if (view === 'road') return;
 
   // Without WebGL, draw a simple car from sorted flat faces.
   const faces = [];
@@ -820,7 +835,7 @@ function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, ca
   }
   addBody(-.5, .5, .095, .265, halfWidth, -.46, .46, halfWidth * .95,
     course.paint);
-  if (!onboard) {
+  if (view !== 'onboard') {
     addBody(-.27, .24, .265, .401, halfWidth * .84, -.17, .10, halfWidth * .66,
       ['#293d3e', '#304746', '#384b4c', '#516c69', course.paint[4]]);
     for (const side of [-1, 1]) {
@@ -835,13 +850,17 @@ function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, ca
   }
 }
 
-function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, orbitHelp,
+function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, orbitHelp, seats, driverSeat, roadSeat, wheelSeat,
   original, corrected, rotationComparison, play, seek, timeLabel, carSize, carSizeValue,
   status, video, driveStart }) {
   const views = { chase, onboard, orbit: orbitButton };
+  const seatButtons = { onboard: driverSeat, road: roadSeat, wheel: wheelSeat };
   const headingModes = { before: original, points: corrected };
   let loadCourse, course, context, frame, renderedAt, playLabel, background, floor, car, smokeSettings, smoke;
-  let view = 'chase', orbit, pointer, headingMode = 'points';
+  let view = 'chase', seat = 'onboard', orbit, pointer, headingMode = 'points';
+  // Where the rider has turned to look, relative to the seat. It swings back once released.
+  const look = { yaw: 0, pitch: 0 };
+  let returning = false, relaxedAt;
 
   function paint(force = false) {
     if (!panel.open || !course || !context) return;
@@ -854,7 +873,8 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
     const visibleCourse = headingMode === 'before' ? { ...course, points: course.before } : course;
     if (!force && renderedAt === trackTime) return;
     renderedAt = trackTime;
-    drawDriveReplay(context, visibleCourse, trackTime, view, orbit, floor, Number(carSize.value) / 100, car, smoke);
+    drawDriveReplay(context, visibleCourse, trackTime, view === 'onboard' ? seat : view, orbit, floor,
+      Number(carSize.value) / 100, car, smoke, look);
     const inDrive = time >= driveStart() && time <= driveStart() + course.duration;
     const message = inDrive && replayPoseAt(course, trackTime).gap ? 'replayMissingPosition' : '';
     if (status.dataset.message !== message) {
@@ -868,8 +888,33 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
     frame = undefined;
   }
 
-  function tick() {
+  function faceForward() {
+    look.yaw = look.pitch = 0;
+    returning = false;
+    relaxedAt = undefined;
+  }
+
+  function relaxLook(now) {
+    if (!returning) return;
+    const elapsed = Number.isFinite(now - relaxedAt) ? Math.max(0, Math.min(.05, (now - relaxedAt) / 1000)) : 1 / 60;
+    relaxedAt = now;
+    const keep = Math.exp(-elapsed / .22);
+    look.yaw *= keep;
+    look.pitch *= keep;
+    if (Math.hypot(look.yaw, look.pitch) < .004) faceForward();
+    renderedAt = undefined;
+  }
+
+  function releaseLook() {
+    if (view !== 'onboard' || !(look.yaw || look.pitch)) return;
+    returning = true;
+    relaxedAt = undefined;
+    sync();
+  }
+
+  function tick(now) {
     frame = undefined;
+    relaxLook(now);
     sync();
   }
 
@@ -885,8 +930,8 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
       playLabel = label;
     }
     paint();
-    if (playing && frame === undefined) frame = requestAnimationFrame(tick);
-    if (!playing) stopDrawing();
+    if ((playing || returning) && frame === undefined) frame = requestAnimationFrame(tick);
+    if (!playing && !returning) stopDrawing();
   }
 
   function setView(next) {
@@ -895,13 +940,24 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
       orbit = { yaw: pose.heading - .7, pitch: .47 };
     }
     pointer = undefined;
+    faceForward();
     view = next;
     for (const [name, button] of Object.entries(views)) button.setAttribute('aria-pressed', String(name === view));
-    orbitHelp.hidden = view !== 'orbit';
-    canvas.tabIndex = view === 'orbit' ? 0 : -1;
-    canvas.classList.toggle('orbitCamera', view === 'orbit');
-    if (view === 'orbit') canvas.setAttribute('aria-describedby', orbitHelp.id);
+    const turnable = view === 'orbit' || view === 'onboard';
+    seats.hidden = view !== 'onboard';
+    orbitHelp.hidden = !turnable;
+    setUiText(orbitHelp, view === 'onboard' ? 'replayLookHelp' : 'replayOrbitHelp');
+    canvas.tabIndex = turnable ? 0 : -1;
+    canvas.classList.toggle('orbitCamera', turnable);
+    if (turnable) canvas.setAttribute('aria-describedby', orbitHelp.id);
     else canvas.removeAttribute('aria-describedby');
+    paint(true);
+  }
+
+  function selectSeat(next) {
+    seat = next;
+    faceForward();
+    for (const [name, button] of Object.entries(seatButtons)) button.setAttribute('aria-pressed', String(name === seat));
     paint(true);
   }
 
@@ -912,6 +968,13 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
   }
 
   function rotate(dx, dy) {
+    if (view === 'onboard') {
+      returning = false;
+      look.yaw = Math.max(-2.9, Math.min(2.9, look.yaw + dx));
+      look.pitch = Math.max(-.35, Math.min(.75, look.pitch - dy));
+      paint(true);
+      return;
+    }
     orbit.yaw += dx;
     orbit.pitch = Math.max(.12, Math.min(1.42, orbit.pitch + dy));
     paint(true);
@@ -935,7 +998,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
     canvas.hidden = !available;
     play.disabled = !available;
     carSize.disabled = !available;
-    for (const button of Object.values(views)) button.disabled = !available;
+    for (const button of [...Object.values(views), ...Object.values(seatButtons)]) button.disabled = !available;
     if (!available) {
       seek.disabled = true;
       setUiText(status, 'replayUnavailable');
@@ -945,6 +1008,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
   };
 
   for (const [name, button] of Object.entries(views)) button.onclick = () => setView(name);
+  for (const [name, button] of Object.entries(seatButtons)) button.onclick = () => selectSeat(name);
   for (const [name, button] of Object.entries(headingModes)) button.onclick = () => selectHeading(name);
   play.onclick = async () => {
     if (!course || !context) return;
@@ -983,7 +1047,8 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
   }
   setCarSize(100);
   canvas.onpointerdown = event => {
-    if (view !== 'orbit' || !orbit || pointer || event.button !== 0) return;
+    if (!(view === 'onboard' || (view === 'orbit' && orbit)) || pointer || event.button !== 0) return;
+    returning = false;
     pointer = { id: event.pointerId, x: event.clientX, y: event.clientY };
     canvas.setPointerCapture(event.pointerId);
   };
@@ -994,14 +1059,22 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
     rotate(-dx * .012, dy * .012);
   };
   canvas.onpointerup = canvas.onpointercancel = canvas.onlostpointercapture = event => {
-    if (pointer?.id === event.pointerId) pointer = undefined;
+    if (pointer?.id !== event.pointerId) return;
+    pointer = undefined;
+    releaseLook();
   };
   canvas.onkeydown = event => {
-    if (view !== 'orbit' || !orbit) return;
+    if (!(view === 'onboard' || (view === 'orbit' && orbit))) return;
     const arrows = { ArrowLeft: [-.14, 0], ArrowRight: [.14, 0], ArrowUp: [0, .12], ArrowDown: [0, -.12] };
     if (!arrows[event.key]) return;
     event.preventDefault();
     rotate(...arrows[event.key]);
+  };
+  canvas.onkeyup = event => {
+    if (event.key.startsWith('Arrow') && !pointer) releaseLook();
+  };
+  canvas.onblur = () => {
+    if (!pointer) releaseLook();
   };
 
   return {
@@ -1020,6 +1093,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
       setUiText(status, '');
       rotationComparison.hidden = true;
       selectHeading('points');
+      selectSeat('onboard');
       setView('chase');
     },
     setCarSize,

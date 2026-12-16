@@ -497,6 +497,44 @@ test('the chase camera trails the direction of travel and never swings round to 
   assert.ok(Math.abs(noseAt(straight, 1.5)) < 4);
 });
 
+test('the road view hides the car, and looking around turns the camera in its seat', () => {
+  const course = createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3);
+  const pose = replayPoseAt(course, 1.5);
+  const draw = (view, look) => {
+    let shot;
+    const ctx = { canvas: { width: 800, height: 450 }, beginPath() {}, closePath() {}, fillRect() {}, stroke() {},
+      moveTo() {}, lineTo() {}, fill() { shot.fills++; } };
+    shot = { fills: 0 };
+    drawDriveReplay(ctx, course, 1.5, view, undefined, null, 1, { paint(_ctx, carPoint, options) {
+      Object.assign(shot, { hidden: options.hidden, open: options.open, at: carPoint });
+      return false;
+    } }, null, look);
+    return shot;
+  };
+  const driver = draw('onboard'), road = draw('road'), wheel = draw('wheel');
+  assert.deepEqual([driver.hidden, road.hidden, wheel.hidden], [false, true, false]);
+  assert.deepEqual([driver.open, road.open, wheel.open], [true, false, false]);
+  // Only the tilted ground is filled when the flat car would have been drawn.
+  assert.ok(road.fills <= 1 && driver.fills > road.fills);
+  const rearWheel = wheel.at([-.31, .07, .19]), frontWheel = wheel.at([.30, .07, .19]);
+  assert.ok(rearWheel[2] > .12 && frontWheel[2] > rearWheel[2]);
+  for (const point of [rearWheel, frontWheel]) assert.ok(Math.abs(point[0] / point[2]) < .8);
+
+  const right = [pose.x - Math.sin(pose.gaze) * 5, 0, pose.z + Math.cos(pose.gaze) * 5];
+  const along = (right[0] - pose.x) * Math.cos(pose.heading) + (right[2] - pose.z) * Math.sin(pose.heading);
+  const across = (right[2] - pose.z) * Math.cos(pose.heading) - (right[0] - pose.x) * Math.sin(pose.heading);
+  const beside = [along, 0, across];
+  assert.ok(Math.abs(driver.at(beside)[2]) < 1);
+  const beforeBack = draw('onboard', { yaw: 1, pitch: 0 }).at(beside)[2];
+  assert.ok(beforeBack > 3.5);
+  // The driver stops beside the car, while the road view can turn to see the smoke behind.
+  const behind = [-5, 0, 0];
+  for (const yaw of [2.9, -2.9]) {
+    assert.ok(draw('onboard', { yaw, pitch: 0 }).at(behind)[2] < 1);
+    assert.ok(draw('road', { yaw, pitch: 0 }).at(behind)[2] > 3);
+  }
+});
+
 test('tire smoke follows the drift setting, stays put for a seek, and leaves the rear wheels', () => {
   const settings = { amount: 1, startAngle: 14, dust: false };
   const slide = createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3);
@@ -605,7 +643,8 @@ test('the viewer follows the completed video clock from both sets of controls', 
     moveTo(x, y) { marks.push(x, y); }, lineTo(x, y) { marks.push(x, y); } });
   const video = { currentTime: .2, duration: 4.1, paused: true, ended: false,
     async play() { this.paused = false; }, pause() { this.paused = true; } };
-  const viewer = viewerFactory({ panel, canvas, onboard, chase, orbitButton, orbitHelp,
+  const seats = control(), driverSeat = control(), roadSeat = control(), wheelSeat = control();
+  const viewer = viewerFactory({ panel, canvas, onboard, chase, orbitButton, orbitHelp, seats, driverSeat, roadSeat, wheelSeat,
     original: control(), corrected: control(), rotationComparison: control(), play, seek, timeLabel: control(), carSize, carSizeValue,
     status: control(), video, driveStart: () => .9 });
   viewer.setCourse(() => course);
@@ -637,7 +676,38 @@ test('the viewer follows the completed video clock from both sets of controls', 
   onboard.onclick();
   assert.equal(onboard['aria-pressed'], 'true');
   assert.equal(chase['aria-pressed'], 'false');
+  assert.equal(seats.hidden, false);
+  assert.equal(driverSeat['aria-pressed'], 'true');
+  const driverView = [...marks];
+  roadSeat.onclick();
+  assert.equal(roadSeat['aria-pressed'], 'true');
+  assert.equal(driverSeat['aria-pressed'], 'false');
+  const roadView = [...marks];
+  assert.notDeepEqual(roadView, driverView);
+  wheelSeat.onclick();
+  assert.notDeepEqual(marks, roadView);
+  driverSeat.onclick();
+  assert.deepEqual(marks, driverView);
+
+  // Looking around swings back to the front after release, even while the video is paused.
+  video.pause();
+  canvas.onpointerdown({ pointerId: 2, button: 0, clientX: 100, clientY: 120 });
+  canvas.onpointermove({ pointerId: 2, clientX: 220, clientY: 120 });
+  assert.notDeepEqual(marks, driverView);
+  canvas.onpointerup({ pointerId: 2 });
+  let frames = 0;
+  while (pendingFrame && frames < 300) {
+    const next = pendingFrame;
+    pendingFrame = undefined;
+    next(frames++ * 1000 / 60);
+  }
+  assert.ok(frames > 20 && frames < 200, `returned in ${frames} frames`);
+  assert.deepEqual(marks, driverView);
+  await video.play();
+  viewer.sync();
+
   orbitButton.onclick();
+  assert.equal(seats.hidden, true);
   assert.equal(orbitButton['aria-pressed'], 'true');
   assert.equal(orbitHelp.hidden, false);
   const orbitBefore = [...marks];

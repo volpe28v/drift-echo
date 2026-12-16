@@ -198,6 +198,11 @@
       <button id="replayOnboard" type="button" aria-pressed="false" data-i18n="replayOnboard">車載</button>
       <button id="replayOrbit" type="button" aria-pressed="false" data-i18n="replayOrbit">自由視点</button>
     </div>
+    <div id="replaySeats" class="row driveReplayViews" role="group" aria-label="車載カメラの位置" data-i18n-aria-label="replaySeats" hidden>
+      <button id="replayDriverSeat" type="button" aria-pressed="true" data-i18n="replayDriverSeat">運転席</button>
+      <button id="replayRoadSeat" type="button" aria-pressed="false" data-i18n="replayRoadSeat">車なし</button>
+      <button id="replayWheelSeat" type="button" aria-pressed="false" data-i18n="replayWheelSeat">後輪の横</button>
+    </div>
     <canvas id="replayCanvas" width="1280" height="720" aria-label="ラジコンの走行を再現した3Dリプレイ" data-i18n-aria-label="replayCanvas"></canvas>
     <p id="replayOrbitHelp" hidden data-i18n="replayOrbitHelp">ドラッグやスワイプで視点を回せます。矢印キーでも操作できます。</p>
     <div id="replayRotationComparison" class="row driveReplayViews replayRotationComparison" role="group" aria-label="前方の補正を比較" data-i18n-aria-label="replayRotationComparison" hidden>

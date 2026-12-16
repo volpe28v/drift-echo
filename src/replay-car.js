@@ -241,7 +241,7 @@ function createReplayCar(model) {
   }
 
   return {
-    paint(ctx, carPoint, { focal, near, reach, heading, paint, steer, distance, open, roll, pitch, smoke }) {
+    paint(ctx, carPoint, { focal, near, reach, heading, paint, steer, distance, open, hidden, roll, pitch, smoke }) {
       if (gl.isContextLost()) return false;
       const { width, height } = ctx.canvas;
       if (canvas.width !== width || canvas.height !== height) {
@@ -267,6 +267,12 @@ function createReplayCar(model) {
         gl.uniform4fv(at('projection'), projection);
         gl.uniform3fv(at('origin'), origin);
         gl.uniformMatrix3fv(at('axes'), false, axes.flat());
+      }
+
+      if (hidden) {
+        drawSmoke(smoke, projection);
+        ctx.drawImage(canvas, 0, 0);
+        return true;
       }
 
       gl.useProgram(shadow.program);
