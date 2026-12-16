@@ -5460,7 +5460,8 @@ function addReplayOnboardGaze(points) {
   const course = { points };
   const targets = points.map((point, i) => {
     const body = toDegrees(point.heading);
-    const lookAhead = point.t + .58;
+    // A drifting body already points into the bend, so a shorter lead leaves the eyes resting on the nose.
+    const lookAhead = point.t + .85;
     let next = i;
     while (!point.stopped && points[next + 1] && points[next].t < lookAhead &&
         !points[next + 1].stopped && points[next + 1].t - points[next].t <= .18) next++;
@@ -5474,7 +5475,7 @@ function addReplayOnboardGaze(points) {
     const angle = body + Math.max(-48, Math.min(48, glance)) * influence * forward;
     return { angle: driftAngleDelta(angle % 360, 0) };
   });
-  const gaze = fitAngularSeries(points, targets, { key: 'angle', stiffnessTime: .16 });
+  const gaze = fitAngularSeries(points, targets, { key: 'angle', stiffnessTime: .19 });
   return points.map((point, i) => ({ ...point, gaze: gaze[i] * replayRadians }));
 }
 

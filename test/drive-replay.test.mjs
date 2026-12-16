@@ -345,6 +345,31 @@ test('onboard gaze turns progressively through a figure eight and is independent
   assert.ok(Math.max(...changes) < .32);
 });
 
+test('onboard gaze reaches into a corner before the drifting body and settles on the exit', () => {
+  for (const side of [1, -1]) {
+    const path = [];
+    let x = 60, y = 200, direction = 0;
+    for (let i = 0; i < 120; i++) {
+      const t = i / 30;
+      const bend = Math.max(0, Math.min(1, (t - 1) / .2, (2.4 - t) / .2));
+      direction += bend * 2.2 / 30;
+      const dx = Math.cos(direction), dy = side * Math.sin(direction);
+      x += dx * 3;
+      y += dy * 3;
+      path.push({ x, y, dx, dy, drift: side * 35 * bend });
+    }
+    const course = createReplayCourse(sampleDrive(t => path[Math.round(t * 30)], 120), null, car, 400, 400, 4);
+    const inward = t => {
+      const { gaze, heading } = replayPoseAt(course, t);
+      return side * Math.atan2(Math.sin(gaze - heading), Math.cos(gaze - heading)) * 180 / Math.PI;
+    };
+    assert.ok(inward(.9) > 20, 'looks in before the car turns');
+    assert.ok(inward(1.2) > 12, 'stays ahead while the body swings in');
+    assert.ok(inward(1.6) > 10, 'keeps looking inside during the drift');
+    assert.ok(Math.abs(inward(3)) < 5, 'looks straight ahead after the exit');
+  }
+});
+
 test('the replay renders the mapped floor without painting the recorded path over it', () => {
   const course = createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3);
   const fills = [];
