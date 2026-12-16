@@ -1,0 +1,228 @@
+const replayCarBeltline = .205;
+// The sun stays fixed in the course so highlights travel across the body as the car turns.
+const replaySun = [.42, .80, .43];
+
+const replayCarVertexShader = `
+  attribute vec3 position;
+  attribute vec3 normal;
+  attribute float material;
+  uniform vec4 projection;
+  uniform vec3 origin;
+  uniform mat3 axes;
+  uniform float positionScale;
+  uniform vec3 center;
+  uniform float mirror;
+  uniform vec2 steer;
+  uniform vec2 spin;
+  varying vec3 at;
+  varying vec3 facing;
+  varying float kind;
+  vec3 place(vec3 p) {
+    p.z *= mirror;
+    p = vec3(spin.x * p.x + spin.y * p.y, spin.x * p.y - spin.y * p.x, p.z);
+    return vec3(steer.x * p.x - steer.y * p.z, p.y, steer.y * p.x + steer.x * p.z);
+  }
+  void main() {
+    at = place(position / positionScale) + center;
+    facing = place(normal);
+    kind = material;
+    vec3 camera = origin + axes * at;
+    gl_Position = vec4(camera.xy * projection.xy, projection.z * camera.z + projection.w, camera.z);
+  }
+`;
+
+const replayCarFragmentShader = `
+  precision highp float;
+  uniform vec3 paint;
+  uniform vec3 eye;
+  uniform vec3 sun;
+  uniform float ceiling;
+  varying vec3 at;
+  varying vec3 facing;
+  varying float kind;
+  vec3 surroundings(vec3 ray) {
+    vec3 sky = mix(vec3(.62, .68, .74), vec3(.20, .30, .42), smoothstep(.0, .9, ray.y));
+    vec3 ground = vec3(.17, .15, .13);
+    return mix(ground, sky, smoothstep(-.12, .10, ray.y)) + vec3(.55) * smoothstep(.80, .95, dot(ray, sun));
+  }
+  void main() {
+    if (at.y > ceiling) discard;
+    vec3 view = normalize(eye - at);
+    vec3 n = normalize(facing);
+    if (dot(n, view) < 0.) n = -n;
+    vec3 base = paint;
+    float gloss = 70., shine = .55, mirrorAmount = .05, glow = 0.;
+    if (kind > 6.5) { base = vec3(.50, .51, .53); gloss = 40.; shine = .7; mirrorAmount = .22; }
+    else if (kind > 5.5) { base = vec3(.012); gloss = 10.; shine = .06; mirrorAmount = .0; }
+    else if (kind > 4.5) { base = vec3(.50, .012, .010); mirrorAmount = .06; glow = .75; }
+    else if (kind > 3.5) { base = vec3(.85, .84, .76); mirrorAmount = .10; glow = .42; }
+    else if (kind > 2.5) { base = vec3(.42); shine = .1; mirrorAmount = .0; }
+    else if (kind > 1.5) { base = vec3(.008, .011, .014); gloss = 160.; shine = 1.; mirrorAmount = .13; }
+    else if (kind > .5) { base = vec3(.016, .017, .019); gloss = 28.; shine = .25; mirrorAmount = .025; }
+    float direct = max(0., dot(n, sun));
+    vec3 ambient = mix(vec3(.20, .17, .14), vec3(.50, .54, .60), n.y * .5 + .5);
+    // Darken surfaces close to the ground, where the body blocks the sky.
+    ambient *= mix(.45, 1., smoothstep(.02, .16, at.y));
+    float fresnel = pow(1. - max(0., dot(n, view)), 5.);
+    float reflection = mirrorAmount + (mirrorAmount > 0. ? .38 * fresnel : 0.);
+    float highlight = shine * pow(max(0., dot(n, normalize(sun + view))), gloss) * step(.0001, direct);
+    vec3 color = base * (ambient + direct * vec3(1.02, .97, .88) + glow);
+    color += surroundings(reflect(-view, n)) * reflection + highlight;
+    // Roll off bright panels so a white body keeps its shading.
+    color = color * (1. + color * .12) / (1. + color * .52);
+    gl_FragColor = vec4(pow(min(color, vec3(1.)), vec3(1. / 2.2)), 1.);
+  }
+`;
+
+const replayShadowVertexShader = `
+  attribute vec2 corner;
+  uniform vec4 projection;
+  uniform vec3 origin;
+  uniform mat3 axes;
+  varying vec2 at;
+  void main() {
+    at = corner;
+    vec3 camera = origin + axes * vec3(corner.x, .002, corner.y);
+    gl_Position = vec4(camera.xy * projection.xy, projection.z * camera.z + projection.w, camera.z);
+  }
+`;
+
+const replayShadowFragmentShader = `
+  precision highp float;
+  uniform vec2 offset;
+  varying vec2 at;
+  float outside(vec2 p, vec2 size, float corner) {
+    vec2 d = abs(p) - size + corner;
+    return length(max(d, 0.)) + min(max(d.x, d.y), 0.) - corner;
+  }
+  void main() {
+    float contact = 1. - smoothstep(-.05, .035, outside(at, vec2(.475, .20), .07));
+    float shade = 1. - smoothstep(-.07, .10, outside(at - offset, vec2(.47, .19), .09));
+    gl_FragColor = vec4(0., 0., 0., 1. - (1. - .52 * contact) * (1. - .34 * shade));
+  }
+`;
+
+function replayPaintColor(color) {
+  return color.match(/\d+/g).map(channel => (Number(channel) / 255) ** 2.2);
+}
+
+function createReplayCarProgram(gl, vertexSource, fragmentSource) {
+  const program = gl.createProgram();
+  for (const [type, code] of [[gl.VERTEX_SHADER, vertexSource], [gl.FRAGMENT_SHADER, fragmentSource]]) {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, code);
+    gl.compileShader(shader);
+    gl.attachShader(program, shader);
+    gl.deleteShader(shader);
+  }
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    console.warn('Replay car shader failed:', gl.getProgramInfoLog(program));
+    return null;
+  }
+  return { program, at: name => gl.getUniformLocation(program, name) };
+}
+
+function createReplayCar(model) {
+  const canvas = document.createElement('canvas');
+  const gl = canvas.getContext('webgl', { alpha: true, antialias: true, depth: true });
+  if (!gl || gl.isContextLost()) return null;
+  const release = () => gl.getExtension('WEBGL_lose_context')?.loseContext();
+  const car = createReplayCarProgram(gl, replayCarVertexShader, replayCarFragmentShader);
+  const shadow = createReplayCarProgram(gl, replayShadowVertexShader, replayShadowFragmentShader);
+  if (!car || !shadow) {
+    release();
+    return null;
+  }
+  const decode = text => Uint8Array.from(atob(text), letter => letter.charCodeAt(0));
+  function upload(target, data) {
+    const buffer = gl.createBuffer();
+    gl.bindBuffer(target, buffer);
+    gl.bufferData(target, data, gl.STATIC_DRAW);
+    return buffer;
+  }
+  function createMesh({ vertices, indices }) {
+    const order = decode(indices);
+    return { vertices: upload(gl.ARRAY_BUFFER, decode(vertices)), indices: upload(gl.ELEMENT_ARRAY_BUFFER, order),
+      count: order.length / 2 };
+  }
+  const body = createMesh(model.body), wheel = createMesh(model.wheel);
+  const ground = upload(gl.ARRAY_BUFFER, new Float32Array([-.75, -.5, .75, -.5, -.75, .5, .75, .5]));
+  const { front, rear } = model.axles;
+  const wheels = [[front, 1], [front, -1], [rear, 1], [rear, -1]];
+  gl.enable(gl.DEPTH_TEST);
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+
+  function attribute(program, name, size, type, normalized, stride, offset) {
+    const location = gl.getAttribLocation(program, name);
+    gl.enableVertexAttribArray(location);
+    gl.vertexAttribPointer(location, size, type, normalized, stride, offset);
+  }
+  function drawMesh(mesh, center, mirror, steer, spin) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, mesh.vertices);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.indices);
+    attribute(car.program, 'position', 3, gl.SHORT, false, 10, 0);
+    attribute(car.program, 'normal', 3, gl.BYTE, true, 10, 6);
+    attribute(car.program, 'material', 1, gl.UNSIGNED_BYTE, false, 10, 9);
+    gl.uniform3fv(car.at('center'), center);
+    gl.uniform1f(car.at('mirror'), mirror);
+    gl.uniform2f(car.at('steer'), Math.cos(steer), Math.sin(steer));
+    gl.uniform2f(car.at('spin'), Math.cos(spin), Math.sin(spin));
+    gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_SHORT, 0);
+  }
+
+  return {
+    paint(ctx, carPoint, { focal, near, reach, heading, paint, steer, distance, open }) {
+      if (gl.isContextLost()) return false;
+      const { width, height } = ctx.canvas;
+      if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width;
+        canvas.height = height;
+      }
+      const origin = carPoint([0, 0, 0]);
+      const axes = [[1, 0, 0], [0, 1, 0], [0, 0, 1]].map(axis => carPoint(axis).map((value, i) => value - origin[i]));
+      // Light the car in its own coordinates, where the panels and their normals stay fixed.
+      const eye = axes.map(axis => -axis.reduce((sum, value, i) => sum + value * origin[i], 0) /
+        axis.reduce((sum, value) => sum + value * value, 0));
+      const cos = Math.cos(heading), sin = Math.sin(heading);
+      const length = Math.hypot(...replaySun);
+      const sun = [cos * replaySun[0] + sin * replaySun[2], replaySun[1], cos * replaySun[2] - sin * replaySun[0]]
+        .map(value => value / length);
+      const far = reach * 2;
+      const projection = [2 * focal / width, 2 * focal / height, (far + near) / (far - near), -2 * far * near / (far - near)];
+
+      gl.viewport(0, 0, width, height);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      for (const { program, at } of [shadow, car]) {
+        gl.useProgram(program);
+        gl.uniform4fv(at('projection'), projection);
+        gl.uniform3fv(at('origin'), origin);
+        gl.uniformMatrix3fv(at('axes'), false, axes.flat());
+      }
+
+      gl.useProgram(shadow.program);
+      gl.depthMask(false);
+      gl.bindBuffer(gl.ARRAY_BUFFER, ground);
+      attribute(shadow.program, 'corner', 2, gl.FLOAT, false, 8, 0);
+      gl.uniform2f(shadow.at('offset'), -sun[0] * .13, -sun[2] * .13);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      gl.depthMask(true);
+
+      gl.useProgram(car.program);
+      gl.uniform1f(car.at('positionScale'), model.positionScale);
+      gl.uniform3fv(car.at('eye'), eye);
+      gl.uniform3fv(car.at('sun'), sun);
+      gl.uniform3fv(car.at('paint'), replayPaintColor(paint));
+      gl.uniform1f(car.at('ceiling'), open ? replayCarBeltline : 2);
+      drawMesh(body, [0, 0, 0], 1, 0, 0);
+      const spin = distance / model.wheelRadius % (2 * Math.PI);
+      for (const [along, side] of wheels) {
+        drawMesh(wheel, [along, model.wheelRadius, side * model.track], side, along === front ? steer : 0, spin);
+      }
+      ctx.drawImage(canvas, 0, 0);
+      return true;
+    },
+    dispose: release,
+  };
+}

@@ -3,10 +3,10 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 
-const source = ['car-tracking.js', 'drift-analysis.js', 'replay-floor.js', 'drive-replay.js']
+const source = ['car-tracking.js', 'drift-analysis.js', 'replay-floor.js', 'replay-car-model.js', 'replay-car.js', 'drive-replay.js']
   .map(name => readFileSync(new URL('../src/' + name, import.meta.url), 'utf8')).join('\n');
-const { createReplayCourse, replayPoseAt, drawDriveReplay, buildReplayFloorTexture } = runInNewContext(
-  source + '\n({ createReplayCourse, replayPoseAt, drawDriveReplay, buildReplayFloorTexture });',
+const { createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarModel } = runInNewContext(
+  source + '\n({ createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarModel });',
 );
 const car = { box: { x: 0, y: 0, w: 20, h: 10 }, shape: { length: 20, breadth: 10 }, heading: 0 };
 const samples = [
@@ -383,6 +383,65 @@ test('the replay renders the mapped floor without painting the recorded path ove
   assert.ok(!fills.includes('#9a6551'));
 });
 
+test('front wheels countersteer in a slide, turn into a grip corner, and stay straight at rest', () => {
+  for (const side of [1, -1]) {
+    const bend = drift => createReplayCourse(sampleDrive(t => {
+      const shape = circle(t);
+      return { ...shape, y: 100 + side * (shape.y - 100), dy: side * shape.dy, drift: side * drift };
+    }), null, car, 250, 220, 3);
+    const slide = side * replaySteerAt(bend(36), 1.5) * 180 / Math.PI;
+    assert.ok(slide < -18 && slide > -40, `slide ${slide}`);
+    const grip = side * replaySteerAt(bend(0), 1.5) * 180 / Math.PI;
+    assert.ok(grip > 2 && grip < 15, `grip ${grip}`);
+  }
+  const still = { points: [0, .1, .2, .3, .4].map(t => ({ t, x: 1, z: 1, heading: t, distance: 0 })) };
+  assert.equal(Math.abs(replaySteerAt(still, .2)), 0);
+});
+
+test('the car renderer receives wheel travel that follows the path, and the flat car remains as a fallback', () => {
+  const course = createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3);
+  const render = renderer => {
+    let fills = 0;
+    const ctx = { canvas: { width: 800, height: 450 }, beginPath() {}, closePath() {}, fillRect() {}, stroke() {},
+      moveTo() {}, lineTo() {}, fill() { fills++; } };
+    const draw = (time, scale = 1) => drawDriveReplay(ctx, course, time, 'onboard', undefined, null, scale, renderer);
+    return { draw, count: () => fills };
+  };
+  const seen = [];
+  const drawn = render({ paint(_ctx, _point, state) { seen.push(state); return true; } });
+  drawn.draw(1);
+  drawn.draw(2);
+  drawn.draw(2, .5);
+  assert.equal(drawn.count(), 0);
+  // The circle has a radius of 2.4 car lengths and turns by two radians in this second.
+  assert.ok(Math.abs(seen[1].distance - seen[0].distance - 4.8) < .15);
+  assert.ok(Math.abs(seen[2].distance - seen[1].distance * 2) < 1e-9);
+  assert.ok(seen.every(state => state.open));
+  const lost = render({ paint: () => false });
+  lost.draw(1);
+  assert.ok(lost.count() > 0);
+});
+
+test('the bundled car model stands on the ground with unit length and valid mesh data', () => {
+  const read = ({ vertices, indices }) => {
+    const data = Buffer.from(vertices, 'base64'), order = Buffer.from(indices, 'base64');
+    const points = Array.from({ length: data.length / 10 }, (_, i) => ({
+      at: [0, 2, 4].map(offset => data.readInt16LE(i * 10 + offset) / replayCarModel.positionScale),
+      normal: Math.hypot(...[6, 7, 8].map(offset => data.readInt8(i * 10 + offset) / 127)), material: data[i * 10 + 9] }));
+    for (let i = 0; i < order.length; i += 2) assert.ok(order.readUInt16LE(i) < points.length);
+    assert.equal(order.length % 6, 0);
+    assert.ok(points.every(point => Math.abs(point.normal - 1) < .02));
+    return { points, range: axis => [Math.min(...points.map(p => p.at[axis])), Math.max(...points.map(p => p.at[axis]))] };
+  };
+  const body = read(replayCarModel.body), wheel = read(replayCarModel.wheel);
+  const [back, front] = body.range(0);
+  assert.ok(back > -.52 && back < -.49 && front > .49 && front < .52);
+  assert.ok(body.range(1)[0] > 0 && body.range(1)[1] < .32);
+  assert.ok(Math.abs(wheel.range(1)[1] - replayCarModel.wheelRadius) < .001);
+  assert.deepEqual([...new Set(body.points.map(p => p.material))].sort(), [0, 1, 2, 3, 4, 5]);
+  assert.deepEqual([...new Set(wheel.points.map(p => p.material))].sort(), [6, 7]);
+});
+
 test('replay paint uses the masked car color and keeps light monochrome cars neutral', () => {
   const coloredCar = (colors) => {
     const pixels = new Uint8ClampedArray(colors.flatMap(([count, rgba]) => Array.from({ length: count }, () => rgba).flat()));
@@ -428,6 +487,7 @@ test('the viewer follows the completed video clock from both sets of controls', 
   const course = createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3);
   let pendingFrame;
   const viewerFactory = runInNewContext(source + '\ncreateDriveReplayViewer', {
+    document: { createElement: () => ({ getContext: () => null }) },
     requestAnimationFrame(callback) { pendingFrame = callback; return 1; },
     cancelAnimationFrame() { pendingFrame = undefined; },
     setUiText(element, key) { element.textContent = key; },
