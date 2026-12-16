@@ -354,6 +354,14 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   assert.equal(decodes, 1);
   assert.equal(backgrounds, 1);
   assert.ok(saved.analysis && saved.background);
+  assert.equal(saved.effects.replayCarSize, 100);
+  const size = first.element('replayCarSize');
+  size.value = '75';
+  size.oninput();
+  assert.equal(saved.effects.replayCarSize, 100);
+  await size.onchange();
+  assert.equal(saved.effects.replayCarSize, 75);
+  assert.ok(saved.analysis && saved.background);
 
   const replay = openApp();
   const renamed = await load(replay, 'renamed.mp4');
@@ -367,12 +375,14 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   assert.equal(replay.element('visualMode').value, 'trail');
   assert.equal(replay.element('trailLen').value, '4');
   assert.equal(replay.element('autoZoom').checked, false);
+  assert.equal(replay.element('replayCarSize').value, '75');
   assert.equal(replay.element('analyze').disabled, false);
   replay.element('strobeTab').onclick();
   const restored = await exportEdit(replay, renamed);
   assert.deepEqual(structuredClone([...restored]), structuredClone([...analyzed]));
   assert.equal(decodes, 1);
   assert.equal(backgrounds, 1);
+  assert.equal(replay.element('replayCarSizeValue').textContent, '75%');
 
   replay.element('adjustOutput').onclick();
   setTilt(replay, 32);
@@ -384,12 +394,18 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   replay.element('startFreshEdit').onclick();
   assert.equal(replay.selectionBox(), null);
   assert.equal(replay.element('visualMode').value, 'auto');
+  assert.equal(replay.element('replayCarSize').value, '100');
   assert.equal(replay.element('analyze').disabled, true);
   chooseCar(replay);
   setTilt(replay, 32);
   await exportEdit(replay, replay.element('file').files[0]);
   assert.equal(decodes, 3);
   assert.equal(backgrounds, 1);
+
+  delete saved.effects.replayCarSize;
+  await load(replay, 'renamed.mp4');
+  await replay.element('restoreEdit').onclick();
+  assert.equal(replay.element('replayCarSize').value, '100');
 });
 
 test('fast analysis skips duplicate decoded frames and replays corrected observations without retaining sprites', async () => {
@@ -2249,7 +2265,8 @@ test('finished analysis compares the 3D reference on the playback clock without 
   assert.equal(row.querySelector('.referenceAnglePlot').height, row.querySelector('.anglePlot').height);
   assert.match(row.querySelector('.referenceRawDifference').textContent, /平均 9.3°・最大 20.0°/);
   assert.match(row.querySelector('.referenceExistingDifference').textContent, /平均 5.3°・最大 15.0°/);
-  assert.match(row.querySelector('.trackingValue').textContent, /3D基準補正 \+46°.*検出値との差 6°、既存補正との差 0°/);
+  assert.equal(row.querySelector('.trackingValue').textContent,
+    '位置あり　検出 +40°　補正 +46°（差 6°）\n3D補正 +46°　差（検出 6°・既存 0°）');
   container.child.ontoggle();
   assert.equal(loads, 1);
 });

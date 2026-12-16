@@ -294,7 +294,7 @@ function createTrackingReadout(section, duration) {
           uiText(comparison.inferred ? 'estimated' : 'corrected'), formatDriftDegrees(comparison.angle), difference)
         : uiText('angleReading', detection, formatDriftDegrees(degrees));
       trackingValue.textContent = reference !== undefined
-        ? `${original}　${uiText('referenceReading', formatDriftDegrees(reference),
+        ? `${original}\n${uiText('referenceReading', formatDriftDegrees(reference),
           formatAngleDifference(reference, comparison?.raw), formatAngleDifference(reference, comparison ? comparison.angle : degrees))}`
         : original;
     });

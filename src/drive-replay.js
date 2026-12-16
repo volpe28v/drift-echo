@@ -447,6 +447,55 @@ function replayCoursePath(points) {
   return path;
 }
 
+function smoothReplayPositions(points) {
+  return points.map((point, i) => {
+    const before = points[i - 1], after = points[i + 1];
+    if (!before || !after || point.stopped || before.stopped || after.stopped) return point;
+    const entering = Math.atan2(point.z - before.z, point.x - before.x);
+    const leaving = Math.atan2(after.z - point.z, after.x - point.x);
+    const radius = Math.abs(mixReplayAngle(entering, leaving, 1) - entering) > .60 ? .11 : .20;
+    const neighbors = [{ time: 0, x: 0, y: 0, weight: 1 }];
+    for (const direction of [-1, 1]) {
+      const start = neighbors.length;
+      for (let j = i + direction; points[j]; j += direction) {
+        const sample = points[j];
+        const time = (sample.t - point.t) / radius;
+        if (Math.abs(time) > 1 || sample.stopped || Math.abs(sample.t - points[j - direction].t) > .12) break;
+        neighbors.push({ time, x: sample.x - point.x, y: sample.z - point.z, weight: 1 - .75 * Math.abs(time) });
+      }
+      if (neighbors.length - start < 2) return point;
+    }
+    const fit = fitTrajectoryPosition(neighbors);
+    if (!fit) return point;
+    const dx = fit.x.position, dz = fit.y.position;
+    // Limit movement of each tracked point so a narrow corner keeps its shape.
+    const influence = Math.min(1, .12 / Math.max(.12, Math.hypot(dx, dz)));
+    return { ...point, x: point.x + dx * influence, z: point.z + dz * influence };
+  });
+}
+
+function addReplayOnboardGaze(points) {
+  const course = { points };
+  const targets = points.map((point, i) => {
+    const body = toDegrees(point.heading);
+    const lookAhead = point.t + .58;
+    let next = i;
+    while (!point.stopped && points[next + 1] && points[next].t < lookAhead &&
+        !points[next + 1].stopped && points[next + 1].t - points[next].t <= .18) next++;
+    const lead = replayPoseAt(course, Math.min(lookAhead, points[next].t));
+    const dx = lead.x - point.x, dz = lead.z - point.z;
+    const distance = Math.hypot(dx, dz);
+    const influence = Math.min(.90, Math.max(0, (distance - .15) / .65));
+    const glance = driftAngleDelta(toDegrees(Math.atan2(dz, dx)), body);
+    // In a tight reversal the distant target can cross behind the driver's seat.
+    const forward = Math.min(1, Math.max(0, (170 - Math.abs(glance)) / 30));
+    const angle = body + Math.max(-48, Math.min(48, glance)) * influence * forward;
+    return { angle: driftAngleDelta(angle % 360, 0) };
+  });
+  const gaze = fitAngularSeries(points, targets, { key: 'angle', stiffnessTime: .16 });
+  return points.map((point, i) => ({ ...point, gaze: gaze[i] * replayRadians }));
+}
+
 function createReplayCourse(samples, projection, car, width, height, duration) {
   const { box, shape, heading } = car;
   const x = box.x + box.w / 2, y = box.y + box.h / 2;
@@ -501,18 +550,33 @@ function createReplayCourse(samples, projection, car, width, height, duration) {
       heading: model ? (model.travel + model.drift) * replayRadians : null };
   });
   const hasIdeal = fillReplayHeadings(ideal);
-  const path = replayCoursePath(hasIdeal ? ideal : points);
-  if (!path.length) return null;
   const hasDetectedHeading = sourcePoints.some(point => Number.isFinite(point.heading));
   if (!hasDetectedHeading && !hasIdeal) return null;
   const matched = hasIdeal ? alignReplayToReference(points, ideal, reference) : null;
   if (hasDetectedHeading) fillReplayHeadings(sourcePoints);
-  return { points: matched?.aligned ?? points, path, origin, carLength, projection,
+  const replayPoints = smoothReplayPositions(matched?.aligned ?? points);
+  const path = replayCoursePath(replayPoints);
+  if (!path.length) return null;
+  const cameraPoints = addReplayOnboardGaze(replayPoints);
+  const priorByTime = before && fillReplayHeadings(before) ? new Map(before.map(point => [point.t, point.heading])) : null;
+  return { points: cameraPoints, path, origin, carLength, projection,
     referenceReadings: matched?.readings ?? new Map(),
-    before: before && fillReplayHeadings(before) ? before : null,
+    before: priorByTime && cameraPoints.map(point => ({ ...point, heading: priorByTime.get(point.t) ?? point.heading })),
     duration: Math.max(previous.t, duration || 0),
     paint: replayPaintPalette(car.sprite?.canvas),
     breadth: Math.max(.29, Math.min(.68, shape.breadth / shape.length || .46)) };
+}
+
+function replayPositionSlope(before, point, after, axis) {
+  if (point.stopped) return 0;
+  const left = point.t - before?.t, right = after?.t - point.t;
+  const incoming = left <= .12 ? (point[axis] - before[axis]) / left : null;
+  const outgoing = right <= .12 ? (after[axis] - point[axis]) / right : null;
+  if (incoming === null || outgoing === null) return incoming ?? outgoing ?? 0;
+  if (incoming * outgoing <= 0) return 0;
+  // A monotone cubic keeps this segment within the extrema of the measured points.
+  const w1 = 2 * right + left, w2 = right + 2 * left;
+  return (w1 + w2) / (w1 / incoming + w2 / outgoing);
 }
 
 function replayPoseAt(course, time) {
@@ -525,10 +589,20 @@ function replayPoseAt(course, time) {
   }
   const from = points[low], to = points[low + 1];
   if (time <= from.t || !to) return { ...from, gap: Math.abs(time - from.t) > replayGap };
-  if (to.t - from.t > replayGap) return { ...from, gap: true };
-  const weight = (time - from.t) / (to.t - from.t);
-  return { x: from.x + (to.x - from.x) * weight, z: from.z + (to.z - from.z) * weight,
+  const span = to.t - from.t;
+  if (span > replayGap) return { ...from, gap: true };
+  const weight = (time - from.t) / span;
+  const rest = 1 - weight;
+  function position(axis) {
+    if (span > .12) return from[axis] + (to[axis] - from[axis]) * weight;
+    const start = replayPositionSlope(points[low - 1], from, to, axis);
+    const end = replayPositionSlope(from, to, points[low + 2], axis);
+    return from[axis] + (to[axis] - from[axis]) * weight * weight * (3 - 2 * weight) +
+      span * weight * rest * (rest * start - weight * end);
+  }
+  return { x: position('x'), z: position('z'),
     travel: Number.isFinite(from.travel) && Number.isFinite(to.travel) ? mixReplayAngle(from.travel, to.travel, weight) : null,
+    gaze: Number.isFinite(from.gaze) && Number.isFinite(to.gaze) ? mixReplayAngle(from.gaze, to.gaze, weight) : null,
     heading: mixReplayAngle(from.heading, to.heading, weight), gap: false };
 }
 
@@ -546,7 +620,7 @@ function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1) {
   const orbitDistance = free ? 3.35 * Math.cos(orbit.pitch) : 0;
   const eyeX = free ? pose.x - Math.cos(orbit.yaw) * orbitDistance : anchor.x + Math.cos(followHeading) * offset;
   const eyeZ = free ? pose.z - Math.sin(orbit.yaw) * orbitDistance : anchor.z + Math.sin(followHeading) * offset;
-  const yaw = free ? orbit.yaw : onboard ? heading :
+  const yaw = free ? orbit.yaw : onboard ? (pose.gaze ?? heading) :
     Math.atan2(pose.z + Math.sin(heading) * .7 - eyeZ, pose.x + Math.cos(heading) * .7 - eyeX);
   const forwardX = Math.cos(yaw), forwardZ = Math.sin(yaw);
   const eyeHeight = free ? .17 + 3.35 * Math.sin(orbit.pitch) : onboard ? .46 * carScale : 1.16;
@@ -604,18 +678,6 @@ function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1) {
       if (drawPath([camera(x, 0, gridZ - reach), camera(x, 0, gridZ + reach)], false)) ctx.stroke();
       if (drawPath([camera(gridX - reach, 0, z), camera(gridX + reach, 0, z)], false)) ctx.stroke();
     }
-  }
-
-  for (const [from, to] of course.path) {
-    const dx = to.x - from.x, dz = to.z - from.z;
-    const length = Math.hypot(dx, dz);
-    if (length === 0 || length > 4 || Math.hypot(from.x - eyeX, from.z - eyeZ) > reach) continue;
-    const halfWidth = textured ? .024 : .12;
-    const offsetX = -halfWidth * dz / length, offsetZ = halfWidth * dx / length;
-    const vertices = [camera(from.x + offsetX, .005, from.z + offsetZ), camera(to.x + offsetX, .005, to.z + offsetZ),
-      camera(to.x - offsetX, .005, to.z - offsetZ), camera(from.x - offsetX, .005, from.z - offsetZ)];
-    ctx.fillStyle = textured ? 'rgba(255, 235, 203, .28)' : '#9a6551';
-    if (drawPath(vertices, true)) ctx.fill();
   }
 
   const carForwardX = Math.cos(pose.heading), carForwardZ = Math.sin(pose.heading);
@@ -806,6 +868,12 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
     paint(true);
   }
   carSize.oninput = updateCarSize;
+  function setCarSize(value) {
+    const percent = Number(value);
+    carSize.value = String(percent >= 50 && percent <= 150 ? percent : 100);
+    updateCarSize();
+  }
+  setCarSize(100);
   canvas.onpointerdown = event => {
     if (view !== 'orbit' || !orbit || pointer || event.button !== 0) return;
     pointer = { id: event.pointerId, x: event.clientX, y: event.clientY };
@@ -841,11 +909,10 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
       status.dataset.message = '';
       setUiText(status, '');
       rotationComparison.hidden = true;
-      carSize.value = '100';
-      updateCarSize();
       selectHeading('points');
       setView('chase');
     },
+    setCarSize,
     sync,
   };
 }

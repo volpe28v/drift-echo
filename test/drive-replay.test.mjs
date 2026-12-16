@@ -135,6 +135,11 @@ test('smoothing keeps the observed front and signed drift through figure-eight c
     assert.ok(headingAgreement(point.heading, eight[i].replayHeading * Math.PI / 180) > Math.cos(12 * Math.PI / 180),
       `front at frame ${i}`);
   }
+  for (const t of [Math.PI / 8, Math.PI / 4, 3 * Math.PI / 8]) {
+    const { x, z } = replayPoseAt(course, t);
+    assert.ok(Math.hypot(x * 20 + 10 - (120 + 58 * Math.sin(t * 2)),
+      z * 20 + 5 - (100 + 33 * Math.sin(t * 4))) < 2);
+  }
   assert.ok(course.referenceReadings.get(eight[45].t).reference < -45);
   assert.ok(course.referenceReadings.get(eight[55].t).reference < 0);
   assert.ok(course.referenceReadings.get(eight[57].t).reference > 0);
@@ -244,6 +249,17 @@ test('3D replay holds position and avoids drawing a line across a tracking gap',
   assert.ok(course.path.every(([from, to]) => to.t - from.t < .45));
 });
 
+test('the replay smooths position jumps between adjacent frames without changing when the samples occur', () => {
+  const drive = sampleDrive(circle).map((sample, i) => ({ ...sample, x: sample.x + 1.8 * Math.sin(i * 1.3) }));
+  const course = createReplayCourse(drive, null, car, 250, 220, 3);
+  const index = 35, t = drive[index].t, dt = .0001;
+  const before = replayPoseAt(course, t - dt), center = replayPoseAt(course, t), after = replayPoseAt(course, t + dt);
+  assert.equal(center.t, t);
+  // A piecewise linear track changes velocity at the fitted points.
+  assert.ok(Math.hypot(after.x - 2 * center.x + before.x, after.z - 2 * center.z + before.z) / dt < .04);
+  assert.ok(Math.hypot(center.x * 20 + 10 - circle(t).x, center.z * 20 + 5 - circle(t).y) < 1);
+});
+
 test('a short tracking jump is replaced before the replay tangent and drift are calculated', () => {
   const clean = sampleDrive(circle);
   const drive = clean.map((sample, i) => i >= 33 && i <= 39 ? {
@@ -286,6 +302,60 @@ test('all replay views draw finite perspective coordinates, including at the nea
   }
   assert.notDeepEqual(render('onboard'), render('chase'));
   assert.notDeepEqual(render('orbit'), render('chase'));
+});
+
+test('the onboard camera looks into both directions of a bend from the car seat', () => {
+  for (const side of [1, -1]) {
+    const drive = sampleDrive(t => {
+      const shape = circle(t);
+      return { ...shape, y: 100 + side * (shape.y - 100), dy: side * shape.dy, drift: 0 };
+    });
+    const course = createReplayCourse(drive, null, car, 250, 220, 3);
+    const t = drive[35].t + .01;
+    const pose = replayPoseAt(course, t);
+    const relative = Math.atan2(Math.sin(pose.gaze - pose.heading), Math.cos(pose.gaze - pose.heading));
+    assert.ok(side * relative > .25 && side * relative < .80);
+    const ctx = { canvas: { width: 800, height: 450 }, beginPath() {}, closePath() {}, fillRect() {}, stroke() {},
+      moveTo() {}, lineTo() {}, fill() {} };
+    drawDriveReplay(ctx, course, t, 'onboard', undefined, {
+      paint(_context, camera) {
+        const ahead = camera(pose.x + Math.cos(pose.gaze), 0, pose.z + Math.sin(pose.gaze));
+        const here = camera(pose.x, 0, pose.z);
+        assert.ok(Math.abs(ahead[0] - here[0]) < 1e-8);
+        return true;
+      },
+    });
+  }
+});
+
+test('onboard gaze turns progressively through a figure eight and is independent of seek order', () => {
+  const drive = sampleDrive(t => ({
+    x: 120 + 58 * Math.sin(t * 2), y: 100 + 33 * Math.sin(t * 4),
+    dx: 116 * Math.cos(t * 2), dy: 132 * Math.cos(t * 4),
+    drift: 58 * Math.tanh(4 * Math.sin((t - .3) * 4)),
+  }));
+  const course = createReplayCourse(drive, null, car, 250, 220, 3);
+  const first = replayPoseAt(course, 1.52).gaze;
+  replayPoseAt(course, 2.23);
+  assert.equal(replayPoseAt(course, 1.52).gaze, first);
+  const changes = course.points.slice(1).map(({ gaze }, i) => {
+    const d = gaze - course.points[i].gaze;
+    return Math.abs(Math.atan2(Math.sin(d), Math.cos(d)));
+  });
+  assert.ok(Math.max(...changes) < .32);
+});
+
+test('the replay renders the mapped floor without painting the recorded path over it', () => {
+  const course = createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3);
+  const fills = [];
+  const ctx = { canvas: { width: 800, height: 450 }, beginPath() {}, closePath() {}, fillRect() {}, stroke() {},
+    moveTo() {}, lineTo() {}, fill() { fills.push(this.fillStyle); } };
+  let floorDrawn = false;
+  drawDriveReplay(ctx, course, .5, 'chase', undefined, { paint() { floorDrawn = true; return true; } });
+  assert.equal(floorDrawn, true);
+  assert.ok(fills.includes(course.paint[0]));
+  assert.ok(!fills.includes('rgba(255, 235, 203, .28)'));
+  assert.ok(!fills.includes('#9a6551'));
 });
 
 test('replay paint uses the masked car color and keeps light monochrome cars neutral', () => {
@@ -406,6 +476,7 @@ test('the viewer follows the completed video clock from both sets of controls', 
   panel.ontoggle();
   assert.equal(pendingFrame, undefined);
   assert.equal(video.paused, false);
+  viewer.setCarSize(70);
   viewer.setCourse(() => course);
-  assert.equal(carSizeValue.textContent, '100%');
+  assert.equal(carSizeValue.textContent, '70%');
 });

@@ -425,6 +425,7 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 .trackingTimeline { margin-top: 12px; border-top: 1px solid var(--line); }
 .controlSheet .trackingTime, .controlSheet .trackingCar p { font-size: 12px; font-variant-numeric: tabular-nums; }
 .trackingCar p { display: flex; justify-content: space-between; gap: 8px; }
+.trackingCar .trackingValue { display: block; white-space: pre-line; line-height: 1.5; }
 .trackingLegend .positionDetected { --shot-color: #517a79; }
 .trackingLegend .bodyDetected { --shot-color: #a0773e; }
 .trackingLegend .notDetected { --shot-color: #e4dccd; }

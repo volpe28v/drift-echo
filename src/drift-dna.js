@@ -525,6 +525,7 @@ $('file').onchange = async event => {
   selectionGesture = roi = null;
   pendingCarSelection = selectionPointerRelease = null;
   resetOutput();
+  driveReplayViewer.setCarSize(100);
   ready();
   setUiText($('saveStatus'), '');
   setUiText($('progress'), '');
@@ -1251,6 +1252,7 @@ function readEditEffects() {
     mode: $('visualMode').value,
     smokeColor: smokeColor.value,
     autoZoom: isAutoZoomEnabled(),
+    replayCarSize: Number($('replayCarSize').value),
     sliders: Object.fromEntries(editEffectSliders.map(id => [id, $(id).value])),
   };
 }
@@ -1266,6 +1268,7 @@ function applyEditEffects(effects) {
     input.oninput({ target: input });
   }
   $('autoZoom').checked = effects.autoZoom;
+  driveReplayViewer.setCarSize(effects.replayCarSize);
   selectVisualMode(effects.mode);
 }
 $('png').onclick=()=>{let c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;let z=c.getContext('2d');z.drawImage(v,0,0);paintAfterimages(z,v.currentTime);download(new Promise(r=>c.toBlob(r,'image/png')),'drift-afterimage.png')};
@@ -1673,7 +1676,7 @@ function rememberFinishedEdit(file) {
     key: driveAnalysisKey(car, degrees, cached.frameCount, cached.rate, cached.sourceStart),
     frames: cached.frames,
   } : null;
-  const record = {
+  edit.finished = {
     width: v.videoWidth,
     height: v.videoHeight,
     selection: { time, box, shape, heading, mask, cropOrigin, sprite: car.sprite && { x, y, w, h } },
@@ -1684,13 +1687,28 @@ function rememberFinishedEdit(file) {
     background: cachedBackground?.file === file
       ? { version: historyBackgroundVersion, frame: cachedBackground.frame } : null,
   };
+  saveFinishedEdit(edit);
+}
+
+function saveFinishedEdit(edit) {
+  const { file, finished: record } = edit;
   const saving = Promise.resolve(pendingEditSaves.get(file.size))
     .then(() => editHistory.save(file, edit.id, record))
     .then(id => { if (id) edit.id = id; })
     .catch(error => console.warn('Could not save this edit locally:', error))
     .finally(() => { if (pendingEditSaves.get(file.size) === saving) pendingEditSaves.delete(file.size); });
   pendingEditSaves.set(file.size, saving);
+  return saving;
 }
+
+$('replayCarSize').onchange = () => {
+  const edit = activeEdit;
+  const replayCarSize = Number($('replayCarSize').value);
+  if (!edit?.finished || edit.finished.effects.replayCarSize === replayCarSize) return;
+  edit.finished = { ...edit.finished,
+    effects: { ...edit.finished.effects, replayCarSize } };
+  return saveFinishedEdit(edit);
+};
 
 function correctedImageDirections(correction, observation, projection) {
   if (!correction || !observation || correction.angle === null) return null;

@@ -73,7 +73,7 @@ const uiStrings = {
   existingAngle: ["既存の補正", "Existing correction"],
   referenceAngle: ["3D軌跡と車体軸から算出", "From the 3D path and car axis"],
   estimatedByReference: ["破線は位置・車体軸の補完", "Dashed lines show estimated position or car orientation"],
-  referenceReading: ["3D基準補正 {0}（検出値との差 {1}、既存補正との差 {2}）", "3D reference {0} (difference from detected {1}, from existing {2})"],
+  referenceReading: ["3D補正 {0}　差（検出 {1}・既存 {2}）", "3D {0} · Δ detected {1} / previous {2}"],
   referenceVsRaw: ["検出値との差　平均 {0}°・最大 {1}°", "Difference from detected · Average {0}° · Maximum {1}°"],
   referenceVsExisting: ["既存補正との差　平均 {0}°・最大 {1}°", "Difference from existing · Average {0}° · Maximum {1}°"],
   legacyAngle: ["灰色は従来の補正 · ", "Gray shows previous correction · "],
