@@ -3,10 +3,10 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 
-const source = ['car-tracking.js', 'drift-analysis.js', 'replay-floor.js', 'replay-car-model.js', 'replay-car.js', 'drive-replay.js']
+const source = ['car-tracking.js', 'drift-analysis.js', 'replay-floor.js', 'replay-car-model.js', 'replay-car.js', 'replay-smoke.js', 'drive-replay.js']
   .map(name => readFileSync(new URL('../src/' + name, import.meta.url), 'utf8')).join('\n');
-const { createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarModel } = runInNewContext(
-  source + '\n({ createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarModel });',
+const { createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarModel, createReplaySmoke, replaySmokeAt } = runInNewContext(
+  source + '\n({ createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarModel, createReplaySmoke, replaySmokeAt });',
 );
 const car = { box: { x: 0, y: 0, w: 20, h: 10 }, shape: { length: 20, breadth: 10 }, heading: 0 };
 const samples = [
@@ -420,6 +420,44 @@ test('the car renderer receives wheel travel that follows the path, and the flat
   const lost = render({ paint: () => false });
   lost.draw(1);
   assert.ok(lost.count() > 0);
+});
+
+test('the body leans out of either bend and settles on a straight', () => {
+  for (const side of [1, -1]) {
+    const bend = createReplayCourse(sampleDrive(t => {
+      const shape = circle(t);
+      return { ...shape, y: 100 + side * (shape.y - 100), dy: side * shape.dy, drift: 0 };
+    }), null, car, 250, 220, 3);
+    const roll = side * replayPoseAt(bend, 1.5).roll * 180 / Math.PI;
+    // A positive roll raises the right side, which is the inside of a right-hand bend.
+    assert.ok(roll > 2 && roll <= 5, `roll ${roll}`);
+  }
+  const straight = createReplayCourse(sampleDrive(t => ({ x: 20 + 60 * t, y: 100, dx: 60, dy: 0, drift: 0 })), null, car, 250, 220, 3);
+  const { roll, pitch } = replayPoseAt(straight, 1.5);
+  assert.ok(Math.max(Math.abs(roll), Math.abs(pitch)) * 180 / Math.PI < 1);
+});
+
+test('tire smoke follows the drift setting, stays put for a seek, and leaves the rear wheels', () => {
+  const settings = { amount: 1, startAngle: 14, dust: false };
+  const slide = createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3);
+  const grip = createReplayCourse(sampleDrive(t => ({ ...circle(t), drift: 0 })), null, car, 250, 220, 3);
+  const smoke = createReplaySmoke(slide, settings);
+  assert.ok(smoke.length > 60);
+  assert.deepEqual(createReplaySmoke(slide, settings), smoke);
+  assert.equal(createReplaySmoke(grip, settings).length, 0);
+  assert.ok(createReplaySmoke(grip, { ...settings, dust: true }).length > 0);
+  const strength = puffs => puffs.reduce((sum, puff) => sum + puff.alpha, 0);
+  assert.ok(strength(createReplaySmoke(slide, { ...settings, startAngle: 23 })) < strength(smoke));
+  assert.ok(strength(createReplaySmoke(slide, { ...settings, amount: .45 })) < strength(smoke));
+
+  const puff = smoke.find(({ t }) => t > 1.5), pose = replayPoseAt(slide, puff.t);
+  assert.ok(puff.offsetX * Math.cos(pose.heading) + puff.offsetZ * Math.sin(pose.heading) < -.3);
+  const ahead = (x, y, z) => [x, y, z + 20];
+  const first = replaySmokeAt(smoke, 2, ahead, 1);
+  replaySmokeAt(smoke, .5, ahead, 1);
+  assert.deepEqual(replaySmokeAt(smoke, 2, ahead, 1), first);
+  assert.ok(first.length && first.every((cloud, i) => i === 0 || cloud.z <= first[i - 1].z));
+  assert.equal(replaySmokeAt(smoke, 2, (x, y, z) => [x, y, z - 50], 1).length, 0);
 });
 
 test('the bundled car model stands on the ground with unit length and valid mesh data', () => {

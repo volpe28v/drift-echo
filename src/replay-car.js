@@ -14,6 +14,7 @@ const replayCarVertexShader = `
   uniform float mirror;
   uniform vec2 steer;
   uniform vec2 spin;
+  uniform mat3 lean;
   varying vec3 at;
   varying vec3 facing;
   varying float kind;
@@ -23,8 +24,9 @@ const replayCarVertexShader = `
     return vec3(steer.x * p.x - steer.y * p.z, p.y, steer.y * p.x + steer.x * p.z);
   }
   void main() {
-    at = place(position / positionScale) + center;
-    facing = place(normal);
+    const vec3 pivot = vec3(0., .05, 0.);
+    at = lean * (place(position / positionScale) + center - pivot) + pivot;
+    facing = lean * place(normal);
     kind = material;
     vec3 camera = origin + axes * at;
     gl_Position = vec4(camera.xy * projection.xy, projection.z * camera.z + projection.w, camera.z);
@@ -102,6 +104,49 @@ const replayShadowFragmentShader = `
   }
 `;
 
+const replaySmokeVertexShader = `
+  attribute vec4 cloud;
+  attribute vec4 look;
+  attribute float tint;
+  uniform vec4 projection;
+  varying vec2 at;
+  varying vec3 puff;
+  varying float dusty;
+  void main() {
+    at = look.xy;
+    puff = vec3(look.z, look.w, cloud.w);
+    dusty = tint;
+    vec2 corner = cloud.xy + look.xy * vec2(1., .82) * cloud.w;
+    gl_Position = vec4(corner * projection.xy, projection.z * cloud.z + projection.w, cloud.z);
+  }
+`;
+
+const replaySmokeFragmentShader = `
+  precision highp float;
+  varying vec2 at;
+  varying vec3 puff;
+  varying float dusty;
+  float hash(vec2 p) { return fract(sin(dot(p, vec2(41.3, 289.1))) * 4375.5); }
+  float noise(vec2 p) {
+    vec2 cell = floor(p), f = fract(p);
+    f = f * f * (3. - 2. * f);
+    return mix(mix(hash(cell), hash(cell + vec2(1., 0.)), f.x),
+      mix(hash(cell + vec2(0., 1.)), hash(cell + vec2(1., 1.)), f.x), f.y);
+  }
+  void main() {
+    float turn = puff.y * 6.28;
+    vec2 p = mat2(cos(turn), sin(turn), -sin(turn), cos(turn)) * at;
+    vec2 place = p * 1.7 + puff.y * 37.;
+    float billow = noise(place) * .6 + noise(place * 2.3) * .4;
+    float edge = 1. - smoothstep(.15, 1., length(at) + (billow - .5) * .7);
+    float alpha = min(1., puff.x * edge * (.7 + .6 * billow));
+    // Shade the underside so white smoke still reads against a pale floor.
+    float light = clamp(.76 + .22 * at.y + .42 * (billow - .5), .45, 1.);
+    vec3 color = mix(vec3(.98, .985, 1.), vec3(.86, .77, .64), dusty) * light;
+    gl_FragColor = vec4(color * alpha, alpha);
+  }
+`;
+
 function replayPaintColor(color) {
   return color.match(/\d+/g).map(channel => (Number(channel) / 255) ** 2.2);
 }
@@ -130,7 +175,8 @@ function createReplayCar(model) {
   const release = () => gl.getExtension('WEBGL_lose_context')?.loseContext();
   const car = createReplayCarProgram(gl, replayCarVertexShader, replayCarFragmentShader);
   const shadow = createReplayCarProgram(gl, replayShadowVertexShader, replayShadowFragmentShader);
-  if (!car || !shadow) {
+  const smokeProgram = createReplayCarProgram(gl, replaySmokeVertexShader, replaySmokeFragmentShader);
+  if (!car || !shadow || !smokeProgram) {
     release();
     return null;
   }
@@ -148,6 +194,7 @@ function createReplayCar(model) {
   }
   const body = createMesh(model.body), wheel = createMesh(model.wheel);
   const ground = upload(gl.ARRAY_BUFFER, new Float32Array([-.75, -.5, .75, -.5, -.75, .5, .75, .5]));
+  const smokeVertices = gl.createBuffer();
   const { front, rear } = model.axles;
   const wheels = [[front, 1], [front, -1], [rear, 1], [rear, -1]];
   gl.enable(gl.DEPTH_TEST);
@@ -172,8 +219,29 @@ function createReplayCar(model) {
     gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_SHORT, 0);
   }
 
+  function drawSmoke(smoke, projection) {
+    if (!smoke.length) return;
+    const data = [];
+    for (const { x, y, z, size, alpha, seed, dust } of smoke) {
+      const corner = (u, v) => data.push(x, y, z, size, u, v, alpha, seed, dust);
+      corner(-1, -1); corner(1, -1); corner(1, 1);
+      corner(-1, -1); corner(1, 1); corner(-1, 1);
+    }
+    gl.useProgram(smokeProgram.program);
+    gl.uniform4fv(smokeProgram.at('projection'), projection);
+    gl.bindBuffer(gl.ARRAY_BUFFER, smokeVertices);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.DYNAMIC_DRAW);
+    attribute(smokeProgram.program, 'cloud', 4, gl.FLOAT, false, 36, 0);
+    attribute(smokeProgram.program, 'look', 4, gl.FLOAT, false, 36, 16);
+    attribute(smokeProgram.program, 'tint', 1, gl.FLOAT, false, 36, 32);
+    // The car hides smoke behind it, while overlapping clouds blend with each other.
+    gl.depthMask(false);
+    gl.drawArrays(gl.TRIANGLES, 0, smoke.length * 6);
+    gl.depthMask(true);
+  }
+
   return {
-    paint(ctx, carPoint, { focal, near, reach, heading, paint, steer, distance, open }) {
+    paint(ctx, carPoint, { focal, near, reach, heading, paint, steer, distance, open, roll, pitch, smoke }) {
       if (gl.isContextLost()) return false;
       const { width, height } = ctx.canvas;
       if (canvas.width !== width || canvas.height !== height) {
@@ -215,11 +283,17 @@ function createReplayCar(model) {
       gl.uniform3fv(car.at('sun'), sun);
       gl.uniform3fv(car.at('paint'), replayPaintColor(paint));
       gl.uniform1f(car.at('ceiling'), open ? replayCarBeltline : 2);
+      const rollCos = Math.cos(roll), rollSin = Math.sin(roll), pitchCos = Math.cos(pitch), pitchSin = Math.sin(pitch);
+      gl.uniformMatrix3fv(car.at('lean'), false, [pitchCos, rollCos * pitchSin, -rollSin * pitchSin,
+        -pitchSin, rollCos * pitchCos, -rollSin * pitchCos, 0, rollSin, rollCos]);
       drawMesh(body, [0, 0, 0], 1, 0, 0);
+      // The wheels stay flat on the ground.
+      gl.uniformMatrix3fv(car.at('lean'), false, [1, 0, 0, 0, 1, 0, 0, 0, 1]);
       const spin = distance / model.wheelRadius % (2 * Math.PI);
       for (const [along, side] of wheels) {
         drawMesh(wheel, [along, model.wheelRadius, side * model.track], side, along === front ? steer : 0, spin);
       }
+      drawSmoke(smoke, projection);
       ctx.drawImage(canvas, 0, 0);
       return true;
     },

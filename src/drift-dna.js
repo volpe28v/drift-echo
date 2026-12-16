@@ -1311,7 +1311,9 @@ function showOutputPreview() {
       if (course === undefined) course = createReplayCourse(samples, projection, car, videoWidth, videoHeight, duration);
       return course;
     };
-    driveReplayViewer.setCourse(loadCourse, cachedBackground?.frame);
+    const smoke = isAutoSelected()
+      ? { amount: smokeAmount, startAngle: smokeStartAngle, dust: smokeColor.value === 'dust' } : null;
+    driveReplayViewer.setCourse(loadCourse, cachedBackground?.frame, smoke);
   }
   updateOutputDiagnostics = liveTimeline?.mountReplay($('outputDiagnostics'), paintOutputDirections, setOutputDirectionsVisible, loadCourse);
   syncOutputDiagnostics();

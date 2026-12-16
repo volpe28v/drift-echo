@@ -497,6 +497,28 @@ function addReplayOnboardGaze(points) {
   return points.map((point, i) => ({ ...point, gaze: gaze[i] * replayRadians }));
 }
 
+function addReplayChassis(points) {
+  const course = { points };
+  const window = .15;
+  const loads = points.map(point => {
+    const before = replayPoseAt(course, point.t - window), after = replayPoseAt(course, point.t + window);
+    if (point.stopped || before.gap || after.gap || point.t - window < points[0].t || point.t + window > points.at(-1).t) return [0, 0];
+    const ax = (after.x - 2 * point.x + before.x) / window ** 2, az = (after.z - 2 * point.z + before.z) / window ** 2;
+    const cos = Math.cos(point.heading), sin = Math.sin(point.heading);
+    return [az * cos - ax * sin, ax * cos + az * sin];
+  });
+  // The body leans away from the acceleration measured along the path, and the suspension softens sudden changes.
+  const lean = (axis, limit) => fitAngularSeries(points,
+    loads.map(load => ({ angle: limit * Math.tanh(load[axis] / 9) })), { key: 'angle', stiffnessTime: .08 });
+  const roll = lean(0, 5), pitch = lean(1, 2.2);
+  let distance = 0;
+  return points.map((point, i) => {
+    const from = points[i - 1];
+    if (from && point.t - from.t <= replayGap) distance += Math.hypot(point.x - from.x, point.z - from.z);
+    return { ...point, distance, roll: roll[i] * replayRadians, pitch: pitch[i] * replayRadians };
+  });
+}
+
 function createReplayCourse(samples, projection, car, width, height, duration) {
   const { box, shape, heading } = car;
   const x = box.x + box.w / 2, y = box.y + box.h / 2;
@@ -558,12 +580,7 @@ function createReplayCourse(samples, projection, car, width, height, duration) {
   const replayPoints = smoothReplayPositions(matched?.aligned ?? points);
   const path = replayCoursePath(replayPoints);
   if (!path.length) return null;
-  let distance = 0;
-  const cameraPoints = addReplayOnboardGaze(replayPoints).map((point, i, all) => {
-    const from = all[i - 1];
-    if (from && point.t - from.t <= replayGap) distance += Math.hypot(point.x - from.x, point.z - from.z);
-    return { ...point, distance };
-  });
+  const cameraPoints = addReplayChassis(addReplayOnboardGaze(replayPoints));
   const priorByTime = before && fillReplayHeadings(before) ? new Map(before.map(point => [point.t, point.heading])) : null;
   return { points: cameraPoints, path, origin, carLength, projection,
     referenceReadings: matched?.readings ?? new Map(),
@@ -610,6 +627,8 @@ function replayPoseAt(course, time) {
     travel: Number.isFinite(from.travel) && Number.isFinite(to.travel) ? mixReplayAngle(from.travel, to.travel, weight) : null,
     gaze: Number.isFinite(from.gaze) && Number.isFinite(to.gaze) ? mixReplayAngle(from.gaze, to.gaze, weight) : null,
     distance: from.distance + (to.distance - from.distance) * weight,
+    roll: from.roll + (to.roll - from.roll) * weight,
+    pitch: from.pitch + (to.pitch - from.pitch) * weight,
     heading: mixReplayAngle(from.heading, to.heading, weight), gap: false };
 }
 
@@ -628,7 +647,7 @@ function replaySteerAt(course, time) {
   return Math.max(-limit, Math.min(limit, angle)) * Math.min(1, Math.hypot(vx, vz) / .6);
 }
 
-function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, car = null) {
+function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, car = null, smoke = null) {
   const { width, height } = ctx.canvas;
   const pose = replayPoseAt(course, time);
   const onboard = view === 'onboard';
@@ -710,7 +729,8 @@ function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, ca
   const breadthScale = Math.max(.92, Math.min(1.1, course.breadth / .43));
   if (car?.paint(ctx, ([along, y, across]) => carPoint([along, y, across * breadthScale]), {
     focal, near, reach, heading: pose.heading, paint: course.paint[4], steer: replaySteerAt(course, time),
-    distance: (pose.distance ?? 0) / carScale, open: onboard,
+    distance: (pose.distance ?? 0) / carScale, open: onboard, roll: pose.roll ?? 0, pitch: pose.pitch ?? 0,
+    smoke: smoke ? replaySmokeAt(smoke, time, camera, carScale) : [],
   })) return;
 
   // Without WebGL, draw a simple car from sorted flat faces.
@@ -763,7 +783,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
   status, video, driveStart }) {
   const views = { chase, onboard, orbit: orbitButton };
   const headingModes = { before: original, points: corrected };
-  let loadCourse, course, context, frame, renderedAt, playLabel, background, floor, car;
+  let loadCourse, course, context, frame, renderedAt, playLabel, background, floor, car, smokeSettings, smoke;
   let view = 'chase', orbit, pointer, headingMode = 'points';
 
   function paint(force = false) {
@@ -777,7 +797,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
     const visibleCourse = headingMode === 'before' ? { ...course, points: course.before } : course;
     if (!force && renderedAt === trackTime) return;
     renderedAt = trackTime;
-    drawDriveReplay(context, visibleCourse, trackTime, view, orbit, floor, Number(carSize.value) / 100, car);
+    drawDriveReplay(context, visibleCourse, trackTime, view, orbit, floor, Number(carSize.value) / 100, car, smoke);
     const inDrive = time >= driveStart() && time <= driveStart() + course.duration;
     const message = inDrive && replayPoseAt(course, trackTime).gap ? 'replayMissingPosition' : '';
     if (status.dataset.message !== message) {
@@ -853,6 +873,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
     rotationComparison.hidden = !available || !course.before;
     if (available && floor === undefined) floor = createReplayFloor(course, background);
     if (available && !car) car = createReplayCar(replayCarModel);
+    if (available && smokeSettings && !smoke) smoke = createReplaySmoke(course, smokeSettings);
     if (available) setUiText(corrected, 'replayAfterReference');
     canvas.hidden = !available;
     play.disabled = !available;
@@ -927,11 +948,12 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
   };
 
   return {
-    setCourse(load, sourceBackground) {
+    setCourse(load, sourceBackground, smokeEffect = null) {
       stopDrawing();
       floor?.dispose();
       car?.dispose();
-      floor = car = undefined;
+      floor = car = smoke = undefined;
+      smokeSettings = smokeEffect;
       background = sourceBackground;
       loadCourse = load;
       course = orbit = renderedAt = undefined;

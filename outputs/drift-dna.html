@@ -5015,6 +5015,7 @@ const replayCarVertexShader = `
   uniform float mirror;
   uniform vec2 steer;
   uniform vec2 spin;
+  uniform mat3 lean;
   varying vec3 at;
   varying vec3 facing;
   varying float kind;
@@ -5024,8 +5025,9 @@ const replayCarVertexShader = `
     return vec3(steer.x * p.x - steer.y * p.z, p.y, steer.y * p.x + steer.x * p.z);
   }
   void main() {
-    at = place(position / positionScale) + center;
-    facing = place(normal);
+    const vec3 pivot = vec3(0., .05, 0.);
+    at = lean * (place(position / positionScale) + center - pivot) + pivot;
+    facing = lean * place(normal);
     kind = material;
     vec3 camera = origin + axes * at;
     gl_Position = vec4(camera.xy * projection.xy, projection.z * camera.z + projection.w, camera.z);
@@ -5103,6 +5105,49 @@ const replayShadowFragmentShader = `
   }
 `;
 
+const replaySmokeVertexShader = `
+  attribute vec4 cloud;
+  attribute vec4 look;
+  attribute float tint;
+  uniform vec4 projection;
+  varying vec2 at;
+  varying vec3 puff;
+  varying float dusty;
+  void main() {
+    at = look.xy;
+    puff = vec3(look.z, look.w, cloud.w);
+    dusty = tint;
+    vec2 corner = cloud.xy + look.xy * vec2(1., .82) * cloud.w;
+    gl_Position = vec4(corner * projection.xy, projection.z * cloud.z + projection.w, cloud.z);
+  }
+`;
+
+const replaySmokeFragmentShader = `
+  precision highp float;
+  varying vec2 at;
+  varying vec3 puff;
+  varying float dusty;
+  float hash(vec2 p) { return fract(sin(dot(p, vec2(41.3, 289.1))) * 4375.5); }
+  float noise(vec2 p) {
+    vec2 cell = floor(p), f = fract(p);
+    f = f * f * (3. - 2. * f);
+    return mix(mix(hash(cell), hash(cell + vec2(1., 0.)), f.x),
+      mix(hash(cell + vec2(0., 1.)), hash(cell + vec2(1., 1.)), f.x), f.y);
+  }
+  void main() {
+    float turn = puff.y * 6.28;
+    vec2 p = mat2(cos(turn), sin(turn), -sin(turn), cos(turn)) * at;
+    vec2 place = p * 1.7 + puff.y * 37.;
+    float billow = noise(place) * .6 + noise(place * 2.3) * .4;
+    float edge = 1. - smoothstep(.15, 1., length(at) + (billow - .5) * .7);
+    float alpha = min(1., puff.x * edge * (.7 + .6 * billow));
+    // Shade the underside so white smoke still reads against a pale floor.
+    float light = clamp(.76 + .22 * at.y + .42 * (billow - .5), .45, 1.);
+    vec3 color = mix(vec3(.98, .985, 1.), vec3(.86, .77, .64), dusty) * light;
+    gl_FragColor = vec4(color * alpha, alpha);
+  }
+`;
+
 function replayPaintColor(color) {
   return color.match(/\d+/g).map(channel => (Number(channel) / 255) ** 2.2);
 }
@@ -5131,7 +5176,8 @@ function createReplayCar(model) {
   const release = () => gl.getExtension('WEBGL_lose_context')?.loseContext();
   const car = createReplayCarProgram(gl, replayCarVertexShader, replayCarFragmentShader);
   const shadow = createReplayCarProgram(gl, replayShadowVertexShader, replayShadowFragmentShader);
-  if (!car || !shadow) {
+  const smokeProgram = createReplayCarProgram(gl, replaySmokeVertexShader, replaySmokeFragmentShader);
+  if (!car || !shadow || !smokeProgram) {
     release();
     return null;
   }
@@ -5149,6 +5195,7 @@ function createReplayCar(model) {
   }
   const body = createMesh(model.body), wheel = createMesh(model.wheel);
   const ground = upload(gl.ARRAY_BUFFER, new Float32Array([-.75, -.5, .75, -.5, -.75, .5, .75, .5]));
+  const smokeVertices = gl.createBuffer();
   const { front, rear } = model.axles;
   const wheels = [[front, 1], [front, -1], [rear, 1], [rear, -1]];
   gl.enable(gl.DEPTH_TEST);
@@ -5173,8 +5220,29 @@ function createReplayCar(model) {
     gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_SHORT, 0);
   }
 
+  function drawSmoke(smoke, projection) {
+    if (!smoke.length) return;
+    const data = [];
+    for (const { x, y, z, size, alpha, seed, dust } of smoke) {
+      const corner = (u, v) => data.push(x, y, z, size, u, v, alpha, seed, dust);
+      corner(-1, -1); corner(1, -1); corner(1, 1);
+      corner(-1, -1); corner(1, 1); corner(-1, 1);
+    }
+    gl.useProgram(smokeProgram.program);
+    gl.uniform4fv(smokeProgram.at('projection'), projection);
+    gl.bindBuffer(gl.ARRAY_BUFFER, smokeVertices);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.DYNAMIC_DRAW);
+    attribute(smokeProgram.program, 'cloud', 4, gl.FLOAT, false, 36, 0);
+    attribute(smokeProgram.program, 'look', 4, gl.FLOAT, false, 36, 16);
+    attribute(smokeProgram.program, 'tint', 1, gl.FLOAT, false, 36, 32);
+    // The car hides smoke behind it, while overlapping clouds blend with each other.
+    gl.depthMask(false);
+    gl.drawArrays(gl.TRIANGLES, 0, smoke.length * 6);
+    gl.depthMask(true);
+  }
+
   return {
-    paint(ctx, carPoint, { focal, near, reach, heading, paint, steer, distance, open }) {
+    paint(ctx, carPoint, { focal, near, reach, heading, paint, steer, distance, open, roll, pitch, smoke }) {
       if (gl.isContextLost()) return false;
       const { width, height } = ctx.canvas;
       if (canvas.width !== width || canvas.height !== height) {
@@ -5216,16 +5284,98 @@ function createReplayCar(model) {
       gl.uniform3fv(car.at('sun'), sun);
       gl.uniform3fv(car.at('paint'), replayPaintColor(paint));
       gl.uniform1f(car.at('ceiling'), open ? replayCarBeltline : 2);
+      const rollCos = Math.cos(roll), rollSin = Math.sin(roll), pitchCos = Math.cos(pitch), pitchSin = Math.sin(pitch);
+      gl.uniformMatrix3fv(car.at('lean'), false, [pitchCos, rollCos * pitchSin, -rollSin * pitchSin,
+        -pitchSin, rollCos * pitchCos, -rollSin * pitchCos, 0, rollSin, rollCos]);
       drawMesh(body, [0, 0, 0], 1, 0, 0);
+      // The wheels stay flat on the ground.
+      gl.uniformMatrix3fv(car.at('lean'), false, [1, 0, 0, 0, 1, 0, 0, 0, 1]);
       const spin = distance / model.wheelRadius % (2 * Math.PI);
       for (const [along, side] of wheels) {
         drawMesh(wheel, [along, model.wheelRadius, side * model.track], side, along === front ? steer : 0, spin);
       }
+      drawSmoke(smoke, projection);
       ctx.drawImage(canvas, 0, 0);
       return true;
     },
     dispose: release,
   };
+}
+
+const replaySmokeStep = 1 / 30;
+
+// Work out every puff in advance so a seek shows the same smoke as playback.
+function createReplaySmoke(course, { amount, startAngle, dust }) {
+  const { points } = course;
+  const puffs = [];
+  let density = 0, seed = 8233, nextHazeAt = 0;
+  const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+  const end = points.at(-1).t;
+  const steps = Math.floor((end - points[0].t) / replaySmokeStep);
+  for (let i = 1; i < steps; i++) {
+    const t = points[0].t + i * replaySmokeStep;
+    const pose = replayPoseAt(course, t), before = replayPoseAt(course, t - .08), after = replayPoseAt(course, t + .08);
+    const tracked = !pose.gap && !before.gap && !after.gap;
+    const vx = (after.x - before.x) / .16, vz = (after.z - before.z) / .16;
+    const speed = Math.hypot(vx, vz);
+    const moving = tracked && speed > .45;
+    const travel = Math.atan2(vz, vx);
+    const drift = moving ? Math.abs(mixReplayAngle(travel, pose.heading, 1) - travel) / replayRadians : 0;
+    const slip = Math.max(0, Math.min(1, (drift - startAngle) / (48 - startAngle)));
+    const rolling = Math.max(0, Math.min(1, (speed - .65) / 2.15));
+    const road = dust ? (.06 + .30 * rolling) * (1 + (14 - startAngle) * .025) : 0;
+    const target = moving ? road + (1 - road) * slip * slip * (3 - 2 * slip) : 0;
+    density += (target - density) * (1 - Math.exp(-replaySmokeStep / (target > density ? .13 : .42)));
+    if (!moving || density < .03) continue;
+
+    const cos = Math.cos(pose.heading), sin = Math.sin(pose.heading);
+    const strength = Math.min(1, density / .2) * (.45 + .55 * density);
+    for (const side of [-1, 1]) {
+      const spread = (.10 + random() * .16) * side;
+      // The spinning tires throw smoke back along the body, and the passing car drags a little of it along.
+      const back = dust ? .55 : .38;
+      puffs.push({
+        t, x: pose.x, z: pose.z,
+        offsetX: -.34 * cos - .18 * side * sin, offsetZ: -.34 * sin + .18 * side * cos,
+        vx: vx * .10 - back * cos - spread * sin, vz: vz * .10 - back * sin + spread * cos,
+        life: ((dust ? .85 : 1.25) + random() * .45) * (1 + (amount - 1) * .18),
+        size: .09 + random() * .05,
+        growth: ((dust ? .40 : .34) + random() * .16) * (1 + (amount - 1) * .24) * (.6 + .4 * density),
+        rise: (dust ? .10 : .16) + random() * .12,
+        alpha: Math.min(.9, (dust ? .48 : .72) * strength * amount * (.8 + random() * .2)),
+        seed: random(), dust: dust ? 1 : 0,
+      });
+    }
+    if (dust && t >= nextHazeAt) {
+      nextHazeAt = t + .18;
+      puffs.push({
+        t, x: pose.x, z: pose.z, offsetX: -.30 * cos, offsetZ: -.30 * sin, vx: vx * .02, vz: vz * .02,
+        life: 2.75 + random() * .5, size: .20, growth: .75 + random() * .2, rise: .22,
+        alpha: Math.min(.16, strength * amount * .13), seed: random(), dust: .7,
+      });
+    }
+  }
+  return puffs;
+}
+
+function replaySmokeAt(puffs, time, camera, carScale) {
+  const visible = [];
+  for (const puff of puffs) {
+    const age = time - puff.t;
+    if (age < 0) break;
+    if (age >= puff.life) continue;
+    const progress = age / puff.life;
+    const size = (puff.size + puff.growth * (1 - (1 - progress) ** 2)) * carScale;
+    // Air drag slows the initial throw.
+    const drift = .5 * (1 - Math.exp(-age / .5));
+    const [x, y, z] = camera(puff.x + (puff.offsetX + puff.vx * drift) * carScale,
+      size * .55 + puff.rise * progress * carScale, puff.z + (puff.offsetZ + puff.vz * drift) * carScale);
+    // Thin out clouds right in front of the lens so the chase view can still see the car.
+    const lens = Math.max(0, Math.min(1, (z - .35) / 1.3));
+    const alpha = puff.alpha * (1 - progress) ** 1.5 * Math.min(1, .25 + age / .12) * lens;
+    if (alpha > .006) visible.push({ x, y, z, size, alpha, seed: puff.seed, dust: puff.dust });
+  }
+  return visible.sort((a, b) => b.z - a.z);
 }
 
 const replayGap = .45;
@@ -5727,6 +5877,28 @@ function addReplayOnboardGaze(points) {
   return points.map((point, i) => ({ ...point, gaze: gaze[i] * replayRadians }));
 }
 
+function addReplayChassis(points) {
+  const course = { points };
+  const window = .15;
+  const loads = points.map(point => {
+    const before = replayPoseAt(course, point.t - window), after = replayPoseAt(course, point.t + window);
+    if (point.stopped || before.gap || after.gap || point.t - window < points[0].t || point.t + window > points.at(-1).t) return [0, 0];
+    const ax = (after.x - 2 * point.x + before.x) / window ** 2, az = (after.z - 2 * point.z + before.z) / window ** 2;
+    const cos = Math.cos(point.heading), sin = Math.sin(point.heading);
+    return [az * cos - ax * sin, ax * cos + az * sin];
+  });
+  // The body leans away from the acceleration measured along the path, and the suspension softens sudden changes.
+  const lean = (axis, limit) => fitAngularSeries(points,
+    loads.map(load => ({ angle: limit * Math.tanh(load[axis] / 9) })), { key: 'angle', stiffnessTime: .08 });
+  const roll = lean(0, 5), pitch = lean(1, 2.2);
+  let distance = 0;
+  return points.map((point, i) => {
+    const from = points[i - 1];
+    if (from && point.t - from.t <= replayGap) distance += Math.hypot(point.x - from.x, point.z - from.z);
+    return { ...point, distance, roll: roll[i] * replayRadians, pitch: pitch[i] * replayRadians };
+  });
+}
+
 function createReplayCourse(samples, projection, car, width, height, duration) {
   const { box, shape, heading } = car;
   const x = box.x + box.w / 2, y = box.y + box.h / 2;
@@ -5788,12 +5960,7 @@ function createReplayCourse(samples, projection, car, width, height, duration) {
   const replayPoints = smoothReplayPositions(matched?.aligned ?? points);
   const path = replayCoursePath(replayPoints);
   if (!path.length) return null;
-  let distance = 0;
-  const cameraPoints = addReplayOnboardGaze(replayPoints).map((point, i, all) => {
-    const from = all[i - 1];
-    if (from && point.t - from.t <= replayGap) distance += Math.hypot(point.x - from.x, point.z - from.z);
-    return { ...point, distance };
-  });
+  const cameraPoints = addReplayChassis(addReplayOnboardGaze(replayPoints));
   const priorByTime = before && fillReplayHeadings(before) ? new Map(before.map(point => [point.t, point.heading])) : null;
   return { points: cameraPoints, path, origin, carLength, projection,
     referenceReadings: matched?.readings ?? new Map(),
@@ -5840,6 +6007,8 @@ function replayPoseAt(course, time) {
     travel: Number.isFinite(from.travel) && Number.isFinite(to.travel) ? mixReplayAngle(from.travel, to.travel, weight) : null,
     gaze: Number.isFinite(from.gaze) && Number.isFinite(to.gaze) ? mixReplayAngle(from.gaze, to.gaze, weight) : null,
     distance: from.distance + (to.distance - from.distance) * weight,
+    roll: from.roll + (to.roll - from.roll) * weight,
+    pitch: from.pitch + (to.pitch - from.pitch) * weight,
     heading: mixReplayAngle(from.heading, to.heading, weight), gap: false };
 }
 
@@ -5858,7 +6027,7 @@ function replaySteerAt(course, time) {
   return Math.max(-limit, Math.min(limit, angle)) * Math.min(1, Math.hypot(vx, vz) / .6);
 }
 
-function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, car = null) {
+function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, car = null, smoke = null) {
   const { width, height } = ctx.canvas;
   const pose = replayPoseAt(course, time);
   const onboard = view === 'onboard';
@@ -5940,7 +6109,8 @@ function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, ca
   const breadthScale = Math.max(.92, Math.min(1.1, course.breadth / .43));
   if (car?.paint(ctx, ([along, y, across]) => carPoint([along, y, across * breadthScale]), {
     focal, near, reach, heading: pose.heading, paint: course.paint[4], steer: replaySteerAt(course, time),
-    distance: (pose.distance ?? 0) / carScale, open: onboard,
+    distance: (pose.distance ?? 0) / carScale, open: onboard, roll: pose.roll ?? 0, pitch: pose.pitch ?? 0,
+    smoke: smoke ? replaySmokeAt(smoke, time, camera, carScale) : [],
   })) return;
 
   // Without WebGL, draw a simple car from sorted flat faces.
@@ -5993,7 +6163,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
   status, video, driveStart }) {
   const views = { chase, onboard, orbit: orbitButton };
   const headingModes = { before: original, points: corrected };
-  let loadCourse, course, context, frame, renderedAt, playLabel, background, floor, car;
+  let loadCourse, course, context, frame, renderedAt, playLabel, background, floor, car, smokeSettings, smoke;
   let view = 'chase', orbit, pointer, headingMode = 'points';
 
   function paint(force = false) {
@@ -6007,7 +6177,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
     const visibleCourse = headingMode === 'before' ? { ...course, points: course.before } : course;
     if (!force && renderedAt === trackTime) return;
     renderedAt = trackTime;
-    drawDriveReplay(context, visibleCourse, trackTime, view, orbit, floor, Number(carSize.value) / 100, car);
+    drawDriveReplay(context, visibleCourse, trackTime, view, orbit, floor, Number(carSize.value) / 100, car, smoke);
     const inDrive = time >= driveStart() && time <= driveStart() + course.duration;
     const message = inDrive && replayPoseAt(course, trackTime).gap ? 'replayMissingPosition' : '';
     if (status.dataset.message !== message) {
@@ -6083,6 +6253,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
     rotationComparison.hidden = !available || !course.before;
     if (available && floor === undefined) floor = createReplayFloor(course, background);
     if (available && !car) car = createReplayCar(replayCarModel);
+    if (available && smokeSettings && !smoke) smoke = createReplaySmoke(course, smokeSettings);
     if (available) setUiText(corrected, 'replayAfterReference');
     canvas.hidden = !available;
     play.disabled = !available;
@@ -6157,11 +6328,12 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
   };
 
   return {
-    setCourse(load, sourceBackground) {
+    setCourse(load, sourceBackground, smokeEffect = null) {
       stopDrawing();
       floor?.dispose();
       car?.dispose();
-      floor = car = undefined;
+      floor = car = smoke = undefined;
+      smokeSettings = smokeEffect;
       background = sourceBackground;
       loadCourse = load;
       course = orbit = renderedAt = undefined;
@@ -7491,7 +7663,9 @@ function showOutputPreview() {
       if (course === undefined) course = createReplayCourse(samples, projection, car, videoWidth, videoHeight, duration);
       return course;
     };
-    driveReplayViewer.setCourse(loadCourse, cachedBackground?.frame);
+    const smoke = isAutoSelected()
+      ? { amount: smokeAmount, startAngle: smokeStartAngle, dust: smokeColor.value === 'dust' } : null;
+    driveReplayViewer.setCourse(loadCourse, cachedBackground?.frame, smoke);
   }
   updateOutputDiagnostics = liveTimeline?.mountReplay($('outputDiagnostics'), paintOutputDirections, setOutputDirectionsVisible, loadCourse);
   syncOutputDiagnostics();
