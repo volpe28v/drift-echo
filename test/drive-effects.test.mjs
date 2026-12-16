@@ -19,7 +19,9 @@ const perspectiveSource = readFileSync(new URL('../src/perspective.js', import.m
 const selectionSource = readFileSync(new URL('../src/car-selection.js', import.meta.url), 'utf8');
 const videoSourceScript = readFileSync(new URL('../src/video-source.js', import.meta.url), 'utf8');
 const driftAnalysisSource = readFileSync(new URL('../src/drift-analysis.js', import.meta.url), 'utf8');
+const carRotationSource = readFileSync(new URL('../src/car-rotation.js', import.meta.url), 'utf8');
 const i18nSource = readFileSync(new URL('../src/i18n.js', import.meta.url), 'utf8');
+const driveReplaySource = readFileSync(new URL('../src/drive-replay.js', import.meta.url), 'utf8');
 const cameraTimelineSource = readFileSync(new URL('../src/camera-timeline.js', import.meta.url), 'utf8');
 const introCardSource = readFileSync(new URL('../src/intro-card.js', import.meta.url), 'utf8');
 const editHistorySource = readFileSync(new URL('../src/edit-history.js', import.meta.url), 'utf8');
@@ -60,17 +62,20 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
       return { width: 300, height: 150, marks, lineStyles, strokeColors, highlightColors, points, getContext: () => plot };
     }
     const angle = createAnglePlot(), originalAngle = createAnglePlot();
+    const referenceAngle = createAnglePlot();
     const travelDirection = createAnglePlot(), frontDirection = createAnglePlot();
     const parts = { '.trackingValue': value, '.detectionPlot': detection, '.anglePlot': angle, '.rawAnglePlot': originalAngle,
       '.directionPlots': { hidden: true }, '.travelDirectionPlot': travelDirection, '.frontDirectionPlot': frontDirection,
       '.rawAnglePanel': { hidden: true }, '.correctedAngleLabel': { hidden: true }, '.previousAngleKey': { hidden: true },
+      '.referenceAnglePanel': { hidden: true }, '.referenceAnglePlot': referenceAngle,
+      '.referenceRawDifference': {}, '.referenceExistingDifference': {},
       '.angleChanges': { hidden: true }, '.angleChangedCount': {}, '.angleInferredCount': {} };
     const trackingRow = { querySelector: selector => parts[selector] };
     const trackingTime = { textContent: '' };
     const trackingPanel = {
       hidden: true,
       querySelector(selector) { return selector === '.trackingCar' ? trackingRow : trackingTime; },
-      querySelectorAll: () => [detection, originalAngle, angle, travelDirection, frontDirection],
+      querySelectorAll: () => [detection, originalAngle, angle, referenceAngle, travelDirection, frontDirection],
     };
     return {
       hidden: true,
@@ -135,6 +140,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
       id === 'outputVectors' ? createCanvas() : id === 'cameraTimeline' ? timelineSection : id === 'outputDiagnostics' ? outputDiagnostics : {}),
     checked: id === 'autoZoom' ? autoZoom : id !== 'showTrackingRectangle', value: values[id], max: limits[id],
     selectedOptions: [{ label: '煙' }],
+    dataset: {},
     style: id === 'cameraTimeline' ? timelineSection.style : { setProperty(name, value) { this[name] = value; } },
     classList: { add() {}, remove() {}, toggle() {} },
     scrollIntoView() { scrollTargets.push(id); },
@@ -245,7 +251,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
     };
   `;
   runInContext([i18nSource, videoSourceScript, selectionSource, trackingSource, spriteSource, perspectiveSource, directorSource, driftAnalysisSource, cameraTimelineSource,
-    introCardSource, editHistorySource, 'Math.random = () => 0;', 'if (mockVideoSource) createVideoSource = () => mockVideoSource;',
+    introCardSource, editHistorySource, carRotationSource, driveReplaySource, 'Math.random = () => 0;', 'if (mockVideoSource) createVideoSource = () => mockVideoSource;',
     'if (mockEditHistory) createEditHistory = () => mockEditHistory;'].join('\n') + '\n' +
     appSource.replace(/\}\)\(\);\s*$/, hooks + '\n})();'), context);
   return { ...context.app, video: element('video'), overlay: element('overlay'), element, videoUrls,
@@ -420,6 +426,7 @@ test('fast analysis skips duplicate decoded frames and replays corrected observa
   assert.equal(analysis.size, frameCount - 1);
   assert.equal(analysis.has(8), false);
   assert.equal(finalCanvas.width, 0);
+  assert.ok([...analysis.values()].every(entry => !('rotationPatch' in entry)));
   const measured = [...analysis.values()].filter(entry => Number.isFinite(entry.correction?.angle));
   assert.ok(measured.length > 10);
   assert.ok(measured.every(entry => entry.sample.sprite === null));
@@ -427,10 +434,21 @@ test('fast analysis skips duplicate decoded frames and replays corrected observa
 
   const replay = app.createAnalyzedDriveReplay(analysis);
   const timeline = app.startLiveCameraTimeline();
+  const readings = app.track().replayCourse.referenceReadings;
+  let appliedToMotion = false;
   for (let i = 0; i < frameCount; i++) {
     replay(i, i / 30, scene(i));
+    if (analysis.has(i)) {
+      const angle = readings.get(i / 30)?.reference ?? null;
+      assert.equal(app.track().driftReading.angle, angle);
+      if (Number.isFinite(angle) && app.track().motion.movingWithConfidence) {
+        assert.equal(app.track().motion.degrees, Math.abs(angle));
+        appliedToMotion = true;
+      }
+    }
     timeline.record(i / 30, null, app.track());
   }
+  assert.equal(appliedToMotion, true);
   timeline.finish();
   const output = app.element('outputDiagnostics');
   let directions;
@@ -444,8 +462,9 @@ test('fast analysis skips duplicate decoded frames and replays corrected observa
   assert.ok(Number.isFinite(directions.corrected.front) && Number.isFinite(directions.corrected.travel));
   const rendered = app.track().samples;
   assert.equal(rendered.length, [...analysis.values()].filter(entry => entry.sample).length);
-  for (const { sample, correction } of measured) {
-    assert.equal(rendered[sample.index].drift, correction.angle);
+  assert.ok(measured.some(({ sample, correction }) => readings.get(sample.t)?.reference !== correction.angle));
+  for (const { sample } of measured) {
+    assert.equal(rendered[sample.index].drift, readings.get(sample.t)?.reference ?? null);
     assert.equal(rendered[sample.index].angleObservation.raw, sample.angleObservation.raw);
     assert.ok(rendered[sample.index].sprite?.canvas);
   }
@@ -476,9 +495,14 @@ test('a repeat export reuses completed analysis until a tracking input changes',
   };
   const analyze = (original = file, session = decoder, rate = 30) => app.getDriveAnalysis(original, session, 12, rate);
   const first = await analyze();
+  app.createAnalyzedDriveReplay(first);
+  const course = app.track().replayCourse;
+  assert.ok(course);
   app.element('visualMode').value = 'strobe';
   app.element('autoZoom').checked = false;
   assert.equal(await analyze(), first);
+  app.createAnalyzedDriveReplay(first);
+  assert.equal(app.track().replayCourse, course);
   assert.equal(passes, 1);
 
   const tilt = app.element('groundAngle');
@@ -2190,6 +2214,43 @@ test('stable travel bridges a weak front run without flattening a supported cutb
   const changing = analyze(cutback);
   assert.ok(changing[10].angle < -15 && changing[16].angle > 15);
   assert.ok(changing.slice(9, 18).every(point => !point.inferred));
+});
+
+test('finished analysis compares the 3D reference on the playback clock without counting duplicate frames', () => {
+  const app = createApp();
+  const timeline = app.startLiveCameraTimeline();
+  const track = { samples: [] };
+  const referenceReadings = new Map();
+  for (const [time, raw, angle, reference] of [[0, 170, 175, -170], [.04, 40, 46, 46], [.08, null, 35, 34], [.12, 30, null, 28]]) {
+    track.lastAnalyzedAt = time;
+    track.samples.push({ t: time, drift: angle, trackingValid: true, angleObservation: driftObservation(time, raw) });
+    track.driftCorrection = { raw, angle, inferred: false };
+    referenceReadings.set(time, { reference, inferred: time === .08 });
+    timeline.record(time, null, track);
+    if (time === .04) timeline.record(.06, null, track);
+  }
+  timeline.finish();
+  let loads = 0;
+  const container = app.element('outputDiagnostics');
+  const sync = timeline.mountReplay(container, null, null, () => {
+    loads++;
+    return { referenceReadings };
+  });
+  const panel = container.child.querySelector('.trackingTimeline');
+  const row = panel.querySelector('.trackingCar');
+  assert.equal(row.querySelector('.referenceAnglePanel').hidden, true);
+  assert.equal(loads, 0);
+  container.child.open = true;
+  container.child.ontoggle();
+  sync(.065);
+  assert.equal(loads, 1);
+  assert.equal(row.querySelector('.referenceAnglePanel').hidden, false);
+  assert.equal(row.querySelector('.referenceAnglePlot').height, row.querySelector('.anglePlot').height);
+  assert.match(row.querySelector('.referenceRawDifference').textContent, /平均 9.3°・最大 20.0°/);
+  assert.match(row.querySelector('.referenceExistingDifference').textContent, /平均 5.3°・最大 15.0°/);
+  assert.match(row.querySelector('.trackingValue').textContent, /3D基準補正 \+46°.*検出値との差 6°、既存補正との差 0°/);
+  container.child.ontoggle();
+  assert.equal(loads, 1);
 });
 
 test('the finished graphs separate original and corrected angles on a shared scale and replay cursor', () => {

@@ -209,8 +209,8 @@ function paintReplayAngles(canvas, frames, comparison, duration, maxAngle, key) 
 }
 
 function paintAngleTrace(ctx, frames, comparison, scale, middle, maxAngle, key, inferred = false) {
-  const corrected = key === 'angle';
-  ctx.fillStyle = ctx.strokeStyle = corrected ? '#345f5d' : '#71685c';
+  const corrected = key === 'angle' || key === 'reference';
+  ctx.fillStyle = ctx.strokeStyle = key === 'reference' ? '#654c86' : corrected ? '#345f5d' : '#71685c';
   ctx.lineWidth = corrected ? 2.5 : 2;
   ctx.setLineDash(inferred ? [5, 4] : []);
   ctx.beginPath();
@@ -257,15 +257,24 @@ function compareRecordedAngles(frames) {
 }
 
 function formatDriftDegrees(degrees) {
-  if (degrees === null) return '—';
+  if (!Number.isFinite(degrees)) return '—';
   const rounded = Math.round(degrees);
   return `${rounded > 0 ? '+' : ''}${rounded}°`;
+}
+
+function angleDifference(from, to) {
+  return Number.isFinite(from) && Number.isFinite(to) ? Math.abs(driftAngleDelta(from, to)) : null;
+}
+
+function formatAngleDifference(from, to) {
+  const difference = angleDifference(from, to);
+  return difference === null ? '—' : `${Math.round(difference)}°`;
 }
 
 function createTrackingReadout(section, duration) {
   const trackingTime = section.querySelector('.trackingTime');
   const trackingValue = section.querySelector('.trackingValue');
-  return (time, reading, maxAngle, comparison) => {
+  return (time, reading, maxAngle, comparison, reference) => {
     section.classList.toggle('has-tracking-cursor', time !== null);
     bindUiText(trackingTime, () => {
       const label = uiText('angleScale', maxAngle);
@@ -280,10 +289,14 @@ function createTrackingReadout(section, duration) {
     bindUiText(trackingValue, () => {
       const detection = uiText(detectionLabels[state]);
       const difference = comparison?.difference ? uiText('difference', comparison.difference) : '';
-      trackingValue.textContent = comparison
+      const original = comparison
         ? uiText('comparisonReading', detection, formatDriftDegrees(comparison.raw),
           uiText(comparison.inferred ? 'estimated' : 'corrected'), formatDriftDegrees(comparison.angle), difference)
         : uiText('angleReading', detection, formatDriftDegrees(degrees));
+      trackingValue.textContent = reference !== undefined
+        ? `${original}　${uiText('referenceReading', formatDriftDegrees(reference),
+          formatAngleDifference(reference, comparison?.raw), formatAngleDifference(reference, comparison ? comparison.angle : degrees))}`
+        : original;
     });
   };
 }
@@ -364,19 +377,19 @@ function createCameraTimeline(section, duration) {
       showTracking(t, reading, maxAngle);
     },
 
-    mountReplay(container, paintDirections, setDirectionsVisible) {
+    mountReplay(container, paintDirections, setDirectionsVisible, loadCourse) {
       if (!trackingFrames.length) return null;
       const replay = section.cloneNode(true);
       replay.removeAttribute('id');
       replay.hidden = false;
       replay.open = false;
-      replay.ontoggle = () => setDirectionsVisible?.(replay.open);
       const trackingPanel = replay.querySelector('.trackingTimeline');
       const showReplayTracking = createTrackingReadout(replay, duration);
       replay.querySelector('.rectangleLegend').hidden = !trackingFrames.some(frame => frame.directions?.rectangle);
       const comparisonMax = comparison?.values.reduce((max, frame) => Math.max(max, Math.ceil(Math.abs(frame.angle ?? 0)),
         Math.ceil(Math.abs(frame.raw ?? 0)), Math.ceil(Math.abs(frame.previousAngle ?? 0))), 0);
-      const replayMax = comparisonMax || maxAngle;
+      let replayMax = comparisonMax || maxAngle;
+      let referenceValues, checkedReference = false;
       const row = trackingPanel.querySelector('.trackingCar');
       if (comparison) {
         row.querySelector('.rawAnglePanel').hidden = false;
@@ -389,6 +402,56 @@ function createCameraTimeline(section, duration) {
       }
       createTrackingPlots(row, trackingFrames, duration, comparison?.values)(replayMax, Infinity, true);
       container.replaceChildren(replay);
+      replay.ontoggle = () => {
+        if (replay.open && !checkedReference && loadCourse) {
+          checkedReference = true;
+          const readings = loadCourse()?.referenceReadings;
+          if (readings?.size) {
+            referenceValues = trackingFrames.map(frame => readings.get(frame.observedAt) ?? {});
+            for (const { reference } of referenceValues) {
+              if (Number.isFinite(reference)) replayMax = Math.max(replayMax, Math.ceil(Math.abs(reference)));
+            }
+            createTrackingPlots(row, trackingFrames, duration, comparison?.values)(replayMax, Infinity, true);
+            row.querySelector('.referenceAnglePanel').hidden = false;
+            const canvas = row.querySelector('.referenceAnglePlot');
+            canvas.width = row.querySelector('.anglePlot').width;
+            canvas.height = 84;
+            const ctx = canvas.getContext('2d');
+            const middle = canvas.height / 2;
+            ctx.fillStyle = '#c4b8a4';
+            ctx.fillRect(0, middle, canvas.width, 1);
+            const scale = canvas.width / duration;
+            paintAngleTrace(ctx, trackingFrames, referenceValues, scale, middle, replayMax, 'reference');
+            paintAngleTrace(ctx, trackingFrames, referenceValues, scale, middle, replayMax, 'reference', true);
+            ctx.setLineDash([]);
+            const differences = { raw: [], angle: [] };
+            const seen = new Set();
+            for (const [i, frame] of trackingFrames.entries()) {
+              if (seen.has(frame.observedAt)) continue;
+              seen.add(frame.observedAt);
+              const { reference } = referenceValues[i];
+              for (const key of Object.keys(differences)) {
+                const input = comparison ? comparison.values[i]?.[key] : key === 'angle' ? frame.reading[1] : null;
+                const delta = angleDifference(reference, input);
+                if (delta !== null) differences[key].push(delta);
+              }
+            }
+            for (const [key, caption, selector] of [
+              ['raw', 'referenceVsRaw', '.referenceRawDifference'],
+              ['angle', 'referenceVsExisting', '.referenceExistingDifference'],
+            ]) {
+              const values = differences[key];
+              const element = row.querySelector(selector);
+              element.hidden = !values.length;
+              if (!values.length) continue;
+              const average = values.reduce((sum, value) => sum + value, 0) / values.length;
+              const maximum = values.reduce((max, value) => Math.max(max, value), 0);
+              setUiText(element, caption, average.toFixed(1), maximum.toFixed(1));
+            }
+          }
+        }
+        setDirectionsVisible?.(replay.open);
+      };
       return (time, directionsOnly = false) => {
         const driving = time >= 0 && time < duration;
         const index = driving ? sampleIndexAtOrBefore(trackingFrames, time) : -1;
@@ -399,7 +462,8 @@ function createCameraTimeline(section, duration) {
           showReplayTracking(null, null, replayMax);
           return;
         }
-        showReplayTracking(time, frame?.reading, replayMax, comparison?.values[index]);
+        showReplayTracking(time, frame?.reading, replayMax, comparison?.values[index],
+          referenceValues ? referenceValues[index]?.reference ?? null : undefined);
       };
     },
   };

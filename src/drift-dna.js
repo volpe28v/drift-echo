@@ -11,7 +11,7 @@ function selectionPoint(event) {
 function screen(p){let r=ov.getBoundingClientRect();return{x:p.x/v.videoWidth*r.width,y:p.y/v.videoHeight*r.height}}
 const videoSource = createVideoSource(v);
 const editHistory = createEditHistory(window);
-const historyAnalysisVersion = 1;
+const historyAnalysisVersion = 2;
 const historyBackgroundVersion = 1;
 let activeEdit;
 const pendingEditSaves = new Map();
@@ -20,6 +20,36 @@ let showingOutput = false;
 let preparedMp4 = null;
 const outputFilename = 'drift-afterimage.mp4';
 const outputVideo = $('outputVideo');
+const replayFootageVideo = $('replayFootageVideo');
+const replayFootage = createReplayFootage({
+  panel: $('replayFootage'), video: replayFootageVideo,
+  paint: directions => {
+    const canvas = $('replayFootageVectors');
+    const { width, height } = replayFootageVideo.getBoundingClientRect();
+    if (!width || !height || !replayFootageVideo.videoWidth) return;
+    const pixelWidth = Math.round(width * devicePixelRatio), pixelHeight = Math.round(height * devicePixelRatio);
+    if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+      canvas.width = pixelWidth;
+      canvas.height = pixelHeight;
+    }
+    const context = canvas.getContext('2d');
+    context.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
+    context.clearRect(0, 0, width, height);
+    paintTrackingVectors(context, directions, width / replayFootageVideo.videoWidth, height / replayFootageVideo.videoHeight);
+  },
+});
+new ResizeObserver(replayFootage.draw).observe(replayFootageVideo);
+const driveReplayViewer = createDriveReplayViewer({
+  panel: $('driveReplay'), canvas: $('replayCanvas'), onboard: $('replayOnboard'), chase: $('replayChase'),
+  orbitButton: $('replayOrbit'), orbitHelp: $('replayOrbitHelp'),
+  original: $('replayBeforeRotation'), corrected: $('replayAfterRotation'), rotationComparison: $('replayRotationComparison'),
+  referenceOriginal: $('replayBeforeReference'),
+  ideal: $('replayIdealRun'),
+  unchangedHeading: $('replayUnchangedHeading'),
+  jumpToCorrection: $('replayJumpToCorrection'),
+  play: $('replayPlay'), seek: $('replaySeek'), timeLabel: $('replayTime'), status: $('replayStatus'),
+  video: outputVideo, driveStart: () => outputDriveStart, footage: replayFootage,
+});
 const outputVectors = $('outputVectors');
 const outputVectorContext = outputVectors.getContext('2d');
 const showTrackingRectangle = $('showTrackingRectangle');
@@ -1262,6 +1292,7 @@ function applyEditEffects(effects) {
 }
 $('png').onclick=()=>{let c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;let z=c.getContext('2d');z.drawImage(v,0,0);paintAfterimages(z,v.currentTime);download(new Promise(r=>c.toBlob(r,'image/png')),'drift-afterimage.png')};
 function resetOutput() {
+  driveReplayViewer.setCourse(null);
   preparedMp4 = null;
   outputPoster = '';
   updateOutputDiagnostics = null;
@@ -1289,7 +1320,19 @@ function showOutputPreview() {
   outputPoster = '';
   outputVideo.src = outputUrl;
   $('outputPreview').hidden = false;
-  updateOutputDiagnostics = liveTimeline?.mountReplay($('outputDiagnostics'), paintOutputDirections, setOutputDirectionsVisible);
+  let loadCourse;
+  if (driveTrack?.samples.length > 1) {
+    const { samples } = driveTrack;
+    const car = selectedCar, projection = groundProjection;
+    const { videoWidth, videoHeight, duration } = v;
+    let course = driveTrack.replayCourse;
+    loadCourse = () => {
+      if (course === undefined) course = createReplayCourse(samples, projection, car, videoWidth, videoHeight, duration);
+      return course;
+    };
+    driveReplayViewer.setCourse(loadCourse, v.currentSrc || v.src);
+  }
+  updateOutputDiagnostics = liveTimeline?.mountReplay($('outputDiagnostics'), paintOutputDirections, setOutputDirectionsVisible, loadCourse);
   syncOutputDiagnostics();
 }
 
@@ -1335,10 +1378,20 @@ function setOutputDirectionsVisible(visible) {
   }
 }
 
+function syncOutputPlayback() {
+  syncOutputDiagnostics();
+  driveReplayViewer.sync();
+}
 outputVideo.onloadedmetadata = outputVideo.ontimeupdate =
-  outputVideo.onseeking = outputVideo.onseeked = outputVideo.onended = syncOutputDiagnostics;
-outputVideo.onplay = queueOutputVectorFrame;
-outputVideo.onpause = cancelOutputVectorFrame;
+  outputVideo.onseeking = outputVideo.onseeked = outputVideo.onended = syncOutputPlayback;
+outputVideo.onplay = () => {
+  driveReplayViewer.sync();
+  queueOutputVectorFrame();
+};
+outputVideo.onpause = () => {
+  driveReplayViewer.sync();
+  cancelOutputVectorFrame();
+};
 new ResizeObserver(syncOutputDiagnostics).observe(outputVideo);
 
 outputVideo.onerror = () => {
@@ -1353,7 +1406,7 @@ function showCompletedVideo() {
   if (!outputUrl) return;
   showingOutput = true;
   ready();
-  syncOutputDiagnostics();
+  syncOutputPlayback();
   $('outputPreview').focus({ preventScroll: true });
   scrollToPreview($('outputPreview'));
 }
@@ -1438,7 +1491,7 @@ function startDriveEffects(track) {
   driveTrack = track;
 }
 
-function createDriveTracker(interval, { analysisOnly = false } = {}) {
+function createDriveTracker(interval, { analysisOnly = false, measureImageRotation = false } = {}) {
   const track = createDriveTrack();
   const { shape, heading } = track;
   if (!analysisOnly) startDriveEffects(track);
@@ -1448,6 +1501,14 @@ function createDriveTracker(interval, { analysisOnly = false } = {}) {
   const measureOrientation = createCarOrientation(startFromObservedHeading ? undefined : heading);
   const measureGroundOrientation = groundProjection
     ? createGroundOrientation(groundProjection, selectedCar, startFromObservedHeading) : null;
+  let rotationLength = shape.length;
+  if (measureImageRotation && groundProjection) {
+    const x = track.box.x + track.box.w / 2, y = track.box.y + track.box.h / 2;
+    const halfX = Math.cos(heading) * shape.length / 2, halfY = Math.sin(heading) * shape.length / 2;
+    const nose = groundProjection.toGround(x + halfX, y + halfY), tail = groundProjection.toGround(x - halfX, y - halfY);
+    rotationLength = (selectedCar.groundRectangle?.usable && selectedCar.groundRectangle.length) ||
+      (nose && tail ? Math.hypot(nose.x - tail.x, nose.y - tail.y) : 0);
+  }
 
   return (time, source) => {
     const frame = grab(640, source);
@@ -1515,7 +1576,11 @@ function createDriveTracker(interval, { analysisOnly = false } = {}) {
       quality: car.n, vx, vy, sprite: analysisOnly ? null : sprite, frontValid, travelValid: previewTravel !== undefined,
       trackingValid, apparentLength: detected?.apparentLength, detectedRectangle, zoomValid, angleObservation };
     track.samples.push(sample);
-    if (analysisOnly) return { reading: track.driftReading, sample, capturePosition };
+    if (analysisOnly) {
+      const rotationPatch = measureImageRotation && inFrame && !angleObservation?.stopped
+        ? captureRotationPatch(frame, track.mask, angleObservation, groundProjection, rotationLength) : null;
+      return { reading: track.driftReading, sample, capturePosition, rotationPatch };
+    }
     updateCarEffects(track, sample);
     if (sprite) track.chase.push(sample);
   };
@@ -1553,8 +1618,9 @@ function showWorkProgress(message, value = null, stage = 'prepare', from = 0, to
 async function analyzeSourceFrames(session, frameCount, rate) {
   const width = Math.min(640, v.videoWidth);
   const height = Math.round(v.videoHeight * width / v.videoWidth);
-  const trackFrame = createDriveTracker(1 / rate, { analysisOnly: true });
+  const trackFrame = createDriveTracker(1 / rate, { analysisOnly: true, measureImageRotation: true });
   const frames = new Map();
+  const patches = [];
   let index = 0, lastTimestamp, lastCanvas;
   let nextProgressAt = performance.now();
   showWorkProgress('trackingCar', 0, 'prepare', 50, 96);
@@ -1563,7 +1629,9 @@ async function analyzeSourceFrames(session, frameCount, rate) {
       if (decoded && decoded.timestamp !== lastTimestamp) {
         lastCanvas = decoded.canvas;
         lastTimestamp = decoded.timestamp;
-        frames.set(index, trackFrame(index / rate, lastCanvas));
+        const { rotationPatch, ...entry } = trackFrame(index / rate, lastCanvas);
+        patches.push(rotationPatch);
+        frames.set(index, entry);
       }
       index++;
       const now = performance.now();
@@ -1576,7 +1644,7 @@ async function analyzeSourceFrames(session, frameCount, rate) {
     }
     if (index !== frameCount || !frames.size) throw new Error('Input ended before analysis finished');
     const observations = Array.from(frames, ([index, entry]) => ({ t: index / rate, observation: entry.sample?.angleObservation }));
-    const corrections = analyzeDriftDirections(observations);
+    const corrections = refineFrontWithImageRotation(observations, analyzeDriftDirections(observations), patches);
     let analysisIndex = 0;
     for (const entry of frames.values()) {
       entry.correction = corrections[analysisIndex];
@@ -1661,18 +1729,34 @@ function correctedImageDirections(correction, observation, projection) {
 
 function createAnalyzedDriveReplay(frames) {
   const track = createDriveTrack();
+  const cached = cachedDriveAnalysis?.frames === frames ? cachedDriveAnalysis : null;
+  let course = cached?.course;
+  if (course === undefined) {
+    const samples = [];
+    for (const entry of frames.values()) {
+      if (!entry.sample) continue;
+      const sample = { ...entry.sample, replayAnalysis: entry.correction };
+      if (entry.correction && 'headingBeforeImageRotation' in entry.correction) {
+        sample.replayHeadingBefore = entry.correction.headingBeforeImageRotation;
+      }
+      samples.push(sample);
+    }
+    course = createReplayCourse(samples, groundProjection, selectedCar, v.videoWidth, v.videoHeight, v.duration);
+    if (cached) cached.course = course;
+  }
+  track.replayCourse = course;
   startDriveEffects(track);
   return (index, time, source) => {
     const entry = frames.get(index);
     if (!entry) return;
     track.lastAnalyzedAt = time;
     track.driftCorrection = entry.correction;
-    track.driftReading = entry.correction ? { angle: entry.correction.angle } : entry.reading;
+    const angle = course?.referenceReadings.get(time)?.reference ?? null;
+    track.driftReading = { angle };
     if (!entry.sample) return;
     const sprite = entry.capturePosition ? captureSprite(grab(640, source), entry.capturePosition, time, track) : null;
-    const sample = { ...entry.sample, sprite };
+    const sample = { ...entry.sample, sprite, drift: angle };
     if (entry.correction) {
-      sample.drift = entry.correction.angle;
       sample.correctedDirections = correctedImageDirections(entry.correction, sample.angleObservation, groundProjection);
       if (sample.detectedRectangle && frontObservationIsAmbiguous(sample.angleObservation)) {
         sample.detectedRectangle = { ...sample.detectedRectangle, orientationCandidate: false };

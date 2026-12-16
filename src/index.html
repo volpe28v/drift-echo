@@ -149,10 +149,19 @@
           <div class="trackingPlotArea"><canvas class="rawAnglePlot" aria-hidden="true"></canvas></div>
         </div>
         <div class="anglePlotLabel correctedAngleLabel" hidden>
-          <span data-i18n="correctedAngle">補正後</span>
+          <span data-i18n="existingAngle">既存の補正</span>
           <span class="anglePlotKey"><span class="previousAngleKey" hidden data-i18n="legacyAngle">灰色は従来の補正 · </span><span data-i18n="estimatedAngle">破線は補完</span></span>
         </div>
         <div class="trackingPlotArea"><canvas class="anglePlot" aria-hidden="true"></canvas></div>
+        <div class="referenceAnglePanel" hidden>
+          <div class="anglePlotLabel">
+            <span data-i18n="referenceAngle">3D軌跡と車体軸から算出</span>
+            <span class="anglePlotKey" data-i18n="estimatedByReference">破線は位置・車体軸の補完</span>
+          </div>
+          <div class="trackingPlotArea"><canvas class="referenceAnglePlot" aria-hidden="true"></canvas></div>
+          <p class="referenceRawDifference" hidden></p>
+          <p class="referenceExistingDifference" hidden></p>
+        </div>
         <div class="directionPlots" hidden>
           <div class="anglePlotLabel">
             <span data-i18n="screenAngle">画面上の向き（−180°〜+180°）</span>
@@ -174,11 +183,50 @@
 </div>
 </section>
 <section id="outputView" aria-labelledby="outputHeading" hidden>
+<div class="outputPlayback">
 <div id="outputPreview" tabindex="-1" hidden>
   <div class="videoBox"><div class="outputMedia">
     <video id="outputVideo" controls playsinline preload="metadata" aria-label="完成した動画" data-i18n-aria-label="videoAlt"></video>
     <canvas id="outputVectors" aria-hidden="true" hidden></canvas>
   </div></div>
+</div>
+<details id="driveReplay" class="driveReplay toolDetails" hidden>
+  <summary data-i18n="replayTitle">3Dリプレイ</summary>
+  <div class="driveReplayBody">
+    <div class="row driveReplayViews" role="group" aria-label="カメラ視点" data-i18n-aria-label="replayViews">
+      <button id="replayChase" type="button" aria-pressed="true" data-i18n="replayChase">後方追従</button>
+      <button id="replayOnboard" type="button" aria-pressed="false" data-i18n="replayOnboard">車載</button>
+      <button id="replayOrbit" type="button" aria-pressed="false" data-i18n="replayOrbit">自由視点</button>
+    </div>
+    <canvas id="replayCanvas" width="800" height="450" aria-label="ラジコンの走行を再現した3Dリプレイ" data-i18n-aria-label="replayCanvas"></canvas>
+    <p id="replayOrbitHelp" hidden data-i18n="replayOrbitHelp">ドラッグやスワイプで視点を回せます。矢印キーでも操作できます。</p>
+    <div id="replayRotationComparison" class="row driveReplayViews replayRotationComparison" role="group" aria-label="前方の補正を比較" data-i18n-aria-label="replayRotationComparison" hidden>
+      <button id="replayBeforeRotation" type="button" aria-pressed="false" data-i18n="replayBeforeRotation">画像補正前</button>
+      <button id="replayBeforeReference" type="button" aria-pressed="false" data-i18n="replayBeforeReference" hidden>基準補正前</button>
+      <button id="replayAfterRotation" type="button" aria-pressed="true" data-i18n="replayAfterRotation">画像補正後</button>
+      <button id="replayIdealRun" type="button" aria-pressed="false" data-i18n="replayIdealRun" hidden>基準走行</button>
+      <button id="replayJumpToCorrection" type="button" data-i18n="replayJumpToCorrection" hidden>最初の補正箇所へ</button>
+    </div>
+    <p id="replayUnchangedHeading" class="replayHint" data-i18n="replayUnchangedHeading" hidden>基準走行で補正した区間はありません。</p>
+    <div class="driveReplayTransport">
+      <button id="replayPlay" type="button" data-i18n="replayPlay">再生</button>
+      <input id="replaySeek" type="range" min="0" max="0" value="0" step="any" aria-label="完成動画とリプレイの再生位置" data-i18n-aria-label="replaySeek">
+      <span id="replayTime">0:00.0</span>
+    </div>
+    <p id="replayStatus" class="status" role="status"></p>
+    <details id="replayFootage" class="toolDetails" hidden>
+      <summary data-i18n="replayFootageHeading">元動画の方向矢印</summary>
+      <ul class="cameraTimelineLegend vectorLegend" aria-label="検出表示の凡例" data-i18n-aria-label="vectorLegend">
+        <li class="frontVector" data-i18n="heading">前方</li>
+        <li class="travelVector" data-i18n="travel">進行方向</li>
+      </ul>
+      <div class="replayFootageMedia">
+        <video id="replayFootageVideo" muted playsinline preload="metadata" aria-label="同期した元動画" data-i18n-aria-label="replayFootageVideo"></video>
+        <canvas id="replayFootageVectors" aria-hidden="true"></canvas>
+      </div>
+    </details>
+  </div>
+</details>
 </div>
 <div class="controlSheet">
   <h2 id="outputHeading" data-i18n="videoReady">完成動画</h2>
@@ -239,4 +287,4 @@
   </details>
 </section>
 </main>
-<script src="i18n.js"></script><script src="video-source.js"></script><script src="car-selection.js"></script><script src="car-tracking.js"></script><script src="car-sprite.js"></script><script src="perspective.js"></script><script src="auto-director.js"></script><script src="drift-analysis.js"></script><script src="camera-timeline.js"></script><script src="intro-card.js"></script><script src="edit-history.js"></script><script src="drift-dna.js"></script></body></html>
+<script src="i18n.js"></script><script src="video-source.js"></script><script src="car-selection.js"></script><script src="car-tracking.js"></script><script src="car-sprite.js"></script><script src="perspective.js"></script><script src="auto-director.js"></script><script src="drift-analysis.js"></script><script src="car-rotation.js"></script><script src="camera-timeline.js"></script><script src="intro-card.js"></script><script src="edit-history.js"></script><script src="drive-replay.js"></script><script src="drift-dna.js"></script></body></html>
