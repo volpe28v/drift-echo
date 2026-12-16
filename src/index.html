@@ -202,29 +202,19 @@
     <p id="replayOrbitHelp" hidden data-i18n="replayOrbitHelp">ドラッグやスワイプで視点を回せます。矢印キーでも操作できます。</p>
     <div id="replayRotationComparison" class="row driveReplayViews replayRotationComparison" role="group" aria-label="前方の補正を比較" data-i18n-aria-label="replayRotationComparison" hidden>
       <button id="replayBeforeRotation" type="button" aria-pressed="false" data-i18n="replayBeforeRotation">画像補正前</button>
-      <button id="replayBeforeReference" type="button" aria-pressed="false" data-i18n="replayBeforeReference" hidden>基準補正前</button>
       <button id="replayAfterRotation" type="button" aria-pressed="true" data-i18n="replayAfterRotation">画像補正後</button>
-      <button id="replayIdealRun" type="button" aria-pressed="false" data-i18n="replayIdealRun" hidden>基準走行</button>
-      <button id="replayJumpToCorrection" type="button" data-i18n="replayJumpToCorrection" hidden>最初の補正箇所へ</button>
     </div>
-    <p id="replayUnchangedHeading" class="replayHint" data-i18n="replayUnchangedHeading" hidden>基準走行で補正した区間はありません。</p>
     <div class="driveReplayTransport">
       <button id="replayPlay" type="button" data-i18n="replayPlay">再生</button>
       <input id="replaySeek" type="range" min="0" max="0" value="0" step="any" aria-label="完成動画とリプレイの再生位置" data-i18n-aria-label="replaySeek">
       <span id="replayTime">0:00.0</span>
     </div>
+    <div class="driveReplaySize">
+      <label for="replayCarSize" data-i18n="replayCarSize">車体サイズ</label>
+      <input id="replayCarSize" type="range" min="50" max="150" step="5" value="100" aria-valuetext="100%">
+      <output id="replayCarSizeValue" for="replayCarSize">100%</output>
+    </div>
     <p id="replayStatus" class="status" role="status"></p>
-    <details id="replayFootage" class="toolDetails" hidden>
-      <summary data-i18n="replayFootageHeading">元動画の方向矢印</summary>
-      <ul class="cameraTimelineLegend vectorLegend" aria-label="検出表示の凡例" data-i18n-aria-label="vectorLegend">
-        <li class="frontVector" data-i18n="heading">前方</li>
-        <li class="travelVector" data-i18n="travel">進行方向</li>
-      </ul>
-      <div class="replayFootageMedia">
-        <video id="replayFootageVideo" muted playsinline preload="metadata" aria-label="同期した元動画" data-i18n-aria-label="replayFootageVideo"></video>
-        <canvas id="replayFootageVectors" aria-hidden="true"></canvas>
-      </div>
-    </details>
   </div>
 </details>
 </div>
@@ -287,4 +277,4 @@
   </details>
 </section>
 </main>
-<script src="i18n.js"></script><script src="video-source.js"></script><script src="car-selection.js"></script><script src="car-tracking.js"></script><script src="car-sprite.js"></script><script src="perspective.js"></script><script src="auto-director.js"></script><script src="drift-analysis.js"></script><script src="car-rotation.js"></script><script src="camera-timeline.js"></script><script src="intro-card.js"></script><script src="edit-history.js"></script><script src="drive-replay.js"></script><script src="drift-dna.js"></script></body></html>
+<script src="i18n.js"></script><script src="video-source.js"></script><script src="car-selection.js"></script><script src="car-tracking.js"></script><script src="car-sprite.js"></script><script src="perspective.js"></script><script src="auto-director.js"></script><script src="drift-analysis.js"></script><script src="car-rotation.js"></script><script src="camera-timeline.js"></script><script src="intro-card.js"></script><script src="edit-history.js"></script><script src="replay-floor.js"></script><script src="drive-replay.js"></script><script src="drift-dna.js"></script></body></html>

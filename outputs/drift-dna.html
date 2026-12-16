@@ -507,8 +507,8 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 .driveReplay canvas { display: block; width: 100%; height: auto; border-radius: 8px; }
 .driveReplay canvas.orbitCamera { cursor: grab; touch-action: none; }
 .driveReplay canvas.orbitCamera:active { cursor: grabbing; }
-#replayOrbitHelp, .replayHint { margin: 7px 0 0; color: var(--soft-ink); font-size: 12px; }
-.driveReplayTransport {
+#replayOrbitHelp { margin: 7px 0 0; color: var(--soft-ink); font-size: 12px; }
+.driveReplayTransport, .driveReplaySize {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) 5ch;
   align-items: center;
@@ -517,10 +517,8 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
-.driveReplayTransport input { width: 100%; margin: 0; }
-.replayFootageMedia { position: relative; width: min(100%, calc(38vh * var(--video-aspect))); margin-inline: auto; }
-.replayFootageMedia video { display: block; width: 100%; height: auto; border-radius: 8px; }
-#replayFootageVectors { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.driveReplayTransport input, .driveReplaySize input { width: 100%; margin: 0; }
+.driveReplaySize output { text-align: right; }
 @media (min-width: 760px) {
   .outputPlayback:has(.driveReplay[open]) {
     display: grid;
@@ -774,29 +772,19 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
     <p id="replayOrbitHelp" hidden data-i18n="replayOrbitHelp">ドラッグやスワイプで視点を回せます。矢印キーでも操作できます。</p>
     <div id="replayRotationComparison" class="row driveReplayViews replayRotationComparison" role="group" aria-label="前方の補正を比較" data-i18n-aria-label="replayRotationComparison" hidden>
       <button id="replayBeforeRotation" type="button" aria-pressed="false" data-i18n="replayBeforeRotation">画像補正前</button>
-      <button id="replayBeforeReference" type="button" aria-pressed="false" data-i18n="replayBeforeReference" hidden>基準補正前</button>
       <button id="replayAfterRotation" type="button" aria-pressed="true" data-i18n="replayAfterRotation">画像補正後</button>
-      <button id="replayIdealRun" type="button" aria-pressed="false" data-i18n="replayIdealRun" hidden>基準走行</button>
-      <button id="replayJumpToCorrection" type="button" data-i18n="replayJumpToCorrection" hidden>最初の補正箇所へ</button>
     </div>
-    <p id="replayUnchangedHeading" class="replayHint" data-i18n="replayUnchangedHeading" hidden>基準走行で補正した区間はありません。</p>
     <div class="driveReplayTransport">
       <button id="replayPlay" type="button" data-i18n="replayPlay">再生</button>
       <input id="replaySeek" type="range" min="0" max="0" value="0" step="any" aria-label="完成動画とリプレイの再生位置" data-i18n-aria-label="replaySeek">
       <span id="replayTime">0:00.0</span>
     </div>
+    <div class="driveReplaySize">
+      <label for="replayCarSize" data-i18n="replayCarSize">車体サイズ</label>
+      <input id="replayCarSize" type="range" min="50" max="150" step="5" value="100" aria-valuetext="100%">
+      <output id="replayCarSizeValue" for="replayCarSize">100%</output>
+    </div>
     <p id="replayStatus" class="status" role="status"></p>
-    <details id="replayFootage" class="toolDetails" hidden>
-      <summary data-i18n="replayFootageHeading">元動画の方向矢印</summary>
-      <ul class="cameraTimelineLegend vectorLegend" aria-label="検出表示の凡例" data-i18n-aria-label="vectorLegend">
-        <li class="frontVector" data-i18n="heading">前方</li>
-        <li class="travelVector" data-i18n="travel">進行方向</li>
-      </ul>
-      <div class="replayFootageMedia">
-        <video id="replayFootageVideo" muted playsinline preload="metadata" aria-label="同期した元動画" data-i18n-aria-label="replayFootageVideo"></video>
-        <canvas id="replayFootageVectors" aria-hidden="true"></canvas>
-      </div>
-    </details>
   </div>
 </details>
 </div>
@@ -1173,18 +1161,12 @@ const uiStrings = {
   replayRotationComparison: ["前方の補正を比較", "Compare heading corrections"],
   replayBeforeRotation: ["画像補正前", "Before image correction"],
   replayAfterRotation: ["画像補正後", "After image correction"],
-  replayBeforeReference: ["基準補正前", "Before reference correction"],
   replayAfterReference: ["基準補正後", "After reference correction"],
-  replayIdealRun: ["基準走行", "Reference run"],
-  replayDetectedRun: ["検出した走り", "Detected run"],
-  replayJumpToCorrection: ["最初の補正箇所へ", "Jump to first correction"],
-  replayUnchangedHeading: ["基準走行で補正した区間はありません。", "The reference run did not change any headings."],
-  replayFootageHeading: ["元動画の方向矢印", "Direction arrows on source video"],
-  replayFootageVideo: ["同期した元動画", "Synced source video"],
   replayCanvas: ["ラジコンの走行を再現した3Dリプレイ", "3D replay of your RC car run"],
   replayPlay: ["再生", "Play"],
   replayPause: ["一時停止", "Pause"],
   replaySeek: ["完成動画とリプレイの再生位置", "Video and replay position"],
+  replayCarSize: ["車体サイズ", "Car size"],
   replayPlayFailed: ["再生できませんでした。もう一度お試しください。", "Playback could not start. Please try again."],
   replayMissingPosition: ["車体の位置がわかるまで、直前の姿勢を表示しています。", "Holding the last known pose while tracking is unavailable."],
   replayUnavailable: ["軌跡または車体の向きを十分に検出できず、3Dリプレイを作成できません。", "There is not enough position or heading data to create a 3D replay."],
@@ -4862,8 +4844,195 @@ function createEditHistory(platform) {
   };
 }
 
+function buildReplayFloorTexture(course, background) {
+  if (!(background?.scale > 0) || !background.p || background.p.length !== background.W * background.H * 4) return null;
+  const { path, origin, carLength, projection } = course;
+  let left = Infinity, right = -Infinity, front = Infinity, back = -Infinity;
+  for (const segment of path) {
+    for (const point of segment) {
+      left = Math.min(left, point.x);
+      right = Math.max(right, point.x);
+      front = Math.min(front, point.z);
+      back = Math.max(back, point.z);
+    }
+  }
+  if (!Number.isFinite(left + right + front + back)) return null;
+  const margin = 3;
+  left -= margin;
+  right += margin;
+  front -= margin;
+  back += margin;
+  const width = right - left, depth = back - front;
+  const density = Math.min(100, 768 / Math.max(width, depth));
+  const w = Math.max(2, Math.ceil(width * density)), h = Math.max(2, Math.ceil(depth * density));
+  const pixels = new Uint8Array(w * h * 4);
+  let covered = false;
+  for (let row = 0; row < h; row++) {
+    const y = origin.y + (front + (row + .5) / h * depth) * carLength;
+    for (let col = 0; col < w; col++) {
+      const x = origin.x + (left + (col + .5) / w * width) * carLength;
+      const point = projection ? projection.toImage(x, y) : { x, y };
+      if (!point) continue;
+      const u = point.x * background.scale, v = point.y * background.scale;
+      if (u < 0 || v < 0 || u >= background.W - 1 || v >= background.H - 1) continue;
+      const i = Math.floor(u), j = Math.floor(v);
+      const dx = u - i, dy = v - j;
+      const top = (j * background.W + i) * 4, bottom = top + background.W * 4;
+      const target = (row * w + col) * 4;
+      for (let channel = 0; channel < 3; channel++) {
+        const a = background.p[top + channel], b = background.p[bottom + channel];
+        pixels[target + channel] = Math.round((a + (background.p[top + 4 + channel] - a) * dx) * (1 - dy) +
+          (b + (background.p[bottom + 4 + channel] - b) * dx) * dy);
+      }
+      const edge = Math.min(u, v, background.W - 1 - u, background.H - 1 - v, col, row, w - 1 - col, h - 1 - row);
+      pixels[target + 3] = Math.round(255 * Math.min(1, edge / 8));
+      covered ||= pixels[target + 3] > 0;
+    }
+  }
+  return covered ? { pixels, w, h, corners: [[left, front], [right, front], [left, back], [right, back]] } : null;
+}
+
+function createReplayFloor(course, background) {
+  if (!background?.p) return null;
+  const canvas = document.createElement('canvas');
+  const gl = canvas.getContext('webgl', { alpha: true, antialias: false, premultipliedAlpha: false });
+  if (!gl || gl.isContextLost()) return null;
+  const program = gl.createProgram();
+  const shaders = [
+    [gl.VERTEX_SHADER, `
+      attribute vec3 camera;
+      attribute vec2 uv;
+      uniform vec4 projection;
+      varying vec2 textureUV;
+      void main() {
+        gl_Position = vec4(camera.xy * projection.xy, projection.z * camera.z + projection.w, camera.z);
+        textureUV = uv;
+      }
+    `],
+    [gl.FRAGMENT_SHADER, `
+      precision mediump float;
+      uniform sampler2D floorImage;
+      varying vec2 textureUV;
+      void main() { gl_FragColor = texture2D(floorImage, textureUV); }
+    `],
+  ].map(([type, code]) => {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, code);
+    gl.compileShader(shader);
+    gl.attachShader(program, shader);
+    return shader;
+  });
+  gl.linkProgram(program);
+  for (const shader of shaders) gl.deleteShader(shader);
+  const image = gl.getProgramParameter(program, gl.LINK_STATUS) ? buildReplayFloorTexture(course, background) : null;
+  if (!image) {
+    gl.deleteProgram(program);
+    return null;
+  }
+
+  const texture = gl.createTexture(), buffer = gl.createBuffer();
+  gl.useProgram(program);
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, image.w, image.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, image.pixels);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+  const vertices = new Float32Array(20);
+  gl.bufferData(gl.ARRAY_BUFFER, vertices.byteLength, gl.DYNAMIC_DRAW);
+  for (const [attribute, size, offset] of [['camera', 3, 0], ['uv', 2, 12]]) {
+    const location = gl.getAttribLocation(program, attribute);
+    gl.vertexAttribPointer(location, size, gl.FLOAT, false, 20, offset);
+    gl.enableVertexAttribArray(location);
+  }
+  const projection = gl.getUniformLocation(program, 'projection');
+  const { corners } = image;
+  return {
+    paint(ctx, camera, focal, near, reach) {
+      if (gl.isContextLost()) return false;
+      const { width, height } = ctx.canvas;
+      if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width;
+        canvas.height = height;
+      }
+      const far = reach * 2;
+      gl.viewport(0, 0, width, height);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.uniform4f(projection, 2 * focal / width, 2 * focal / height, (far + near) / (far - near), -2 * far * near / (far - near));
+      for (const [i, [x, z]] of corners.entries()) {
+        vertices.set(camera(x, 0, z), i * 5);
+        vertices[i * 5 + 3] = i % 2;
+        vertices[i * 5 + 4] = Math.floor(i / 2);
+      }
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, vertices);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      ctx.drawImage(canvas, 0, 0);
+      return true;
+    },
+    dispose() {
+      gl.deleteTexture(texture);
+      gl.deleteBuffer(buffer);
+      gl.deleteProgram(program);
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
+    },
+  };
+}
+
 const replayGap = .45;
 const replayRadians = Math.PI / 180;
+const defaultReplayPaint = ['#255953', '#2e665e', '#214842', '#2a6860', '#53877b'];
+
+function replayPaintPalette(canvas) {
+  if (!canvas?.width || !canvas.height) return defaultReplayPaint;
+  let pixels;
+  try {
+    pixels = canvas.getContext('2d')?.getImageData(0, 0, canvas.width, canvas.height).data;
+  } catch {
+    return defaultReplayPaint;
+  }
+  if (!pixels) return defaultReplayPaint;
+
+  const hueCount = 18;
+  const hues = Array.from({ length: hueCount }, () => ({ count: 0, red: 0, green: 0, blue: 0 }));
+  const shades = new Uint32Array(256);
+  let visible = 0, neutral = 0;
+  for (let i = 0; i < pixels.length; i += 4) {
+    if (pixels[i + 3] < 192) continue;
+    const r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
+    const light = Math.max(r, g, b), chroma = light - Math.min(r, g, b);
+    visible++;
+    if (light < 58 || chroma < Math.max(22, light * .24)) {
+      shades[Math.round(.2126 * r + .7152 * g + .0722 * b)]++;
+      neutral++;
+      continue;
+    }
+    const hue = light === r ? (g - b) / chroma : light === g ? 2 + (b - r) / chroma : 4 + (r - g) / chroma;
+    const group = hues[(Math.round(hue * hueCount / 6) + hueCount) % hueCount];
+    group.count++;
+    group.red += r;
+    group.green += g;
+    group.blue += b;
+  }
+  if (!visible) return defaultReplayPaint;
+
+  let paint = null, strongest = 0;
+  for (let i = 0; i < hues.length; i++) {
+    const previous = hues[(i + hueCount - 1) % hueCount], current = hues[i], next = hues[(i + 1) % hueCount];
+    const count = previous.count + current.count + next.count;
+    if (count <= strongest) continue;
+    strongest = count;
+    paint = ['red', 'green', 'blue'].map(channel => (previous[channel] + current[channel] + next[channel]) / count);
+  }
+  if (!paint || (strongest < visible * .18 && neutral >= visible * .35)) {
+    // For monochrome bodies, pick a brighter percentile so windows and tires do not dominate.
+    let remaining = Math.ceil(neutral * .65);
+    const light = shades.findIndex(count => (remaining -= count) <= 0);
+    paint = [light, light, light];
+  }
+  return [.84, .96, .70, .90, 1.08].map(shade =>
+    `rgb(${paint.map(channel => Math.min(255, Math.round(channel * shade))).join(', ')})`);
+}
 
 function repairReplayPositions(points) {
   const steps = points.map((point, i) => {
@@ -5231,18 +5400,15 @@ function alignReplayToReference(points, ideal, reference) {
   }
   guideInferredReplayTurns(points, reference, orientations, headings);
   const readings = new Map();
-  let firstCorrection;
   const aligned = points.map((point, i) => {
     const model = reference[i];
     if (!model) return { ...point, travel: null, heading: point.heading ?? ideal[i].heading };
     const front = headings[i];
     const { inferred } = orientations[i];
     readings.set(point.t, { reference: driftAngleDelta(front, model.travel), inferred });
-    if (firstCorrection === undefined && (inferred || !Number.isFinite(point.heading) ||
-        Math.abs(driftAngleDelta(front, toDegrees(point.heading))) >= 25)) firstCorrection = point.t;
     return { ...point, x: model.x, z: model.z, travel: model.travel * replayRadians, heading: front * replayRadians };
   });
-  return { aligned, readings, firstCorrection };
+  return { aligned, readings };
 }
 
 function replayCoursePath(points) {
@@ -5322,11 +5488,11 @@ function createReplayCourse(samples, projection, car, width, height, duration) {
   if (!hasDetectedHeading && !hasIdeal) return null;
   const matched = hasIdeal ? alignReplayToReference(points, ideal, reference) : null;
   if (hasDetectedHeading) fillReplayHeadings(sourcePoints);
-  return { points: matched?.aligned ?? points, path, origin, carLength, projection, sourcePoints: points,
+  return { points: matched?.aligned ?? points, path, origin, carLength, projection,
     referenceReadings: matched?.readings ?? new Map(),
     before: before && fillReplayHeadings(before) ? before : null,
-    beforeReference: hasDetectedHeading && hasIdeal ? sourcePoints : null, ideal: hasIdeal ? ideal : null, firstCorrection: matched?.firstCorrection,
     duration: Math.max(previous.t, duration || 0),
+    paint: replayPaintPalette(car.sprite?.canvas),
     breadth: Math.max(.29, Math.min(.68, shape.breadth / shape.length || .46)) };
 }
 
@@ -5347,93 +5513,7 @@ function replayPoseAt(course, time) {
     heading: mixReplayAngle(from.heading, to.heading, weight), gap: false };
 }
 
-function replayFrontArrow(course, time) {
-  if (time < course.points[0].t || time > course.points.at(-1).t) return null;
-  const pose = replayPoseAt(course, time);
-  if (pose.gap) return null;
-  const position = course.sourcePoints ? replayPoseAt({ points: course.sourcePoints }, time) : pose;
-  const x = course.origin.x + position.x * course.carLength;
-  const y = course.origin.y + position.z * course.carLength;
-  const radius = course.carLength / 2;
-  const center = course.projection ? course.projection.toImage(x, y) : { x, y };
-  const projectTip = angle => {
-    const tipX = x + Math.cos(angle) * radius, tipY = y + Math.sin(angle) * radius;
-    return course.projection ? course.projection.toImage(tipX, tipY) : { x: tipX, y: tipY };
-  };
-  const tip = projectTip(pose.heading);
-  if (!center || !tip) return null;
-  const travelTip = Number.isFinite(pose.travel) ? projectTip(pose.travel) : null;
-  return { x: center.x, y: center.y, length: Math.hypot(tip.x - center.x, tip.y - center.y) * 2,
-    travel: travelTip ? Math.atan2(travelTip.y - center.y, travelTip.x - center.x) : null,
-    front: Math.atan2(tip.y - center.y, tip.x - center.x) };
-}
-
-function createReplayFootage({ panel, video, paint }) {
-  let source, loaded = false, state, starting, blocked = false;
-
-  function draw() {
-    paint(state && panel.open && !video.seeking && video.readyState >= 2
-      ? replayFrontArrow(state.course, video.currentTime) : null);
-  }
-
-  function align() {
-    if (!state || !source || !panel.open) {
-      if (loaded && !video.paused) video.pause();
-      return;
-    }
-    if (!loaded) {
-      loaded = true;
-      video.src = source;
-    }
-    if (!video.readyState) return;
-    const { time, playing, rate } = state;
-    const end = Number.isFinite(video.duration) ? video.duration : state.course.duration;
-    const target = Math.min(end, time);
-    const run = playing && target < end;
-    if (Math.abs(video.currentTime - target) > (run ? .10 : .005)) video.currentTime = target;
-    if (run) {
-      video.playbackRate = rate;
-      if (video.paused && !starting && !blocked) {
-        const attempt = video.play();
-        starting = attempt;
-        attempt.catch(() => {
-          if (starting === attempt) blocked = true;
-        }).finally(() => {
-          if (starting === attempt) starting = undefined;
-        });
-      }
-    } else {
-      if (!video.paused) video.pause();
-      blocked = false;
-    }
-    draw();
-  }
-
-  panel.ontoggle = align;
-  video.onloadedmetadata = align;
-  video.onseeked = video.onloadeddata = draw;
-  return {
-    setSource(url) {
-      state = null;
-      if (loaded) {
-        video.pause();
-        video.removeAttribute('src');
-        video.load();
-      }
-      source = url;
-      starting = undefined;
-      loaded = blocked = false;
-      panel.hidden = !url;
-    },
-    update(next) {
-      state = next;
-      align();
-    },
-    draw,
-  };
-}
-
-function drawDriveReplay(ctx, course, time, view, orbit) {
+function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1) {
   const { width, height } = ctx.canvas;
   const pose = replayPoseAt(course, time);
   const onboard = view === 'onboard';
@@ -5443,14 +5523,14 @@ function drawDriveReplay(ctx, course, time, view, orbit) {
   const earlier = onboard ? pose : replayPoseAt(course, time - .15);
   const anchor = pose.gap || earlier.gap || Math.hypot(pose.x - earlier.x, pose.z - earlier.z) > 1.5 ? pose : earlier;
   const followHeading = mixReplayAngle(heading, anchor.heading, .35);
-  const offset = onboard ? .09 : -2.45;
+  const offset = onboard ? .09 * carScale : -2.45;
   const orbitDistance = free ? 3.35 * Math.cos(orbit.pitch) : 0;
   const eyeX = free ? pose.x - Math.cos(orbit.yaw) * orbitDistance : anchor.x + Math.cos(followHeading) * offset;
   const eyeZ = free ? pose.z - Math.sin(orbit.yaw) * orbitDistance : anchor.z + Math.sin(followHeading) * offset;
   const yaw = free ? orbit.yaw : onboard ? heading :
     Math.atan2(pose.z + Math.sin(heading) * .7 - eyeZ, pose.x + Math.cos(heading) * .7 - eyeX);
   const forwardX = Math.cos(yaw), forwardZ = Math.sin(yaw);
-  const eyeHeight = free ? .17 + 3.35 * Math.sin(orbit.pitch) : onboard ? .46 : 1.16;
+  const eyeHeight = free ? .17 + 3.35 * Math.sin(orbit.pitch) : onboard ? .46 * carScale : 1.16;
   const pitch = free ? orbit.pitch : onboard ? .15 : .33;
   const pitchCos = Math.cos(pitch), pitchSin = Math.sin(pitch);
   const focal = width * (onboard ? .61 : .77);
@@ -5494,31 +5574,35 @@ function drawDriveReplay(ctx, course, time, view, orbit) {
   ctx.fillRect(0, 0, width, height);
   ctx.fillStyle = '#d9cdb6';
   ctx.fillRect(0, horizon, width, height - horizon);
-  const grid = 2;
-  const gridX = Math.round(eyeX / grid) * grid, gridZ = Math.round(eyeZ / grid) * grid;
-  ctx.strokeStyle = '#c1b49b';
-  ctx.lineWidth = 1;
-  for (let offset = -reach; offset <= reach; offset += grid) {
-    const x = gridX + offset, z = gridZ + offset;
-    if (drawPath([camera(x, 0, gridZ - reach), camera(x, 0, gridZ + reach)], false)) ctx.stroke();
-    if (drawPath([camera(gridX - reach, 0, z), camera(gridX + reach, 0, z)], false)) ctx.stroke();
+  const textured = floor?.paint(ctx, camera, focal, near, reach);
+  if (!textured) {
+    const grid = 2;
+    const gridX = Math.round(eyeX / grid) * grid, gridZ = Math.round(eyeZ / grid) * grid;
+    ctx.strokeStyle = '#c1b49b';
+    ctx.lineWidth = 1;
+    for (let offset = -reach; offset <= reach; offset += grid) {
+      const x = gridX + offset, z = gridZ + offset;
+      if (drawPath([camera(x, 0, gridZ - reach), camera(x, 0, gridZ + reach)], false)) ctx.stroke();
+      if (drawPath([camera(gridX - reach, 0, z), camera(gridX + reach, 0, z)], false)) ctx.stroke();
+    }
   }
 
   for (const [from, to] of course.path) {
     const dx = to.x - from.x, dz = to.z - from.z;
     const length = Math.hypot(dx, dz);
     if (length === 0 || length > 4 || Math.hypot(from.x - eyeX, from.z - eyeZ) > reach) continue;
-    const offsetX = -.12 * dz / length, offsetZ = .12 * dx / length;
+    const halfWidth = textured ? .024 : .12;
+    const offsetX = -halfWidth * dz / length, offsetZ = halfWidth * dx / length;
     const vertices = [camera(from.x + offsetX, .005, from.z + offsetZ), camera(to.x + offsetX, .005, to.z + offsetZ),
       camera(to.x - offsetX, .005, to.z - offsetZ), camera(from.x - offsetX, .005, from.z - offsetZ)];
-    ctx.fillStyle = '#9a6551';
+    ctx.fillStyle = textured ? 'rgba(255, 235, 203, .28)' : '#9a6551';
     if (drawPath(vertices, true)) ctx.fill();
   }
 
   const carForwardX = Math.cos(pose.heading), carForwardZ = Math.sin(pose.heading);
   function carPoint([along, y, across]) {
-    return camera(pose.x + carForwardX * along - carForwardZ * across, y,
-      pose.z + carForwardZ * along + carForwardX * across);
+    return camera(pose.x + (carForwardX * along - carForwardZ * across) * carScale, y * carScale,
+      pose.z + (carForwardZ * along + carForwardX * across) * carScale);
   }
   const faces = [];
   function addFace(color, corners) {
@@ -5548,10 +5632,10 @@ function drawDriveReplay(ctx, course, time, view, orbit) {
     }
   }
   addBody(-.5, .5, .095, .265, halfWidth, -.46, .46, halfWidth * .95,
-    ['#255953', '#2e665e', '#214842', '#2a6860', '#53877b']);
+    course.paint);
   if (!onboard) {
     addBody(-.27, .24, .265, .401, halfWidth * .84, -.17, .10, halfWidth * .66,
-      ['#293d3e', '#304746', '#384b4c', '#516c69', '#385b57']);
+      ['#293d3e', '#304746', '#384b4c', '#516c69', course.paint[4]]);
     for (const side of [-1, 1]) {
       const outer = halfWidth * .87 * side, inner = halfWidth * .44 * side;
       addFace('#e67a5e', [[-.495, .139, outer], [-.495, .139, inner], [-.482, .193, inner], [-.482, .193, outer]]);
@@ -5565,11 +5649,11 @@ function drawDriveReplay(ctx, course, time, view, orbit) {
 }
 
 function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, orbitHelp,
-  original, referenceOriginal, corrected, ideal, rotationComparison, unchangedHeading, jumpToCorrection, play, seek, timeLabel,
-  status, video, driveStart, footage }) {
+  original, corrected, rotationComparison, play, seek, timeLabel, carSize, carSizeValue,
+  status, video, driveStart }) {
   const views = { chase, onboard, orbit: orbitButton };
-  const headingModes = { before: original, beforeReference: referenceOriginal, points: corrected, ideal };
-  let loadCourse, course, context, frame, renderedAt, playLabel;
+  const headingModes = { before: original, points: corrected };
+  let loadCourse, course, context, frame, renderedAt, playLabel, background, floor;
   let view = 'chase', orbit, pointer, headingMode = 'points';
 
   function paint(force = false) {
@@ -5580,15 +5664,10 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
     if (timeLabel.textContent !== label) timeLabel.textContent = label;
 
     const trackTime = Math.max(0, Math.min(course.duration, time - driveStart()));
-    const visiblePoints = course[headingMode] ?? course.points;
-    const visibleCourse = { ...course, points: visiblePoints,
-      sourcePoints: headingMode === 'before' || headingMode === 'beforeReference' ? visiblePoints : course.sourcePoints };
-    footage?.update({ course: visibleCourse, time: trackTime,
-      playing: !video.paused && !video.ended && !video.seeking && time >= driveStart() && time < driveStart() + course.duration,
-      rate: video.playbackRate });
+    const visibleCourse = headingMode === 'before' ? { ...course, points: course.before } : course;
     if (!force && renderedAt === trackTime) return;
     renderedAt = trackTime;
-    drawDriveReplay(context, visibleCourse, trackTime, view, orbit);
+    drawDriveReplay(context, visibleCourse, trackTime, view, orbit, floor, Number(carSize.value) / 100);
     const inDrive = time >= driveStart() && time <= driveStart() + course.duration;
     const message = inDrive && replayPoseAt(course, trackTime).gap ? 'replayMissingPosition' : '';
     if (status.dataset.message !== message) {
@@ -5611,7 +5690,6 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
     if (!panel.open || !course || !context) return;
     const knownDuration = Number.isFinite(video.duration) && video.duration > 0;
     seek.disabled = !knownDuration;
-    jumpToCorrection.disabled = !knownDuration;
     if (knownDuration && Number(seek.max) !== video.duration) seek.max = String(video.duration);
     const playing = !video.paused && !video.ended;
     const label = playing ? 'replayPause' : 'replayPlay';
@@ -5655,7 +5733,6 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
   panel.ontoggle = () => {
     if (!panel.open) {
       stopDrawing();
-      footage?.update(null);
       pointer = undefined;
       return;
     }
@@ -5663,16 +5740,12 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
     if (course === undefined) course = loadCourse();
     context ??= canvas.getContext('2d');
     const available = Boolean(course && context);
-    rotationComparison.hidden = !available || !(course.before || course.beforeReference || course.ideal);
-    original.hidden = !available || !course.before;
-    referenceOriginal.hidden = !available || !course.beforeReference;
-    ideal.hidden = !available || !course.ideal;
-    unchangedHeading.hidden = !available || Number.isFinite(course.firstCorrection);
-    jumpToCorrection.hidden = !available || !Number.isFinite(course.firstCorrection);
-    if (available) setUiText(corrected, course.beforeReference ? 'replayAfterReference' :
-      course.before ? 'replayAfterRotation' : 'replayDetectedRun');
+    rotationComparison.hidden = !available || !course.before;
+    if (available && floor === undefined) floor = createReplayFloor(course, background);
+    if (available) setUiText(corrected, 'replayAfterReference');
     canvas.hidden = !available;
     play.disabled = !available;
+    carSize.disabled = !available;
     for (const button of Object.values(views)) button.disabled = !available;
     if (!available) {
       seek.disabled = true;
@@ -5707,12 +5780,13 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
     video.currentTime = Number(seek.value);
     sync();
   };
-  jumpToCorrection.onclick = () => {
-    if (!Number.isFinite(course?.firstCorrection) || !Number.isFinite(video.duration)) return;
-    video.currentTime = Math.min(video.duration, driveStart() + course.firstCorrection);
-    sync();
-  };
-
+  function updateCarSize() {
+    const label = `${carSize.value}%`;
+    carSizeValue.textContent = label;
+    carSize.setAttribute('aria-valuetext', label);
+    paint(true);
+  }
+  carSize.oninput = updateCarSize;
   canvas.onpointerdown = event => {
     if (view !== 'orbit' || !orbit || pointer || event.button !== 0) return;
     pointer = { id: event.pointerId, x: event.clientX, y: event.clientY };
@@ -5736,9 +5810,11 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
   };
 
   return {
-    setCourse(load, sourceUrl) {
+    setCourse(load, sourceBackground) {
       stopDrawing();
-      footage?.setSource(sourceUrl);
+      floor?.dispose();
+      floor = undefined;
+      background = sourceBackground;
       loadCourse = load;
       course = orbit = renderedAt = undefined;
       panel.open = false;
@@ -5746,8 +5822,8 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
       status.dataset.message = '';
       setUiText(status, '');
       rotationComparison.hidden = true;
-      unchangedHeading.hidden = true;
-      jumpToCorrection.hidden = true;
+      carSize.value = '100';
+      updateCarSize();
       selectHeading('points');
       setView('chase');
     },
@@ -5777,35 +5853,13 @@ let showingOutput = false;
 let preparedMp4 = null;
 const outputFilename = 'drift-afterimage.mp4';
 const outputVideo = $('outputVideo');
-const replayFootageVideo = $('replayFootageVideo');
-const replayFootage = createReplayFootage({
-  panel: $('replayFootage'), video: replayFootageVideo,
-  paint: directions => {
-    const canvas = $('replayFootageVectors');
-    const { width, height } = replayFootageVideo.getBoundingClientRect();
-    if (!width || !height || !replayFootageVideo.videoWidth) return;
-    const pixelWidth = Math.round(width * devicePixelRatio), pixelHeight = Math.round(height * devicePixelRatio);
-    if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
-      canvas.width = pixelWidth;
-      canvas.height = pixelHeight;
-    }
-    const context = canvas.getContext('2d');
-    context.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
-    context.clearRect(0, 0, width, height);
-    paintTrackingVectors(context, directions, width / replayFootageVideo.videoWidth, height / replayFootageVideo.videoHeight);
-  },
-});
-new ResizeObserver(replayFootage.draw).observe(replayFootageVideo);
 const driveReplayViewer = createDriveReplayViewer({
   panel: $('driveReplay'), canvas: $('replayCanvas'), onboard: $('replayOnboard'), chase: $('replayChase'),
   orbitButton: $('replayOrbit'), orbitHelp: $('replayOrbitHelp'),
   original: $('replayBeforeRotation'), corrected: $('replayAfterRotation'), rotationComparison: $('replayRotationComparison'),
-  referenceOriginal: $('replayBeforeReference'),
-  ideal: $('replayIdealRun'),
-  unchangedHeading: $('replayUnchangedHeading'),
-  jumpToCorrection: $('replayJumpToCorrection'),
   play: $('replayPlay'), seek: $('replaySeek'), timeLabel: $('replayTime'), status: $('replayStatus'),
-  video: outputVideo, driveStart: () => outputDriveStart, footage: replayFootage,
+  carSize: $('replayCarSize'), carSizeValue: $('replayCarSizeValue'),
+  video: outputVideo, driveStart: () => outputDriveStart,
 });
 const outputVectors = $('outputVectors');
 const outputVectorContext = outputVectors.getContext('2d');
@@ -7087,7 +7141,7 @@ function showOutputPreview() {
       if (course === undefined) course = createReplayCourse(samples, projection, car, videoWidth, videoHeight, duration);
       return course;
     };
-    driveReplayViewer.setCourse(loadCourse, v.currentSrc || v.src);
+    driveReplayViewer.setCourse(loadCourse, cachedBackground?.frame);
   }
   updateOutputDiagnostics = liveTimeline?.mountReplay($('outputDiagnostics'), paintOutputDirections, setOutputDirectionsVisible, loadCourse);
   syncOutputDiagnostics();

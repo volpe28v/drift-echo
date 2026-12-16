@@ -20,35 +20,13 @@ let showingOutput = false;
 let preparedMp4 = null;
 const outputFilename = 'drift-afterimage.mp4';
 const outputVideo = $('outputVideo');
-const replayFootageVideo = $('replayFootageVideo');
-const replayFootage = createReplayFootage({
-  panel: $('replayFootage'), video: replayFootageVideo,
-  paint: directions => {
-    const canvas = $('replayFootageVectors');
-    const { width, height } = replayFootageVideo.getBoundingClientRect();
-    if (!width || !height || !replayFootageVideo.videoWidth) return;
-    const pixelWidth = Math.round(width * devicePixelRatio), pixelHeight = Math.round(height * devicePixelRatio);
-    if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
-      canvas.width = pixelWidth;
-      canvas.height = pixelHeight;
-    }
-    const context = canvas.getContext('2d');
-    context.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
-    context.clearRect(0, 0, width, height);
-    paintTrackingVectors(context, directions, width / replayFootageVideo.videoWidth, height / replayFootageVideo.videoHeight);
-  },
-});
-new ResizeObserver(replayFootage.draw).observe(replayFootageVideo);
 const driveReplayViewer = createDriveReplayViewer({
   panel: $('driveReplay'), canvas: $('replayCanvas'), onboard: $('replayOnboard'), chase: $('replayChase'),
   orbitButton: $('replayOrbit'), orbitHelp: $('replayOrbitHelp'),
   original: $('replayBeforeRotation'), corrected: $('replayAfterRotation'), rotationComparison: $('replayRotationComparison'),
-  referenceOriginal: $('replayBeforeReference'),
-  ideal: $('replayIdealRun'),
-  unchangedHeading: $('replayUnchangedHeading'),
-  jumpToCorrection: $('replayJumpToCorrection'),
   play: $('replayPlay'), seek: $('replaySeek'), timeLabel: $('replayTime'), status: $('replayStatus'),
-  video: outputVideo, driveStart: () => outputDriveStart, footage: replayFootage,
+  carSize: $('replayCarSize'), carSizeValue: $('replayCarSizeValue'),
+  video: outputVideo, driveStart: () => outputDriveStart,
 });
 const outputVectors = $('outputVectors');
 const outputVectorContext = outputVectors.getContext('2d');
@@ -1330,7 +1308,7 @@ function showOutputPreview() {
       if (course === undefined) course = createReplayCourse(samples, projection, car, videoWidth, videoHeight, duration);
       return course;
     };
-    driveReplayViewer.setCourse(loadCourse, v.currentSrc || v.src);
+    driveReplayViewer.setCourse(loadCourse, cachedBackground?.frame);
   }
   updateOutputDiagnostics = liveTimeline?.mountReplay($('outputDiagnostics'), paintOutputDirections, setOutputDirectionsVisible, loadCourse);
   syncOutputDiagnostics();

@@ -3,10 +3,10 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 
-const source = ['car-tracking.js', 'drift-analysis.js', 'drive-replay.js']
+const source = ['car-tracking.js', 'drift-analysis.js', 'replay-floor.js', 'drive-replay.js']
   .map(name => readFileSync(new URL('../src/' + name, import.meta.url), 'utf8')).join('\n');
-const { createReplayCourse, replayPoseAt, drawDriveReplay, replayFrontArrow } = runInNewContext(
-  source + '\n({ createReplayCourse, replayPoseAt, drawDriveReplay, replayFrontArrow });',
+const { createReplayCourse, replayPoseAt, drawDriveReplay, buildReplayFloorTexture } = runInNewContext(
+  source + '\n({ createReplayCourse, replayPoseAt, drawDriveReplay, buildReplayFloorTexture });',
 );
 const car = { box: { x: 0, y: 0, w: 20, h: 10 }, shape: { length: 20, breadth: 10 }, heading: 0 };
 const samples = [
@@ -45,17 +45,12 @@ test('the replay uses the fitted path and resolves a reversed front from the sam
   const course = createReplayCourse(distorted, null, car, 250, 220, 3);
   for (const [i, point] of course.points.entries()) {
     assert.ok(headingAgreement(point.heading, drive[i].replayHeading * Math.PI / 180) > .999);
-    assert.equal(point.x, course.ideal[i].x);
-    assert.equal(point.z, course.ideal[i].z);
+    const position = circle(point.t);
+    assert.ok(Math.hypot(point.x * 20 + 10 - position.x, point.z * 20 + 5 - position.y) < 1);
     assert.equal(point.t, drive[i].t);
   }
-  assert.equal(course.firstCorrection, drive[29].t);
-  assert.ok(headingAgreement(course.points[35].heading, course.beforeReference[35].heading) < -.999);
-  const arrow = replayFrontArrow(course, drive[35].t);
-  assert.ok(headingAgreement(arrow.front, course.points[35].heading) > .999);
-  assert.ok(headingAgreement(arrow.travel, Math.atan2(circle(drive[35].t).dy, circle(drive[35].t).dx)) > .999);
-  assert.ok(Math.abs(arrow.x - drive[35].x) < 1e-8);
-  assert.ok(Math.abs(arrow.y - drive[35].y) < 1e-8);
+  assert.ok(headingAgreement(course.points[35].heading, distorted[35].replayHeading * Math.PI / 180) < -.999);
+  assert.ok(headingAgreement(course.points[35].travel, Math.atan2(circle(drive[35].t).dy, circle(drive[35].t).dx)) > .999);
 });
 
 test('the measured axis and fitted tangent determine drift even when the 2D result disagrees', () => {
@@ -77,7 +72,7 @@ test('the measured axis and fitted tangent determine drift even when the 2D resu
   }
 });
 
-test('the replay calculates drift on the floor plane and projects both directions back to the video', () => {
+test('the replay calculates drift on the floor plane and omits angles at a stop', () => {
   const drive = sampleDrive(circle).map((sample, index) => {
     const { x, y } = projection.toImage(sample.x, sample.y);
     return { ...sample, x, y, angleObservation: {
@@ -89,11 +84,6 @@ test('the replay calculates drift on the floor plane and projects both direction
   const reading = course.referenceReadings.get(t);
   assert.ok(Math.abs(reading.reference - 36) < 3);
   assert.equal(course.referenceReadings.has(drive[45].t), false);
-  const arrow = replayFrontArrow(course, t);
-  const pose = replayPoseAt(course, t);
-  const expectedTravel = Math.atan2(Math.sin(pose.travel) / 2, Math.cos(pose.travel) / 3);
-  assert.ok(headingAgreement(arrow.travel, expectedTravel) > .999);
-  assert.ok(Math.abs(arrow.x - drive[35].x) < 1e-8);
 });
 
 test('short missing or square axes interpolate between measured drift peaks and are marked estimated', () => {
@@ -121,14 +111,14 @@ test('an isolated sideways axis and a prolonged missing axis fall back without a
     assert.equal(reading.inferred, true);
     assert.ok(reading.reference > 25 && reading.reference < 45);
   }
-  assert.ok(headingAgreement(course.points[42].heading, course.ideal[42].heading) > .999);
+  assert.ok(Math.abs(course.referenceReadings.get(drive[42].t).reference - 34) < 3);
 });
 
 test('the reference resolves the other short edge without mirroring a measured axis', () => {
   const drive = sampleDrive(t => ({ ...circle(t), drift: -106 }));
   const course = createReplayCourse(drive, null, car, 250, 220, 3);
   const i = 36;
-  assert.ok(headingAgreement(course.points[i].heading, course.beforeReference[i].heading) < -.999);
+  assert.ok(headingAgreement(course.points[i].heading, drive[i].replayHeading * Math.PI / 180) < -.999);
   const reading = course.referenceReadings.get(drive[i].t);
   assert.equal(reading.inferred, false);
   assert.ok(Math.abs(reading.reference - 74) < 3);
@@ -142,7 +132,7 @@ test('smoothing keeps the observed front and signed drift through figure-eight c
   }));
   const course = createReplayCourse(eight, null, car, 250, 220, 3);
   for (const [i, point] of course.points.entries()) {
-    assert.ok(headingAgreement(point.heading, course.beforeReference[i].heading) > Math.cos(12 * Math.PI / 180),
+    assert.ok(headingAgreement(point.heading, eight[i].replayHeading * Math.PI / 180) > Math.cos(12 * Math.PI / 180),
       `front at frame ${i}`);
   }
   assert.ok(course.referenceReadings.get(eight[45].t).reference < -45);
@@ -151,7 +141,7 @@ test('smoothing keeps the observed front and signed drift through figure-eight c
   assert.ok(course.referenceReadings.get(eight[62].t).reference > 45);
 });
 
-test('brief jumps in the measured axis are smoothed in the replay, source arrow and analysis', () => {
+test('brief jumps in the measured axis are smoothed in the replay and analysis', () => {
   const drive = sampleDrive(t => ({ ...circle(t), drift: 57 })).map((sample, i) => i === 35 || i === 36 ? {
     ...sample, replayHeading: sample.replayHeading + 32,
     angleObservation: { ...sample.angleObservation, axis: sample.angleObservation.axis + 32 },
@@ -162,8 +152,6 @@ test('brief jumps in the measured axis are smoothed in the replay, source arrow 
   const maxStep = Math.max(...readings.slice(1).map((angle, i) => Math.abs(angle - readings[i])));
   assert.ok(maxStep < 12, `largest drift step was ${maxStep} degrees`);
   const pose = replayPoseAt(course, t);
-  const arrow = replayFrontArrow(course, t);
-  assert.ok(headingAgreement(pose.heading, arrow.front) > .999999);
   assert.ok(Math.abs(Math.atan2(Math.sin(pose.heading - pose.travel), Math.cos(pose.heading - pose.travel)) * 180 / Math.PI -
     course.referenceReadings.get(t).reference) < 1e-8);
   assert.ok(Math.abs(course.referenceReadings.get(drive[55].t).reference - 57) < 3);
@@ -188,9 +176,7 @@ test('repeated tangent and axis vibration is attenuated locally without flatteni
     }
     const t = drive[55].t;
     const pose = replayPoseAt(course, t);
-    const arrow = replayFrontArrow(course, t);
-    assert.ok(headingAgreement(pose.heading, arrow.front) > .999999);
-    assert.ok(headingAgreement(pose.travel, arrow.travel) > .999999);
+    assert.ok(headingAgreement(pose.heading - pose.travel, course.referenceReadings.get(t).reference * Math.PI / 180) > .999999);
   }
 });
 
@@ -248,10 +234,6 @@ test('3D replay projects the course and uses the corrected heading across the an
   assert.equal(pose.z, 0);
   assert.ok(Math.abs(pose.heading - Math.PI) < 1e-9);
   assert.equal(course.duration, 1.5);
-  const arrow = replayFrontArrow(course, .1);
-  assert.equal(arrow.x, 15);
-  assert.equal(arrow.y, 5);
-  assert.ok(Math.cos(arrow.front) < -.999);
 });
 
 test('3D replay holds position and avoids drawing a line across a tracking gap', () => {
@@ -274,10 +256,9 @@ test('a short tracking jump is replaced before the replay tangent and drift are 
     const reading = course.referenceReadings.get(t);
     assert.ok(Math.abs(reading.reference - 36) < 8, `frame ${i}, drift ${reading.reference}`);
     assert.equal(reading.inferred, i >= 33 && i <= 39);
-    const arrow = replayFrontArrow(course, t);
-    assert.ok(Math.hypot(arrow.x - x, arrow.y - y) < 3, `arrow at frame ${i}`);
+    const pose = replayPoseAt(course, t);
+    assert.ok(Math.hypot(pose.x * 20 + 10 - x, pose.z * 20 + 5 - y) < 3, `position at frame ${i}`);
   }
-  assert.ok(Math.abs(course.beforeReference[36].x * 20 + 10 - drive[36].x) < 1e-8);
 });
 
 test('a prolonged tracking jump leaves a break in the path and no computed drift in the gap', () => {
@@ -286,7 +267,6 @@ test('a prolonged tracking jump leaves a break in the path and no computed drift
   const t = drive[35].t;
   assert.equal(course.referenceReadings.has(t), false);
   assert.equal(replayPoseAt(course, t).gap, true);
-  assert.equal(replayFrontArrow(course, t), null);
   assert.ok(course.path.every(([from, to]) => !(from.t < t && to.t > t)));
 });
 
@@ -308,14 +288,51 @@ test('all replay views draw finite perspective coordinates, including at the nea
   assert.notDeepEqual(render('orbit'), render('chase'));
 });
 
-test('the viewer uses the completed video clock and keeps playback when switching or closing views', async () => {
-  const adjusted = sampleDrive(circle).map((sample, i) => {
-    if (i < 29 || i > 47) return sample;
-    return { ...sample, replayHeading: sample.replayHeading + 180, replayHeadingBefore: sample.replayHeading + 130 };
-  });
-  const course = createReplayCourse(adjusted, null, car, 250, 220, 3);
+test('replay paint uses the masked car color and keeps light monochrome cars neutral', () => {
+  const coloredCar = (colors) => {
+    const pixels = new Uint8ClampedArray(colors.flatMap(([count, rgba]) => Array.from({ length: count }, () => rgba).flat()));
+    const canvas = { width: pixels.length / 4, height: 1, getContext: () => ({ getImageData: () => ({ data: pixels }) }) };
+    return { ...car, sprite: { canvas } };
+  };
+  const wheels = [38, [29, 29, 30, 235]];
+  const strayBackground = [100, [122, 183, 40, 0]];
+  const badge = [5, [227, 42, 28, 235]];
+  const blue = coloredCar([wheels, strayBackground, badge, [32, [26, 107, 175, 235]], [25, [172, 174, 174, 235]]]);
+  const white = coloredCar([wheels, strayBackground, badge, [57, [224, 223, 222, 235]]]);
+  const blueCourse = createReplayCourse(samples, null, blue, 100, 80, 1.5);
+  const whiteCourse = createReplayCourse(samples, null, white, 100, 80, 1.5);
+  assert.equal(blueCourse.paint[4], 'rgb(28, 116, 189)');
+  assert.equal(whiteCourse.paint[4], 'rgb(241, 241, 241)');
+  const drawn = [];
+  const ctx = { canvas: { width: 800, height: 450 }, beginPath() {}, closePath() {}, fillRect() {}, stroke() {},
+    moveTo() {}, lineTo() {}, fill() { drawn.push(this.fillStyle); } };
+  drawDriveReplay(ctx, blueCourse, .1, 'chase');
+  assert.ok(drawn.includes(blueCourse.paint[4]));
+  assert.ok(drawn.includes('#252727'));
+});
+
+test('the floor image samples the same projection and scale used by the trajectory', () => {
+  const W = 96, H = 96, scale = .5;
+  const p = new Uint8Array(W * H * 4);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) p.set([2 * x, 2 * y, 80, 255], (y * W + x) * 4);
+  }
+  const course = {
+    path: [[{ x: -1, z: -1 }, { x: 1, z: 1 }]], carLength: 8, origin: { x: 62, y: 55 },
+    projection: { toImage: (x, y) => ({ x: .8 * x + 10, y: 1.2 * y + 6 }) },
+  };
+  const image = buildReplayFloorTexture(course, { W, H, p, scale });
+  const x = Math.floor(image.w / 2), y = Math.floor(image.h / 2);
+  const pixel = (y * image.w + x) * 4;
+  assert.deepEqual([...image.pixels.slice(pixel, pixel + 4)], [60, 72, 80, 255]);
+  assert.equal(image.pixels[3], 0);
+  assert.equal(buildReplayFloorTexture(course, null), null);
+});
+
+test('the viewer follows the completed video clock from both sets of controls', async () => {
+  const course = createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3);
   let pendingFrame;
-  const { createDriveReplayViewer, createReplayFootage } = runInNewContext(source + '\n({ createDriveReplayViewer, createReplayFootage });', {
+  const viewerFactory = runInNewContext(source + '\ncreateDriveReplayViewer', {
     requestAnimationFrame(callback) { pendingFrame = callback; return 1; },
     cancelAnimationFrame() { pendingFrame = undefined; },
     setUiText(element, key) { element.textContent = key; },
@@ -326,40 +343,40 @@ test('the viewer uses the completed video clock and keeps playback when switchin
     setAttribute(name, value) { this[name] = value; }, removeAttribute(name) { delete this[name]; },
   });
   const panel = control(), onboard = control(), chase = control(), play = control(), seek = control();
+  const carSize = control(), carSizeValue = control();
   const orbitButton = control(), orbitHelp = { id: 'replayOrbitHelp' };
-  const original = control(), referenceOriginal = control(), corrected = control(), rotationComparison = control();
-  const ideal = control();
-  const jumpToCorrection = control();
   const canvas = { ...control(), width: 800, height: 450 };
   let marks = [];
   canvas.getContext = () => ({ canvas, beginPath() {}, closePath() {}, fill() {}, stroke() {},
     fillRect(x, y) { if (x === 0 && y === 0) marks = []; },
     moveTo(x, y) { marks.push(x, y); }, lineTo(x, y) { marks.push(x, y); } });
   const video = { currentTime: .2, duration: 4.1, paused: true, ended: false,
-    playbackRate: 1, async play() { this.paused = false; }, pause() { this.paused = true; } };
-  const sourceVideo = { ...video, duration: 3, readyState: 2 };
-  const sourcePanel = { open: true };
-  let sourceArrow;
-  const footage = createReplayFootage({ panel: sourcePanel, video: sourceVideo, paint: arrow => { sourceArrow = arrow; } });
-
-  const viewer = createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, orbitHelp, original, referenceOriginal, corrected, ideal,
-    rotationComparison, unchangedHeading: control(), jumpToCorrection, play, seek, timeLabel: control(),
-    status: control(), video, driveStart: () => .9, footage });
-  viewer.setCourse(() => course, 'blob:source');
+    async play() { this.paused = false; }, pause() { this.paused = true; } };
+  const viewer = viewerFactory({ panel, canvas, onboard, chase, orbitButton, orbitHelp,
+    original: control(), corrected: control(), rotationComparison: control(), play, seek, timeLabel: control(), carSize, carSizeValue,
+    status: control(), video, driveStart: () => .9 });
+  viewer.setCourse(() => course);
   panel.open = true;
   panel.ontoggle();
   const openingView = [...marks];
+  assert.equal(carSizeValue.textContent, '100%');
+  carSize.value = '65';
+  carSize.oninput();
+  assert.equal(carSize['aria-valuetext'], '65%');
+  assert.equal(carSizeValue.textContent, '65%');
+  assert.notDeepEqual(marks, openingView);
+  assert.deepEqual(marks.slice(0, 20), openingView.slice(0, 20));
+  assert.equal(video.currentTime, .2);
+  carSize.value = '100';
+  carSize.oninput();
+  assert.deepEqual(marks, openingView);
   video.currentTime = .8;
   viewer.sync();
   assert.deepEqual(marks, openingView);
   assert.equal(Number(seek.max), 4.1);
-  assert.equal(jumpToCorrection.hidden, false);
-  jumpToCorrection.onclick();
-  assert.equal(video.currentTime, .9 + adjusted[29].t);
-  assert.equal(video.paused, true);
 
-  await play.onclick();
-  assert.equal(video.paused, false);
+  await video.play();
+  viewer.sync();
   video.currentTime = 2;
   pendingFrame();
   assert.equal(Number(seek.value), 2);
@@ -367,36 +384,11 @@ test('the viewer uses the completed video clock and keeps playback when switchin
   onboard.onclick();
   assert.equal(onboard['aria-pressed'], 'true');
   assert.equal(chase['aria-pressed'], 'false');
-  assert.equal(rotationComparison.hidden, false);
-  assert.equal(referenceOriginal.hidden, false);
-  assert.equal(ideal.hidden, false);
-  assert.equal(corrected.textContent, 'replayAfterReference');
-  const afterView = [...marks];
-  const afterArrow = sourceArrow;
-  assert.equal(sourceVideo.currentTime, 1.1);
-  referenceOriginal.onclick();
-  assert.equal(referenceOriginal['aria-pressed'], 'true');
-  assert.equal(onboard['aria-pressed'], 'true');
-  assert.notDeepEqual(marks, afterView);
-  assert.equal(sourceArrow.x, afterArrow.x);
-  assert.equal(sourceArrow.y, afterArrow.y);
-  assert.ok(Math.cos(sourceArrow.front - afterArrow.front) < -.999);
-  ideal.onclick();
-  assert.equal(ideal['aria-pressed'], 'true');
-  assert.equal(video.currentTime, 2);
-  const beforeReferenceView = [...marks];
-  original.onclick();
-  assert.equal(original['aria-pressed'], 'true');
-  assert.deepEqual(course.beforeReference.map(({ x, z, t }) => [x, z, t]), course.before.map(({ x, z, t }) => [x, z, t]));
-  assert.notDeepEqual(marks, beforeReferenceView);
-  corrected.onclick();
-  assert.deepEqual(marks, afterView);
-  assert.equal(video.currentTime, 2);
   orbitButton.onclick();
   assert.equal(orbitButton['aria-pressed'], 'true');
   assert.equal(orbitHelp.hidden, false);
   const orbitBefore = [...marks];
-  canvas.onpointerdown({ pointerId: 3, button: 0, clientX: 100, clientY: 80 });
+  canvas.onpointerdown({ pointerId: 3, button: 0, clientX: 100, clientY: 120 });
   canvas.onpointermove({ pointerId: 3, clientX: 140, clientY: 98 });
   assert.notDeepEqual(marks, orbitBefore);
   assert.equal(video.currentTime, 2);
@@ -414,5 +406,6 @@ test('the viewer uses the completed video clock and keeps playback when switchin
   panel.ontoggle();
   assert.equal(pendingFrame, undefined);
   assert.equal(video.paused, false);
-  assert.equal(sourceVideo.paused, true);
+  viewer.setCourse(() => course);
+  assert.equal(carSizeValue.textContent, '100%');
 });

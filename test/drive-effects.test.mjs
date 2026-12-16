@@ -21,6 +21,7 @@ const videoSourceScript = readFileSync(new URL('../src/video-source.js', import.
 const driftAnalysisSource = readFileSync(new URL('../src/drift-analysis.js', import.meta.url), 'utf8');
 const carRotationSource = readFileSync(new URL('../src/car-rotation.js', import.meta.url), 'utf8');
 const i18nSource = readFileSync(new URL('../src/i18n.js', import.meta.url), 'utf8');
+const replayFloorSource = readFileSync(new URL('../src/replay-floor.js', import.meta.url), 'utf8');
 const driveReplaySource = readFileSync(new URL('../src/drive-replay.js', import.meta.url), 'utf8');
 const cameraTimelineSource = readFileSync(new URL('../src/camera-timeline.js', import.meta.url), 'utf8');
 const introCardSource = readFileSync(new URL('../src/intro-card.js', import.meta.url), 'utf8');
@@ -251,7 +252,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
     };
   `;
   runInContext([i18nSource, videoSourceScript, selectionSource, trackingSource, spriteSource, perspectiveSource, directorSource, driftAnalysisSource, cameraTimelineSource,
-    introCardSource, editHistorySource, carRotationSource, driveReplaySource, 'Math.random = () => 0;', 'if (mockVideoSource) createVideoSource = () => mockVideoSource;',
+    introCardSource, editHistorySource, carRotationSource, replayFloorSource, driveReplaySource, 'Math.random = () => 0;', 'if (mockVideoSource) createVideoSource = () => mockVideoSource;',
     'if (mockEditHistory) createEditHistory = () => mockEditHistory;'].join('\n') + '\n' +
     appSource.replace(/\}\)\(\);\s*$/, hooks + '\n})();'), context);
   return { ...context.app, video: element('video'), overlay: element('overlay'), element, videoUrls,
