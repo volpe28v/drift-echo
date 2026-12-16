@@ -321,7 +321,8 @@ test('the onboard camera looks into both directions of a bend from the car seat'
       paint(_context, camera) {
         const ahead = camera(pose.x + Math.cos(pose.gaze), 0, pose.z + Math.sin(pose.gaze));
         const here = camera(pose.x, 0, pose.z);
-        assert.ok(Math.abs(ahead[0] - here[0]) < 1e-8);
+        // Only the driver's small lean moves the point off the center line.
+        assert.ok(Math.abs(ahead[0] - here[0]) < .03);
         return true;
       },
     });
@@ -403,7 +404,7 @@ test('the car renderer receives wheel travel that follows the path, and the flat
   const render = renderer => {
     let fills = 0;
     const ctx = { canvas: { width: 800, height: 450 }, beginPath() {}, closePath() {}, fillRect() {}, stroke() {},
-      moveTo() {}, lineTo() {}, fill() { fills++; } };
+      moveTo() {}, lineTo() {}, fill() { fills += course.paint.includes(this.fillStyle); } };
     const draw = (time, scale = 1) => drawDriveReplay(ctx, course, time, 'onboard', undefined, null, scale, renderer);
     return { draw, count: () => fills };
   };
@@ -435,6 +436,65 @@ test('the body leans out of either bend and settles on a straight', () => {
   const straight = createReplayCourse(sampleDrive(t => ({ x: 20 + 60 * t, y: 100, dx: 60, dy: 0, drift: 0 })), null, car, 250, 220, 3);
   const { roll, pitch } = replayPoseAt(straight, 1.5);
   assert.ok(Math.max(Math.abs(roll), Math.abs(pitch)) * 180 / Math.PI < 1);
+});
+
+test('the driver leans into either bend while the body rolls out and the outside views barely tilt', () => {
+  for (const side of [1, -1]) {
+    const course = createReplayCourse(sampleDrive(t => {
+      const shape = circle(t);
+      return { ...shape, y: 100 + side * (shape.y - 100), dy: side * shape.dy, drift: 0 };
+    }), null, car, 250, 220, 3);
+    const pose = replayPoseAt(course, 1.5);
+    assert.ok(side * pose.roll > 0);
+    const tiltIn = view => {
+      let tilt, roll;
+      const ctx = { canvas: { width: 800, height: 450 }, beginPath() {}, closePath() {}, fillRect() {}, stroke() {},
+        moveTo() {}, lineTo() {}, fill() {} };
+      drawDriveReplay(ctx, course, 1.5, view, { yaw: 0, pitch: .4 }, { paint(_ctx, camera) {
+        const low = camera(0, 0, 0), high = camera(0, 1, 0);
+        tilt = Math.atan2(high[0] - low[0], high[1] - low[1]) * 180 / Math.PI;
+      } }, 1, { paint(_ctx, _carPoint, options) { roll = options.roll; return true; } });
+      assert.equal(roll, pose.roll);
+      return tilt;
+    };
+    // Leaning right in a right-hand bend makes upright objects lean left on screen.
+    const lean = -side * tiltIn('onboard');
+    assert.ok(lean > 1.5 && lean < 6, `lean ${lean}`);
+    const chase = -side * tiltIn('chase');
+    assert.ok(chase > .3 && chase <= 1.1, `chase lean ${chase}`);
+    assert.ok(Math.abs(tiltIn('orbit')) < 1e-9);
+  }
+});
+
+test('the chase camera trails the direction of travel and never swings round to the nose', () => {
+  // How far the nose points away from the viewing direction, with right-hand turns positive.
+  const noseAt = (course, t) => {
+    let yaw;
+    const ctx = { canvas: { width: 800, height: 450 }, beginPath() {}, closePath() {}, fillRect() {}, stroke() {},
+      moveTo() {}, lineTo() {}, fill() {} };
+    drawDriveReplay(ctx, course, t, 'chase', undefined, null, 1, { paint(_ctx, carPoint) {
+      const tail = carPoint([0, 0, 0]), nose = carPoint([.5, 0, 0]);
+      yaw = Math.atan2(nose[0] - tail[0], (nose[2] - tail[2]) / Math.cos(.33)) * 180 / Math.PI;
+      assert.ok(Math.abs(tail[0]) < .1 && tail[2] > 1.5, 'the car stays in the middle of the view');
+      return true;
+    } });
+    return yaw;
+  };
+  const turn = (drift, side = 1) => createReplayCourse(sampleDrive(t => {
+    const shape = circle(t);
+    return { ...shape, y: 100 + side * (shape.y - 100), dy: side * shape.dy, drift: side * drift };
+  }), null, car, 250, 220, 3);
+  for (const side of [1, -1]) {
+    const slide = turn(36, side), deep = turn(75, side);
+    for (const t of [.8, 1.5, 2.2]) {
+      const angle = side * noseAt(slide, t);
+      assert.ok(angle > 32 && angle < 55, `slide ${angle}`);
+      const limited = side * noseAt(deep, t);
+      assert.ok(limited > 40 && limited < 57, `deep slide ${limited}`);
+    }
+  }
+  const straight = createReplayCourse(sampleDrive(t => ({ x: 20 + 60 * t, y: 100, dx: 60, dy: 0, drift: 0 })), null, car, 250, 220, 3);
+  assert.ok(Math.abs(noseAt(straight, 1.5)) < 4);
 });
 
 test('tire smoke follows the drift setting, stays put for a seek, and leaves the rear wheels', () => {

@@ -3164,6 +3164,9 @@ class AutoDirector {
   }
 }
 
+const smokeVariants = 8;
+const maxSmokePuffs = 140;
+
 function smokeOrigin(samples, length) {
   const current = samples.at(-1);
   const target = current.pathDistance - length * .34;
@@ -3227,7 +3230,7 @@ class DriftSmoke {
 
     const origin = smokeOrigin(samples, length);
     if (!origin) return;
-    this.nextPuffAt = t + .12 - .076 * this.density;
+    this.nextPuffAt = t + .064 - .034 * this.density;
     const { x, y, forwardX, forwardY } = origin;
     const drag = Math.min(.075, length * .42 / speed);
     const carry = drag * (dust ? .30 : 1);
@@ -3235,7 +3238,7 @@ class DriftSmoke {
     const wheelOffset = length * (dust ? .055 : .10);
     const opacity = (.12 + .60 * this.density) * Math.min(1, this.density / .20);
     for (const side of [-1, 1]) {
-      if (this.puffs.length >= 48) break;
+      if (this.puffs.length >= maxSmokePuffs) break;
       const spread = length * (.08 + this.random() * .12) * side;
       this.puffs.push({
         kind: dust ? 'dust' : 'white',
@@ -3246,12 +3249,12 @@ class DriftSmoke {
         size: length * ((dust ? .20 : .28) + this.random() * .16),
         growth: length * ((dust ? .95 : .65) + this.random() * .28) *
           (1 + (amount - 1) * .24) * (.70 + .30 * this.density),
-        lift: dust ? length * .16 : 0,
+        lift: length * (dust ? .16 : .12),
         alpha: Math.min(.95, opacity * (.8 + this.random() * .2) * amount),
-        texture: Math.floor(this.random() * 3),
+        texture: Math.floor(this.random() * smokeVariants),
       });
     }
-    if (dust && t >= this.nextHazeAt && this.puffs.length < 48) {
+    if (dust && t >= this.nextHazeAt && this.puffs.length < maxSmokePuffs) {
       this.nextHazeAt = t + .18;
       // Fine dust lingers near the path, carrying little of the car's forward motion.
       const sideways = length * (.20 + this.random() * .12) * (this.random() < .5 ? -1 : 1);
@@ -3264,7 +3267,7 @@ class DriftSmoke {
         growth: length * (1.40 + this.random() * .32),
         lift: length * .44,
         alpha: Math.min(.26, opacity * amount * .34),
-        texture: Math.floor(this.random() * 3),
+        texture: Math.floor(this.random() * smokeVariants),
       });
     }
   }
@@ -5877,6 +5880,33 @@ function addReplayOnboardGaze(points) {
   return points.map((point, i) => ({ ...point, gaze: gaze[i] * replayRadians }));
 }
 
+// Keep the tail in view even in a deep slide: past 35 degrees the angle eases toward a limit of 55.
+// Closing again toward 180 degrees avoids a jump from one side to the other.
+function limitReplaySlide(slide) {
+  const size = Math.abs(slide);
+  const eased = size <= 35 ? size : 35 + 20 * Math.tanh((size - 35) / 20);
+  return Math.sign(slide) * eased * Math.min(1, (180 - size) / 60);
+}
+
+function addReplayFollow(points) {
+  const course = { points };
+  const window = .2;
+  const targets = points.map(point => {
+    const body = toDegrees(point.heading);
+    const before = replayPoseAt(course, point.t - window), after = replayPoseAt(course, point.t + window);
+    const dx = after.x - before.x, dz = after.z - before.z;
+    const elapsed = Math.min(points.at(-1).t, point.t + window) - Math.max(points[0].t, point.t - window);
+    if (point.stopped || before.gap || after.gap || !(elapsed > 0)) return { angle: driftAngleDelta(body, 0) };
+    // A slow car has no reliable direction of travel, so the camera settles behind the body instead.
+    const influence = Math.min(1, Math.max(0, (Math.hypot(dx, dz) / elapsed - .3) / .9));
+    const slide = driftAngleDelta(toDegrees(Math.atan2(dz, dx)), body);
+    const angle = body + limitReplaySlide(slide) * influence;
+    return { angle: driftAngleDelta(angle % 360, 0) };
+  });
+  const follow = fitAngularSeries(points, targets, { key: 'angle', stiffnessTime: .16 });
+  return points.map((point, i) => ({ ...point, follow: follow[i] * replayRadians }));
+}
+
 function addReplayChassis(points) {
   const course = { points };
   const window = .15;
@@ -5960,7 +5990,7 @@ function createReplayCourse(samples, projection, car, width, height, duration) {
   const replayPoints = smoothReplayPositions(matched?.aligned ?? points);
   const path = replayCoursePath(replayPoints);
   if (!path.length) return null;
-  const cameraPoints = addReplayChassis(addReplayOnboardGaze(replayPoints));
+  const cameraPoints = addReplayChassis(addReplayFollow(addReplayOnboardGaze(replayPoints)));
   const priorByTime = before && fillReplayHeadings(before) ? new Map(before.map(point => [point.t, point.heading])) : null;
   return { points: cameraPoints, path, origin, carLength, projection,
     referenceReadings: matched?.readings ?? new Map(),
@@ -6006,6 +6036,7 @@ function replayPoseAt(course, time) {
   return { x: position('x'), z: position('z'),
     travel: Number.isFinite(from.travel) && Number.isFinite(to.travel) ? mixReplayAngle(from.travel, to.travel, weight) : null,
     gaze: Number.isFinite(from.gaze) && Number.isFinite(to.gaze) ? mixReplayAngle(from.gaze, to.gaze, weight) : null,
+    follow: Number.isFinite(from.follow) && Number.isFinite(to.follow) ? mixReplayAngle(from.follow, to.follow, weight) : null,
     distance: from.distance + (to.distance - from.distance) * weight,
     roll: from.roll + (to.roll - from.roll) * weight,
     pitch: from.pitch + (to.pitch - from.pitch) * weight,
@@ -6027,24 +6058,40 @@ function replaySteerAt(course, time) {
   return Math.max(-limit, Math.min(limit, angle)) * Math.min(1, Math.hypot(vx, vz) / .6);
 }
 
+// How far each view leans into a bend, relative to how far the body rolls out of it.
+const replayViewLean = { onboard: 1, chase: .2, orbit: 0 };
+
+// Follow the direction of travel rather than the nose, so a drifting car shows its angle.
+// The camera swings round a beat late, but only by a limited angle so a fast spin cannot leave it behind.
+function replayFollowAt(course, time) {
+  const pose = replayPoseAt(course, time);
+  if (!Number.isFinite(pose.follow)) return pose.heading;
+  const earlier = replayPoseAt(course, Math.max(course.points[0].t, time - .25));
+  const lag = pose.gap || earlier.gap ? 0 : driftAngleDelta(toDegrees(earlier.follow), toDegrees(pose.follow));
+  const body = toDegrees(pose.heading);
+  // Limit the angle last, because smoothing and lag also open it up when the body rotates quickly.
+  const slide = driftAngleDelta((toDegrees(pose.follow) + 12 * Math.tanh(lag / 12)) % 360, body);
+  return (body + limitReplaySlide(slide)) * replayRadians;
+}
+
 function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, car = null, smoke = null) {
   const { width, height } = ctx.canvas;
   const pose = replayPoseAt(course, time);
   const onboard = view === 'onboard';
   const free = view === 'orbit';
-  const nearby = replayPoseAt(course, time + .12);
-  const heading = onboard || pose.gap || nearby.gap ? pose.heading : mixReplayAngle(pose.heading, nearby.heading, .25);
+  const follow = onboard ? pose.heading : replayFollowAt(course, time);
   const earlier = onboard ? pose : replayPoseAt(course, time - .15);
   const anchor = pose.gap || earlier.gap || Math.hypot(pose.x - earlier.x, pose.z - earlier.z) > 1.5 ? pose : earlier;
-  const followHeading = mixReplayAngle(heading, anchor.heading, .35);
-  const offset = onboard ? .09 * carScale : -2.45;
+  // Trail the car along the viewing direction and drop back a little with speed.
+  const offset = onboard ? .09 * carScale : -2.45 - Math.hypot(pose.x - anchor.x, pose.z - anchor.z);
   const orbitDistance = free ? 3.35 * Math.cos(orbit.pitch) : 0;
-  const eyeX = free ? pose.x - Math.cos(orbit.yaw) * orbitDistance : anchor.x + Math.cos(followHeading) * offset;
-  const eyeZ = free ? pose.z - Math.sin(orbit.yaw) * orbitDistance : anchor.z + Math.sin(followHeading) * offset;
-  const yaw = free ? orbit.yaw : onboard ? (pose.gaze ?? heading) :
-    Math.atan2(pose.z + Math.sin(heading) * .7 - eyeZ, pose.x + Math.cos(heading) * .7 - eyeX);
+  const eyeX = free ? pose.x - Math.cos(orbit.yaw) * orbitDistance : pose.x + Math.cos(follow) * offset;
+  const eyeZ = free ? pose.z - Math.sin(orbit.yaw) * orbitDistance : pose.z + Math.sin(follow) * offset;
+  const yaw = free ? orbit.yaw : onboard ? (pose.gaze ?? follow) : follow;
   const forwardX = Math.cos(yaw), forwardZ = Math.sin(yaw);
   const eyeHeight = free ? .17 + 3.35 * Math.sin(orbit.pitch) : onboard ? .34 * carScale : 1.16;
+  const tilt = -(pose.roll ?? 0) * (replayViewLean[view] ?? 0);
+  const tiltCos = Math.cos(tilt), tiltSin = Math.sin(tilt);
   const pitch = free ? orbit.pitch : onboard ? .15 : .33;
   const pitchCos = Math.cos(pitch), pitchSin = Math.sin(pitch);
   const focal = width * (onboard ? .61 : .77);
@@ -6053,7 +6100,8 @@ function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, ca
   function camera(x, y, z) {
     const dx = x - eyeX, dz = z - eyeZ, dy = y - eyeHeight;
     const ahead = dx * forwardX + dz * forwardZ;
-    return [dz * forwardX - dx * forwardZ, dy * pitchCos + ahead * pitchSin, ahead * pitchCos - dy * pitchSin];
+    const across = dz * forwardX - dx * forwardZ, up = dy * pitchCos + ahead * pitchSin;
+    return [across * tiltCos + up * tiltSin, up * tiltCos - across * tiltSin, ahead * pitchCos - dy * pitchSin];
   }
 
   function drawPath(vertices, closed) {
@@ -6087,7 +6135,19 @@ function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, ca
   ctx.fillStyle = '#ede5d3';
   ctx.fillRect(0, 0, width, height);
   ctx.fillStyle = '#d9cdb6';
-  ctx.fillRect(0, horizon, width, height - horizon);
+  if (tilt) {
+    const rise = focal * Math.tan(pitch), reachX = width * 2;
+    const horizonAt = x => [width / 2 + x * tiltCos + rise * tiltSin, height / 2 - rise * tiltCos + x * tiltSin];
+    ctx.beginPath();
+    ctx.moveTo(...horizonAt(-reachX));
+    ctx.lineTo(...horizonAt(reachX));
+    ctx.lineTo(width * 3, height * 4);
+    ctx.lineTo(-width * 3, height * 4);
+    ctx.closePath();
+    ctx.fill();
+  } else {
+    ctx.fillRect(0, horizon, width, height - horizon);
+  }
   const textured = floor?.paint(ctx, camera, focal, near, reach);
   if (!textured) {
     const grid = 2;
@@ -6481,44 +6541,47 @@ function paintDriveFrame(ctx, time, { source = v, opacity = 1, preview = false, 
   ctx.restore();
 }
 
+const smokeTints = { white: [250, 251, 255], dust: [226, 203, 169], haze: [238, 226, 207] };
+
+// Bake a billowing cloud with the same shape and shading as the smoke in the 3D replay.
 function makeSmokeTexture(variant, kind) {
   const canvas = document.createElement('canvas');
-  const size = canvas.width = canvas.height = 72;
+  const size = canvas.width = canvas.height = 144;
   const ctx = canvas.getContext('2d');
-  const lobes = [
-    { x: 0, y: 0, rx: .84, ry: .67, opacity: .62 },
-    { x: -.31, y: -.09, rx: .53, ry: .37, opacity: .36 },
-    { x: .28, y: .10, rx: .58, ry: .42, opacity: .40 },
-    { x: -.10, y: .33, rx: .46, ry: .43, opacity: .33 },
-    { x: .16, y: -.32, rx: .41, ry: .48, opacity: .29 },
-  ];
-  ctx.save();
-  ctx.translate(size / 2, size / 2);
-  ctx.rotate(variant * 2.15);
-  ctx.scale(size / 2, size / 2);
-  for (const { x, y, rx, ry, opacity } of lobes) {
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.scale(rx, ry);
-    const mist = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
-    mist.addColorStop(0, `rgba(239, 241, 243, ${opacity})`);
-    mist.addColorStop(.35, `rgba(239, 241, 243, ${opacity * .84})`);
-    mist.addColorStop(.7, `rgba(239, 241, 243, ${opacity * .30})`);
-    mist.addColorStop(1, 'rgba(239, 241, 243, 0)');
-    ctx.fillStyle = mist;
-    ctx.fillRect(-1, -1, 2, 2);
-    ctx.restore();
+  const image = ctx.createImageData(size, size);
+  const seed = variant * 23.7 + 5;
+  const mix = (a, b, weight) => a + (b - a) * weight;
+  const ease = (from, to, value) => {
+    const weight = Math.max(0, Math.min(1, (value - from) / (to - from)));
+    return weight * weight * (3 - 2 * weight);
+  };
+  function hash(x, y) {
+    const value = Math.sin(x * 41.3 + y * 289.1) * 4375.5;
+    return value - Math.floor(value);
   }
-  ctx.restore();
-  if (kind !== 'white') {
-    // Shade the combined cloud in screen space so each lobe does not create its own colored spot.
-    const tint = ctx.createLinearGradient(0, 0, 0, size);
-    tint.addColorStop(0, kind === 'haze' ? '#f5efe6' : '#f1e9dc');
-    tint.addColorStop(1, kind === 'haze' ? '#e9dfd0' : '#dfcdb2');
-    ctx.globalCompositeOperation = 'source-in';
-    ctx.fillStyle = tint;
-    ctx.fillRect(0, 0, size, size);
+  function noise(x, y) {
+    const column = Math.floor(x), row = Math.floor(y);
+    const right = ease(0, 1, x - column), down = ease(0, 1, y - row);
+    return mix(mix(hash(column, row), hash(column + 1, row), right),
+      mix(hash(column, row + 1), hash(column + 1, row + 1), right), down);
   }
+  const tint = smokeTints[kind];
+  for (let row = 0; row < size; row++) {
+    for (let column = 0; column < size; column++) {
+      const x = (column + .5) / size * 2 - 1, y = (row + .5) / size * 2 - 1;
+      const radius = Math.hypot(x, y);
+      if (radius >= 1) continue;
+      const billow = noise(x * 1.7 + seed, y * 1.7 + seed) * .55 + noise(x * 3.9 + seed, y * 3.9 - seed) * .30 +
+        noise(x * 8.6 - seed, y * 8.6 + seed) * .15;
+      // The noise breaks up the outline; the second falloff keeps it inside the square image.
+      const alpha = (1 - ease(.15, 1, radius + (billow - .5) * .8)) * (1 - ease(.82, 1, radius)) * (.7 + .6 * billow);
+      const light = Math.max(.62, Math.min(1, .88 - .13 * y + .34 * (billow - .5)));
+      const at = (row * size + column) * 4;
+      for (let channel = 0; channel < 3; channel++) image.data[at + channel] = tint[channel] * light;
+      image.data[at + 3] = 255 * Math.min(1, alpha);
+    }
+  }
+  ctx.putImageData(image, 0, 0);
   return canvas;
 }
 
@@ -6542,12 +6605,12 @@ function paintDriftSmoke(ctx, time, opacity) {
     if (alpha <= .008) continue;
     let textures = smokeTextures.get(puff.kind);
     if (!textures) {
-      textures = Array.from({ length: 3 }, (_, variant) => makeSmokeTexture(variant, puff.kind));
+      textures = Array.from({ length: smokeVariants }, (_, variant) => makeSmokeTexture(variant, puff.kind));
       smokeTextures.set(puff.kind, textures);
     }
     const spread = puff.size + puff.growth * (1 - (1 - progress) ** 2);
     const lift = puff.lift ?? 0;
-    const loft = lift ? 1 - Math.exp(-age / (haze ? .55 : .20)) : 0;
+    const loft = lift ? 1 - Math.exp(-age / (haze || puff.kind === 'white' ? .55 : .20)) : 0;
     const height = spread * (haze ? .48 + .20 * loft : .75);
     const x = puff.x + puff.vx * age;
     const y = puff.y + puff.vy * age - lift * loft;

@@ -497,6 +497,33 @@ function addReplayOnboardGaze(points) {
   return points.map((point, i) => ({ ...point, gaze: gaze[i] * replayRadians }));
 }
 
+// Keep the tail in view even in a deep slide: past 35 degrees the angle eases toward a limit of 55.
+// Closing again toward 180 degrees avoids a jump from one side to the other.
+function limitReplaySlide(slide) {
+  const size = Math.abs(slide);
+  const eased = size <= 35 ? size : 35 + 20 * Math.tanh((size - 35) / 20);
+  return Math.sign(slide) * eased * Math.min(1, (180 - size) / 60);
+}
+
+function addReplayFollow(points) {
+  const course = { points };
+  const window = .2;
+  const targets = points.map(point => {
+    const body = toDegrees(point.heading);
+    const before = replayPoseAt(course, point.t - window), after = replayPoseAt(course, point.t + window);
+    const dx = after.x - before.x, dz = after.z - before.z;
+    const elapsed = Math.min(points.at(-1).t, point.t + window) - Math.max(points[0].t, point.t - window);
+    if (point.stopped || before.gap || after.gap || !(elapsed > 0)) return { angle: driftAngleDelta(body, 0) };
+    // A slow car has no reliable direction of travel, so the camera settles behind the body instead.
+    const influence = Math.min(1, Math.max(0, (Math.hypot(dx, dz) / elapsed - .3) / .9));
+    const slide = driftAngleDelta(toDegrees(Math.atan2(dz, dx)), body);
+    const angle = body + limitReplaySlide(slide) * influence;
+    return { angle: driftAngleDelta(angle % 360, 0) };
+  });
+  const follow = fitAngularSeries(points, targets, { key: 'angle', stiffnessTime: .16 });
+  return points.map((point, i) => ({ ...point, follow: follow[i] * replayRadians }));
+}
+
 function addReplayChassis(points) {
   const course = { points };
   const window = .15;
@@ -580,7 +607,7 @@ function createReplayCourse(samples, projection, car, width, height, duration) {
   const replayPoints = smoothReplayPositions(matched?.aligned ?? points);
   const path = replayCoursePath(replayPoints);
   if (!path.length) return null;
-  const cameraPoints = addReplayChassis(addReplayOnboardGaze(replayPoints));
+  const cameraPoints = addReplayChassis(addReplayFollow(addReplayOnboardGaze(replayPoints)));
   const priorByTime = before && fillReplayHeadings(before) ? new Map(before.map(point => [point.t, point.heading])) : null;
   return { points: cameraPoints, path, origin, carLength, projection,
     referenceReadings: matched?.readings ?? new Map(),
@@ -626,6 +653,7 @@ function replayPoseAt(course, time) {
   return { x: position('x'), z: position('z'),
     travel: Number.isFinite(from.travel) && Number.isFinite(to.travel) ? mixReplayAngle(from.travel, to.travel, weight) : null,
     gaze: Number.isFinite(from.gaze) && Number.isFinite(to.gaze) ? mixReplayAngle(from.gaze, to.gaze, weight) : null,
+    follow: Number.isFinite(from.follow) && Number.isFinite(to.follow) ? mixReplayAngle(from.follow, to.follow, weight) : null,
     distance: from.distance + (to.distance - from.distance) * weight,
     roll: from.roll + (to.roll - from.roll) * weight,
     pitch: from.pitch + (to.pitch - from.pitch) * weight,
@@ -647,24 +675,40 @@ function replaySteerAt(course, time) {
   return Math.max(-limit, Math.min(limit, angle)) * Math.min(1, Math.hypot(vx, vz) / .6);
 }
 
+// How far each view leans into a bend, relative to how far the body rolls out of it.
+const replayViewLean = { onboard: 1, chase: .2, orbit: 0 };
+
+// Follow the direction of travel rather than the nose, so a drifting car shows its angle.
+// The camera swings round a beat late, but only by a limited angle so a fast spin cannot leave it behind.
+function replayFollowAt(course, time) {
+  const pose = replayPoseAt(course, time);
+  if (!Number.isFinite(pose.follow)) return pose.heading;
+  const earlier = replayPoseAt(course, Math.max(course.points[0].t, time - .25));
+  const lag = pose.gap || earlier.gap ? 0 : driftAngleDelta(toDegrees(earlier.follow), toDegrees(pose.follow));
+  const body = toDegrees(pose.heading);
+  // Limit the angle last, because smoothing and lag also open it up when the body rotates quickly.
+  const slide = driftAngleDelta((toDegrees(pose.follow) + 12 * Math.tanh(lag / 12)) % 360, body);
+  return (body + limitReplaySlide(slide)) * replayRadians;
+}
+
 function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, car = null, smoke = null) {
   const { width, height } = ctx.canvas;
   const pose = replayPoseAt(course, time);
   const onboard = view === 'onboard';
   const free = view === 'orbit';
-  const nearby = replayPoseAt(course, time + .12);
-  const heading = onboard || pose.gap || nearby.gap ? pose.heading : mixReplayAngle(pose.heading, nearby.heading, .25);
+  const follow = onboard ? pose.heading : replayFollowAt(course, time);
   const earlier = onboard ? pose : replayPoseAt(course, time - .15);
   const anchor = pose.gap || earlier.gap || Math.hypot(pose.x - earlier.x, pose.z - earlier.z) > 1.5 ? pose : earlier;
-  const followHeading = mixReplayAngle(heading, anchor.heading, .35);
-  const offset = onboard ? .09 * carScale : -2.45;
+  // Trail the car along the viewing direction and drop back a little with speed.
+  const offset = onboard ? .09 * carScale : -2.45 - Math.hypot(pose.x - anchor.x, pose.z - anchor.z);
   const orbitDistance = free ? 3.35 * Math.cos(orbit.pitch) : 0;
-  const eyeX = free ? pose.x - Math.cos(orbit.yaw) * orbitDistance : anchor.x + Math.cos(followHeading) * offset;
-  const eyeZ = free ? pose.z - Math.sin(orbit.yaw) * orbitDistance : anchor.z + Math.sin(followHeading) * offset;
-  const yaw = free ? orbit.yaw : onboard ? (pose.gaze ?? heading) :
-    Math.atan2(pose.z + Math.sin(heading) * .7 - eyeZ, pose.x + Math.cos(heading) * .7 - eyeX);
+  const eyeX = free ? pose.x - Math.cos(orbit.yaw) * orbitDistance : pose.x + Math.cos(follow) * offset;
+  const eyeZ = free ? pose.z - Math.sin(orbit.yaw) * orbitDistance : pose.z + Math.sin(follow) * offset;
+  const yaw = free ? orbit.yaw : onboard ? (pose.gaze ?? follow) : follow;
   const forwardX = Math.cos(yaw), forwardZ = Math.sin(yaw);
   const eyeHeight = free ? .17 + 3.35 * Math.sin(orbit.pitch) : onboard ? .34 * carScale : 1.16;
+  const tilt = -(pose.roll ?? 0) * (replayViewLean[view] ?? 0);
+  const tiltCos = Math.cos(tilt), tiltSin = Math.sin(tilt);
   const pitch = free ? orbit.pitch : onboard ? .15 : .33;
   const pitchCos = Math.cos(pitch), pitchSin = Math.sin(pitch);
   const focal = width * (onboard ? .61 : .77);
@@ -673,7 +717,8 @@ function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, ca
   function camera(x, y, z) {
     const dx = x - eyeX, dz = z - eyeZ, dy = y - eyeHeight;
     const ahead = dx * forwardX + dz * forwardZ;
-    return [dz * forwardX - dx * forwardZ, dy * pitchCos + ahead * pitchSin, ahead * pitchCos - dy * pitchSin];
+    const across = dz * forwardX - dx * forwardZ, up = dy * pitchCos + ahead * pitchSin;
+    return [across * tiltCos + up * tiltSin, up * tiltCos - across * tiltSin, ahead * pitchCos - dy * pitchSin];
   }
 
   function drawPath(vertices, closed) {
@@ -707,7 +752,19 @@ function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, ca
   ctx.fillStyle = '#ede5d3';
   ctx.fillRect(0, 0, width, height);
   ctx.fillStyle = '#d9cdb6';
-  ctx.fillRect(0, horizon, width, height - horizon);
+  if (tilt) {
+    const rise = focal * Math.tan(pitch), reachX = width * 2;
+    const horizonAt = x => [width / 2 + x * tiltCos + rise * tiltSin, height / 2 - rise * tiltCos + x * tiltSin];
+    ctx.beginPath();
+    ctx.moveTo(...horizonAt(-reachX));
+    ctx.lineTo(...horizonAt(reachX));
+    ctx.lineTo(width * 3, height * 4);
+    ctx.lineTo(-width * 3, height * 4);
+    ctx.closePath();
+    ctx.fill();
+  } else {
+    ctx.fillRect(0, horizon, width, height - horizon);
+  }
   const textured = floor?.paint(ctx, camera, focal, near, reach);
   if (!textured) {
     const grid = 2;

@@ -129,44 +129,47 @@ function paintDriveFrame(ctx, time, { source = v, opacity = 1, preview = false, 
   ctx.restore();
 }
 
+const smokeTints = { white: [250, 251, 255], dust: [226, 203, 169], haze: [238, 226, 207] };
+
+// Bake a billowing cloud with the same shape and shading as the smoke in the 3D replay.
 function makeSmokeTexture(variant, kind) {
   const canvas = document.createElement('canvas');
-  const size = canvas.width = canvas.height = 72;
+  const size = canvas.width = canvas.height = 144;
   const ctx = canvas.getContext('2d');
-  const lobes = [
-    { x: 0, y: 0, rx: .84, ry: .67, opacity: .62 },
-    { x: -.31, y: -.09, rx: .53, ry: .37, opacity: .36 },
-    { x: .28, y: .10, rx: .58, ry: .42, opacity: .40 },
-    { x: -.10, y: .33, rx: .46, ry: .43, opacity: .33 },
-    { x: .16, y: -.32, rx: .41, ry: .48, opacity: .29 },
-  ];
-  ctx.save();
-  ctx.translate(size / 2, size / 2);
-  ctx.rotate(variant * 2.15);
-  ctx.scale(size / 2, size / 2);
-  for (const { x, y, rx, ry, opacity } of lobes) {
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.scale(rx, ry);
-    const mist = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
-    mist.addColorStop(0, `rgba(239, 241, 243, ${opacity})`);
-    mist.addColorStop(.35, `rgba(239, 241, 243, ${opacity * .84})`);
-    mist.addColorStop(.7, `rgba(239, 241, 243, ${opacity * .30})`);
-    mist.addColorStop(1, 'rgba(239, 241, 243, 0)');
-    ctx.fillStyle = mist;
-    ctx.fillRect(-1, -1, 2, 2);
-    ctx.restore();
+  const image = ctx.createImageData(size, size);
+  const seed = variant * 23.7 + 5;
+  const mix = (a, b, weight) => a + (b - a) * weight;
+  const ease = (from, to, value) => {
+    const weight = Math.max(0, Math.min(1, (value - from) / (to - from)));
+    return weight * weight * (3 - 2 * weight);
+  };
+  function hash(x, y) {
+    const value = Math.sin(x * 41.3 + y * 289.1) * 4375.5;
+    return value - Math.floor(value);
   }
-  ctx.restore();
-  if (kind !== 'white') {
-    // Shade the combined cloud in screen space so each lobe does not create its own colored spot.
-    const tint = ctx.createLinearGradient(0, 0, 0, size);
-    tint.addColorStop(0, kind === 'haze' ? '#f5efe6' : '#f1e9dc');
-    tint.addColorStop(1, kind === 'haze' ? '#e9dfd0' : '#dfcdb2');
-    ctx.globalCompositeOperation = 'source-in';
-    ctx.fillStyle = tint;
-    ctx.fillRect(0, 0, size, size);
+  function noise(x, y) {
+    const column = Math.floor(x), row = Math.floor(y);
+    const right = ease(0, 1, x - column), down = ease(0, 1, y - row);
+    return mix(mix(hash(column, row), hash(column + 1, row), right),
+      mix(hash(column, row + 1), hash(column + 1, row + 1), right), down);
   }
+  const tint = smokeTints[kind];
+  for (let row = 0; row < size; row++) {
+    for (let column = 0; column < size; column++) {
+      const x = (column + .5) / size * 2 - 1, y = (row + .5) / size * 2 - 1;
+      const radius = Math.hypot(x, y);
+      if (radius >= 1) continue;
+      const billow = noise(x * 1.7 + seed, y * 1.7 + seed) * .55 + noise(x * 3.9 + seed, y * 3.9 - seed) * .30 +
+        noise(x * 8.6 - seed, y * 8.6 + seed) * .15;
+      // The noise breaks up the outline; the second falloff keeps it inside the square image.
+      const alpha = (1 - ease(.15, 1, radius + (billow - .5) * .8)) * (1 - ease(.82, 1, radius)) * (.7 + .6 * billow);
+      const light = Math.max(.62, Math.min(1, .88 - .13 * y + .34 * (billow - .5)));
+      const at = (row * size + column) * 4;
+      for (let channel = 0; channel < 3; channel++) image.data[at + channel] = tint[channel] * light;
+      image.data[at + 3] = 255 * Math.min(1, alpha);
+    }
+  }
+  ctx.putImageData(image, 0, 0);
   return canvas;
 }
 
@@ -190,12 +193,12 @@ function paintDriftSmoke(ctx, time, opacity) {
     if (alpha <= .008) continue;
     let textures = smokeTextures.get(puff.kind);
     if (!textures) {
-      textures = Array.from({ length: 3 }, (_, variant) => makeSmokeTexture(variant, puff.kind));
+      textures = Array.from({ length: smokeVariants }, (_, variant) => makeSmokeTexture(variant, puff.kind));
       smokeTextures.set(puff.kind, textures);
     }
     const spread = puff.size + puff.growth * (1 - (1 - progress) ** 2);
     const lift = puff.lift ?? 0;
-    const loft = lift ? 1 - Math.exp(-age / (haze ? .55 : .20)) : 0;
+    const loft = lift ? 1 - Math.exp(-age / (haze || puff.kind === 'white' ? .55 : .20)) : 0;
     const height = spread * (haze ? .48 + .20 * loft : .75);
     const x = puff.x + puff.vx * age;
     const y = puff.y + puff.vy * age - lift * loft;

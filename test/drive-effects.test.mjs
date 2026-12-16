@@ -1729,10 +1729,26 @@ test('rally dust leaves pale haze after the dense clouds fade in recorded frames
   paint(.25);
   paint(.5);
   assert.equal(textures[0], textures[1]);
-  for (const color of textures[0].gradientStops.values()) {
-    assert.match(color, /^rgba\(239, 241, 243,/);
-  }
-  assert.equal(textures[0].tintStops, undefined);
+  // Compare the red and blue light in a cloud to tell neutral smoke from warm dust and paler haze.
+  const warmth = ({ pixels }) => {
+    let red = 0, blue = 0;
+    for (let i = 0; i < pixels.length; i += 4) {
+      red += pixels[i] * pixels[i + 3];
+      blue += pixels[i + 2] * pixels[i + 3];
+    }
+    return red / blue;
+  };
+  const isDust = texture => warmth(texture) > 1.25;
+  const isHaze = texture => warmth(texture) > 1.08 && !isDust(texture);
+  assert.ok(Math.abs(warmth(textures[0]) - 1) < .04);
+  const { pixels, width: size } = textures[0];
+  const row = y => Array.from({ length: size }, (_, x) => (y * size + x) * 4);
+  for (const i of [...row(0), ...row(size - 1)]) assert.equal(pixels[i + 3], 0);
+  const brightness = y => {
+    const lit = row(y).filter(i => pixels[i + 3] > 60);
+    return lit.reduce((sum, i) => sum + pixels[i], 0) / lit.length;
+  };
+  assert.ok(brightness(Math.round(size * .3)) > brightness(Math.round(size * .7)), 'the underside is in shade');
 
   app.element('smokeColor').value = 'dust';
   for (let frame = 0; frame <= 45; frame++) {
@@ -1744,15 +1760,12 @@ test('rally dust leaves pale haze after the dense clouds fade in recorded frames
   assert.ok(nearClouds.every(puff => puff.life < 1 && puff.vx < 0));
   assert.ok(hazeClouds.every(puff => puff.life >= 2.75 && puff.alpha < nearClouds.at(-1).alpha));
   paint(1.5);
-  const dust = textures.find(texture => texture.tintStops?.get(0) === '#f1e9dc');
-  assert.deepEqual(dust.gradientStops, textures[0].gradientStops);
-  assert.equal(dust.getContext().globalCompositeOperation, 'source-in');
-  assert.deepEqual([...dust.tintStops.values()], ['#f1e9dc', '#dfcdb2']);
+  assert.ok(textures.some(isDust));
 
   textures.length = 0;
   paint(3.6);
   assert.ok(textures.length > 0);
-  assert.ok(textures.every(texture => texture.tintStops?.get(0) === '#f5efe6'));
+  assert.ok(textures.every(isHaze));
   textures.length = 0;
   paint(4.8);
   assert.equal(textures.length, 0);
