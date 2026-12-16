@@ -690,6 +690,7 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
   <div class="setting"><label for="smokeSensitivity" data-i18n="smokeSensitivity">煙の出やすさ</label><input id="smokeSensitivity" type="range" min="1" max="5" value="3" step="1" aria-valuetext="標準" data-i18n-aria-valuetext="normal"><span id="smokeSensitivityVal" class="value" data-i18n="normal">標準</span></div>
 </div>
 <label class="zoomOption"><input id="autoZoom" type="checkbox" checked><span data-i18n="autoZoom">自動拡大</span></label>
+<label class="zoomOption"><input id="onboardCuts" type="checkbox"><span data-i18n="onboardCuts">車載カットを差し込む</span></label>
 </div>
 </details>
 </div>
@@ -1129,6 +1130,7 @@ const uiStrings = {
   smokeVolume: ["煙の量", "Smoke amount"],
   smokeSensitivity: ["煙の出やすさ", "Smoke sensitivity"],
   autoZoom: ["自動拡大", "Auto zoom"],
+  onboardCuts: ["車載カットを差し込む", "Insert onboard shots"],
   analysis: ["走行の分析", "Driving analysis"],
   vectorLegend: ["検出表示の凡例", "Tracking legend"],
   heading: ["前方", "Car heading"],
@@ -6099,7 +6101,7 @@ function replayFollowAt(course, time) {
   return (body + limitReplaySlide(slide)) * replayRadians;
 }
 
-function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, car = null, smoke = null, look = null) {
+function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, car = null, smoke = null, look = null, backdrop = null) {
   const { width, height } = ctx.canvas;
   const pose = replayPoseAt(course, time);
   const mount = replayMounts[view];
@@ -6123,7 +6125,8 @@ function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, ca
   const tiltCos = Math.cos(tilt), tiltSin = Math.sin(tilt);
   const pitch = free ? orbit.pitch : mount ? mount.pitch + (look ? look.pitch : 0) : .33;
   const pitchCos = Math.cos(pitch), pitchSin = Math.sin(pitch);
-  const focal = width * (mount ? mount.lens : .77);
+  // A portrait video keeps a similar lens instead of shrinking the road into a strip.
+  const focal = mount ? mount.lens * Math.max(width, height * 1.1) : width * .77;
   const near = .12, reach = 34;
 
   function camera(x, y, z) {
@@ -6163,7 +6166,19 @@ function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, ca
   const horizon = Math.max(0, Math.min(height, height / 2 - focal * Math.tan(pitch)));
   ctx.fillStyle = '#ede5d3';
   ctx.fillRect(0, 0, width, height);
-  ctx.fillStyle = '#d9cdb6';
+  if (backdrop) {
+    // Wrap the strip once around the horizon so it slides past as the camera turns.
+    const span = focal * 2 * Math.PI, rise = focal * Math.tan(pitch);
+    const turn = ((yaw / (2 * Math.PI)) % 1 + 1) % 1;
+    ctx.save();
+    ctx.translate(width / 2, height / 2);
+    ctx.rotate(tilt);
+    for (let x = -turn * span - span; x < width * 1.5; x += span) {
+      ctx.drawImage(backdrop.strip, x, -rise - height * 1.2, span + 1, height * 1.2 + 2);
+    }
+    ctx.restore();
+  }
+  ctx.fillStyle = backdrop?.ground ?? '#d9cdb6';
   if (tilt) {
     const rise = focal * Math.tan(pitch), reachX = width * 2;
     const horizonAt = x => [width / 2 + x * tiltCos + rise * tiltSin, height / 2 - rise * tiltCos + x * tiltSin];
@@ -6497,6 +6512,103 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
     },
     setCarSize,
     sync,
+  };
+}
+
+const replayCutLength = 2;
+
+// Pick the moments worth riding along: deep, fast slides, spread out so each cut stays a surprise.
+function planReplayCuts(course) {
+  const step = .1, spacing = 6;
+  const last = course.points.at(-1).t - 2 - replayCutLength;
+  const candidates = [];
+  for (let start = course.points[0].t + 3; start <= last; start += step) {
+    let score = 0, usable = true;
+    for (let t = start; t <= start + replayCutLength && usable; t += step) {
+      const before = replayPoseAt(course, t - .1), pose = replayPoseAt(course, t), after = replayPoseAt(course, t + .1);
+      usable = !before.gap && !pose.gap && !after.gap && !pose.stopped;
+      const vx = (after.x - before.x) / .2, vz = (after.z - before.z) / .2;
+      const speed = Math.hypot(vx, vz);
+      if (speed < .45) continue;
+      const drift = Math.abs(driftAngleDelta(toDegrees(pose.heading), toDegrees(Math.atan2(vz, vx))));
+      score += Math.min(drift, 60) * Math.min(speed, 8) * step;
+    }
+    if (usable && score > 0) candidates.push({ start, end: start + replayCutLength, score });
+  }
+  const limit = Math.min(3, Math.max(1, Math.floor(course.duration / 8)));
+  const cuts = [];
+  for (const cut of candidates.sort((a, b) => b.score - a.score)) {
+    if (cuts.length === limit) break;
+    if (cuts.every(chosen => Math.abs(chosen.start - cut.start) >= spacing)) cuts.push(cut);
+  }
+  return cuts.sort((a, b) => a.start - b.start);
+}
+
+// Surround the floor with an out-of-focus strip in the video's own colors. Mirroring it hides the seam.
+function createReplayBackdrop(background) {
+  const photo = document.createElement('canvas');
+  photo.width = background.W;
+  photo.height = background.H;
+  const photoContext = photo.getContext('2d');
+  const image = photoContext.createImageData(background.W, background.H);
+  image.data.set(background.p);
+  photoContext.putImageData(image, 0, 0);
+  const strip = document.createElement('canvas');
+  strip.width = 32;
+  strip.height = 8;
+  const ctx = strip.getContext('2d');
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(photo, 0, 0, 16, 8);
+  ctx.translate(32, 0);
+  ctx.scale(-1, 1);
+  ctx.drawImage(photo, 0, 0, 16, 8);
+  photo.width = photo.height = 0;
+
+  const total = [0, 0, 0];
+  let count = 0;
+  for (let i = 0; i < background.p.length; i += 64) {
+    for (let channel = 0; channel < 3; channel++) total[channel] += background.p[i + channel];
+    count++;
+  }
+  return { strip, ground: `rgb(${total.map(value => Math.round(value / count * .8)).join(', ')})` };
+}
+
+// Replace short stretches of the finished video with the car-free onboard view at the same moment.
+function createReplayCutaway(course, background, { carScale = 1, smoke = null } = {}) {
+  const cuts = course && background ? planReplayCuts(course) : [];
+  const floor = cuts.length ? createReplayFloor(course, background) : null;
+  if (!floor) return null;
+  const car = createReplayCar(replayCarModel);
+  const puffs = smoke && car ? createReplaySmoke(course, smoke) : null;
+  const backdrop = createReplayBackdrop(background);
+  const scene = document.createElement('canvas');
+  const sceneContext = scene.getContext('2d');
+  return {
+    cuts,
+    paint(ctx, time) {
+      if (!cuts.some(cut => time >= cut.start && time < cut.end)) return false;
+      const { width, height } = ctx.canvas;
+      if (scene.width !== width || scene.height !== height) {
+        scene.width = width;
+        scene.height = height;
+      }
+      // Average a few instants within the exposure so the passing road blurs like a real camera.
+      const exposures = 5;
+      ctx.save();
+      for (let i = 0; i < exposures; i++) {
+        drawDriveReplay(sceneContext, course, time + (i / (exposures - 1) - .5) / 50, 'road', undefined, floor,
+          carScale, car, puffs, null, backdrop);
+        ctx.globalAlpha = 1 / (i + 1);
+        ctx.drawImage(scene, 0, 0);
+      }
+      ctx.restore();
+      return true;
+    },
+    dispose() {
+      floor.dispose();
+      car?.dispose();
+      scene.width = scene.height = backdrop.strip.width = backdrop.strip.height = 0;
+    },
   };
 }
 
@@ -7758,6 +7870,7 @@ function readEditEffects() {
     mode: $('visualMode').value,
     smokeColor: smokeColor.value,
     autoZoom: isAutoZoomEnabled(),
+    onboardCuts: $('onboardCuts').checked,
     replayCarSize: Number($('replayCarSize').value),
     sliders: Object.fromEntries(editEffectSliders.map(id => [id, $(id).value])),
   };
@@ -7774,6 +7887,7 @@ function applyEditEffects(effects) {
     input.oninput({ target: input });
   }
   $('autoZoom').checked = effects.autoZoom;
+  $('onboardCuts').checked = effects.onboardCuts ?? false;
   driveReplayViewer.setCarSize(effects.replayCarSize);
   selectVisualMode(effects.mode);
 }
@@ -7801,6 +7915,11 @@ function resetOutput() {
   URL.revokeObjectURL(previousUrl);
 }
 
+function replaySmokeSettings() {
+  return isAutoSelected()
+    ? { amount: smokeAmount, startAngle: smokeStartAngle, dust: smokeColor.value === 'dust' } : null;
+}
+
 function showOutputPreview() {
   outputUrl = URL.createObjectURL(preparedMp4);
   if (outputPoster) outputVideo.poster = outputPoster;
@@ -7817,9 +7936,7 @@ function showOutputPreview() {
       if (course === undefined) course = createReplayCourse(samples, projection, car, videoWidth, videoHeight, duration);
       return course;
     };
-    const smoke = isAutoSelected()
-      ? { amount: smokeAmount, startAngle: smokeStartAngle, dust: smokeColor.value === 'dust' } : null;
-    driveReplayViewer.setCourse(loadCourse, cachedBackground?.frame, smoke);
+    driveReplayViewer.setCourse(loadCourse, cachedBackground?.frame, replaySmokeSettings());
   }
   updateOutputDiagnostics = liveTimeline?.mountReplay($('outputDiagnostics'), paintOutputDirections, setOutputDirectionsVisible, loadCourse);
   syncOutputDiagnostics();
@@ -8327,7 +8444,7 @@ function startLiveCameraTimeline() {
   return liveTimeline;
 }
 
-function createDriveFrameRenderer(timeline = null) {
+function createDriveFrameRenderer(timeline = null, cutaway = null) {
   const labelWidths = new Map();
   const maxChaseDelay = Number($('chaseCount').max) * Number($('chaseDist').max) / 10;
   // The live preview can render just behind the frame being written.
@@ -8352,7 +8469,7 @@ function createDriveFrameRenderer(timeline = null) {
     },
 
     paintRecording(ctx, { time, crop, previewDue }, { source = v, copyPreview, introElapsed }) {
-      paintDriveFrame(ctx, time, { source, crop });
+      if (!cutaway?.paint(ctx, time)) paintDriveFrame(ctx, time, { source, crop });
       const previewPainted = copyPreview && previewDue;
       if (previewPainted) {
         // The recorded title and mode label stay off the live preview.
@@ -8377,7 +8494,7 @@ async function exportFrameByFrame(originalFile) {
   const canvas = document.createElement('canvas');
   canvas.width = v.videoWidth;
   canvas.height = v.videoHeight;
-  let session;
+  let session, cutaway;
   try {
     session = await DriftAudio.openFrameExport(originalFile, canvas, rate);
     if (!session) return false;
@@ -8390,7 +8507,11 @@ async function exportFrameByFrame(originalFile) {
     let trackDriveFrame = createAnalyzedDriveReplay(analysis);
     const paceFrame = createFramePacer(rate);
     const timeline = startLiveCameraTimeline();
-    const renderer = createDriveFrameRenderer(timeline);
+    if ($('onboardCuts').checked) {
+      cutaway = createReplayCutaway(driveTrack?.replayCourse, backgroundFrame,
+        { carScale: Number($('replayCarSize').value) / 100, smoke: replaySmokeSettings() });
+    }
+    const renderer = createDriveFrameRenderer(timeline, cutaway);
     let outputIndex = 0;
     const animate = async (duration, _fps, paint) => {
       const frames = Math.ceil(duration * rate / 1000);
@@ -8446,6 +8567,7 @@ async function exportFrameByFrame(originalFile) {
     return true;
   } finally {
     frameExportInProgress = false;
+    cutaway?.dispose();
     releaseIntroOverlay();
     try {
       await session?.close();

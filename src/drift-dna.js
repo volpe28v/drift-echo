@@ -1256,6 +1256,7 @@ function readEditEffects() {
     mode: $('visualMode').value,
     smokeColor: smokeColor.value,
     autoZoom: isAutoZoomEnabled(),
+    onboardCuts: $('onboardCuts').checked,
     replayCarSize: Number($('replayCarSize').value),
     sliders: Object.fromEntries(editEffectSliders.map(id => [id, $(id).value])),
   };
@@ -1272,6 +1273,7 @@ function applyEditEffects(effects) {
     input.oninput({ target: input });
   }
   $('autoZoom').checked = effects.autoZoom;
+  $('onboardCuts').checked = effects.onboardCuts ?? false;
   driveReplayViewer.setCarSize(effects.replayCarSize);
   selectVisualMode(effects.mode);
 }
@@ -1299,6 +1301,11 @@ function resetOutput() {
   URL.revokeObjectURL(previousUrl);
 }
 
+function replaySmokeSettings() {
+  return isAutoSelected()
+    ? { amount: smokeAmount, startAngle: smokeStartAngle, dust: smokeColor.value === 'dust' } : null;
+}
+
 function showOutputPreview() {
   outputUrl = URL.createObjectURL(preparedMp4);
   if (outputPoster) outputVideo.poster = outputPoster;
@@ -1315,9 +1322,7 @@ function showOutputPreview() {
       if (course === undefined) course = createReplayCourse(samples, projection, car, videoWidth, videoHeight, duration);
       return course;
     };
-    const smoke = isAutoSelected()
-      ? { amount: smokeAmount, startAngle: smokeStartAngle, dust: smokeColor.value === 'dust' } : null;
-    driveReplayViewer.setCourse(loadCourse, cachedBackground?.frame, smoke);
+    driveReplayViewer.setCourse(loadCourse, cachedBackground?.frame, replaySmokeSettings());
   }
   updateOutputDiagnostics = liveTimeline?.mountReplay($('outputDiagnostics'), paintOutputDirections, setOutputDirectionsVisible, loadCourse);
   syncOutputDiagnostics();
@@ -1825,7 +1830,7 @@ function startLiveCameraTimeline() {
   return liveTimeline;
 }
 
-function createDriveFrameRenderer(timeline = null) {
+function createDriveFrameRenderer(timeline = null, cutaway = null) {
   const labelWidths = new Map();
   const maxChaseDelay = Number($('chaseCount').max) * Number($('chaseDist').max) / 10;
   // The live preview can render just behind the frame being written.
@@ -1850,7 +1855,7 @@ function createDriveFrameRenderer(timeline = null) {
     },
 
     paintRecording(ctx, { time, crop, previewDue }, { source = v, copyPreview, introElapsed }) {
-      paintDriveFrame(ctx, time, { source, crop });
+      if (!cutaway?.paint(ctx, time)) paintDriveFrame(ctx, time, { source, crop });
       const previewPainted = copyPreview && previewDue;
       if (previewPainted) {
         // The recorded title and mode label stay off the live preview.
@@ -1875,7 +1880,7 @@ async function exportFrameByFrame(originalFile) {
   const canvas = document.createElement('canvas');
   canvas.width = v.videoWidth;
   canvas.height = v.videoHeight;
-  let session;
+  let session, cutaway;
   try {
     session = await DriftAudio.openFrameExport(originalFile, canvas, rate);
     if (!session) return false;
@@ -1888,7 +1893,11 @@ async function exportFrameByFrame(originalFile) {
     let trackDriveFrame = createAnalyzedDriveReplay(analysis);
     const paceFrame = createFramePacer(rate);
     const timeline = startLiveCameraTimeline();
-    const renderer = createDriveFrameRenderer(timeline);
+    if ($('onboardCuts').checked) {
+      cutaway = createReplayCutaway(driveTrack?.replayCourse, backgroundFrame,
+        { carScale: Number($('replayCarSize').value) / 100, smoke: replaySmokeSettings() });
+    }
+    const renderer = createDriveFrameRenderer(timeline, cutaway);
     let outputIndex = 0;
     const animate = async (duration, _fps, paint) => {
       const frames = Math.ceil(duration * rate / 1000);
@@ -1944,6 +1953,7 @@ async function exportFrameByFrame(originalFile) {
     return true;
   } finally {
     frameExportInProgress = false;
+    cutaway?.dispose();
     releaseIntroOverlay();
     try {
       await session?.close();

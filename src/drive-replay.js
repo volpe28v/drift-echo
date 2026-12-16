@@ -700,7 +700,7 @@ function replayFollowAt(course, time) {
   return (body + limitReplaySlide(slide)) * replayRadians;
 }
 
-function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, car = null, smoke = null, look = null) {
+function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, car = null, smoke = null, look = null, backdrop = null) {
   const { width, height } = ctx.canvas;
   const pose = replayPoseAt(course, time);
   const mount = replayMounts[view];
@@ -724,7 +724,8 @@ function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, ca
   const tiltCos = Math.cos(tilt), tiltSin = Math.sin(tilt);
   const pitch = free ? orbit.pitch : mount ? mount.pitch + (look ? look.pitch : 0) : .33;
   const pitchCos = Math.cos(pitch), pitchSin = Math.sin(pitch);
-  const focal = width * (mount ? mount.lens : .77);
+  // A portrait video keeps a similar lens instead of shrinking the road into a strip.
+  const focal = mount ? mount.lens * Math.max(width, height * 1.1) : width * .77;
   const near = .12, reach = 34;
 
   function camera(x, y, z) {
@@ -764,7 +765,19 @@ function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, ca
   const horizon = Math.max(0, Math.min(height, height / 2 - focal * Math.tan(pitch)));
   ctx.fillStyle = '#ede5d3';
   ctx.fillRect(0, 0, width, height);
-  ctx.fillStyle = '#d9cdb6';
+  if (backdrop) {
+    // Wrap the strip once around the horizon so it slides past as the camera turns.
+    const span = focal * 2 * Math.PI, rise = focal * Math.tan(pitch);
+    const turn = ((yaw / (2 * Math.PI)) % 1 + 1) % 1;
+    ctx.save();
+    ctx.translate(width / 2, height / 2);
+    ctx.rotate(tilt);
+    for (let x = -turn * span - span; x < width * 1.5; x += span) {
+      ctx.drawImage(backdrop.strip, x, -rise - height * 1.2, span + 1, height * 1.2 + 2);
+    }
+    ctx.restore();
+  }
+  ctx.fillStyle = backdrop?.ground ?? '#d9cdb6';
   if (tilt) {
     const rise = focal * Math.tan(pitch), reachX = width * 2;
     const horizonAt = x => [width / 2 + x * tiltCos + rise * tiltSin, height / 2 - rise * tiltCos + x * tiltSin];

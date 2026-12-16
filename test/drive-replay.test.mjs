@@ -3,10 +3,10 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 
-const source = ['car-tracking.js', 'drift-analysis.js', 'replay-floor.js', 'replay-car-model.js', 'replay-car.js', 'replay-smoke.js', 'drive-replay.js']
+const source = ['car-tracking.js', 'drift-analysis.js', 'replay-floor.js', 'replay-car-model.js', 'replay-car.js', 'replay-smoke.js', 'drive-replay.js', 'replay-cuts.js']
   .map(name => readFileSync(new URL('../src/' + name, import.meta.url), 'utf8')).join('\n');
-const { createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarModel, createReplaySmoke, replaySmokeAt } = runInNewContext(
-  source + '\n({ createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarModel, createReplaySmoke, replaySmokeAt });',
+const { createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarModel, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway } = runInNewContext(
+  source + '\n({ createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarModel, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway });',
 );
 const car = { box: { x: 0, y: 0, w: 20, h: 10 }, shape: { length: 20, breadth: 10 }, heading: 0 };
 const samples = [
@@ -533,6 +533,25 @@ test('the road view hides the car, and looking around turns the camera in its se
     assert.ok(draw('onboard', { yaw, pitch: 0 }).at(behind)[2] < 1);
     assert.ok(draw('road', { yaw, pitch: 0 }).at(behind)[2] > 3);
   }
+});
+
+test('onboard cuts land on separate slides and stay clear of the start, the end, and lost tracking', () => {
+  const run = (drift, skip = () => false) => createReplayCourse(
+    sampleDrive(t => ({ ...circle(t), drift: drift(t) }), 900).filter(sample => !skip(sample.t)), null, car, 250, 220, 30);
+  const slides = [6, 15, 24];
+  const near = t => slides.some(slide => Math.abs(t - slide) < 1.2);
+  const cuts = planReplayCuts(run(t => near(t) ? 45 : 0));
+  assert.equal(cuts.length, 3);
+  for (const [i, cut] of cuts.entries()) {
+    assert.ok(Math.abs((cut.start + cut.end) / 2 - slides[i]) < 1, `cut ${cut.start}`);
+    assert.ok(cut.start >= 3 && cut.end <= 28);
+    assert.ok(Math.abs(cut.end - cut.start - 2) < 1e-9);
+  }
+  const lost = planReplayCuts(run(t => near(t) ? 45 : 0, t => t > 14.5 && t < 15.6));
+  assert.ok(lost.length > 0);
+  assert.ok(lost.every(cut => cut.end < 14.6 || cut.start > 15.5));
+  assert.equal(planReplayCuts(createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3)).length, 0);
+  assert.equal(createReplayCutaway(null, null), null);
 });
 
 test('tire smoke follows the drift setting, stays put for a seek, and leaves the rear wheels', () => {

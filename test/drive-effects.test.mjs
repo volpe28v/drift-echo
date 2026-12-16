@@ -23,6 +23,7 @@ const carRotationSource = readFileSync(new URL('../src/car-rotation.js', import.
 const i18nSource = readFileSync(new URL('../src/i18n.js', import.meta.url), 'utf8');
 const replayFloorSource = readFileSync(new URL('../src/replay-floor.js', import.meta.url), 'utf8');
 const driveReplaySource = readFileSync(new URL('../src/drive-replay.js', import.meta.url), 'utf8');
+const replayCutsSource = readFileSync(new URL('../src/replay-cuts.js', import.meta.url), 'utf8');
 const cameraTimelineSource = readFileSync(new URL('../src/camera-timeline.js', import.meta.url), 'utf8');
 const introCardSource = readFileSync(new URL('../src/intro-card.js', import.meta.url), 'utf8');
 const editHistorySource = readFileSync(new URL('../src/edit-history.js', import.meta.url), 'utf8');
@@ -139,7 +140,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
   const element = id => elements[id] ??= {
     ...(id === 'video' ? video : id === 'overlay' ? createCanvas() :
       id === 'outputVectors' ? createCanvas() : id === 'cameraTimeline' ? timelineSection : id === 'outputDiagnostics' ? outputDiagnostics : {}),
-    checked: id === 'autoZoom' ? autoZoom : id !== 'showTrackingRectangle', value: values[id], max: limits[id],
+    checked: id === 'autoZoom' ? autoZoom : !['showTrackingRectangle', 'onboardCuts'].includes(id), value: values[id], max: limits[id],
     selectedOptions: [{ label: '煙' }],
     dataset: {},
     style: id === 'cameraTimeline' ? timelineSection.style : { setProperty(name, value) { this[name] = value; } },
@@ -252,7 +253,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
     };
   `;
   runInContext([i18nSource, videoSourceScript, selectionSource, trackingSource, spriteSource, perspectiveSource, directorSource, driftAnalysisSource, cameraTimelineSource,
-    introCardSource, editHistorySource, carRotationSource, replayFloorSource, driveReplaySource, 'Math.random = () => 0;', 'if (mockVideoSource) createVideoSource = () => mockVideoSource;',
+    introCardSource, editHistorySource, carRotationSource, replayFloorSource, driveReplaySource, replayCutsSource, 'Math.random = () => 0;', 'if (mockVideoSource) createVideoSource = () => mockVideoSource;',
     'if (mockEditHistory) createEditHistory = () => mockEditHistory;'].join('\n') + '\n' +
     appSource.replace(/\}\)\(\);\s*$/, hooks + '\n})();'), context);
   return { ...context.app, video: element('video'), overlay: element('overlay'), element, videoUrls,
@@ -350,6 +351,7 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   first.element('trailTab').onclick();
   first.element('trailLen').value = '4';
   first.element('autoZoom').checked = false;
+  first.element('onboardCuts').checked = true;
   const analyzed = await exportEdit(first, original);
   assert.equal(decodes, 1);
   assert.equal(backgrounds, 1);
@@ -375,6 +377,7 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   assert.equal(replay.element('visualMode').value, 'trail');
   assert.equal(replay.element('trailLen').value, '4');
   assert.equal(replay.element('autoZoom').checked, false);
+  assert.equal(replay.element('onboardCuts').checked, true);
   assert.equal(replay.element('replayCarSize').value, '75');
   assert.equal(replay.element('analyze').disabled, false);
   replay.element('strobeTab').onclick();
@@ -403,9 +406,27 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   assert.equal(backgrounds, 1);
 
   delete saved.effects.replayCarSize;
+  delete saved.effects.onboardCuts;
   await load(replay, 'renamed.mp4');
   await replay.element('restoreEdit').onclick();
   assert.equal(replay.element('replayCarSize').value, '100');
+  assert.equal(replay.element('onboardCuts').checked, false);
+});
+
+test('an onboard cut replaces the source picture only while it lasts', () => {
+  const app = createApp({ autoZoom: false });
+  start(app);
+  const source = {}, painted = [];
+  const ctx = { canvas: { width, height }, save() {}, restore() {}, measureText: () => ({ width: 20 }), fillRect() {}, fillText() {},
+    drawImage(image) { if (image === source) painted.push('source'); } };
+  const cutaway = { paint(_ctx, time) {
+    if (time < 1 || time >= 2) return false;
+    painted.push('onboard');
+    return true;
+  } };
+  const renderer = app.createDriveFrameRenderer(null, cutaway);
+  for (const time of [.5, 1.5, 2.5]) renderer.paintRecording(ctx, renderer.prepare(time), { source });
+  assert.deepEqual(painted, ['source', 'onboard', 'source']);
 });
 
 test('fast analysis skips duplicate decoded frames and replays corrected observations without retaining sprites', async () => {

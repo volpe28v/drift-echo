@@ -59,6 +59,7 @@ const uiStrings = {
   smokeVolume: ["煙の量", "Smoke amount"],
   smokeSensitivity: ["煙の出やすさ", "Smoke sensitivity"],
   autoZoom: ["自動拡大", "Auto zoom"],
+  onboardCuts: ["車載カットを差し込む", "Insert onboard shots"],
   analysis: ["走行の分析", "Driving analysis"],
   vectorLegend: ["検出表示の凡例", "Tracking legend"],
   heading: ["前方", "Car heading"],
