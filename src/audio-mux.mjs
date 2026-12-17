@@ -1,9 +1,58 @@
 import {
-  BlobSource, BufferTarget, CanvasSink, CanvasSource, canEncodeVideo, EncodedAudioPacketSource, EncodedPacketSink,
-  EncodedVideoPacketSource, Input, MP4, Mp4OutputFormat, Output, QTFF,
+  AudioSample, AudioSampleSink, AudioSampleSource, BlobSource, BufferTarget, CanvasSink, CanvasSource, canEncodeAudio,
+  canEncodeVideo, EncodedAudioPacketSource, EncodedPacketSink, EncodedVideoPacketSource, Input, MP4, Mp4OutputFormat,
+  Output, QTFF,
 } from 'mediabunny';
+import { createCabinSound } from './cabin-sound.mjs';
 
-export async function addOriginalAudio(video, original, driveStart, sourceDuration, sourceStart = 0) {
+const audioBitrate = 192000;
+
+// Onboard cuts need the audio decoded and encoded again. Without them the original packets are copied as they are.
+export async function addOriginalAudio(video, original, driveStart, sourceDuration, sourceStart = 0, cuts = []) {
+  if (cuts.length) {
+    try {
+      return await muxAudio(video, original, driveStart, sourceDuration, sourceStart, cuts);
+    } catch (error) {
+      console.warn('Onboard sound could not be added, keeping the original audio:', error);
+    }
+  }
+  return muxAudio(video, original, driveStart, sourceDuration, sourceStart, []);
+}
+
+async function addCabinAudio(track, target, driveStart, sourceDuration, sourceStart, cuts) {
+  const sampleRate = await track.getSampleRate(), channelCount = await track.getNumberOfChannels();
+  const cabin = createCabinSound(sampleRate, channelCount, cuts);
+  let wroteAudio = false;
+  for await (const sample of new AudioSampleSink(track).samples()) {
+    const time = sample.timestamp - sourceStart;
+    const frames = Math.min(sample.numberOfFrames, Math.round((sourceDuration - time) * sampleRate));
+    if (time < 0 || frames <= 0) {
+      sample.close();
+      if (time < 0) continue;
+      break;
+    }
+    const data = new Float32Array(frames * channelCount);
+    const blocks = Array.from({ length: channelCount }, (_, channel) =>
+      data.subarray(channel * frames, (channel + 1) * frames));
+    for (const [planeIndex, block] of blocks.entries()) {
+      sample.copyTo(block, { planeIndex, format: 'f32-planar', frameCount: frames });
+    }
+    sample.close();
+    cabin.process(blocks, time);
+    const output = new AudioSample({
+      data, format: 'f32-planar', numberOfChannels: channelCount, sampleRate, timestamp: time + driveStart,
+    });
+    try {
+      await target.add(output);
+    } finally {
+      output.close();
+    }
+    wroteAudio = true;
+  }
+  return wroteAudio;
+}
+
+async function muxAudio(video, original, driveStart, sourceDuration, sourceStart, cuts) {
   const source = new Input({ source: new BlobSource(original), formats: [MP4, QTFF] });
   let recording;
   try {
@@ -11,6 +60,13 @@ export async function addOriginalAudio(video, original, driveStart, sourceDurati
     if (!audioTrack) return null;
     if (await audioTrack.getCodec() !== 'aac') throw new Error('Unsupported source audio codec');
     const audioConfig = await audioTrack.getDecoderConfig();
+    if (cuts.length) {
+      const encoding = { sampleRate: await audioTrack.getSampleRate(),
+        numberOfChannels: await audioTrack.getNumberOfChannels(), bitrate: audioBitrate };
+      if (!await audioTrack.canDecode() || !await canEncodeAudio('aac', encoding)) {
+        throw new Error('This browser cannot process AAC audio');
+      }
+    }
 
     recording = new Input({ source: new BlobSource(video), formats: [MP4, QTFF] });
     const videoTrack = await recording.getPrimaryVideoTrack();
@@ -21,7 +77,9 @@ export async function addOriginalAudio(video, original, driveStart, sourceDurati
     const target = new BufferTarget();
     const output = new Output({ target, format: new Mp4OutputFormat({ fastStart: 'in-memory' }) });
     const videoPackets = new EncodedVideoPacketSource(videoCodec);
-    const audioPackets = new EncodedAudioPacketSource('aac');
+    const audioPackets = cuts.length
+      ? new AudioSampleSource({ codec: 'aac', bitrate: audioBitrate })
+      : new EncodedAudioPacketSource('aac');
     output.addVideoTrack(videoPackets, { rotation: await videoTrack.getRotation() });
     output.addAudioTrack(audioPackets);
     await output.start();
@@ -36,6 +94,11 @@ export async function addOriginalAudio(video, original, driveStart, sourceDurati
           videoPackets.close();
         })(),
         (async () => {
+          if (cuts.length) {
+            wroteAudio = await addCabinAudio(audioTrack, audioPackets, driveStart, sourceDuration, sourceStart, cuts);
+            audioPackets.close();
+            return;
+          }
           for await (const packet of new EncodedPacketSink(audioTrack).packets()) {
             // Negative timestamps are AAC decoder priming before the original playback starts.
             const time = packet.timestamp - sourceStart;

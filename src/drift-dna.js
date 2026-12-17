@@ -1775,7 +1775,7 @@ function createAnalyzedDriveReplay(frames) {
   };
 }
 
-async function completeVideoExport(originalFile, driveStart, sourceStart = 0) {
+async function completeVideoExport(originalFile, driveStart, sourceStart = 0, cuts = []) {
   let message;
   if (!preparedMp4?.size || driveStart === undefined) {
     preparedMp4 = null;
@@ -1785,7 +1785,8 @@ async function completeVideoExport(originalFile, driveStart, sourceStart = 0) {
   // Keep the video available even if the source audio format is unsupported.
   showWorkProgress('mixingAudio', null, 'finish');
   try {
-    const withAudio = await DriftAudio.addOriginalAudio(preparedMp4, originalFile, driveStart, v.duration, sourceStart);
+    const withAudio = await DriftAudio.addOriginalAudio(
+      preparedMp4, originalFile, driveStart, v.duration, sourceStart, cuts);
     if (withAudio) preparedMp4 = withAudio;
     message = withAudio ? 'withAudio' : 'noSourceAudio';
   } catch (error) {
@@ -1949,7 +1950,7 @@ async function exportFrameByFrame(originalFile) {
     await session.close();
     session = null;
     releaseCanvas(canvas);
-    setUiText(progress, await completeVideoExport(originalFile, driveStart, sourceStart));
+    setUiText(progress, await completeVideoExport(originalFile, driveStart, sourceStart, cutaway?.cuts));
     return true;
   } finally {
     frameExportInProgress = false;
