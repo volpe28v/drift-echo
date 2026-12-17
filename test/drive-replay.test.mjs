@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 
-const source = ['car-tracking.js', 'drift-analysis.js', 'replay-floor.js', 'replay-car-model.js', 'replay-car.js', 'replay-smoke.js', 'drive-replay.js', 'replay-cuts.js']
+const source = ['car-tracking.js', 'perspective.js', 'drift-analysis.js', 'replay-floor.js', 'replay-car-model.js', 'replay-livery.js', 'replay-car.js', 'replay-smoke.js', 'drive-replay.js', 'replay-cuts.js']
   .map(name => readFileSync(new URL('../src/' + name, import.meta.url), 'utf8')).join('\n');
 const { createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarModel, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut } = runInNewContext(
   source + '\n({ createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarModel, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut });',
@@ -800,7 +800,7 @@ test('the viewer surrounds the floor with colors from the current video', () => 
   const control = () => ({ dataset: {}, classList: { toggle() {} }, setAttribute() {}, removeAttribute() {} });
   const panel = control();
   const names = ['onboard', 'chase', 'orbitButton', 'orbitHelp', 'seats', 'driverSeat', 'roadSeat', 'wheelSeat', 'rearSeat',
-    'original', 'corrected', 'rotationComparison', 'play', 'seek', 'timeLabel', 'carSize', 'carSizeValue', 'status'];
+    'original', 'corrected', 'rotationComparison', 'play', 'seek', 'timeLabel', 'carSize', 'carSizeValue', 'realColor', 'realColorStatus', 'status'];
   const viewer = viewerFactory({ ...Object.fromEntries(names.map(name => [name, control()])), panel,
     canvas: { ...control(), width: 800, height: 450, getContext: () => ({}) },
     video: { currentTime: 1, duration: 3, paused: true, ended: false }, driveStart: () => 0 });
@@ -811,6 +811,131 @@ test('the viewer surrounds the floor with colors from the current video', () => 
     panel.ontoggle();
     assert.equal(drawn.at(-1), backdrop);
   }
+});
+
+const livery = runInNewContext(source + `
+  ({ createLiveryCamera, readLiveryMesh, projectLivery, rasterLiveryCar, chooseLiveryMoments, outlineLiveryCar, fitLiveryPose,
+    rateLiveryPicture, bakeReplayLivery, liveryTile, liveryTop, liverySide, groundGuideForTilt, createGroundProjection, replayCarModel })`, { atob });
+
+// A car on a gray floor with a red front, a blue rear, and a green stripe along its right edge.
+function filmCar(mesh, camera, pose, crop) {
+  const size = livery.liveryTile, pixels = new Uint8ClampedArray(size * size * 4).fill(90);
+  const nearest = new Float32Array(size * size).fill(Infinity);
+  for (const face of mesh) {
+    const depth = livery.rasterLiveryCar([face], pose, crop, camera, size);
+    const along = face.corners.reduce((sum, corner) => sum + corner[0], 0) / 3;
+    const across = face.corners.reduce((sum, corner) => sum + corner[2], 0) / 3;
+    const color = across > .12 ? [20, 220, 20] : along > 0 ? [220, 20, 20] : [20, 20, 220];
+    for (let i = 0; i < depth.length; i++) {
+      if (!(depth[i] < nearest[i])) continue;
+      nearest[i] = depth[i];
+      pixels.set(color, i * 4);
+    }
+  }
+  return pixels;
+}
+
+test('the livery camera agrees with the floor projection', () => {
+  const guide = livery.groundGuideForTilt(1920, 1080, 46);
+  const floor = livery.createGroundProjection(guide.corners, guide.ratio);
+  const camera = livery.createLiveryCamera(1920, 1080, 46, floor);
+  for (const [x, y] of [[300, 200], [900, 700]]) {
+    const image = camera.shoot(...camera.place(x, y), 0), expected = floor.toImage(x, y);
+    assert.ok(Math.hypot(image[0] - expected.x, image[1] - expected.y) < 1e-6);
+  }
+  const overhead = livery.createLiveryCamera(1920, 1080, 0, null);
+  assert.ok(Math.hypot(...overhead.place(1060, 440).map((value, i) => value - [100, -100][i])) < 1e-9);
+});
+
+test('the car colors land on the matching end and side, and reversed frames are ignored', () => {
+  const mesh = livery.readLiveryMesh(livery.replayCarModel);
+  const camera = livery.createLiveryCamera(1920, 1080, 40, { toImage: (x, y) => ({ x, y }) });
+  const background = { W: 1920, H: 1080, scale: 1, p: new Uint8ClampedArray(1920 * 1080 * 4).fill(90) };
+  const frames = [.4, 1.9, 3.6, 5].map((heading, i) => {
+    const pose = { x: i * 20 - 30, y: 15 * i, heading, length: 160 };
+    const [x, y] = camera.shoot(pose.x, pose.y, 0), crop = { x: x - 136, y: y - 136, size: 272 };
+    const pixels = filmCar(mesh, camera, pose, crop);
+    const { outline, distinct } = livery.outlineLiveryCar(pixels, crop, background);
+    const fitted = livery.fitLiveryPose(mesh, { ...pose, x: pose.x + 14, heading: heading + .15, length: 175 }, crop, camera, outline);
+    assert.ok(fitted.match > .85, `match ${fitted.match}`);
+    assert.ok(Math.abs(fitted.pose.heading - heading) < .1);
+    return { pose: fitted.pose, crop, pixels, outline, distinct, score: livery.rateLiveryPicture(pixels, outline),
+      depth: livery.rasterLiveryCar(mesh, fitted.pose, crop, camera, livery.liveryTile) };
+  });
+  const [first] = frames;
+  const reversedPose = { ...first.pose, heading: first.pose.heading + Math.PI };
+  const reversed = { ...first, pose: reversedPose, score: first.score * 100,
+    depth: livery.rasterLiveryCar(mesh, reversedPose, first.crop, camera, livery.liveryTile) };
+  const { width, pixels } = livery.bakeReplayLivery(mesh, [reversed, ...frames], camera);
+  const strongest = (column, row) => {
+    const color = [...pixels.slice((row * width + column) * 4, (row * width + column) * 4 + 3)];
+    return color.indexOf(Math.max(...color));
+  };
+  const middle = livery.liveryTop.height / 2, side = livery.liveryTop.height + livery.liverySide.height / 2;
+  assert.equal(strongest(215, middle), 0);
+  assert.equal(strongest(90, middle), 2);
+  assert.equal(strongest(215, Math.round(middle * 1.72)), 1);
+  assert.notEqual(strongest(215, Math.round(middle * .28)), 1);
+  assert.ok(side < pixels.length / 4 / width);
+});
+
+test('livery frames avoid the moments where the front and rear swapped', () => {
+  const drive = sampleDrive(t => ({ ...circle(t), x: circle(t).x + 400, y: circle(t).y + 300 }), 120);
+  const course = createReplayCourse(drive, null, car, 1000, 800, 4);
+  const points = course.points.map((point, i) => ({ ...point, heading: point.heading + (i >= 50 && i < 60 ? Math.PI : 0) }));
+  const seen = drive.map(sample => ({ ...sample, angleObservation: { ...sample.angleObservation, x: sample.x, y: sample.y } }));
+  const camera = livery.createLiveryCamera(1000, 800, 0, null);
+  const chosen = livery.chooseLiveryMoments(seen, { ...course, points }, camera, 1000, 800);
+  assert.ok(chosen.length >= 5, `${chosen.length} frames`);
+  assert.ok(chosen.every(({ t }) => t < 50 / 30 - .29 || t > 60 / 30 + .29));
+});
+
+test('the real colors are read once when asked for and can be turned off again', async () => {
+  const shown = [], warnings = [];
+  const viewerFactory = runInNewContext(source + `
+    createReplayFloor = () => null;
+    createReplayCar = () => ({ setLivery: image => shown.push(image), dispose() {} });
+    drawDriveReplay = () => {};
+    createDriveReplayViewer`, { shown, console: { warn: (...args) => warnings.push(args) }, bindUiText() {}, formatTimelineTime: String,
+    cancelAnimationFrame() {}, setUiText(element, key) { element.textContent = key; } });
+  const control = () => ({ dataset: {}, classList: { toggle() {} }, setAttribute() {}, removeAttribute() {} });
+  const controls = new Proxy({}, { get: (made, name) => made[name] ??= control() });
+  const names = ['onboard', 'chase', 'orbitButton', 'orbitHelp', 'seats', 'driverSeat', 'roadSeat', 'wheelSeat', 'rearSeat', 'original',
+    'corrected', 'rotationComparison', 'play', 'seek', 'timeLabel', 'carSize', 'carSizeValue', 'realColor', 'realColorStatus', 'status', 'panel'];
+  const viewer = viewerFactory({ ...Object.fromEntries(names.map(name => [name, controls[name]])),
+    canvas: { ...control(), width: 800, height: 450, getContext: () => ({}) },
+    video: { currentTime: 1, duration: 3, paused: true, ended: false }, driveStart: () => 0 });
+  const course = createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3);
+  const open = read => {
+    viewer.setCourse(() => course, null, null, read);
+    controls.panel.open = true;
+    controls.panel.ontoggle();
+  };
+  let reads = 0, finish;
+  open(() => { reads++; return new Promise(resolve => { finish = resolve; }); });
+  assert.equal(reads, 0);
+  viewer.setRealColor(true);
+  assert.equal(controls.realColorStatus.textContent, 'replayReadingColor');
+  finish('colors');
+  await new Promise(setImmediate);
+  assert.equal(shown.at(-1), 'colors');
+  assert.equal(controls.realColorStatus.textContent, '');
+  viewer.setRealColor(false);
+  assert.equal(shown.at(-1), null);
+  viewer.setRealColor(true);
+  assert.equal(shown.at(-1), 'colors');
+  assert.equal(reads, 1);
+
+  // Colors that arrive after another video was opened belong to the old car.
+  open(() => new Promise(resolve => { finish = resolve; }));
+  const late = finish;
+  open(() => { throw new Error('unreadable'); });
+  await new Promise(setImmediate);
+  late('old colors');
+  await new Promise(setImmediate);
+  assert.equal(shown.at(-1), null);
+  assert.equal(controls.realColorStatus.textContent, 'replayNoColor');
+  assert.equal(warnings.length, 1);
 });
 
 test('the viewer follows the completed video clock from both sets of controls', async () => {
@@ -842,6 +967,7 @@ test('the viewer follows the completed video clock from both sets of controls', 
   const seats = control(), driverSeat = control(), roadSeat = control(), wheelSeat = control(), rearSeat = control();
   const viewer = viewerFactory({ panel, canvas, onboard, chase, orbitButton, orbitHelp, seats, driverSeat, roadSeat, wheelSeat, rearSeat,
     original: control(), corrected: control(), rotationComparison: control(), play, seek, timeLabel: control(), carSize, carSizeValue,
+    realColor: control(), realColorStatus: control(),
     status: control(), video, driveStart: () => .9 });
   viewer.setCourse(() => course);
   panel.open = true;

@@ -18,6 +18,8 @@ const replayCarVertexShader = `
   varying vec3 at;
   varying vec3 facing;
   varying float kind;
+  varying vec3 panel;
+  varying float upward;
   vec3 place(vec3 p) {
     p.z *= mirror;
     p = vec3(spin.x * p.x + spin.y * p.y, spin.x * p.y - spin.y * p.x, p.z);
@@ -28,6 +30,8 @@ const replayCarVertexShader = `
     at = lean * (place(position / positionScale) + center - pivot) + pivot;
     facing = lean * place(normal);
     kind = material;
+    panel = position / positionScale;
+    upward = normal.y;
     vec3 camera = origin + axes * at;
     gl_Position = vec4(camera.xy * projection.xy, projection.z * camera.z + projection.w, camera.z);
   }
@@ -39,9 +43,24 @@ const replayCarFragmentShader = `
   uniform vec3 eye;
   uniform vec3 sun;
   uniform float ceiling;
+  uniform sampler2D livery;
+  uniform float liveried;
+  uniform vec3 liveryReach;
+  uniform vec2 liverySplit;
   varying vec3 at;
   varying vec3 facing;
   varying float kind;
+  varying vec3 panel;
+  varying float upward;
+  vec3 liveryColor() {
+    float along = panel.x / liveryReach.x + .5;
+    vec2 edge = vec2(.5, liverySplit.y - .5);
+    float above = clamp((panel.z / liveryReach.y + .5) * liverySplit.x, edge.x, liverySplit.x - .5);
+    float beside = clamp(liverySplit.x + (1. - panel.y / liveryReach.z) * (liverySplit.y - liverySplit.x), liverySplit.x + .5, edge.y);
+    vec3 top = texture2D(livery, vec2(along, above / liverySplit.y)).rgb;
+    vec3 side = texture2D(livery, vec2(along, beside / liverySplit.y)).rgb;
+    return pow(mix(side, top, smoothstep(.45, .8, upward)), vec3(2.2));
+  }
   vec3 surroundings(vec3 ray) {
     vec3 sky = mix(vec3(.62, .68, .74), vec3(.20, .30, .42), smoothstep(.0, .9, ray.y));
     vec3 ground = vec3(.17, .15, .13);
@@ -69,9 +88,16 @@ const replayCarFragmentShader = `
     float reflection = mirrorAmount + (mirrorAmount > 0. ? .38 * fresnel : 0.);
     float highlight = shine * pow(max(0., dot(n, normalize(sun + view))), gloss) * step(.0001, direct);
     vec3 color = base * (ambient + direct * vec3(1.02, .97, .88) + glow);
+    bool pictured = liveried > .5 && kind < .5;
+    if (pictured) {
+      // The picture already holds the light of the real course, so shade it only a little.
+      color = liveryColor() * (1.1 + .45 * direct);
+      reflection *= .35;
+      highlight *= .25;
+    }
     color += surroundings(reflect(-view, n)) * reflection + highlight;
     // Roll off bright panels so a white body keeps its shading.
-    color = color * (1. + color * .12) / (1. + color * .52);
+    if (!pictured) color = color * (1. + color * .12) / (1. + color * .52);
     gl_FragColor = vec4(pow(min(color, vec3(1.)), vec3(1. / 2.2)), 1.);
   }
 `;
@@ -195,6 +221,8 @@ function createReplayCar(model) {
   const body = createMesh(model.body), wheel = createMesh(model.wheel);
   const ground = upload(gl.ARRAY_BUFFER, new Float32Array([-.75, -.5, .75, -.5, -.75, .5, .75, .5]));
   const smokeVertices = gl.createBuffer();
+  const livery = gl.createTexture();
+  let liveried = false;
   const { front, rear } = model.axles;
   const wheels = [[front, 1], [front, -1], [rear, 1], [rear, -1]];
   gl.enable(gl.DEPTH_TEST);
@@ -241,6 +269,15 @@ function createReplayCar(model) {
   }
 
   return {
+    // Pass null to return to the plain paint.
+    setLivery(image) {
+      liveried = Boolean(image);
+      if (!image || gl.isContextLost()) return;
+      gl.bindTexture(gl.TEXTURE_2D, livery);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, image.width, image.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, image.pixels);
+      for (const side of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, side, gl.CLAMP_TO_EDGE);
+      for (const size of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, size, gl.LINEAR);
+    },
     paint(ctx, carPoint, { focal, near, reach, heading, paint, steer, distance, open, hidden, roll, pitch, smoke }) {
       if (gl.isContextLost()) return false;
       const { width, height } = ctx.canvas;
@@ -288,6 +325,10 @@ function createReplayCar(model) {
       gl.uniform3fv(car.at('eye'), eye);
       gl.uniform3fv(car.at('sun'), sun);
       gl.uniform3fv(car.at('paint'), replayPaintColor(paint));
+      gl.uniform1i(car.at('livery'), 0);
+      gl.uniform1f(car.at('liveried'), liveried ? 1 : 0);
+      gl.uniform3f(car.at('liveryReach'), liveryReach.along, liveryReach.across, liveryReach.up);
+      gl.uniform2f(car.at('liverySplit'), liveryTop.height, liveryTop.height + liverySide.height);
       gl.uniform1f(car.at('ceiling'), open ? replayCarBeltline : 2);
       const rollCos = Math.cos(roll), rollSin = Math.sin(roll), pitchCos = Math.cos(pitch), pitchSin = Math.sin(pitch);
       gl.uniformMatrix3fv(car.at('lean'), false, [pitchCos, rollCos * pitchSin, -rollSin * pitchSin,

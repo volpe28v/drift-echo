@@ -913,13 +913,14 @@ function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, ca
 }
 
 function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, orbitHelp, seats, driverSeat, roadSeat, wheelSeat, rearSeat,
-  original, corrected, rotationComparison, play, seek, timeLabel, carSize, carSizeValue,
+  original, corrected, rotationComparison, play, seek, timeLabel, carSize, carSizeValue, realColor, realColorStatus,
   status, video, driveStart }) {
   const views = { chase, onboard, orbit: orbitButton };
   const seatButtons = { onboard: driverSeat, road: roadSeat, wheel: wheelSeat, rear: rearSeat };
   const headingModes = { before: original, points: corrected };
   let loadCourse, course, context, frame, renderedAt, playLabel, background, floor, backdrop, car, smokeSettings, smoke;
   let sizeChosen = false;
+  let readLivery, livery;
   let view = 'chase', seat = 'onboard', orbit, pointer, headingMode = 'points';
   // Where the rider has turned to look, relative to the seat. It swings back once released.
   const look = { yaw: 0, pitch: 0 };
@@ -1043,6 +1044,31 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
     paint(true);
   }
 
+  // Read the colors only once someone asks for them, since that seeks through the source again.
+  async function applyLivery() {
+    const painted = car;
+    if (!painted) return;
+    painted.setLivery(realColor.checked && livery?.image ? livery.image : null);
+    paint(true);
+    if (!realColor.checked) {
+      setUiText(realColorStatus, '');
+      return;
+    }
+    if (!livery) {
+      const reading = livery = { image: undefined };
+      setUiText(realColorStatus, 'replayReadingColor');
+      try {
+        reading.image = await readLivery?.() ?? null;
+      } catch (error) {
+        if (livery === reading) console.warn('Could not read the car colors:', error);
+        reading.image = null;
+      }
+      if (livery === reading && car === painted) applyLivery();
+      return;
+    }
+    setUiText(realColorStatus, livery.image === undefined ? 'replayReadingColor' : livery.image ? '' : 'replayNoColor');
+  }
+
   panel.ontoggle = () => {
     if (!panel.open) {
       stopDrawing();
@@ -1064,6 +1090,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
     canvas.hidden = !available;
     play.disabled = !available;
     carSize.disabled = !available;
+    realColor.disabled = !available || !car;
     for (const button of [...Object.values(views), ...Object.values(seatButtons)]) button.disabled = !available;
     if (!available) {
       seek.disabled = true;
@@ -1072,6 +1099,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
     }
     if (!sizeChosen) setCarSize(null);
     sync();
+    applyLivery();
   };
 
   for (const [name, button] of Object.entries(views)) button.onclick = () => setView(name);
@@ -1122,6 +1150,10 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
     updateCarSize();
   }
   setCarSize(null);
+  function setRealColor(chosen) {
+    realColor.checked = chosen;
+    applyLivery();
+  }
   canvas.onpointerdown = event => {
     if (!(view === 'onboard' || (view === 'orbit' && orbit)) || pointer || event.button !== 0) return;
     returning = false;
@@ -1154,12 +1186,15 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
   };
 
   return {
-    setCourse(load, sourceBackground, smokeEffect = null) {
+    setCourse(load, sourceBackground, smokeEffect = null, loadLivery = null) {
       stopDrawing();
       floor?.dispose();
       car?.dispose();
       floor = backdrop = car = smoke = undefined;
       smokeSettings = smokeEffect;
+      readLivery = loadLivery;
+      livery = undefined;
+      setUiText(realColorStatus, '');
       background = sourceBackground;
       loadCourse = load;
       course = orbit = renderedAt = undefined;
@@ -1174,6 +1209,8 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
       setView('chase');
     },
     setCarSize,
+    setRealColor,
+    showLivery: applyLivery,
     carScaleFor,
     isCarSizeChosen: () => sizeChosen,
     sync,

@@ -140,7 +140,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
   const element = id => elements[id] ??= {
     ...(id === 'video' ? video : id === 'overlay' ? createCanvas() :
       id === 'outputVectors' ? createCanvas() : id === 'cameraTimeline' ? timelineSection : id === 'outputDiagnostics' ? outputDiagnostics : {}),
-    checked: id === 'autoZoom' ? autoZoom : !['showTrackingRectangle', 'onboardCuts'].includes(id), value: values[id], max: limits[id],
+    checked: id === 'autoZoom' ? autoZoom : !['showTrackingRectangle', 'onboardCuts', 'replayRealColor'].includes(id), value: values[id], max: limits[id],
     selectedOptions: [{ label: '煙' }],
     dataset: {},
     style: id === 'cameraTimeline' ? timelineSection.style : { setProperty(name, value) { this[name] = value; } },
@@ -368,6 +368,11 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   size.oninput();
   await size.onchange();
   assert.equal(saved.effects.replayCarSize, 75);
+  const realColor = first.element('replayRealColor');
+  assert.equal(saved.effects.replayRealColor, false);
+  realColor.checked = true;
+  await realColor.onchange({ target: realColor });
+  assert.equal(saved.effects.replayRealColor, true);
   assert.ok(saved.analysis && saved.background);
 
   const replay = openApp();
@@ -384,6 +389,7 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   assert.equal(replay.element('autoZoom').checked, false);
   assert.equal(replay.element('onboardCuts').checked, true);
   assert.equal(replay.element('replayCarSize').value, '75');
+  assert.equal(replay.element('replayRealColor').checked, true);
   assert.equal(replay.element('analyze').disabled, false);
   replay.element('strobeTab').onclick();
   const restored = await exportEdit(replay, renamed);
@@ -403,6 +409,7 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   assert.equal(replay.selectionBox(), null);
   assert.equal(replay.element('visualMode').value, 'auto');
   assert.equal(replay.element('replayCarSize').value, '100');
+  assert.equal(replay.element('replayRealColor').checked, false);
   assert.equal(replay.element('analyze').disabled, true);
   chooseCar(replay);
   setTilt(replay, 32);
@@ -421,10 +428,12 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
 
   delete saved.effects.replayCarSize;
   delete saved.effects.onboardCuts;
+  delete saved.effects.replayRealColor;
   await load(replay, 'renamed.mp4');
   await replay.element('restoreEdit').onclick();
   assert.equal(replay.element('replayCarSize').value, '100');
   assert.equal(replay.element('onboardCuts').checked, false);
+  assert.equal(replay.element('replayRealColor').checked, false);
 });
 
 test('an onboard cut replaces the source picture only while it lasts', () => {
