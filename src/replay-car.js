@@ -47,6 +47,7 @@ const replayCarFragmentShader = `
   uniform float liveried;
   uniform vec3 liveryReach;
   uniform vec2 liverySplit;
+  uniform vec3 light;
   varying vec3 at;
   varying vec3 facing;
   varying float kind;
@@ -98,7 +99,7 @@ const replayCarFragmentShader = `
     color += surroundings(reflect(-view, n)) * reflection + highlight;
     // Roll off bright panels so a white body keeps its shading.
     if (!pictured) color = color * (1. + color * .12) / (1. + color * .52);
-    gl_FragColor = vec4(pow(min(color, vec3(1.)), vec3(1. / 2.2)), 1.);
+    gl_FragColor = vec4(pow(min(color, vec3(1.)), vec3(1. / 2.2)) * light, 1.);
   }
 `;
 
@@ -149,6 +150,7 @@ const replaySmokeVertexShader = `
 
 const replaySmokeFragmentShader = `
   precision highp float;
+  uniform vec3 light;
   varying vec2 at;
   varying vec3 puff;
   varying float dusty;
@@ -167,8 +169,8 @@ const replaySmokeFragmentShader = `
     float edge = 1. - smoothstep(.15, 1., length(at) + (billow - .5) * .7);
     float alpha = min(1., puff.x * edge * (.7 + .6 * billow));
     // Shade the underside so white smoke still reads against a pale floor.
-    float light = clamp(.76 + .22 * at.y + .42 * (billow - .5), .45, 1.);
-    vec3 color = mix(vec3(.98, .985, 1.), vec3(.86, .77, .64), dusty) * light;
+    float shade = clamp(.76 + .22 * at.y + .42 * (billow - .5), .45, 1.);
+    vec3 color = mix(vec3(.98, .985, 1.), vec3(.86, .77, .64), dusty) * shade * light;
     gl_FragColor = vec4(color * alpha, alpha);
   }
 `;
@@ -247,7 +249,7 @@ function createReplayCar(model) {
     gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_SHORT, 0);
   }
 
-  function drawSmoke(smoke, projection) {
+  function drawSmoke(smoke, projection, light) {
     if (!smoke.length) return;
     const data = [];
     for (const { x, y, z, size, alpha, seed, dust } of smoke) {
@@ -257,6 +259,7 @@ function createReplayCar(model) {
     }
     gl.useProgram(smokeProgram.program);
     gl.uniform4fv(smokeProgram.at('projection'), projection);
+    gl.uniform3fv(smokeProgram.at('light'), light);
     gl.bindBuffer(gl.ARRAY_BUFFER, smokeVertices);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.DYNAMIC_DRAW);
     attribute(smokeProgram.program, 'cloud', 4, gl.FLOAT, false, 36, 0);
@@ -278,7 +281,7 @@ function createReplayCar(model) {
       for (const side of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, side, gl.CLAMP_TO_EDGE);
       for (const size of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, size, gl.LINEAR);
     },
-    paint(ctx, carPoint, { focal, near, reach, heading, paint, steer, distance, open, hidden, roll, pitch, smoke }) {
+    paint(ctx, carPoint, { focal, near, reach, heading, paint, steer, distance, open, hidden, roll, pitch, smoke, light }) {
       if (gl.isContextLost()) return false;
       const { width, height } = ctx.canvas;
       if (canvas.width !== width || canvas.height !== height) {
@@ -307,7 +310,7 @@ function createReplayCar(model) {
       }
 
       if (hidden) {
-        drawSmoke(smoke, projection);
+        drawSmoke(smoke, projection, light);
         ctx.drawImage(canvas, 0, 0);
         return true;
       }
@@ -324,6 +327,7 @@ function createReplayCar(model) {
       gl.uniform1f(car.at('positionScale'), model.positionScale);
       gl.uniform3fv(car.at('eye'), eye);
       gl.uniform3fv(car.at('sun'), sun);
+      gl.uniform3fv(car.at('light'), light);
       gl.uniform3fv(car.at('paint'), replayPaintColor(paint));
       gl.uniform1i(car.at('livery'), 0);
       gl.uniform1f(car.at('liveried'), liveried ? 1 : 0);
@@ -340,7 +344,7 @@ function createReplayCar(model) {
       for (const [along, side] of wheels) {
         drawMesh(wheel, [along, model.wheelRadius, side * model.track], side, along === front ? steer : 0, spin);
       }
-      drawSmoke(smoke, projection);
+      drawSmoke(smoke, projection, light);
       ctx.drawImage(canvas, 0, 0);
       return true;
     },

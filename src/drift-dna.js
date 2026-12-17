@@ -28,6 +28,7 @@ const driveReplayViewer = createDriveReplayViewer({
   play: $('replayPlay'), seek: $('replaySeek'), timeLabel: $('replayTime'), status: $('replayStatus'),
   carSize: $('replayCarSize'), carSizeValue: $('replayCarSizeValue'),
   carType: $('replayCarType'), realColor: $('replayRealColor'), realColorStatus: $('replayRealColorStatus'),
+  backdropChoice: $('replayBackdrop'),
   video: outputVideo, driveStart: () => outputDriveStart,
 });
 const outputVectors = $('outputVectors');
@@ -534,6 +535,7 @@ $('file').onchange = async event => {
   driveReplayViewer.setCarSize(null);
   driveReplayViewer.setCarType('sedan');
   driveReplayViewer.setRealColor(false);
+  driveReplayViewer.setBackdrop('loft');
   ready();
   setUiText($('saveStatus'), '');
   setUiText($('progress'), '');
@@ -1266,6 +1268,7 @@ function readEditEffects() {
     replayCarSizeChosen: driveReplayViewer.isCarSizeChosen(),
     replayCarType: $('replayCarType').value,
     replayRealColor: $('replayRealColor').checked,
+    replayBackdrop: $('replayBackdrop').value,
     sliders: Object.fromEntries(editEffectSliders.map(id => [id, $(id).value])),
   };
 }
@@ -1287,6 +1290,7 @@ function applyEditEffects(effects) {
   driveReplayViewer.setCarSize(sizeChosen ? effects.replayCarSize : null);
   driveReplayViewer.setCarType(effects.replayCarType);
   driveReplayViewer.setRealColor(effects.replayRealColor ?? false);
+  driveReplayViewer.setBackdrop(effects.replayBackdrop);
   selectVisualMode(effects.mode);
 }
 $('png').onclick=()=>{let c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;let z=c.getContext('2d');z.drawImage(v,0,0);paintAfterimages(z,v.currentTime);download(new Promise(r=>c.toBlob(r,'image/png')),'drift-afterimage.png')};
@@ -1751,6 +1755,10 @@ $('replayCarSize').onchange = () =>
 $('replayCarType').onchange = event => {
   driveReplayViewer.showCarType();
   return saveReplayChoice({ replayCarType: event.target.value });
+};
+$('replayBackdrop').onchange = event => {
+  driveReplayViewer.showBackdrop();
+  return saveReplayChoice({ replayBackdrop: event.target.value });
 };
 $('replayRealColor').onchange = event => {
   driveReplayViewer.showLivery();

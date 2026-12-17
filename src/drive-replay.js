@@ -804,42 +804,47 @@ function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, ca
     return drawing;
   }
 
-  const horizon = Math.max(0, Math.min(height, height / 2 - focal * Math.tan(pitch)));
-  ctx.fillStyle = '#ede5d3';
-  ctx.fillRect(0, 0, width, height);
-  if (backdrop) {
-    // Wrap the strip once around the horizon so it slides past as the camera turns.
-    const span = focal * 2 * Math.PI, rise = focal * Math.tan(pitch);
-    const turn = ((yaw / (2 * Math.PI)) % 1 + 1) % 1;
-    ctx.save();
-    ctx.translate(width / 2, height / 2);
-    ctx.rotate(tilt);
-    for (let x = -turn * span - span; x < width * 1.5; x += span) {
-      ctx.drawImage(backdrop.strip, x, -rise - height * 1.2, span + 1, height * 1.2 + 2);
+  function paintSurroundings(blurred) {
+    const horizon = Math.max(0, Math.min(height, height / 2 - focal * Math.tan(pitch)));
+    ctx.fillStyle = '#ede5d3';
+    ctx.fillRect(0, 0, width, height);
+    if (blurred) {
+      // Wrap the strip once around the horizon so it slides past as the camera turns.
+      const span = focal * 2 * Math.PI, rise = focal * Math.tan(pitch);
+      const turn = ((yaw / (2 * Math.PI)) % 1 + 1) % 1;
+      ctx.save();
+      ctx.translate(width / 2, height / 2);
+      ctx.rotate(tilt);
+      for (let x = -turn * span - span; x < width * 1.5; x += span) {
+        ctx.drawImage(blurred.strip, x, -rise - height * 1.2, span + 1, height * 1.2 + 2);
+      }
+      // Settle the sky into the ground's color just above the horizon so the two meet without an edge.
+      const settle = height * .16;
+      const fade = ctx.createLinearGradient(0, -rise - settle, 0, -rise);
+      fade.addColorStop(0, `rgba(${blurred.ground}, 0)`);
+      fade.addColorStop(1, `rgb(${blurred.ground})`);
+      ctx.fillStyle = fade;
+      ctx.fillRect(-width * 2, -rise - settle, width * 4, settle + 2);
+      ctx.restore();
     }
-    // Settle the sky into the ground's color just above the horizon so the two meet without an edge.
-    const settle = height * .16;
-    const fade = ctx.createLinearGradient(0, -rise - settle, 0, -rise);
-    fade.addColorStop(0, `rgba(${backdrop.ground}, 0)`);
-    fade.addColorStop(1, `rgb(${backdrop.ground})`);
-    ctx.fillStyle = fade;
-    ctx.fillRect(-width * 2, -rise - settle, width * 4, settle + 2);
-    ctx.restore();
+    ctx.fillStyle = blurred ? `rgb(${blurred.ground})` : '#d9cdb6';
+    if (tilt) {
+      const rise = focal * Math.tan(pitch), reachX = width * 2;
+      const horizonAt = x => [width / 2 + x * tiltCos + rise * tiltSin, height / 2 - rise * tiltCos + x * tiltSin];
+      ctx.beginPath();
+      ctx.moveTo(...horizonAt(-reachX));
+      ctx.lineTo(...horizonAt(reachX));
+      ctx.lineTo(width * 3, height * 4);
+      ctx.lineTo(-width * 3, height * 4);
+      ctx.closePath();
+      ctx.fill();
+    } else {
+      ctx.fillRect(0, horizon, width, height - horizon);
+    }
   }
-  ctx.fillStyle = backdrop ? `rgb(${backdrop.ground})` : '#d9cdb6';
-  if (tilt) {
-    const rise = focal * Math.tan(pitch), reachX = width * 2;
-    const horizonAt = x => [width / 2 + x * tiltCos + rise * tiltSin, height / 2 - rise * tiltCos + x * tiltSin];
-    ctx.beginPath();
-    ctx.moveTo(...horizonAt(-reachX));
-    ctx.lineTo(...horizonAt(reachX));
-    ctx.lineTo(width * 3, height * 4);
-    ctx.lineTo(-width * 3, height * 4);
-    ctx.closePath();
-    ctx.fill();
-  } else {
-    ctx.fillRect(0, horizon, width, height - horizon);
-  }
+
+  const garage = backdrop?.paintGround?.(ctx, camera, focal, near, [eyeX, eyeHeight, eyeZ]) ? backdrop : null;
+  if (!garage) paintSurroundings(backdrop?.strip ? backdrop : null);
   const textured = floor?.paint(ctx, camera, focal, near, reach);
   if (!textured) {
     const grid = 2;
@@ -853,6 +858,8 @@ function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, ca
     }
   }
 
+  garage?.paintRoom(ctx);
+
   const carForwardX = Math.cos(pose.heading), carForwardZ = Math.sin(pose.heading);
   function carPoint([along, y, across]) {
     return camera(pose.x + (carForwardX * along - carForwardZ * across) * carScale, y * carScale,
@@ -863,6 +870,7 @@ function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, ca
     focal, near, reach, heading: pose.heading, paint: course.paint[4], steer: replaySteerAt(course, time),
     distance: (pose.distance ?? 0) / carScale, open: view === 'onboard', hidden: view === 'road' || view === 'rear', roll: pose.roll ?? 0, pitch: pose.pitch ?? 0,
     smoke: smoke ? replaySmokeAt(smoke, time, camera, carScale) : [],
+    light: garage ? garage.lightAt(pose.x, pose.z) : [1, 1, 1],
   })) return;
 
   if (view === 'road' || view === 'rear') return;
@@ -913,7 +921,7 @@ function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, ca
 }
 
 function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, orbitHelp, seats, driverSeat, roadSeat, wheelSeat, rearSeat,
-  original, corrected, rotationComparison, play, seek, timeLabel, carSize, carSizeValue, carType, realColor, realColorStatus,
+  original, corrected, rotationComparison, play, seek, timeLabel, carSize, carSizeValue, carType, realColor, realColorStatus, backdropChoice,
   status, video, driveStart }) {
   const views = { chase, onboard, orbit: orbitButton };
   const seatButtons = { onboard: driverSeat, road: roadSeat, wheel: wheelSeat, rear: rearSeat };
@@ -1044,6 +1052,23 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
     paint(true);
   }
 
+  // Where a garage cannot be drawn, the colors of the video surround the course instead.
+  function buildBackdrop() {
+    backdrop?.dispose?.();
+    backdrop = floor && (createReplayGarage(course, backdropChoice.value) ?? createReplayBackdrop(background));
+  }
+  function showBackdrop() {
+    if (!floor) return;
+    buildBackdrop();
+    paint(true);
+  }
+  function setBackdrop(name) {
+    const known = name === 'video' || Object.hasOwn(replayGarageStyles, name) ? name : 'loft';
+    if (backdropChoice.value === known) return;
+    backdropChoice.value = known;
+    showBackdrop();
+  }
+
   const carModel = () => replayCarTypes[carType.value] ?? replayCarModel;
 
   function showCarType() {
@@ -1102,7 +1127,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
     rotationComparison.hidden = !available || !course.before;
     if (available && floor === undefined) {
       floor = createReplayFloor(course, background);
-      backdrop = floor && createReplayBackdrop(background);
+      buildBackdrop();
     }
     if (available && !car) car = createReplayCar(carModel());
     if (available && smokeSettings && !smoke) smoke = createReplaySmoke(course, smokeSettings);
@@ -1111,6 +1136,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
     play.disabled = !available;
     carSize.disabled = !available;
     carType.disabled = realColor.disabled = !available || !car;
+    backdropChoice.disabled = !available || !floor;
     for (const button of [...Object.values(views), ...Object.values(seatButtons)]) button.disabled = !available;
     if (!available) {
       seek.disabled = true;
@@ -1210,6 +1236,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
       stopDrawing();
       floor?.dispose();
       car?.dispose();
+      backdrop?.dispose?.();
       floor = backdrop = car = smoke = undefined;
       smokeSettings = smokeEffect;
       readLivery = loadLivery;
@@ -1232,6 +1259,8 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
     setCarType,
     showCarType,
     setRealColor,
+    setBackdrop,
+    showBackdrop,
     showLivery: applyLivery,
     carScaleFor,
     isCarSizeChosen: () => sizeChosen,
