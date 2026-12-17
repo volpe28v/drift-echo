@@ -49,7 +49,7 @@ function buildReplayFloorTexture(course, background) {
 function createReplayFloor(course, background) {
   if (!background?.p) return null;
   const canvas = document.createElement('canvas');
-  const gl = canvas.getContext('webgl', { alpha: true, antialias: false, premultipliedAlpha: false });
+  const gl = canvas.getContext('webgl', { alpha: true, antialias: false });
   if (!gl || gl.isContextLost()) return null;
   const program = gl.createProgram();
   const shaders = [
@@ -67,7 +67,10 @@ function createReplayFloor(course, background) {
       precision mediump float;
       uniform sampler2D floorImage;
       varying vec2 textureUV;
-      void main() { gl_FragColor = texture2D(floorImage, textureUV); }
+      void main() {
+        vec4 color = texture2D(floorImage, textureUV);
+        gl_FragColor = vec4(color.rgb * color.a, color.a);
+      }
     `],
   ].map(([type, code]) => {
     const shader = gl.createShader(type);
@@ -101,9 +104,12 @@ function createReplayFloor(course, background) {
     gl.enableVertexAttribArray(location);
   }
   const projection = gl.getUniformLocation(program, 'projection');
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE);
   const { corners } = image;
   return {
-    paint(ctx, camera, focal, near, reach) {
+    // Average the cameras here, so that a blurred frame still costs one copy into the 2D canvas.
+    paint(ctx, cameras, focal, near, reach) {
       if (gl.isContextLost()) return false;
       const { width, height } = ctx.canvas;
       if (canvas.width !== width || canvas.height !== height) {
@@ -114,13 +120,16 @@ function createReplayFloor(course, background) {
       gl.viewport(0, 0, width, height);
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.uniform4f(projection, 2 * focal / width, 2 * focal / height, (far + near) / (far - near), -2 * far * near / (far - near));
-      for (const [i, [x, z]] of corners.entries()) {
-        vertices.set(camera(x, 0, z), i * 5);
-        vertices[i * 5 + 3] = i % 2;
-        vertices[i * 5 + 4] = Math.floor(i / 2);
+      gl.blendColor(0, 0, 0, 1 / cameras.length);
+      for (const camera of cameras) {
+        for (const [i, [x, z]] of corners.entries()) {
+          vertices.set(camera(x, 0, z), i * 5);
+          vertices[i * 5 + 3] = i % 2;
+          vertices[i * 5 + 4] = Math.floor(i / 2);
+        }
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, vertices);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       }
-      gl.bufferSubData(gl.ARRAY_BUFFER, 0, vertices);
-      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       ctx.drawImage(canvas, 0, 0);
       return true;
     },

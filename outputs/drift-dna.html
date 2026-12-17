@@ -4953,7 +4953,7 @@ function buildReplayFloorTexture(course, background) {
 function createReplayFloor(course, background) {
   if (!background?.p) return null;
   const canvas = document.createElement('canvas');
-  const gl = canvas.getContext('webgl', { alpha: true, antialias: false, premultipliedAlpha: false });
+  const gl = canvas.getContext('webgl', { alpha: true, antialias: false });
   if (!gl || gl.isContextLost()) return null;
   const program = gl.createProgram();
   const shaders = [
@@ -4971,7 +4971,10 @@ function createReplayFloor(course, background) {
       precision mediump float;
       uniform sampler2D floorImage;
       varying vec2 textureUV;
-      void main() { gl_FragColor = texture2D(floorImage, textureUV); }
+      void main() {
+        vec4 color = texture2D(floorImage, textureUV);
+        gl_FragColor = vec4(color.rgb * color.a, color.a);
+      }
     `],
   ].map(([type, code]) => {
     const shader = gl.createShader(type);
@@ -5005,9 +5008,12 @@ function createReplayFloor(course, background) {
     gl.enableVertexAttribArray(location);
   }
   const projection = gl.getUniformLocation(program, 'projection');
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE);
   const { corners } = image;
   return {
-    paint(ctx, camera, focal, near, reach) {
+    // Average the cameras here, so that a blurred frame still costs one copy into the 2D canvas.
+    paint(ctx, cameras, focal, near, reach) {
       if (gl.isContextLost()) return false;
       const { width, height } = ctx.canvas;
       if (canvas.width !== width || canvas.height !== height) {
@@ -5018,13 +5024,16 @@ function createReplayFloor(course, background) {
       gl.viewport(0, 0, width, height);
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.uniform4f(projection, 2 * focal / width, 2 * focal / height, (far + near) / (far - near), -2 * far * near / (far - near));
-      for (const [i, [x, z]] of corners.entries()) {
-        vertices.set(camera(x, 0, z), i * 5);
-        vertices[i * 5 + 3] = i % 2;
-        vertices[i * 5 + 4] = Math.floor(i / 2);
+      gl.blendColor(0, 0, 0, 1 / cameras.length);
+      for (const camera of cameras) {
+        for (const [i, [x, z]] of corners.entries()) {
+          vertices.set(camera(x, 0, z), i * 5);
+          vertices[i * 5 + 3] = i % 2;
+          vertices[i * 5 + 4] = Math.floor(i / 2);
+        }
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, vertices);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       }
-      gl.bufferSubData(gl.ARRAY_BUFFER, 0, vertices);
-      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       ctx.drawImage(canvas, 0, 0);
       return true;
     },
@@ -5917,6 +5926,7 @@ function createReplayCar(model) {
     },
     paint(ctx, carPoint, { focal, near, reach, heading, paint, steer, distance, open, hidden, roll, pitch, smoke, light }) {
       if (gl.isContextLost()) return false;
+      if (hidden && !smoke.length) return true;
       const { width, height } = ctx.canvas;
       if (canvas.width !== width || canvas.height !== height) {
         canvas.width = width;
@@ -8191,8 +8201,7 @@ function replayTrailAt(course, time) {
   return Math.atan2(z, x);
 }
 
-function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, car = null, smoke = null, look = null, backdrop = null) {
-  const { width, height } = ctx.canvas;
+function replayCameraAt(course, time, view, orbit, carScale, look, width, height) {
   const pose = replayPoseAt(course, time);
   const mount = replayMounts[view];
   const free = view === 'orbit';
@@ -8218,7 +8227,6 @@ function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, ca
   const pitchCos = Math.cos(pitch), pitchSin = Math.sin(pitch);
   // A portrait video keeps a similar lens instead of shrinking the road into a strip.
   const focal = mount ? mount.lens * Math.max(width, height * 1.1) : width * .77;
-  const near = .12, reach = 34;
 
   function camera(x, y, z) {
     const dx = x - eyeX, dz = z - eyeZ, dy = y - eyeHeight;
@@ -8226,6 +8234,16 @@ function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, ca
     const across = dz * forwardX - dx * forwardZ, up = dy * pitchCos + ahead * pitchSin;
     return [across * tiltCos + up * tiltSin, up * tiltCos - across * tiltSin, ahead * pitchCos - dy * pitchSin];
   }
+  return { camera, pose, eyeX, eyeHeight, eyeZ, yaw, tilt, tiltCos, tiltSin, pitch, focal };
+}
+
+// The floor averages the views at each of the `exposures`, in seconds around `time`, like an open shutter.
+function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, car = null, smoke = null, look = null, backdrop = null,
+  exposures = [0]) {
+  const { width, height } = ctx.canvas;
+  const near = .12, reach = 34;
+  const cameraAt = moment => replayCameraAt(course, moment, view, orbit, carScale, look, width, height);
+  const { camera, pose, eyeX, eyeHeight, eyeZ, yaw, tilt, tiltCos, tiltSin, pitch, focal } = cameraAt(time);
 
   function drawPath(vertices, closed) {
     ctx.beginPath();
@@ -8295,7 +8313,7 @@ function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, ca
 
   const garage = backdrop?.paintGround?.(ctx, camera, focal, near, [eyeX, eyeHeight, eyeZ]) ? backdrop : null;
   if (!garage) paintSurroundings(backdrop?.strip ? backdrop : null);
-  const textured = floor?.paint(ctx, camera, focal, near, reach);
+  const textured = floor?.paint(ctx, exposures.map(offset => offset ? cameraAt(time + offset).camera : camera), focal, near, reach);
   if (!textured) {
     const grid = 2;
     const gridX = Math.round(eyeX / grid) * grid, gridZ = Math.round(eyeZ / grid) * grid;
@@ -8869,19 +8887,19 @@ function createReplayCutaway(course, background, { carScale = 1, smoke = null } 
       const cut = cuts.find(({ start, end }) => time >= start && time < end);
       if (!cut) return false;
       const { width, height } = ctx.canvas;
-      if (scene.width !== width || scene.height !== height) {
-        scene.width = width;
-        scene.height = height;
+      // The floor and smoke are too soft to show more detail than this, and a phone cannot keep up at full size.
+      const scale = Math.min(1, 960 / Math.max(width, height));
+      const w = Math.round(width * scale), h = Math.round(height * scale);
+      if (scene.width !== w || scene.height !== h) {
+        scene.width = w;
+        scene.height = h;
       }
       // Average a few instants within the exposure so the passing road blurs like a real camera.
-      const exposures = 5;
+      drawDriveReplay(sceneContext, course, time, cut === rear ? 'rear' : 'road', undefined, floor,
+        carScale, car, puffs, null, backdrop, [-.01, -.005, 0, .005, .01]);
       ctx.save();
-      for (let i = 0; i < exposures; i++) {
-        drawDriveReplay(sceneContext, course, time + (i / (exposures - 1) - .5) / 50, cut === rear ? 'rear' : 'road', undefined, floor,
-          carScale, car, puffs, null, backdrop);
-        ctx.globalAlpha = 1 / (i + 1);
-        ctx.drawImage(scene, 0, 0);
-      }
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(scene, 0, 0, width, height);
       ctx.restore();
       paintFilmFrame(ctx, replayDriftAngleAt(course, time));
       return true;

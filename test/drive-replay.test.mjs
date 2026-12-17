@@ -318,7 +318,7 @@ test('the onboard camera looks into both directions of a bend from the car seat'
     const ctx = { canvas: { width: 800, height: 450 }, beginPath() {}, closePath() {}, fillRect() {}, stroke() {},
       moveTo() {}, lineTo() {}, fill() {} };
     drawDriveReplay(ctx, course, t, 'onboard', undefined, {
-      paint(_context, camera) {
+      paint(_context, [camera]) {
         const ahead = camera(pose.x + Math.cos(pose.gaze), 0, pose.z + Math.sin(pose.gaze));
         const here = camera(pose.x, 0, pose.z);
         // Only the driver's small lean moves the point off the center line.
@@ -450,7 +450,7 @@ test('the driver leans into either bend while the body rolls out and the outside
       let tilt, roll;
       const ctx = { canvas: { width: 800, height: 450 }, beginPath() {}, closePath() {}, fillRect() {}, stroke() {},
         moveTo() {}, lineTo() {}, fill() {} };
-      drawDriveReplay(ctx, course, 1.5, view, { yaw: 0, pitch: .4 }, { paint(_ctx, camera) {
+      drawDriveReplay(ctx, course, 1.5, view, { yaw: 0, pitch: .4 }, { paint(_ctx, [camera]) {
         const low = camera(0, 0, 0), high = camera(0, 1, 0);
         tilt = Math.atan2(high[0] - low[0], high[1] - low[1]) * 180 / Math.PI;
       } }, 1, { paint(_ctx, _carPoint, options) { roll = options.roll; return true; } });
@@ -563,6 +563,22 @@ test('the rear view hides the car and keeps the smoke trail in the middle of a s
       return true;
     } });
   }
+});
+
+test('an open shutter blurs the floor across its exposures but draws the scene once', () => {
+  const course = createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3);
+  const ctx = { canvas: { width: 800, height: 450 }, fillRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, fill() {} };
+  const shots = [];
+  let cars = 0;
+  const floor = { paint(_ctx, cameras) { shots.push(cameras.map(camera => camera(0, 0, 0))); return true; } };
+  const draw = (time, exposures) => drawDriveReplay(ctx, course, time, 'road', undefined, floor, 1,
+    { paint() { cars++; return true; } }, null, null, null, exposures);
+  draw(1.5, [-.01, 0, .01]);
+  assert.equal(cars, 1);
+  for (const time of [1.49, 1.5, 1.51]) draw(time);
+  const [blurred, ...sharp] = shots;
+  assert.deepEqual(blurred, sharp.map(([place]) => place));
+  assert.notDeepEqual(blurred[0], blurred[2]);
 });
 
 test('one later cut faces back, where the smoke is thickest and the road behind was filmed', () => {

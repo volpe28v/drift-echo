@@ -149,19 +149,19 @@ function createReplayCutaway(course, background, { carScale = 1, smoke = null } 
       const cut = cuts.find(({ start, end }) => time >= start && time < end);
       if (!cut) return false;
       const { width, height } = ctx.canvas;
-      if (scene.width !== width || scene.height !== height) {
-        scene.width = width;
-        scene.height = height;
+      // The floor and smoke are too soft to show more detail than this, and a phone cannot keep up at full size.
+      const scale = Math.min(1, 960 / Math.max(width, height));
+      const w = Math.round(width * scale), h = Math.round(height * scale);
+      if (scene.width !== w || scene.height !== h) {
+        scene.width = w;
+        scene.height = h;
       }
       // Average a few instants within the exposure so the passing road blurs like a real camera.
-      const exposures = 5;
+      drawDriveReplay(sceneContext, course, time, cut === rear ? 'rear' : 'road', undefined, floor,
+        carScale, car, puffs, null, backdrop, [-.01, -.005, 0, .005, .01]);
       ctx.save();
-      for (let i = 0; i < exposures; i++) {
-        drawDriveReplay(sceneContext, course, time + (i / (exposures - 1) - .5) / 50, cut === rear ? 'rear' : 'road', undefined, floor,
-          carScale, car, puffs, null, backdrop);
-        ctx.globalAlpha = 1 / (i + 1);
-        ctx.drawImage(scene, 0, 0);
-      }
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(scene, 0, 0, width, height);
       ctx.restore();
       paintFilmFrame(ctx, replayDriftAngleAt(course, time));
       return true;

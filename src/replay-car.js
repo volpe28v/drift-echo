@@ -283,6 +283,7 @@ function createReplayCar(model) {
     },
     paint(ctx, carPoint, { focal, near, reach, heading, paint, steer, distance, open, hidden, roll, pitch, smoke, light }) {
       if (gl.isContextLost()) return false;
+      if (hidden && !smoke.length) return true;
       const { width, height } = ctx.canvas;
       if (canvas.width !== width || canvas.height !== height) {
         canvas.width = width;

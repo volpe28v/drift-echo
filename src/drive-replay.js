@@ -741,8 +741,7 @@ function replayTrailAt(course, time) {
   return Math.atan2(z, x);
 }
 
-function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, car = null, smoke = null, look = null, backdrop = null) {
-  const { width, height } = ctx.canvas;
+function replayCameraAt(course, time, view, orbit, carScale, look, width, height) {
   const pose = replayPoseAt(course, time);
   const mount = replayMounts[view];
   const free = view === 'orbit';
@@ -768,7 +767,6 @@ function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, ca
   const pitchCos = Math.cos(pitch), pitchSin = Math.sin(pitch);
   // A portrait video keeps a similar lens instead of shrinking the road into a strip.
   const focal = mount ? mount.lens * Math.max(width, height * 1.1) : width * .77;
-  const near = .12, reach = 34;
 
   function camera(x, y, z) {
     const dx = x - eyeX, dz = z - eyeZ, dy = y - eyeHeight;
@@ -776,6 +774,16 @@ function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, ca
     const across = dz * forwardX - dx * forwardZ, up = dy * pitchCos + ahead * pitchSin;
     return [across * tiltCos + up * tiltSin, up * tiltCos - across * tiltSin, ahead * pitchCos - dy * pitchSin];
   }
+  return { camera, pose, eyeX, eyeHeight, eyeZ, yaw, tilt, tiltCos, tiltSin, pitch, focal };
+}
+
+// The floor averages the views at each of the `exposures`, in seconds around `time`, like an open shutter.
+function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, car = null, smoke = null, look = null, backdrop = null,
+  exposures = [0]) {
+  const { width, height } = ctx.canvas;
+  const near = .12, reach = 34;
+  const cameraAt = moment => replayCameraAt(course, moment, view, orbit, carScale, look, width, height);
+  const { camera, pose, eyeX, eyeHeight, eyeZ, yaw, tilt, tiltCos, tiltSin, pitch, focal } = cameraAt(time);
 
   function drawPath(vertices, closed) {
     ctx.beginPath();
@@ -845,7 +853,7 @@ function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, ca
 
   const garage = backdrop?.paintGround?.(ctx, camera, focal, near, [eyeX, eyeHeight, eyeZ]) ? backdrop : null;
   if (!garage) paintSurroundings(backdrop?.strip ? backdrop : null);
-  const textured = floor?.paint(ctx, camera, focal, near, reach);
+  const textured = floor?.paint(ctx, exposures.map(offset => offset ? cameraAt(time + offset).camera : camera), focal, near, reach);
   if (!textured) {
     const grid = 2;
     const gridX = Math.round(eyeX / grid) * grid, gridZ = Math.round(eyeZ / grid) * grid;
