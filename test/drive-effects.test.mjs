@@ -356,11 +356,16 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   assert.equal(decodes, 1);
   assert.equal(backgrounds, 1);
   assert.ok(saved.analysis && saved.background);
-  assert.equal(saved.effects.replayCarSize, 100);
+  assert.equal(saved.effects.replayCarSizeChosen, false);
   const size = first.element('replayCarSize');
+  size.value = '100';
+  size.oninput();
+  assert.equal(saved.effects.replayCarSizeChosen, false);
+  await size.onchange();
+  assert.equal(saved.effects.replayCarSize, 100);
+  assert.equal(saved.effects.replayCarSizeChosen, true);
   size.value = '75';
   size.oninput();
-  assert.equal(saved.effects.replayCarSize, 100);
   await size.onchange();
   assert.equal(saved.effects.replayCarSize, 75);
   assert.ok(saved.analysis && saved.background);
@@ -404,6 +409,15 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   await exportEdit(replay, replay.element('file').files[0]);
   assert.equal(decodes, 3);
   assert.equal(backgrounds, 1);
+
+  // Older edits hold only a size: 100% was the untouched default, anything else was chosen.
+  for (const [size, shown] of [[100, '自動 100%'], [80, '80%']]) {
+    delete saved.effects.replayCarSizeChosen;
+    saved.effects.replayCarSize = size;
+    await load(replay, 'renamed.mp4');
+    await replay.element('restoreEdit').onclick();
+    assert.equal(replay.element('replayCarSizeValue').textContent, shown);
+  }
 
   delete saved.effects.replayCarSize;
   delete saved.effects.onboardCuts;

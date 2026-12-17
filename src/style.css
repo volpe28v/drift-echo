@@ -502,7 +502,8 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
   font-variant-numeric: tabular-nums;
 }
 .driveReplayTransport input, .driveReplaySize input { width: 100%; margin: 0; }
-.driveReplaySize output { text-align: right; }
+.driveReplaySize { grid-template-columns: auto minmax(0, 1fr) 10ch; }
+.driveReplaySize output { text-align: right; white-space: nowrap; }
 @media (min-width: 760px) {
   .outputPlayback:has(.driveReplay[open]) {
     display: grid;

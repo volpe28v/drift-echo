@@ -546,6 +546,32 @@ function addReplayChassis(points) {
   });
 }
 
+// Seen at a slant, the top of the body lands on the floor farther from the camera than its wheels,
+// so a car pointing toward or away from the camera measures too long. Return by how much.
+function replayHeightStretch({ x, y, axis }, projection) {
+  const image = projection?.toImage(x, y);
+  const near = image && projection.toGround(image.x, image.y + 2), far = image && projection.toGround(image.x, image.y - 2);
+  const left = image && projection.toGround(image.x - 2, image.y), right = image && projection.toGround(image.x + 2, image.y);
+  if (!near || !far || !left || !right) return 1;
+  const awayX = far.x - near.x, awayY = far.y - near.y;
+  const depth = Math.hypot(awayX, awayY);
+  const squash = depth / Math.hypot(right.x - left.x, right.y - left.y);
+  const reach = Math.sqrt(Math.max(0, squash ** 2 - 1));
+  const facing = Math.abs(Math.cos(axis * replayRadians) * awayX + Math.sin(axis * replayRadians) * awayY) / depth;
+  const height = .15; // Of the bumpers and wing, in car lengths.
+  return 1 + height * reach * facing;
+}
+
+// The unit length comes from the one frame where the car was selected, which can be well off.
+// Take the size of the 3D car from how long the car measured over the whole drive instead.
+function measureReplayCarScale(samples, carLength, projection) {
+  const lengths = samples.map(sample => sample.angleObservation)
+    .filter(seen => Number.isFinite(seen?.axis) && seen.aspectRatio >= 1.25 && seen.length > 0)
+    .map(seen => seen.length / replayHeightStretch(seen, projection) / carLength).sort((a, b) => a - b);
+  if (lengths.length < 15) return 1;
+  return Math.max(.5, Math.min(1.5, Math.round(lengths[Math.floor(lengths.length / 2)] * 20) / 20));
+}
+
 function createReplayCourse(samples, projection, car, width, height, duration) {
   const { box, shape, heading } = car;
   const x = box.x + box.w / 2, y = box.y + box.h / 2;
@@ -609,7 +635,7 @@ function createReplayCourse(samples, projection, car, width, height, duration) {
   if (!path.length) return null;
   const cameraPoints = addReplayChassis(addReplayFollow(addReplayOnboardGaze(replayPoints)));
   const priorByTime = before && fillReplayHeadings(before) ? new Map(before.map(point => [point.t, point.heading])) : null;
-  return { points: cameraPoints, path, origin, carLength, projection,
+  return { points: cameraPoints, path, origin, carLength, projection, carScale: measureReplayCarScale(samples, carLength, projection),
     referenceReadings: matched?.readings ?? new Map(),
     before: priorByTime && cameraPoints.map(point => ({ ...point, heading: priorByTime.get(point.t) ?? point.heading })),
     duration: Math.max(previous.t, duration || 0),
@@ -893,6 +919,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
   const seatButtons = { onboard: driverSeat, road: roadSeat, wheel: wheelSeat, rear: rearSeat };
   const headingModes = { before: original, points: corrected };
   let loadCourse, course, context, frame, renderedAt, playLabel, background, floor, backdrop, car, smokeSettings, smoke;
+  let sizeChosen = false;
   let view = 'chase', seat = 'onboard', orbit, pointer, headingMode = 'points';
   // Where the rider has turned to look, relative to the seat. It swings back once released.
   const look = { yaw: 0, pitch: 0 };
@@ -1043,6 +1070,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
       setUiText(status, 'replayUnavailable');
       return;
     }
+    if (!sizeChosen) setCarSize(null);
     sync();
   };
 
@@ -1073,18 +1101,27 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
     sync();
   };
   function updateCarSize() {
-    const label = `${carSize.value}%`;
-    carSizeValue.textContent = label;
-    carSize.setAttribute('aria-valuetext', label);
+    bindUiText(carSizeValue, () => {
+      const label = sizeChosen ? `${carSize.value}%` : uiText('replayAutoCarSize', carSize.value);
+      carSizeValue.textContent = label;
+      carSize.setAttribute('aria-valuetext', label);
+    });
     paint(true);
   }
-  carSize.oninput = updateCarSize;
-  function setCarSize(value) {
-    const percent = Number(value);
-    carSize.value = String(percent >= 50 && percent <= 150 ? percent : 100);
+  carSize.oninput = () => {
+    sizeChosen = true;
+    updateCarSize();
+  };
+  function carScaleFor(drive) {
+    return sizeChosen ? Number(carSize.value) / 100 : drive?.carScale ?? 1;
+  }
+  // Without a size the user chose, follow the one measured in the video.
+  function setCarSize(percent) {
+    sizeChosen = percent >= 50 && percent <= 150;
+    carSize.value = String(sizeChosen ? percent : Math.round(carScaleFor(course) * 100));
     updateCarSize();
   }
-  setCarSize(100);
+  setCarSize(null);
   canvas.onpointerdown = event => {
     if (!(view === 'onboard' || (view === 'orbit' && orbit)) || pointer || event.button !== 0) return;
     returning = false;
@@ -1126,6 +1163,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
       background = sourceBackground;
       loadCourse = load;
       course = orbit = renderedAt = undefined;
+      if (!sizeChosen) setCarSize(null);
       panel.open = false;
       panel.hidden = !load;
       status.dataset.message = '';
@@ -1136,6 +1174,8 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
       setView('chase');
     },
     setCarSize,
+    carScaleFor,
+    isCarSizeChosen: () => sizeChosen,
     sync,
   };
 }

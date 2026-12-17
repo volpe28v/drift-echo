@@ -736,6 +736,32 @@ test('the floor image samples the same projection and scale used by the trajecto
   assert.equal(buildReplayFloorTexture(course, null), null);
 });
 
+test('the 3D car takes its size from the whole drive rather than the selected frame', () => {
+  const scaleFor = (length, { count = 90, aspectRatio = 1.6 } = {}) => createReplayCourse(
+    sampleDrive(circle, count).map((sample, i) => ({ ...sample,
+      angleObservation: { ...sample.angleObservation, aspectRatio, length: length(i) * car.shape.length } })),
+    null, car, 250, 220, 3).carScale;
+  assert.equal(scaleFor(() => .7), .7);
+  assert.equal(scaleFor(i => i % 5 ? .68 : 2.4), .7);
+  assert.equal(scaleFor(() => .2), .5);
+  assert.equal(scaleFor(() => 3), 1.5);
+  assert.equal(scaleFor(() => .7, { count: 12 }), 1);
+  assert.equal(scaleFor(() => .7, { aspectRatio: 1.1 }), 1);
+});
+
+test('a slanted camera does not make the 3D car longer', () => {
+  const measure = runInNewContext(source + '\nmeasureReplayCarScale', {});
+  // The floor looks half as deep as it is, so the camera looks down at 30 degrees.
+  const slanted = { toGround: (x, y) => ({ x, y: y * 2 }), toImage: (x, y) => ({ x, y: y / 2 }) };
+  const scaleFor = (axis, length, projection) => measure(Array.from({ length: 30 }, () => (
+    { angleObservation: { x: 50, y: 80, axis, length, aspectRatio: 1.6 } })), 100, projection);
+  const stretched = 100 * (1 + .15 * Math.sqrt(3));
+  assert.equal(scaleFor(90, stretched, slanted), 1);
+  assert.equal(scaleFor(0, 100, slanted), 1);
+  assert.equal(scaleFor(90, stretched, null), 1.25);
+  assert.equal(scaleFor(90, 100, { ...slanted, toImage: () => null }), 1);
+});
+
 test('the sky settles into one flat ground color at the horizon', () => {
   const createElement = () => ({ getContext: () => ({
     drawImage() {}, translate() {}, scale() {}, putImageData() {},
@@ -770,7 +796,7 @@ test('the viewer surrounds the floor with colors from the current video', () => 
     createReplayBackdrop = background => 'blurred ' + background;
     createReplayCar = () => null;
     drawDriveReplay = (...args) => drawn.push(args.at(-1));
-    createDriveReplayViewer`, { drawn, setUiText() {}, formatTimelineTime: String, cancelAnimationFrame() {} });
+    createDriveReplayViewer`, { drawn, setUiText() {}, bindUiText() {}, formatTimelineTime: String, cancelAnimationFrame() {} });
   const control = () => ({ dataset: {}, classList: { toggle() {} }, setAttribute() {}, removeAttribute() {} });
   const panel = control();
   const names = ['onboard', 'chase', 'orbitButton', 'orbitHelp', 'seats', 'driverSeat', 'roadSeat', 'wheelSeat', 'rearSeat',
@@ -795,6 +821,8 @@ test('the viewer follows the completed video clock from both sets of controls', 
     requestAnimationFrame(callback) { pendingFrame = callback; return 1; },
     cancelAnimationFrame() { pendingFrame = undefined; },
     setUiText(element, key) { element.textContent = key; },
+    bindUiText: (_element, render) => render(),
+    uiText: (_key, value) => `auto ${value}%`,
     formatTimelineTime: String,
   });
   const control = () => ({
@@ -819,7 +847,7 @@ test('the viewer follows the completed video clock from both sets of controls', 
   panel.open = true;
   panel.ontoggle();
   const openingView = [...marks];
-  assert.equal(carSizeValue.textContent, '100%');
+  assert.equal(carSizeValue.textContent, 'auto 100%');
   carSize.value = '65';
   carSize.oninput();
   assert.equal(carSize['aria-valuetext'], '65%');
@@ -903,4 +931,24 @@ test('the viewer follows the completed video clock from both sets of controls', 
   viewer.setCarSize(70);
   viewer.setCourse(() => course);
   assert.equal(carSizeValue.textContent, '70%');
+
+  // A size nobody chose follows each video's own measurement, in the viewer and in the onboard shots.
+  const open = drive => {
+    viewer.setCourse(() => drive);
+    panel.open = true;
+    panel.ontoggle();
+  };
+  viewer.setCarSize(null);
+  open({ ...course, carScale: .8 });
+  assert.equal(carSizeValue.textContent, 'auto 80%');
+  assert.equal(viewer.carScaleFor({ carScale: .65 }), .65);
+  open({ ...course, carScale: .65 });
+  assert.equal(carSize.value, '65');
+  assert.equal(viewer.isCarSizeChosen(), false);
+  carSize.value = '90';
+  carSize.oninput();
+  assert.equal(viewer.isCarSizeChosen(), true);
+  assert.equal(viewer.carScaleFor({ carScale: .65 }), .9);
+  open({ ...course, carScale: .8 });
+  assert.equal(carSizeValue.textContent, '90%');
 });

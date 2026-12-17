@@ -529,7 +529,7 @@ $('file').onchange = async event => {
   selectionGesture = roi = null;
   pendingCarSelection = selectionPointerRelease = null;
   resetOutput();
-  driveReplayViewer.setCarSize(100);
+  driveReplayViewer.setCarSize(null);
   ready();
   setUiText($('saveStatus'), '');
   setUiText($('progress'), '');
@@ -1259,6 +1259,7 @@ function readEditEffects() {
     autoZoom: isAutoZoomEnabled(),
     onboardCuts: $('onboardCuts').checked,
     replayCarSize: Number($('replayCarSize').value),
+    replayCarSizeChosen: driveReplayViewer.isCarSizeChosen(),
     sliders: Object.fromEntries(editEffectSliders.map(id => [id, $(id).value])),
   };
 }
@@ -1275,7 +1276,9 @@ function applyEditEffects(effects) {
   }
   $('autoZoom').checked = effects.autoZoom;
   $('onboardCuts').checked = effects.onboardCuts ?? false;
-  driveReplayViewer.setCarSize(effects.replayCarSize);
+  // Edits saved before sizes were measured count as chosen only if moved from 100%.
+  const sizeChosen = effects.replayCarSizeChosen ?? effects.replayCarSize !== 100;
+  driveReplayViewer.setCarSize(sizeChosen ? effects.replayCarSize : null);
   selectVisualMode(effects.mode);
 }
 $('png').onclick=()=>{let c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;let z=c.getContext('2d');z.drawImage(v,0,0);paintAfterimages(z,v.currentTime);download(new Promise(r=>c.toBlob(r,'image/png')),'drift-afterimage.png')};
@@ -1716,9 +1719,10 @@ function saveFinishedEdit(edit) {
 $('replayCarSize').onchange = () => {
   const edit = activeEdit;
   const replayCarSize = Number($('replayCarSize').value);
-  if (!edit?.finished || edit.finished.effects.replayCarSize === replayCarSize) return;
+  const previous = edit?.finished?.effects;
+  if (!previous || (previous.replayCarSizeChosen && previous.replayCarSize === replayCarSize)) return;
   edit.finished = { ...edit.finished,
-    effects: { ...edit.finished.effects, replayCarSize } };
+    effects: { ...previous, replayCarSize, replayCarSizeChosen: true } };
   return saveFinishedEdit(edit);
 };
 
@@ -1899,7 +1903,7 @@ async function exportFrameByFrame(originalFile) {
     $('onboardCuts').disabled = true;
     if ($('onboardCuts').checked) {
       cutaway = createReplayCutaway(driveTrack?.replayCourse, backgroundFrame,
-        { carScale: Number($('replayCarSize').value) / 100, smoke: replaySmokeSettings() });
+        { carScale: driveReplayViewer.carScaleFor(driveTrack?.replayCourse), smoke: replaySmokeSettings() });
     }
     const renderer = createDriveFrameRenderer(timeline, cutaway);
     let outputIndex = 0;
