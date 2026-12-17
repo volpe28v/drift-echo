@@ -535,9 +535,16 @@ test('the road view hides the car, and looking around turns the camera in its se
   }
 });
 
+// Slides a whole lap apart share a corner.
+const lap = (t, seconds) => {
+  const turn = 2 * Math.PI * t / seconds;
+  return { x: 125 + 80 * Math.cos(turn), y: 110 + 80 * Math.sin(turn),
+    dx: -80 * Math.sin(turn), dy: 80 * Math.cos(turn) };
+};
+
 test('onboard cuts land on separate slides and stay clear of the start, the end, and lost tracking', () => {
   const run = (drift, skip = () => false) => createReplayCourse(
-    sampleDrive(t => ({ ...circle(t), drift: drift(t) }), 900).filter(sample => !skip(sample.t)), null, car, 250, 220, 30);
+    sampleDrive(t => ({ ...lap(t, 13), drift: drift(t) }), 900).filter(sample => !skip(sample.t)), null, car, 250, 220, 30);
   const slides = [6, 15, 24];
   const near = t => slides.some(slide => Math.abs(t - slide) < 1.2);
   const cuts = planReplayCuts(run(t => near(t) ? 45 : 0));
@@ -554,25 +561,31 @@ test('onboard cuts land on separate slides and stay clear of the start, the end,
   assert.equal(createReplayCutaway(null, null), null);
 });
 
-test('onboard cuts visit different corners and repeat one only when the rest is far weaker', () => {
-  // Slides a whole lap apart share a corner.
-  const lap = (t, seconds) => {
-    const turn = 2 * Math.PI * t / seconds;
-    return { x: 125 + 80 * Math.cos(turn), y: 110 + 80 * Math.sin(turn),
-      dx: -80 * Math.sin(turn), dy: 80 * Math.cos(turn) };
-  };
-  const plan = (slides, seconds) => planReplayCuts(createReplayCourse(sampleDrive(t => ({
-    ...lap(t, seconds), drift: slides.find(([at]) => Math.abs(t - at) < 1.2)?.[1] ?? 0,
-  }), 900), null, car, 250, 220, 30)).map(cut => (cut.start + cut.end) / 2);
+test('onboard cuts visit different corners, drop repeats, and skip jumps and unfilmed floor', () => {
+  const plan = (slides, seconds, { jump = null, background = null } = {}) => planReplayCuts(createReplayCourse(sampleDrive(t => {
+    const shape = lap(t, seconds);
+    if (jump) shape.x += 120 * Math.max(0, 1 - Math.abs(t - jump) / .2);
+    return { ...shape, drift: slides.find(([at]) => Math.abs(t - at) < 1.2)?.[1] ?? 0 };
+  }, 900), null, car, 250, 220, 30), background).map(cut => (cut.start + cut.end) / 2);
   const closeTo = (centers, expected) => {
-    assert.equal(centers.length, expected.length);
+    assert.equal(centers.length, expected.length, `${centers}`);
     for (const [i, center] of centers.entries()) assert.ok(Math.abs(center - expected[i]) < 1, `${centers}`);
   };
   // The strongest three are 5, 15, and 25 seconds, all in one corner.
   closeTo(plan([[5, 50], [12, 35], [15, 45], [18, 35], [25, 45]], 10), [5, 12, 18]);
-  closeTo(plan([[5, 50], [15, 50], [25, 50]], 10), [5, 15, 25]);
+  closeTo(plan([[5, 45], [15, 50], [25, 45]], 10), [15]);
   // The strongest slide, at 8 seconds, is too close to 4.5 but comes round again at 22.
   closeTo(plan([[4.5, 40], [8, 50], [13.5, 45], [22, 45]], 14), [4.5, 13.5, 22]);
+  closeTo(plan([[6, 50], [15, 50], [24, 50]], 13), [6, 15, 24]);
+  // A jump adds speed and angle that were never driven.
+  const jumped = plan([[6, 50], [24, 50]], 13, { jump: 15 });
+  assert.ok(jumped.length >= 2 && jumped.every(center => Math.abs(center - 15) > 1.2), `${jumped}`);
+  // Only the left of the course was filmed, so the slides on the right would look at blank floor.
+  const filmed = plan([[6, 50], [15, 50], [24, 50]], 13, { background: { W: 280, H: 440, scale: 2 } });
+  assert.ok(Math.abs(filmed[0] - 6) < 1, `${filmed}`);
+  assert.ok(filmed.every(center => Math.abs(center - 15) > 1 && Math.abs(center - 24) > 1), `${filmed}`);
+  // Nothing else is worth showing, so the other places stay empty.
+  closeTo(plan([[6, 50]], 13), [6]);
 });
 
 test('the onboard cut shows the measured drift angle inside the bars in either orientation', () => {
