@@ -913,7 +913,7 @@ function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, ca
 }
 
 function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, orbitHelp, seats, driverSeat, roadSeat, wheelSeat, rearSeat,
-  original, corrected, rotationComparison, play, seek, timeLabel, carSize, carSizeValue, realColor, realColorStatus,
+  original, corrected, rotationComparison, play, seek, timeLabel, carSize, carSizeValue, carType, realColor, realColorStatus,
   status, video, driveStart }) {
   const views = { chase, onboard, orbit: orbitButton };
   const seatButtons = { onboard: driverSeat, road: roadSeat, wheel: wheelSeat, rear: rearSeat };
@@ -1044,6 +1044,26 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
     paint(true);
   }
 
+  const carModel = () => replayCarTypes[carType.value] ?? replayCarModel;
+
+  function showCarType() {
+    if (!car) return;
+    car.dispose();
+    car = createReplayCar(carModel());
+    // The colors were fitted to the outline of the previous shape.
+    livery = undefined;
+    realColor.disabled = !car;
+    setUiText(realColorStatus, '');
+    paint(true);
+    applyLivery();
+  }
+  function setCarType(name) {
+    const known = Object.hasOwn(replayCarTypes, name) ? name : 'sedan';
+    if (carType.value === known) return;
+    carType.value = known;
+    showCarType();
+  }
+
   // Read the colors only once someone asks for them, since that seeks through the source again.
   async function applyLivery() {
     const painted = car;
@@ -1058,7 +1078,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
       const reading = livery = { image: undefined };
       setUiText(realColorStatus, 'replayReadingColor');
       try {
-        reading.image = await readLivery?.() ?? null;
+        reading.image = await readLivery?.(carModel()) ?? null;
       } catch (error) {
         if (livery === reading) console.warn('Could not read the car colors:', error);
         reading.image = null;
@@ -1084,13 +1104,13 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
       floor = createReplayFloor(course, background);
       backdrop = floor && createReplayBackdrop(background);
     }
-    if (available && !car) car = createReplayCar(replayCarModel);
+    if (available && !car) car = createReplayCar(carModel());
     if (available && smokeSettings && !smoke) smoke = createReplaySmoke(course, smokeSettings);
     if (available) setUiText(corrected, 'replayAfterReference');
     canvas.hidden = !available;
     play.disabled = !available;
     carSize.disabled = !available;
-    realColor.disabled = !available || !car;
+    carType.disabled = realColor.disabled = !available || !car;
     for (const button of [...Object.values(views), ...Object.values(seatButtons)]) button.disabled = !available;
     if (!available) {
       seek.disabled = true;
@@ -1209,6 +1229,8 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
       setView('chase');
     },
     setCarSize,
+    setCarType,
+    showCarType,
     setRealColor,
     showLivery: applyLivery,
     carScaleFor,

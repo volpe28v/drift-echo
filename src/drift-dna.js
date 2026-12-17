@@ -27,7 +27,7 @@ const driveReplayViewer = createDriveReplayViewer({
   original: $('replayBeforeRotation'), corrected: $('replayAfterRotation'), rotationComparison: $('replayRotationComparison'),
   play: $('replayPlay'), seek: $('replaySeek'), timeLabel: $('replayTime'), status: $('replayStatus'),
   carSize: $('replayCarSize'), carSizeValue: $('replayCarSizeValue'),
-  realColor: $('replayRealColor'), realColorStatus: $('replayRealColorStatus'),
+  carType: $('replayCarType'), realColor: $('replayRealColor'), realColorStatus: $('replayRealColorStatus'),
   video: outputVideo, driveStart: () => outputDriveStart,
 });
 const outputVectors = $('outputVectors');
@@ -532,6 +532,7 @@ $('file').onchange = async event => {
   pendingCarSelection = selectionPointerRelease = null;
   resetOutput();
   driveReplayViewer.setCarSize(null);
+  driveReplayViewer.setCarType('sedan');
   driveReplayViewer.setRealColor(false);
   ready();
   setUiText($('saveStatus'), '');
@@ -1263,6 +1264,7 @@ function readEditEffects() {
     onboardCuts: $('onboardCuts').checked,
     replayCarSize: Number($('replayCarSize').value),
     replayCarSizeChosen: driveReplayViewer.isCarSizeChosen(),
+    replayCarType: $('replayCarType').value,
     replayRealColor: $('replayRealColor').checked,
     sliders: Object.fromEntries(editEffectSliders.map(id => [id, $(id).value])),
   };
@@ -1283,6 +1285,7 @@ function applyEditEffects(effects) {
   // Edits saved before sizes were measured count as chosen only if moved from 100%.
   const sizeChosen = effects.replayCarSizeChosen ?? effects.replayCarSize !== 100;
   driveReplayViewer.setCarSize(sizeChosen ? effects.replayCarSize : null);
+  driveReplayViewer.setCarType(effects.replayCarType);
   driveReplayViewer.setRealColor(effects.replayRealColor ?? false);
   selectVisualMode(effects.mode);
 }
@@ -1333,15 +1336,17 @@ function showOutputPreview() {
     };
     const file = activeEdit?.file, background = cachedBackground?.frame, tilt = Number($('groundAngle').value);
     const { signal } = videoSource;
-    const loadLivery = () => {
+    const loadLivery = model => {
       const drive = loadCourse();
       if (!file || !drive) return null;
-      if (!replayLiveries.has(drive)) {
-        const reading = readReplayLivery({ file, samples, course: drive, projection, tilt, background, model: replayCarModel, signal });
-        replayLiveries.set(drive, reading);
-        reading.catch(() => replayLiveries.delete(drive));
+      if (!replayLiveries.has(drive)) replayLiveries.set(drive, new Map());
+      const readings = replayLiveries.get(drive);
+      if (!readings.has(model)) {
+        const reading = readReplayLivery({ file, samples, course: drive, projection, tilt, background, model, signal });
+        readings.set(model, reading);
+        reading.catch(() => readings.delete(model));
       }
-      return replayLiveries.get(drive);
+      return readings.get(model);
     };
     driveReplayViewer.setCourse(loadCourse, background, replaySmokeSettings(), loadLivery);
   }
@@ -1743,6 +1748,10 @@ function saveReplayChoice(choice) {
 
 $('replayCarSize').onchange = () =>
   saveReplayChoice({ replayCarSize: Number($('replayCarSize').value), replayCarSizeChosen: true });
+$('replayCarType').onchange = event => {
+  driveReplayViewer.showCarType();
+  return saveReplayChoice({ replayCarType: event.target.value });
+};
 $('replayRealColor').onchange = event => {
   driveReplayViewer.showLivery();
   return saveReplayChoice({ replayRealColor: event.target.checked });

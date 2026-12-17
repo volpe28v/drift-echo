@@ -3,10 +3,10 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 
-const source = ['car-tracking.js', 'perspective.js', 'drift-analysis.js', 'replay-floor.js', 'replay-car-model.js', 'replay-livery.js', 'replay-car.js', 'replay-smoke.js', 'drive-replay.js', 'replay-cuts.js']
+const source = ['car-tracking.js', 'perspective.js', 'drift-analysis.js', 'replay-floor.js', 'replay-car-model.js', 'replay-car-types.js', 'replay-livery.js', 'replay-car.js', 'replay-smoke.js', 'drive-replay.js', 'replay-cuts.js']
   .map(name => readFileSync(new URL('../src/' + name, import.meta.url), 'utf8')).join('\n');
-const { createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarModel, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut } = runInNewContext(
-  source + '\n({ createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarModel, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut });',
+const { createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut } = runInNewContext(
+  source + '\n({ createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut });',
 );
 const car = { box: { x: 0, y: 0, w: 20, h: 10 }, shape: { length: 20, breadth: 10 }, heading: 0 };
 const samples = [
@@ -675,24 +675,27 @@ test('tire smoke follows the drift setting, stays put for a seek, and leaves the
   assert.equal(replaySmokeAt(smoke, 2, (x, y, z) => [x, y, z - 50], 1).length, 0);
 });
 
-test('the bundled car model stands on the ground with unit length and valid mesh data', () => {
-  const read = ({ vertices, indices }) => {
-    const data = Buffer.from(vertices, 'base64'), order = Buffer.from(indices, 'base64');
-    const points = Array.from({ length: data.length / 10 }, (_, i) => ({
-      at: [0, 2, 4].map(offset => data.readInt16LE(i * 10 + offset) / replayCarModel.positionScale),
-      normal: Math.hypot(...[6, 7, 8].map(offset => data.readInt8(i * 10 + offset) / 127)), material: data[i * 10 + 9] }));
-    for (let i = 0; i < order.length; i += 2) assert.ok(order.readUInt16LE(i) < points.length);
-    assert.equal(order.length % 6, 0);
-    assert.ok(points.every(point => Math.abs(point.normal - 1) < .02));
-    return { points, range: axis => [Math.min(...points.map(p => p.at[axis])), Math.max(...points.map(p => p.at[axis]))] };
-  };
-  const body = read(replayCarModel.body), wheel = read(replayCarModel.wheel);
-  const [back, front] = body.range(0);
-  assert.ok(back > -.52 && back < -.49 && front > .49 && front < .52);
-  assert.ok(body.range(1)[0] > 0 && body.range(1)[1] < .32);
-  assert.ok(Math.abs(wheel.range(1)[1] - replayCarModel.wheelRadius) < .001);
-  assert.deepEqual([...new Set(body.points.map(p => p.material))].sort(), [0, 1, 2, 3, 4, 5]);
-  assert.deepEqual([...new Set(wheel.points.map(p => p.material))].sort(), [6, 7]);
+test('every car type stands on the ground with unit length and valid mesh data', () => {
+  assert.deepEqual(Object.keys(replayCarTypes), ['sedan', 'corvette', 'supra', 'silvia', 'yaris']);
+  for (const model of Object.values(replayCarTypes)) {
+    const read = ({ vertices, indices }) => {
+      const data = Buffer.from(vertices, 'base64'), order = Buffer.from(indices, 'base64');
+      const points = Array.from({ length: data.length / 10 }, (_, i) => ({
+        at: [0, 2, 4].map(offset => data.readInt16LE(i * 10 + offset) / model.positionScale),
+        normal: Math.hypot(...[6, 7, 8].map(offset => data.readInt8(i * 10 + offset) / 127)), material: data[i * 10 + 9] }));
+      for (let i = 0; i < order.length; i += 2) assert.ok(order.readUInt16LE(i) < points.length);
+      assert.equal(order.length % 6, 0);
+      assert.ok(points.every(point => Math.abs(point.normal - 1) < .02));
+      return { points, range: axis => [Math.min(...points.map(p => p.at[axis])), Math.max(...points.map(p => p.at[axis]))] };
+    };
+    const body = read(model.body), wheel = read(model.wheel);
+    const [back, front] = body.range(0);
+    assert.ok(back > -.52 && back < -.49 && front > .49 && front < .52);
+    assert.ok(body.range(1)[0] > 0 && body.range(1)[1] < .36);
+    assert.ok(Math.abs(wheel.range(1)[1] - model.wheelRadius) < .001);
+    assert.deepEqual([...new Set(body.points.map(p => p.material))].sort(), [0, 1, 2, 3, 4, 5]);
+    assert.deepEqual([...new Set(wheel.points.map(p => p.material))].sort(), [6, 7]);
+  }
 });
 
 test('replay paint uses the masked car color and keeps light monochrome cars neutral', () => {
@@ -800,7 +803,7 @@ test('the viewer surrounds the floor with colors from the current video', () => 
   const control = () => ({ dataset: {}, classList: { toggle() {} }, setAttribute() {}, removeAttribute() {} });
   const panel = control();
   const names = ['onboard', 'chase', 'orbitButton', 'orbitHelp', 'seats', 'driverSeat', 'roadSeat', 'wheelSeat', 'rearSeat',
-    'original', 'corrected', 'rotationComparison', 'play', 'seek', 'timeLabel', 'carSize', 'carSizeValue', 'realColor', 'realColorStatus', 'status'];
+    'original', 'corrected', 'rotationComparison', 'play', 'seek', 'timeLabel', 'carSize', 'carSizeValue', 'carType', 'realColor', 'realColorStatus', 'status'];
   const viewer = viewerFactory({ ...Object.fromEntries(names.map(name => [name, control()])), panel,
     canvas: { ...control(), width: 800, height: 450, getContext: () => ({}) },
     video: { currentTime: 1, duration: 3, paused: true, ended: false }, driveStart: () => 0 });
@@ -891,17 +894,17 @@ test('livery frames avoid the moments where the front and rear swapped', () => {
 });
 
 test('the real colors are read once when asked for and can be turned off again', async () => {
-  const shown = [], warnings = [];
+  const shown = [], disposed = [], warnings = [];
   const viewerFactory = runInNewContext(source + `
     createReplayFloor = () => null;
-    createReplayCar = () => ({ setLivery: image => shown.push(image), dispose() {} });
+    createReplayCar = model => ({ setLivery: image => shown.push(image), dispose() { disposed.push(model); } });
     drawDriveReplay = () => {};
-    createDriveReplayViewer`, { shown, console: { warn: (...args) => warnings.push(args) }, bindUiText() {}, formatTimelineTime: String,
+    createDriveReplayViewer`, { shown, disposed, console: { warn: (...args) => warnings.push(args) }, bindUiText() {}, formatTimelineTime: String,
     cancelAnimationFrame() {}, setUiText(element, key) { element.textContent = key; } });
   const control = () => ({ dataset: {}, classList: { toggle() {} }, setAttribute() {}, removeAttribute() {} });
   const controls = new Proxy({}, { get: (made, name) => made[name] ??= control() });
   const names = ['onboard', 'chase', 'orbitButton', 'orbitHelp', 'seats', 'driverSeat', 'roadSeat', 'wheelSeat', 'rearSeat', 'original',
-    'corrected', 'rotationComparison', 'play', 'seek', 'timeLabel', 'carSize', 'carSizeValue', 'realColor', 'realColorStatus', 'status', 'panel'];
+    'corrected', 'rotationComparison', 'play', 'seek', 'timeLabel', 'carSize', 'carSizeValue', 'carType', 'realColor', 'realColorStatus', 'status', 'panel'];
   const viewer = viewerFactory({ ...Object.fromEntries(names.map(name => [name, controls[name]])),
     canvas: { ...control(), width: 800, height: 450, getContext: () => ({}) },
     video: { currentTime: 1, duration: 3, paused: true, ended: false }, driveStart: () => 0 });
@@ -925,6 +928,27 @@ test('the real colors are read once when asked for and can be turned off again',
   viewer.setRealColor(true);
   assert.equal(shown.at(-1), 'colors');
   assert.equal(reads, 1);
+
+  // Another shape has another outline, so its colors are read again, and late ones for the old shape are ignored.
+  const models = [];
+  open(model => { models.push(model); return new Promise(resolve => { finish = resolve; }); });
+  const sedanColors = finish;
+  disposed.length = 0;
+  viewer.setCarType('yaris');
+  assert.equal(controls.carType.value, 'yaris');
+  assert.deepEqual(disposed, [models[0]]);
+  assert.equal(models.length, 2);
+  assert.notEqual(models[1], models[0]);
+  sedanColors('sedan colors');
+  await new Promise(setImmediate);
+  assert.equal(shown.at(-1), null);
+  finish('yaris colors');
+  await new Promise(setImmediate);
+  assert.equal(shown.at(-1), 'yaris colors');
+  viewer.setCarType('no such car');
+  assert.equal(controls.carType.value, 'sedan');
+  finish(null);
+  await new Promise(setImmediate);
 
   // Colors that arrive after another video was opened belong to the old car.
   open(() => new Promise(resolve => { finish = resolve; }));
@@ -967,7 +991,7 @@ test('the viewer follows the completed video clock from both sets of controls', 
   const seats = control(), driverSeat = control(), roadSeat = control(), wheelSeat = control(), rearSeat = control();
   const viewer = viewerFactory({ panel, canvas, onboard, chase, orbitButton, orbitHelp, seats, driverSeat, roadSeat, wheelSeat, rearSeat,
     original: control(), corrected: control(), rotationComparison: control(), play, seek, timeLabel: control(), carSize, carSizeValue,
-    realColor: control(), realColorStatus: control(),
+    carType: control(), realColor: control(), realColorStatus: control(),
     status: control(), video, driveStart: () => .9 });
   viewer.setCourse(() => course);
   panel.open = true;

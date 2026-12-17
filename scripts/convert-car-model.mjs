@@ -1,13 +1,11 @@
 // Converts SportsCar.obj from https://github.com/volpe28v/EndlessCar into src/replay-car-model.js.
 // Usage: node scripts/convert-car-model.mjs path/to/SportsCar.obj
 import { readFile, writeFile } from 'node:fs/promises';
+import { createCarBody, materials, pack, positionScale } from './car-mesh.mjs';
 
-const materials = { paint: 0, trim: 1, glass: 2, plate: 3, headlight: 4, taillight: 5, tire: 6, rim: 7 };
 const bodyMaterials = { Orange: 'paint', DarkOrange: 'trim', Windows: 'glass', Grey: 'plate',
   Headlights: 'headlight', TailLights: 'taillight' };
 const wheelMaterials = { Black: 'tire', Grey: 'rim' };
-const crease = Math.cos(38 * Math.PI / 180);
-const positionScale = 40000;
 
 const positions = [], body = [], wheel = [];
 let object = '', material = '';
@@ -49,35 +47,7 @@ for (const face of wheel) {
 }
 for (const face of body) face.corners = face.corners.map(([along, up, across]) => [along, up - drop, across]);
 
-function addBox(id, center, size, { pitch = 0, taper = 1 } = {}) {
-  const corner = (a, u, c) => {
-    const along = a * size[0] / 2, up = u * size[1] / 2 * (a < 0 ? taper : 1);
-    return [center[0] + along * Math.cos(pitch) - up * Math.sin(pitch),
-      center[1] + along * Math.sin(pitch) + up * Math.cos(pitch), center[2] + c * size[2] / 2];
-  };
-  for (let axis = 0; axis < 3; axis++) {
-    for (const side of [-1, 1]) {
-      const quad = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([m, n]) => {
-        const at = [];
-        at[axis] = side;
-        at[(axis + 1) % 3] = m * side;
-        at[(axis + 2) % 3] = n;
-        return corner(...at);
-      });
-      body.push({ corners: [quad[0], quad[1], quad[2]], id }, { corners: [quad[0], quad[2], quad[3]], id });
-    }
-  }
-}
-function addSlab(id, outline, bottom, top) {
-  const at = ([along, across], up) => [along, up, across];
-  for (let i = 0; i < outline.length; i++) {
-    const a = outline[i], b = outline[(i + 1) % outline.length];
-    body.push({ corners: [at(a, bottom), at(b, bottom), at(b, top)], id }, { corners: [at(a, bottom), at(b, top), at(a, top)], id });
-    if (i === 0 || i === outline.length - 1) continue;
-    body.push({ corners: [at(outline[0], top), at(a, top), at(b, top)], id },
-      { corners: [at(outline[0], bottom), at(b, bottom), at(a, bottom)], id });
-  }
-}
+const { addBox, addSlab } = createCarBody(body);
 const { trim } = materials;
 // Drift parts: a GT wing, front splitter, side skirts and a finned rear diffuser.
 addBox(trim, [-.445, .272, 0], [.078, .009, .365], { pitch: -.13, taper: .35 });
@@ -92,50 +62,6 @@ const lip = [[.40, .190], [.450, .186], [.478, .160], [.496, .115], [.506, .055]
 addSlab(trim, [...lip, ...lip.map(([along, across]) => [along, -across]).reverse()], .030, .039);
 addBox(trim, [-.445, .048, 0], [.070, .009, .250], { pitch: -.25 });
 for (const across of [-.10, -.05, 0, .05, .10]) addBox(trim, [-.448, .044, across], [.060, .022, .004]);
-
-function pack(faces) {
-  const around = new Map();
-  const key = point => point.map(value => Math.round(value * positionScale)).join();
-  const solid = faces.filter(face => {
-    const [a, b, c] = face.corners;
-    const u = b.map((value, i) => value - a[i]), v = c.map((value, i) => value - a[i]);
-    face.area = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
-    const size = Math.hypot(...face.area);
-    if (size < 1e-9) return false;
-    face.normal = face.area.map(value => value / size);
-    for (const point of face.corners) around.set(key(point), [...(around.get(key(point)) ?? []), face]);
-    return true;
-  });
-  const vertices = [], indices = [], known = new Map();
-  for (const face of solid) {
-    for (const point of face.corners) {
-      const normal = [0, 0, 0];
-      for (const other of around.get(key(point))) {
-        // Round gentle bends, but keep the panel edges and the glass outline crisp.
-        if (other.normal.reduce((sum, value, i) => sum + value * face.normal[i], 0) < crease) continue;
-        for (let i = 0; i < 3; i++) normal[i] += other.area[i];
-      }
-      const size = Math.hypot(...normal);
-      const vertex = [...point.map(value => Math.round(value * positionScale)),
-        ...normal.map(value => Math.round(value / size * 127)), face.id];
-      const name = vertex.join();
-      if (!known.has(name)) {
-        known.set(name, vertices.length);
-        vertices.push(vertex);
-      }
-      indices.push(known.get(name));
-    }
-  }
-  const buffer = Buffer.alloc(vertices.length * 10);
-  for (const [i, vertex] of vertices.entries()) {
-    for (let j = 0; j < 3; j++) {
-      buffer.writeInt16LE(vertex[j], i * 10 + j * 2);
-      buffer.writeInt8(vertex[j + 3], i * 10 + 6 + j);
-    }
-    buffer.writeUInt8(vertex[6], i * 10 + 9);
-  }
-  return { vertices: buffer.toString('base64'), indices: Buffer.from(new Uint16Array(indices).buffer).toString('base64') };
-}
 
 const rearAxle = (-1.255 - middle) * scale, round = value => Number(value.toFixed(5));
 const model = {

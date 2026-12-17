@@ -22,7 +22,8 @@ const driftAnalysisSource = readFileSync(new URL('../src/drift-analysis.js', imp
 const carRotationSource = readFileSync(new URL('../src/car-rotation.js', import.meta.url), 'utf8');
 const i18nSource = readFileSync(new URL('../src/i18n.js', import.meta.url), 'utf8');
 const replayFloorSource = readFileSync(new URL('../src/replay-floor.js', import.meta.url), 'utf8');
-const driveReplaySource = readFileSync(new URL('../src/drive-replay.js', import.meta.url), 'utf8');
+const driveReplaySource = ['replay-car-model.js', 'replay-car-types.js', 'drive-replay.js']
+  .map(name => readFileSync(new URL(`../src/${name}`, import.meta.url), 'utf8')).join('\n');
 const replayCutsSource = readFileSync(new URL('../src/replay-cuts.js', import.meta.url), 'utf8');
 const cameraTimelineSource = readFileSync(new URL('../src/camera-timeline.js', import.meta.url), 'utf8');
 const introCardSource = readFileSync(new URL('../src/intro-card.js', import.meta.url), 'utf8');
@@ -373,6 +374,10 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   realColor.checked = true;
   await realColor.onchange({ target: realColor });
   assert.equal(saved.effects.replayRealColor, true);
+  const carType = first.element('replayCarType');
+  carType.value = 'yaris';
+  await carType.onchange({ target: carType });
+  assert.equal(saved.effects.replayCarType, 'yaris');
   assert.ok(saved.analysis && saved.background);
 
   const replay = openApp();
@@ -390,6 +395,7 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   assert.equal(replay.element('onboardCuts').checked, true);
   assert.equal(replay.element('replayCarSize').value, '75');
   assert.equal(replay.element('replayRealColor').checked, true);
+  assert.equal(replay.element('replayCarType').value, 'yaris');
   assert.equal(replay.element('analyze').disabled, false);
   replay.element('strobeTab').onclick();
   const restored = await exportEdit(replay, renamed);
@@ -410,6 +416,7 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   assert.equal(replay.element('visualMode').value, 'auto');
   assert.equal(replay.element('replayCarSize').value, '100');
   assert.equal(replay.element('replayRealColor').checked, false);
+  assert.equal(replay.element('replayCarType').value, 'sedan');
   assert.equal(replay.element('analyze').disabled, true);
   chooseCar(replay);
   setTilt(replay, 32);
@@ -429,6 +436,7 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   delete saved.effects.replayCarSize;
   delete saved.effects.onboardCuts;
   delete saved.effects.replayRealColor;
+  delete saved.effects.replayCarType;
   await load(replay, 'renamed.mp4');
   await replay.element('restoreEdit').onclick();
   assert.equal(replay.element('replayCarSize').value, '100');

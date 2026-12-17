@@ -329,7 +329,7 @@ function createReplayCar(model) {
       gl.uniform1f(car.at('liveried'), liveried ? 1 : 0);
       gl.uniform3f(car.at('liveryReach'), liveryReach.along, liveryReach.across, liveryReach.up);
       gl.uniform2f(car.at('liverySplit'), liveryTop.height, liveryTop.height + liverySide.height);
-      gl.uniform1f(car.at('ceiling'), open ? replayCarBeltline : 2);
+      gl.uniform1f(car.at('ceiling'), open ? model.beltline ?? replayCarBeltline : 2);
       const rollCos = Math.cos(roll), rollSin = Math.sin(roll), pitchCos = Math.cos(pitch), pitchSin = Math.sin(pitch);
       gl.uniformMatrix3fv(car.at('lean'), false, [pitchCos, rollCos * pitchSin, -rollSin * pitchSin,
         -pitchSin, rollCos * pitchCos, -rollSin * pitchCos, 0, rollSin, rollCos]);
