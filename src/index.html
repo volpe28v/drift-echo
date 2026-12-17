@@ -198,6 +198,12 @@
       <button id="replayChase" type="button" aria-pressed="true" data-i18n="replayChase">後方追従</button>
       <button id="replayOnboard" type="button" aria-pressed="false" data-i18n="replayOnboard">車載</button>
       <button id="replayOrbit" type="button" aria-pressed="false" data-i18n="replayOrbit">自由視点</button>
+      <button id="replayWatch" type="button" aria-pressed="false" data-i18n="replayWatch">観戦</button>
+    </div>
+    <div id="replaySpots" class="row driveReplayViews" role="group" aria-label="観戦する場所" data-i18n-aria-label="replaySpots" hidden>
+      <button id="replayBroadcast" type="button" aria-pressed="true" data-i18n="replayBroadcast">中継</button>
+      <button id="replaySofa" type="button" aria-pressed="false" data-i18n="replaySofa">ソファ</button>
+      <button id="replayWalk" type="button" aria-pressed="false" data-i18n="replayWalk">歩く</button>
     </div>
     <div id="replaySeats" class="row driveReplayViews" role="group" aria-label="車載カメラの位置" data-i18n-aria-label="replaySeats" hidden>
       <button id="replayDriverSeat" type="button" aria-pressed="true" data-i18n="replayDriverSeat">運転席</button>
@@ -207,6 +213,7 @@
     </div>
     <canvas id="replayCanvas" width="1280" height="720" aria-label="ラジコンの走行を再現した3Dリプレイ" data-i18n-aria-label="replayCanvas"></canvas>
     <p id="replayOrbitHelp" hidden data-i18n="replayOrbitHelp">ドラッグやスワイプで視点を回せます。矢印キーでも操作できます。</p>
+    <button id="replayTrackCar" class="replayTrackCar" type="button" aria-pressed="true" data-i18n="replayTrackCar" hidden>車を目で追う</button>
     <div id="replayRotationComparison" class="row driveReplayViews replayRotationComparison" role="group" aria-label="前方の補正を比較" data-i18n-aria-label="replayRotationComparison" hidden>
       <button id="replayBeforeRotation" type="button" aria-pressed="false" data-i18n="replayBeforeRotation">画像補正前</button>
       <button id="replayAfterRotation" type="button" aria-pressed="true" data-i18n="replayAfterRotation">画像補正後</button>
@@ -291,4 +298,4 @@
   </details>
 </section>
 </main>
-<script src="i18n.js"></script><script src="video-source.js"></script><script src="car-selection.js"></script><script src="car-tracking.js"></script><script src="car-sprite.js"></script><script src="perspective.js"></script><script src="auto-director.js"></script><script src="drift-analysis.js"></script><script src="car-rotation.js"></script><script src="camera-timeline.js"></script><script src="intro-card.js"></script><script src="edit-history.js"></script><script src="replay-floor.js"></script><script src="replay-car-model.js"></script><script src="replay-car-types.js"></script><script src="replay-livery.js"></script><script src="replay-car.js"></script><script src="replay-garage.js"></script><script src="replay-smoke.js"></script><script src="drive-replay.js"></script><script src="replay-cuts.js"></script><script src="drift-dna.js"></script></body></html>
+<script src="i18n.js"></script><script src="video-source.js"></script><script src="car-selection.js"></script><script src="car-tracking.js"></script><script src="car-sprite.js"></script><script src="perspective.js"></script><script src="auto-director.js"></script><script src="drift-analysis.js"></script><script src="car-rotation.js"></script><script src="camera-timeline.js"></script><script src="intro-card.js"></script><script src="edit-history.js"></script><script src="replay-floor.js"></script><script src="replay-car-model.js"></script><script src="replay-car-types.js"></script><script src="replay-livery.js"></script><script src="replay-car.js"></script><script src="replay-garage.js"></script><script src="replay-smoke.js"></script><script src="replay-watch.js"></script><script src="drive-replay.js"></script><script src="replay-cuts.js"></script><script src="drift-dna.js"></script></body></html>

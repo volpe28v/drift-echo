@@ -811,6 +811,7 @@ function createReplayGarage(course, kind) {
   frame('photo', L * .36, 7.4, 2.9, 2.1);
 
   // Sofa corner: where the driver sits.
+  let seat;
   L = face('sofa');
   {
     const x = -L * .16,
@@ -836,6 +837,9 @@ function createReplayGarage(course, kind) {
     }
     soft(x - 3.1, 2.95, 2.5, 1.7, 1.6, .6, .28, style.accent);
     soft(x + 3.2, 2.5, 2.6, 2.2, .22, 3.3, .1, '#8d8a78');
+    const [seatX, , seatZ] = turn([x + 1.6, 0, 3.4]);
+    // Leaning forward, as drivers do, which also brings the far wall into view.
+    seat = [seatX * K + place.x, 5.2, seatZ * K + place.z];
     // The transmitter lies where the driver left it.
     soft(x + .3, 2.55, 3.4, .75, .35, .6, .12, '#17191b', { gloss: .4 });
     torus([x + .72, 2.7, 3.4], .24, .07, '#202325', { gloss: .3, axis: 0 });
@@ -1336,6 +1340,7 @@ function createReplayGarage(course, kind) {
     gl.drawArrays(gl.TRIANGLES, 0, part.count);
   }
   return {
+    room: { left: X0, right: X1, far: Z0, close: Z1, seat },
     // The car and its smoke take on the color of the lamps but stay brighter than the dark mat.
     lightAt: (x, z) => floorLightAt(x, z).map(level => .55 + .45 * level),
     // Paint the bare floor first. The filmed course goes on top of it before paintRoom adds the light and furniture.
