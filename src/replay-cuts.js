@@ -14,11 +14,10 @@ function replayMotionAt(course, time) {
     lost: before.gap || pose.gap || after.gap || pose.stopped };
 }
 
-// How much of the road ahead of the driver was filmed, from 0 to 1. The rest of the floor is blank.
-function replayFloorAhead(course, pose, background) {
+// How much of the road in front of a camera at the car was filmed, from 0 to 1. The rest of the floor is blank.
+function replayFloorInView(course, pose, yaw, background) {
   const { origin, carLength, projection } = course;
   const width = background.W / background.scale, height = background.H / background.scale;
-  const yaw = pose.gaze ?? pose.heading;
   let filmed = 0, total = 0;
   for (const distance of [.8, 1.4, 2.5, 4.5]) {
     for (const side of [-.55, -.28, 0, .28, .55]) {
@@ -49,7 +48,7 @@ function planReplayCuts(course, background = null) {
     let score = 0, usable = true;
     for (let t = start; t <= start + replayCutLength && usable; t += step) {
       const { pose, speed, direction, lost } = replayMotionAt(course, t);
-      usable = !lost && !(speed > fastest) && (!background || replayFloorAhead(course, pose, background) >= .55);
+      usable = !lost && !(speed > fastest) && (!background || replayFloorInView(course, pose, pose.gaze ?? pose.heading, background) >= .55);
       if (speed < slowest) continue;
       const drift = Math.abs(driftAngleDelta(toDegrees(pose.heading), toDegrees(direction)));
       score += Math.min(drift, 60) * Math.min(speed, 8) * step;
@@ -76,6 +75,21 @@ function planReplayCuts(course, background = null) {
   }
   choose(0, [], 0);
   return cuts.map(i => ({ start: peaks[i].start, end: peaks[i].end })).sort((a, b) => a.start - b.start);
+}
+
+// Turn one cut round to watch the smoke hang over the road just driven: the smokiest one with filmed road
+// behind it. The first cut always faces forward, so the trick is understood before it is varied.
+function chooseRearCut(course, background, cuts, puffs) {
+  let rear = null, thickest = 0;
+  for (const cut of cuts.slice(1)) {
+    let filmed = true;
+    for (let t = cut.start; t <= cut.end && filmed; t += .1) {
+      filmed = replayFloorInView(course, replayPoseAt(course, t), replayTrailAt(course, t), background) >= .55;
+    }
+    const thickness = puffs.reduce((sum, puff) => sum + (puff.t > cut.start - 1 && puff.t < cut.end ? puff.alpha : 0), 0);
+    if (filmed && thickness > thickest) [rear, thickest] = [cut, thickness];
+  }
+  return rear;
 }
 
 // Surround the floor with an out-of-focus strip in the video's own colors. Mirroring it hides the seam.
@@ -154,13 +168,15 @@ function createReplayCutaway(course, background, { carScale = 1, smoke = null } 
   if (!floor) return null;
   const car = createReplayCar(replayCarModel);
   const puffs = smoke && car ? createReplaySmoke(course, smoke) : null;
+  const rear = puffs ? chooseRearCut(course, background, cuts, puffs) : null;
   const backdrop = createReplayBackdrop(background);
   const scene = document.createElement('canvas');
   const sceneContext = scene.getContext('2d');
   return {
     cuts,
     paint(ctx, time) {
-      if (!cuts.some(cut => time >= cut.start && time < cut.end)) return false;
+      const cut = cuts.find(({ start, end }) => time >= start && time < end);
+      if (!cut) return false;
       const { width, height } = ctx.canvas;
       if (scene.width !== width || scene.height !== height) {
         scene.width = width;
@@ -170,7 +186,7 @@ function createReplayCutaway(course, background, { carScale = 1, smoke = null } 
       const exposures = 5;
       ctx.save();
       for (let i = 0; i < exposures; i++) {
-        drawDriveReplay(sceneContext, course, time + (i / (exposures - 1) - .5) / 50, 'road', undefined, floor,
+        drawDriveReplay(sceneContext, course, time + (i / (exposures - 1) - .5) / 50, cut === rear ? 'rear' : 'road', undefined, floor,
           carScale, car, puffs, null, backdrop);
         ctx.globalAlpha = 1 / (i + 1);
         ctx.drawImage(scene, 0, 0);

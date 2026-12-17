@@ -676,7 +676,7 @@ function replaySteerAt(course, time) {
 }
 
 // How far each view leans into a bend, relative to how far the body rolls out of it.
-const replayViewLean = { onboard: 1, road: 1, chase: .2 };
+const replayViewLean = { onboard: 1, road: 1, rear: -1, chase: .2 };
 
 // Cameras fixed to the car: their place in car lengths, the downward pitch, and the lens.
 // The driver cannot look further back than `reach`, where the opened cabin would show.
@@ -685,6 +685,8 @@ const replayMounts = {
   onboard: { along: .09, up: .34, across: 0, pitch: .15, lens: .61, reach: 95 * replayRadians },
   road: { along: .30, up: .20, across: 0, pitch: .18, lens: .61 },
   wheel: { along: -.78, up: .20, across: .40, pitch: .12, lens: .61, turn: -.24 },
+  // Look back along the road just driven, where the smoke hangs, not along the tail of a sliding car.
+  rear: { along: -.40, up: .30, across: 0, pitch: .13, lens: .61, back: true },
 };
 
 // Follow the direction of travel rather than the nose, so a drifting car shows its angle.
@@ -698,6 +700,19 @@ function replayFollowAt(course, time) {
   // Limit the angle last, because smoothing and lag also open it up when the body rotates quickly.
   const slide = driftAngleDelta((toDegrees(pose.follow) + 12 * Math.tanh(lag / 12)) % 360, body);
   return (body + limitReplaySlide(slide)) * replayRadians;
+}
+
+// Look toward where the car was a moment ago. The trail bends in a corner, so straight back would miss the smoke.
+function replayTrailAt(course, time) {
+  const pose = replayPoseAt(course, time);
+  // The tail's direction decides only while the car has barely moved.
+  let x = -.3 * Math.cos(pose.heading), z = -.3 * Math.sin(pose.heading);
+  for (const ago of [.3, .6, .9]) {
+    const past = replayPoseAt(course, time - ago);
+    x += past.x - pose.x;
+    z += past.z - pose.z;
+  }
+  return Math.atan2(z, x);
 }
 
 function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, car = null, smoke = null, look = null, backdrop = null) {
@@ -714,7 +729,8 @@ function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, ca
   const orbitDistance = free ? 3.35 * Math.cos(orbit.pitch) : 0;
   const eyeX = free ? pose.x - Math.cos(orbit.yaw) * orbitDistance : pose.x + Math.cos(follow) * offset - Math.sin(follow) * aside;
   const eyeZ = free ? pose.z - Math.sin(orbit.yaw) * orbitDistance : pose.z + Math.sin(follow) * offset + Math.cos(follow) * aside;
-  const ahead = mount && mount.turn === undefined ? pose.gaze ?? follow : follow + (mount?.turn ?? 0);
+  const ahead = mount?.back ? replayTrailAt(course, time)
+    : mount && mount.turn === undefined ? pose.gaze ?? follow : follow + (mount?.turn ?? 0);
   const glance = mixReplayAngle(follow, ahead, 1) - follow + (mount && look ? look.yaw : 0);
   const reachable = mount?.reach ?? Infinity;
   const yaw = free ? orbit.yaw : follow + Math.max(-reachable, Math.min(reachable, glance));
@@ -812,11 +828,11 @@ function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, ca
   const breadthScale = Math.max(.92, Math.min(1.1, course.breadth / .43));
   if (car?.paint(ctx, ([along, y, across]) => carPoint([along, y, across * breadthScale]), {
     focal, near, reach, heading: pose.heading, paint: course.paint[4], steer: replaySteerAt(course, time),
-    distance: (pose.distance ?? 0) / carScale, open: view === 'onboard', hidden: view === 'road', roll: pose.roll ?? 0, pitch: pose.pitch ?? 0,
+    distance: (pose.distance ?? 0) / carScale, open: view === 'onboard', hidden: view === 'road' || view === 'rear', roll: pose.roll ?? 0, pitch: pose.pitch ?? 0,
     smoke: smoke ? replaySmokeAt(smoke, time, camera, carScale) : [],
   })) return;
 
-  if (view === 'road') return;
+  if (view === 'road' || view === 'rear') return;
 
   // Without WebGL, draw a simple car from sorted flat faces.
   const faces = [];
@@ -863,11 +879,11 @@ function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, ca
   }
 }
 
-function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, orbitHelp, seats, driverSeat, roadSeat, wheelSeat,
+function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, orbitHelp, seats, driverSeat, roadSeat, wheelSeat, rearSeat,
   original, corrected, rotationComparison, play, seek, timeLabel, carSize, carSizeValue,
   status, video, driveStart }) {
   const views = { chase, onboard, orbit: orbitButton };
-  const seatButtons = { onboard: driverSeat, road: roadSeat, wheel: wheelSeat };
+  const seatButtons = { onboard: driverSeat, road: roadSeat, wheel: wheelSeat, rear: rearSeat };
   const headingModes = { before: original, points: corrected };
   let loadCourse, course, context, frame, renderedAt, playLabel, background, floor, car, smokeSettings, smoke;
   let view = 'chase', seat = 'onboard', orbit, pointer, headingMode = 'points';

@@ -5,8 +5,8 @@ import { runInNewContext } from 'node:vm';
 
 const source = ['car-tracking.js', 'drift-analysis.js', 'replay-floor.js', 'replay-car-model.js', 'replay-car.js', 'replay-smoke.js', 'drive-replay.js', 'replay-cuts.js']
   .map(name => readFileSync(new URL('../src/' + name, import.meta.url), 'utf8')).join('\n');
-const { createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarModel, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame } = runInNewContext(
-  source + '\n({ createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarModel, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame });',
+const { createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarModel, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut } = runInNewContext(
+  source + '\n({ createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarModel, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut });',
 );
 const car = { box: { x: 0, y: 0, w: 20, h: 10 }, shape: { length: 20, breadth: 10 }, heading: 0 };
 const samples = [
@@ -542,6 +542,40 @@ const lap = (t, seconds) => {
     dx: -80 * Math.sin(turn), dy: 80 * Math.cos(turn) };
 };
 
+test('the rear view hides the car and keeps the smoke trail in the middle of a sliding corner', () => {
+  for (const side of [1, -1]) {
+    const course = createReplayCourse(sampleDrive(t => {
+      const shape = circle(t);
+      return { ...shape, y: 100 + side * (shape.y - 100), dy: side * shape.dy, drift: side * 45 };
+    }), null, car, 250, 220, 3);
+    const pose = replayPoseAt(course, 2);
+    const ctx = { canvas: { width: 800, height: 450 }, beginPath() {}, closePath() {}, fillRect() {}, stroke() {},
+      moveTo() {}, lineTo() {}, fill() {} };
+    drawDriveReplay(ctx, course, 2, 'rear', undefined, null, 1, { paint(_ctx, carPoint, { hidden }) {
+      assert.equal(hidden, true);
+      for (const ago of [.5, .8]) {
+        const past = replayPoseAt(course, 2 - ago);
+        const x = past.x - pose.x, z = past.z - pose.z;
+        const point = carPoint([x * Math.cos(pose.heading) + z * Math.sin(pose.heading), 0,
+          z * Math.cos(pose.heading) - x * Math.sin(pose.heading)]);
+        assert.ok(point[2] > 0 && Math.abs(point[0] / point[2]) < .45, `trail ${point[0] / point[2]}`);
+      }
+      return true;
+    } });
+  }
+});
+
+test('one later cut faces back, where the smoke is thickest and the road behind was filmed', () => {
+  const course = createReplayCourse(sampleDrive(t => ({ ...lap(t, 13), drift: 45 }), 900), null, car, 250, 220, 30);
+  const cuts = [4, 12, 20].map(start => ({ start, end: start + 2 }));
+  const puffs = [[5, 9], [13, 1], [21, 3]].map(([t, alpha]) => ({ t, alpha }));
+  const everywhere = { W: 250, H: 220, scale: 1 };
+  assert.equal(chooseRearCut(course, everywhere, cuts, puffs), cuts[2]);
+  assert.equal(chooseRearCut(course, everywhere, cuts.slice(0, 1), puffs), null);
+  assert.equal(chooseRearCut(course, everywhere, cuts, []), null);
+  assert.equal(chooseRearCut(course, { W: 10, H: 10, scale: 1 }, cuts, puffs), null);
+});
+
 test('onboard cuts land on separate slides and stay clear of the start, the end, and lost tracking', () => {
   const run = (drift, skip = () => false) => createReplayCourse(
     sampleDrive(t => ({ ...lap(t, 13), drift: drift(t) }), 900).filter(sample => !skip(sample.t)), null, car, 250, 220, 30);
@@ -726,8 +760,8 @@ test('the viewer follows the completed video clock from both sets of controls', 
     moveTo(x, y) { marks.push(x, y); }, lineTo(x, y) { marks.push(x, y); } });
   const video = { currentTime: .2, duration: 4.1, paused: true, ended: false,
     async play() { this.paused = false; }, pause() { this.paused = true; } };
-  const seats = control(), driverSeat = control(), roadSeat = control(), wheelSeat = control();
-  const viewer = viewerFactory({ panel, canvas, onboard, chase, orbitButton, orbitHelp, seats, driverSeat, roadSeat, wheelSeat,
+  const seats = control(), driverSeat = control(), roadSeat = control(), wheelSeat = control(), rearSeat = control();
+  const viewer = viewerFactory({ panel, canvas, onboard, chase, orbitButton, orbitHelp, seats, driverSeat, roadSeat, wheelSeat, rearSeat,
     original: control(), corrected: control(), rotationComparison: control(), play, seek, timeLabel: control(), carSize, carSizeValue,
     status: control(), video, driveStart: () => .9 });
   viewer.setCourse(() => course);
@@ -767,7 +801,10 @@ test('the viewer follows the completed video clock from both sets of controls', 
   assert.equal(driverSeat['aria-pressed'], 'false');
   const roadView = [...marks];
   assert.notDeepEqual(roadView, driverView);
+  rearSeat.onclick();
+  assert.equal(rearSeat['aria-pressed'], 'true');
   wheelSeat.onclick();
+  assert.equal(rearSeat['aria-pressed'], 'false');
   assert.notDeepEqual(marks, roadView);
   driverSeat.onclick();
   assert.deepEqual(marks, driverView);
