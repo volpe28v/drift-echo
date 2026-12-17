@@ -381,6 +381,7 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
   padding: 4px 2px;
   font-size: 13px;
 }
+.drawingEffect .zoomOption { min-height: 44px; margin: 4px 0 0; }
 .drawingEffectButtons button[aria-pressed="true"] {
   border-color: var(--ink);
   background: var(--ink);
@@ -636,6 +637,7 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
       <button id="strobeQuickEffect" type="button" aria-pressed="false" aria-controls="strobeSettings" data-i18n="strobe">ストロボ</button>
       <button id="chaseQuickEffect" type="button" aria-pressed="false" aria-controls="chaseSettings" data-i18n="chase">追走</button>
     </div>
+    <label id="fastDrawingOption" class="zoomOption"><input id="fastDrawing" type="checkbox"><span data-i18n="fastDrawing">早送りで仕上げる</span></label>
   </div>
 </div>
 <div id="sourceSeek" class="sourceSeek" hidden>
@@ -1108,6 +1110,7 @@ const uiStrings = {
   prepare: ["準備", "Prepare"],
   render: ["描画", "Render"],
   liveEffects: ["描画中も演出を変えられます", "You can switch effects while rendering"],
+  fastDrawing: ["早送りで仕上げる", "Finish at full speed"],
   smoke: ["煙", "Smoke"],
   trail: ["残像", "Trail"],
   strobe: ["ストロボ", "Strobe"],
@@ -10754,10 +10757,15 @@ async function completeVideoExport(originalFile, driveStart, sourceStart = 0, cu
   return message;
 }
 
-function createFramePacer(rate) {
+// Draw at the speed of the video so that effects can be switched at the right moment, unless asked to hurry.
+function createFramePacer(rate, hurry) {
   const interval = 1000 / rate;
   let nextFrameAt;
   return async () => {
+    if (hurry()) {
+      nextFrameAt = undefined;
+      return;
+    }
     const now = performance.now();
     const deadline = nextFrameAt ?? now;
     if (deadline > now) await new Promise(resolve => setTimeout(resolve, deadline - now));
@@ -10850,7 +10858,8 @@ async function exportFrameByFrame(originalFile) {
     const progress = $('progress');
     const analysis = await getDriveAnalysis(originalFile, session, frameCount, rate);
     let trackDriveFrame = createAnalyzedDriveReplay(analysis);
-    const paceFrame = createFramePacer(rate);
+    const paceFrame = createFramePacer(rate, () => $('fastDrawing').checked);
+    $('fastDrawingOption').hidden = false;
     const timeline = startLiveCameraTimeline();
     // The cuts are decided here, so a later change would not reach this video.
     $('onboardCuts').disabled = true;
@@ -10995,6 +11004,8 @@ function openRealtimeRecorder(canvas, type, rate, openingFrame) {
 }
 
 async function exportInRealTime(originalFile) {
+  // Recording from playback cannot run ahead of the video.
+  $('fastDrawingOption').hidden = true;
   $('onboardCuts').disabled = true;
   showWorkProgress('creatingVideo');
   const rate = Number($('rate').value);

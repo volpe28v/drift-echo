@@ -1840,10 +1840,15 @@ async function completeVideoExport(originalFile, driveStart, sourceStart = 0, cu
   return message;
 }
 
-function createFramePacer(rate) {
+// Draw at the speed of the video so that effects can be switched at the right moment, unless asked to hurry.
+function createFramePacer(rate, hurry) {
   const interval = 1000 / rate;
   let nextFrameAt;
   return async () => {
+    if (hurry()) {
+      nextFrameAt = undefined;
+      return;
+    }
     const now = performance.now();
     const deadline = nextFrameAt ?? now;
     if (deadline > now) await new Promise(resolve => setTimeout(resolve, deadline - now));
@@ -1936,7 +1941,8 @@ async function exportFrameByFrame(originalFile) {
     const progress = $('progress');
     const analysis = await getDriveAnalysis(originalFile, session, frameCount, rate);
     let trackDriveFrame = createAnalyzedDriveReplay(analysis);
-    const paceFrame = createFramePacer(rate);
+    const paceFrame = createFramePacer(rate, () => $('fastDrawing').checked);
+    $('fastDrawingOption').hidden = false;
     const timeline = startLiveCameraTimeline();
     // The cuts are decided here, so a later change would not reach this video.
     $('onboardCuts').disabled = true;
@@ -2081,6 +2087,8 @@ function openRealtimeRecorder(canvas, type, rate, openingFrame) {
 }
 
 async function exportInRealTime(originalFile) {
+  // Recording from playback cannot run ahead of the video.
+  $('fastDrawingOption').hidden = true;
   $('onboardCuts').disabled = true;
   showWorkProgress('creatingVideo');
   const rate = Number($('rate').value);

@@ -238,7 +238,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
           exportInRealTime = previousFallback;
         }
       },
-      updateCameraWork, zoomCropAt, createDriveFrameRenderer, drawFollowers, drawStrobe,
+      updateCameraWork, zoomCropAt, createDriveFrameRenderer, createFramePacer, drawFollowers, drawStrobe,
       startLiveCameraTimeline,
       appendIntro, appendEndCard,
       setCardWordmark(mark) { cardWordmark = mark; },
@@ -2820,6 +2820,22 @@ test('switching exporters after a failure disposes the first attempt and preserv
   });
   assert.ok(fellBack);
   assert.equal(warnings.length, 1);
+});
+
+test('drawing keeps the speed of the video until asked to hurry, and can slow down again', async () => {
+  const app = createApp();
+  let hurried = false;
+  const pace = app.createFramePacer(20, () => hurried);
+  const time = async frames => {
+    const start = performance.now();
+    for (let i = 0; i < frames; i++) await pace();
+    return performance.now() - start;
+  };
+  assert.ok(await time(5) >= 180);
+  hurried = true;
+  assert.ok(await time(200) < 100);
+  hurried = false;
+  assert.ok(await time(5) >= 180);
 });
 
 test('the onboard shot option opens again once an export has finished or failed', async () => {
