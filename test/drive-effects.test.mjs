@@ -374,6 +374,11 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   realColor.checked = true;
   await realColor.onchange({ target: realColor });
   assert.equal(saved.effects.replayRealColor, true);
+  const lights = first.element('replayCarLights');
+  assert.equal(saved.effects.replayCarLights, true);
+  lights.checked = false;
+  await lights.onchange({ target: lights });
+  assert.equal(saved.effects.replayCarLights, false);
   const carType = first.element('replayCarType');
   carType.value = 'yaris';
   await carType.onchange({ target: carType });
@@ -400,6 +405,7 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   assert.equal(replay.element('onboardCuts').checked, true);
   assert.equal(replay.element('replayCarSize').value, '75');
   assert.equal(replay.element('replayRealColor').checked, true);
+  assert.equal(replay.element('replayCarLights').checked, false);
   assert.equal(replay.element('replayCarType').value, 'yaris');
   assert.equal(replay.element('replayBackdrop').value, 'wood');
   assert.equal(replay.element('analyze').disabled, false);
@@ -422,6 +428,7 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   assert.equal(replay.element('visualMode').value, 'auto');
   assert.equal(replay.element('replayCarSize').value, '100');
   assert.equal(replay.element('replayRealColor').checked, false);
+  assert.equal(replay.element('replayCarLights').checked, true);
   assert.equal(replay.element('replayCarType').value, 'sedan');
   assert.equal(replay.element('replayBackdrop').value, 'loft');
   assert.equal(replay.element('analyze').disabled, true);
@@ -443,6 +450,7 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   delete saved.effects.replayCarSize;
   delete saved.effects.onboardCuts;
   delete saved.effects.replayRealColor;
+  delete saved.effects.replayCarLights;
   delete saved.effects.replayCarType;
   delete saved.effects.replayBackdrop;
   await load(replay, 'renamed.mp4');
@@ -450,6 +458,7 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   assert.equal(replay.element('replayCarSize').value, '100');
   assert.equal(replay.element('onboardCuts').checked, false);
   assert.equal(replay.element('replayRealColor').checked, false);
+  assert.equal(replay.element('replayCarLights').checked, true);
   assert.equal(replay.element('replayBackdrop').value, 'loft');
 });
 

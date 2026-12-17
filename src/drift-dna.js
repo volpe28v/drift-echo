@@ -28,7 +28,7 @@ const driveReplayViewer = createDriveReplayViewer({
   play: $('replayPlay'), seek: $('replaySeek'), timeLabel: $('replayTime'), status: $('replayStatus'),
   carSize: $('replayCarSize'), carSizeValue: $('replayCarSizeValue'),
   carType: $('replayCarType'), realColor: $('replayRealColor'), realColorStatus: $('replayRealColorStatus'),
-  backdropChoice: $('replayBackdrop'),
+  carLights: $('replayCarLights'), backdropChoice: $('replayBackdrop'),
   video: outputVideo, driveStart: () => outputDriveStart,
 });
 const outputVectors = $('outputVectors');
@@ -1268,6 +1268,7 @@ function readEditEffects() {
     replayCarSizeChosen: driveReplayViewer.isCarSizeChosen(),
     replayCarType: $('replayCarType').value,
     replayRealColor: $('replayRealColor').checked,
+    replayCarLights: $('replayCarLights').checked,
     replayBackdrop: $('replayBackdrop').value,
     sliders: Object.fromEntries(editEffectSliders.map(id => [id, $(id).value])),
   };
@@ -1290,6 +1291,7 @@ function applyEditEffects(effects) {
   driveReplayViewer.setCarSize(sizeChosen ? effects.replayCarSize : null);
   driveReplayViewer.setCarType(effects.replayCarType);
   driveReplayViewer.setRealColor(effects.replayRealColor ?? false);
+  driveReplayViewer.setLights(effects.replayCarLights ?? true);
   driveReplayViewer.setBackdrop(effects.replayBackdrop);
   selectVisualMode(effects.mode);
 }
@@ -1759,6 +1761,10 @@ $('replayCarType').onchange = event => {
 $('replayBackdrop').onchange = event => {
   driveReplayViewer.showBackdrop();
   return saveReplayChoice({ replayBackdrop: event.target.value });
+};
+$('replayCarLights').onchange = event => {
+  driveReplayViewer.showLights();
+  return saveReplayChoice({ replayCarLights: event.target.checked });
 };
 $('replayRealColor').onchange = event => {
   driveReplayViewer.showLivery();

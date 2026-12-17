@@ -48,6 +48,7 @@ const replayCarFragmentShader = `
   uniform vec3 liveryReach;
   uniform vec2 liverySplit;
   uniform vec3 light;
+  uniform float lit;
   varying vec3 at;
   varying vec3 facing;
   varying float kind;
@@ -99,7 +100,72 @@ const replayCarFragmentShader = `
     color += surroundings(reflect(-view, n)) * reflection + highlight;
     // Roll off bright panels so a white body keeps its shading.
     if (!pictured) color = color * (1. + color * .12) / (1. + color * .52);
-    gl_FragColor = vec4(pow(min(color, vec3(1.)), vec3(1. / 2.2)) * light, 1.);
+    color = pow(min(color, vec3(1.)), vec3(1. / 2.2)) * light;
+    // Lenses that are switched on keep their own color in any room. Reversing lamps stay off.
+    if (lit > .5 && kind > 3.5 && kind < 4.5 && panel.x > 0.) color = vec3(1., .98, .92);
+    if (lit > .5 && kind > 4.5 && kind < 5.5) color = mix(vec3(.95, .10, .06), vec3(1., .42, .30), pow(max(0., dot(n, view)), 3.));
+    gl_FragColor = vec4(color, 1.);
+  }
+`;
+
+// The light that the lamps throw on the floor: two warm beams ahead and a faint red one behind.
+const replayBeamVertexShader = `
+  attribute vec2 corner;
+  uniform vec4 projection;
+  uniform vec3 origin;
+  uniform mat3 axes;
+  varying vec2 at;
+  void main() {
+    at = corner;
+    vec3 camera = origin + axes * vec3(corner.x, 0., corner.y);
+    gl_Position = vec4(camera.xy * projection.xy, projection.z * camera.z + projection.w, camera.z);
+  }
+`;
+
+const replayBeamFragmentShader = `
+  precision highp float;
+  uniform vec3 headlamp;
+  uniform vec3 taillamp;
+  varying vec2 at;
+  float beam(float side) {
+    vec2 ray = at - vec2(headlamp.x, side * headlamp.z);
+    float reach = length(ray);
+    float turn = atan(ray.y, ray.x) - side * .05;
+    float spread = exp(-pow(turn / .30, 2.)) + .30 * exp(-pow(turn / .62, 2.));
+    return spread * smoothstep(.0, .9, reach) * pow(1. - smoothstep(.6, 4.2, reach), 1.3);
+  }
+  void main() {
+    float ahead = step(headlamp.x, at.x) * (beam(1.) + beam(-1.));
+    vec2 behind = (at - vec2(taillamp.x - .10, 0.)) / vec2(.62, .46);
+    float red = step(at.x, taillamp.x) * pow(max(0., 1. - dot(behind, behind)), 1.5);
+    // Two beams add up where they cross, but never enough to wash out the markings.
+    gl_FragColor = vec4(vec3(1., .95, .86) * .68 * (1. - exp(-ahead * 1.2)) + vec3(.34, .02, .01) * red, 1.);
+  }
+`;
+
+// The bloom around each lamp, drawn as a square that always faces the camera.
+const replayHaloVertexShader = `
+  attribute vec2 corner;
+  uniform vec4 projection;
+  uniform vec3 center;
+  uniform float size;
+  varying vec2 at;
+  void main() {
+    at = corner;
+    // Come toward the camera so that the body around the lamp does not cut the bloom.
+    vec3 camera = center * (1. - min(.5, size * .6 / max(center.z, .01))) + vec3(corner * size, 0.);
+    gl_Position = vec4(camera.xy * projection.xy, projection.z * camera.z + projection.w, camera.z);
+  }
+`;
+
+const replayHaloFragmentShader = `
+  precision highp float;
+  uniform vec4 glow;
+  varying vec2 at;
+  void main() {
+    float away = length(at);
+    float alpha = glow.a * (.65 * exp(-away * away * 26.) + .35 * exp(-away * 4.5)) * (1. - smoothstep(.55, 1., away));
+    gl_FragColor = vec4(glow.rgb * alpha, alpha * .8);
   }
 `;
 
@@ -136,10 +202,14 @@ const replaySmokeVertexShader = `
   attribute vec4 look;
   attribute float tint;
   uniform vec4 projection;
+  uniform vec4 tail;
   varying vec2 at;
   varying vec3 puff;
   varying float dusty;
+  varying float reddened;
   void main() {
+    float away = distance(cloud.xyz, tail.xyz) / max(abs(tail.w), .001);
+    reddened = step(.001, tail.w) * exp(-away * away * 3.2);
     at = look.xy;
     puff = vec3(look.z, look.w, cloud.w);
     dusty = tint;
@@ -154,6 +224,7 @@ const replaySmokeFragmentShader = `
   varying vec2 at;
   varying vec3 puff;
   varying float dusty;
+  varying float reddened;
   float hash(vec2 p) { return fract(sin(dot(p, vec2(41.3, 289.1))) * 4375.5); }
   float noise(vec2 p) {
     vec2 cell = floor(p), f = fract(p);
@@ -171,6 +242,7 @@ const replaySmokeFragmentShader = `
     // Shade the underside so white smoke still reads against a pale floor.
     float shade = clamp(.76 + .22 * at.y + .42 * (billow - .5), .45, 1.);
     vec3 color = mix(vec3(.98, .985, 1.), vec3(.86, .77, .64), dusty) * shade * light;
+    color = mix(color, color * vec3(1.05, .42, .38), reddened * .75);
     gl_FragColor = vec4(color * alpha, alpha);
   }
 `;
@@ -196,6 +268,25 @@ function createReplayCarProgram(gl, vertexSource, fragmentSource) {
   return { program, at: name => gl.getUniformLocation(program, name) };
 }
 
+// Find the lamps in the mesh, so that every type of car lights up in the right places.
+function replayLamps(vertices, scale) {
+  const data = new DataView(vertices.buffer, vertices.byteOffset, vertices.byteLength);
+  function middle(kind, end) {
+    const total = [0, 0, 0];
+    let count = 0;
+    for (let i = 0; i < vertices.length; i += 10) {
+      const along = data.getInt16(i, true);
+      if (vertices[i + 9] !== kind || along * end <= 0) continue;
+      total[0] += along;
+      total[1] += data.getInt16(i + 2, true);
+      total[2] += Math.abs(data.getInt16(i + 4, true));
+      count++;
+    }
+    return count ? total.map(value => value / count / scale) : null;
+  }
+  return { head: middle(4, 1) ?? [.45, .12, .15], tail: middle(5, -1) ?? [-.49, .17, .14] };
+}
+
 function createReplayCar(model) {
   const canvas = document.createElement('canvas');
   const gl = canvas.getContext('webgl', { alpha: true, antialias: true, depth: true });
@@ -204,7 +295,9 @@ function createReplayCar(model) {
   const car = createReplayCarProgram(gl, replayCarVertexShader, replayCarFragmentShader);
   const shadow = createReplayCarProgram(gl, replayShadowVertexShader, replayShadowFragmentShader);
   const smokeProgram = createReplayCarProgram(gl, replaySmokeVertexShader, replaySmokeFragmentShader);
-  if (!car || !shadow || !smokeProgram) {
+  const beam = createReplayCarProgram(gl, replayBeamVertexShader, replayBeamFragmentShader);
+  const halo = createReplayCarProgram(gl, replayHaloVertexShader, replayHaloFragmentShader);
+  if (!car || !shadow || !smokeProgram || !beam || !halo) {
     release();
     return null;
   }
@@ -222,6 +315,9 @@ function createReplayCar(model) {
   }
   const body = createMesh(model.body), wheel = createMesh(model.wheel);
   const ground = upload(gl.ARRAY_BUFFER, new Float32Array([-.75, -.5, .75, -.5, -.75, .5, .75, .5]));
+  const beamGround = upload(gl.ARRAY_BUFFER, new Float32Array([-1.5, -2, 4.7, -2, -1.5, 2, 4.7, 2]));
+  const square = upload(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]));
+  const lamps = replayLamps(decode(model.body.vertices), model.positionScale);
   const smokeVertices = gl.createBuffer();
   const livery = gl.createTexture();
   let liveried = false;
@@ -249,7 +345,50 @@ function createReplayCar(model) {
     gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_SHORT, 0);
   }
 
-  function drawSmoke(smoke, projection, light) {
+  // Overlapping clouds are the slowest part to draw. Without the car they are soft enough for half the size.
+  // Use one size within a frame, because resizing the canvas stalls playback.
+  function startPicture({ width, height }, hidden) {
+    const detail = hidden ? .5 : 1;
+    const w = Math.ceil(width * detail), h = Math.ceil(height * detail);
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+    }
+    gl.viewport(0, 0, w, h);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  }
+  function measure(carPoint) {
+    const origin = carPoint([0, 0, 0]);
+    return { origin, axes: [[1, 0, 0], [0, 1, 0], [0, 0, 1]].map(axis => carPoint(axis).map((value, i) => value - origin[i])) };
+  }
+  function lens({ focal, near, reach }, width, height) {
+    const far = reach * 2;
+    return [2 * focal / width, 2 * focal / height, (far + near) / (far - near), -2 * far * near / (far - near)];
+  }
+
+  function drawHalos(lampPoint, size, eye, projection) {
+    gl.useProgram(halo.program);
+    gl.uniform4fv(halo.at('projection'), projection);
+    gl.bindBuffer(gl.ARRAY_BUFFER, square);
+    attribute(halo.program, 'corner', 2, gl.FLOAT, false, 8, 0);
+    gl.depthMask(false);
+    for (const [place, end, radius, color, strength] of [[lamps.head, 1, .30, [1, .95, .82], .95], [lamps.tail, -1, .20, [1, .16, .10], .8]]) {
+      for (const side of [-1, 1]) {
+        const lamp = [place[0], place[1], place[2] * side];
+        const ray = eye.map((value, i) => value - lamp[i]);
+        // A lamp dazzles whoever it points at and fades to nothing seen from the side.
+        const toward = Math.max(0, end * ray[0] / Math.hypot(...ray));
+        if (toward < .02) continue;
+        gl.uniform3fv(halo.at('center'), lampPoint(lamp));
+        gl.uniform1f(halo.at('size'), radius * size * (.55 + .45 * toward));
+        gl.uniform4f(halo.at('glow'), ...color, strength * toward ** 1.2);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      }
+    }
+    gl.depthMask(true);
+  }
+
+  function drawSmoke(smoke, projection, light, tail) {
     if (!smoke.length) return;
     const data = [];
     for (const { x, y, z, size, alpha, seed, dust } of smoke) {
@@ -260,6 +399,7 @@ function createReplayCar(model) {
     gl.useProgram(smokeProgram.program);
     gl.uniform4fv(smokeProgram.at('projection'), projection);
     gl.uniform3fv(smokeProgram.at('light'), light);
+    gl.uniform4fv(smokeProgram.at('tail'), tail);
     gl.bindBuffer(gl.ARRAY_BUFFER, smokeVertices);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.DYNAMIC_DRAW);
     attribute(smokeProgram.program, 'cloud', 4, gl.FLOAT, false, 36, 0);
@@ -281,19 +421,32 @@ function createReplayCar(model) {
       for (const side of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, side, gl.CLAMP_TO_EDGE);
       for (const size of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, size, gl.LINEAR);
     },
-    paint(ctx, carPoint, { focal, near, reach, heading, paint, steer, distance, open, hidden, roll, pitch, smoke, light }) {
+    // Brighten the floor already in the picture. Dividing by the light keeps the markings on it, unlike painting over them.
+    paintBeams(ctx, carPoint, view) {
+      if (gl.isContextLost()) return;
+      const { width, height } = ctx.canvas;
+      startPicture(ctx.canvas, view.hidden);
+      const { origin, axes } = measure(carPoint);
+      gl.useProgram(beam.program);
+      gl.uniform4fv(beam.at('projection'), lens(view, width, height));
+      gl.uniform3fv(beam.at('origin'), origin);
+      gl.uniformMatrix3fv(beam.at('axes'), false, axes.flat());
+      gl.uniform3fv(beam.at('headlamp'), lamps.head);
+      gl.uniform3fv(beam.at('taillamp'), lamps.tail);
+      gl.bindBuffer(gl.ARRAY_BUFFER, beamGround);
+      attribute(beam.program, 'corner', 2, gl.FLOAT, false, 8, 0);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      ctx.save();
+      ctx.globalCompositeOperation = 'color-dodge';
+      ctx.drawImage(canvas, 0, 0, width, height);
+      ctx.restore();
+    },
+    paint(ctx, carPoint, { focal, near, reach, heading, paint, steer, distance, open, hidden, roll, pitch, smoke, light, lit }) {
       if (gl.isContextLost()) return false;
       if (hidden && !smoke.length) return true;
       const { width, height } = ctx.canvas;
-      // Overlapping clouds are the slowest part to draw. On their own they are soft enough for half the size.
-      const detail = hidden ? .5 : 1;
-      const w = Math.ceil(width * detail), h = Math.ceil(height * detail);
-      if (canvas.width !== w || canvas.height !== h) {
-        canvas.width = w;
-        canvas.height = h;
-      }
-      const origin = carPoint([0, 0, 0]);
-      const axes = [[1, 0, 0], [0, 1, 0], [0, 0, 1]].map(axis => carPoint(axis).map((value, i) => value - origin[i]));
+      startPicture(ctx.canvas, hidden);
+      const { origin, axes } = measure(carPoint);
       // Light the car in its own coordinates, where the panels and their normals stay fixed.
       const eye = axes.map(axis => -axis.reduce((sum, value, i) => sum + value * origin[i], 0) /
         axis.reduce((sum, value) => sum + value * value, 0));
@@ -301,11 +454,10 @@ function createReplayCar(model) {
       const length = Math.hypot(...replaySun);
       const sun = [cos * replaySun[0] + sin * replaySun[2], replaySun[1], cos * replaySun[2] - sin * replaySun[0]]
         .map(value => value / length);
-      const far = reach * 2;
-      const projection = [2 * focal / width, 2 * focal / height, (far + near) / (far - near), -2 * far * near / (far - near)];
-
-      gl.viewport(0, 0, w, h);
-      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      const projection = lens({ focal, near, reach }, width, height);
+      const size = Math.hypot(...axes[0]);
+      // Where the red light starts, and how far it reaches into the smoke.
+      const tail = [...carPoint([lamps.tail[0] - .12, lamps.tail[1], 0]), lit ? .85 * size : 0];
       for (const { program, at } of [shadow, car]) {
         gl.useProgram(program);
         gl.uniform4fv(at('projection'), projection);
@@ -314,7 +466,7 @@ function createReplayCar(model) {
       }
 
       if (hidden) {
-        drawSmoke(smoke, projection, light);
+        drawSmoke(smoke, projection, light, tail);
         ctx.drawImage(canvas, 0, 0, width, height);
         return true;
       }
@@ -334,6 +486,7 @@ function createReplayCar(model) {
       gl.uniform3fv(car.at('light'), light);
       gl.uniform3fv(car.at('paint'), replayPaintColor(paint));
       gl.uniform1i(car.at('livery'), 0);
+      gl.uniform1f(car.at('lit'), lit ? 1 : 0);
       gl.uniform1f(car.at('liveried'), liveried ? 1 : 0);
       gl.uniform3f(car.at('liveryReach'), liveryReach.along, liveryReach.across, liveryReach.up);
       gl.uniform2f(car.at('liverySplit'), liveryTop.height, liveryTop.height + liverySide.height);
@@ -348,7 +501,8 @@ function createReplayCar(model) {
       for (const [along, side] of wheels) {
         drawMesh(wheel, [along, model.wheelRadius, side * model.track], side, along === front ? steer : 0, spin);
       }
-      drawSmoke(smoke, projection, light);
+      if (lit) drawHalos(carPoint, size, eye, projection);
+      drawSmoke(smoke, projection, light, tail);
       ctx.drawImage(canvas, 0, 0);
       return true;
     },

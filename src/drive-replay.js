@@ -779,7 +779,7 @@ function replayCameraAt(course, time, view, orbit, carScale, look, width, height
 
 // The floor averages the views at each of the `exposures`, in seconds around `time`, like an open shutter.
 function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, car = null, smoke = null, look = null, backdrop = null,
-  exposures = [0]) {
+  exposures = [0], lights = false) {
   const { width, height } = ctx.canvas;
   const near = .12, reach = 34;
   const cameraAt = moment => replayCameraAt(course, moment, view, orbit, carScale, look, width, height);
@@ -866,22 +866,24 @@ function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, ca
     }
   }
 
-  garage?.paintRoom(ctx);
-
   const carForwardX = Math.cos(pose.heading), carForwardZ = Math.sin(pose.heading);
   function carPoint([along, y, across]) {
     return camera(pose.x + (carForwardX * along - carForwardZ * across) * carScale, y * carScale,
       pose.z + (carForwardZ * along + carForwardX * across) * carScale);
   }
+  const hidden = view === 'road' || view === 'rear';
+  if (lights) car?.paintBeams(ctx, carPoint, { focal, near, reach, hidden });
+  garage?.paintRoom(ctx);
+
   const breadthScale = Math.max(.92, Math.min(1.1, course.breadth / .43));
   if (car?.paint(ctx, ([along, y, across]) => carPoint([along, y, across * breadthScale]), {
     focal, near, reach, heading: pose.heading, paint: course.paint[4], steer: replaySteerAt(course, time),
-    distance: (pose.distance ?? 0) / carScale, open: view === 'onboard', hidden: view === 'road' || view === 'rear', roll: pose.roll ?? 0, pitch: pose.pitch ?? 0,
+    distance: (pose.distance ?? 0) / carScale, open: view === 'onboard', hidden, roll: pose.roll ?? 0, pitch: pose.pitch ?? 0,
     smoke: smoke ? replaySmokeAt(smoke, time, camera, carScale) : [],
-    light: garage ? garage.lightAt(pose.x, pose.z) : [1, 1, 1],
+    light: garage ? garage.lightAt(pose.x, pose.z) : [1, 1, 1], lit: lights,
   })) return;
 
-  if (view === 'road' || view === 'rear') return;
+  if (hidden) return;
 
   // Without WebGL, draw a simple car from sorted flat faces.
   const faces = [];
@@ -929,7 +931,7 @@ function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, ca
 }
 
 function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, orbitHelp, seats, driverSeat, roadSeat, wheelSeat, rearSeat,
-  original, corrected, rotationComparison, play, seek, timeLabel, carSize, carSizeValue, carType, realColor, realColorStatus, backdropChoice,
+  original, corrected, rotationComparison, play, seek, timeLabel, carSize, carSizeValue, carType, realColor, realColorStatus, carLights, backdropChoice,
   status, video, driveStart }) {
   const views = { chase, onboard, orbit: orbitButton };
   const seatButtons = { onboard: driverSeat, road: roadSeat, wheel: wheelSeat, rear: rearSeat };
@@ -954,7 +956,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
     if (!force && renderedAt === trackTime) return;
     renderedAt = trackTime;
     drawDriveReplay(context, visibleCourse, trackTime, view === 'onboard' ? seat : view, orbit, floor,
-      Number(carSize.value) / 100, car, smoke, look, backdrop);
+      Number(carSize.value) / 100, car, smoke, look, backdrop, undefined, carLights.checked);
     const inDrive = time >= driveStart() && time <= driveStart() + course.duration;
     const message = inDrive && replayPoseAt(course, trackTime).gap ? 'replayMissingPosition' : '';
     if (status.dataset.message !== message) {
@@ -1143,7 +1145,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
     canvas.hidden = !available;
     play.disabled = !available;
     carSize.disabled = !available;
-    carType.disabled = realColor.disabled = !available || !car;
+    carType.disabled = realColor.disabled = carLights.disabled = !available || !car;
     backdropChoice.disabled = !available || !floor;
     for (const button of [...Object.values(views), ...Object.values(seatButtons)]) button.disabled = !available;
     if (!available) {
@@ -1269,6 +1271,11 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
     setRealColor,
     setBackdrop,
     showBackdrop,
+    setLights(chosen) {
+      carLights.checked = chosen;
+      paint(true);
+    },
+    showLights: () => paint(true),
     showLivery: applyLivery,
     carScaleFor,
     isCarSizeChosen: () => sizeChosen,

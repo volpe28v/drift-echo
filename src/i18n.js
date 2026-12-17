@@ -124,6 +124,7 @@ const uiStrings = {
   replayGarageWood: ["木造のガレージ", "Timber garage"],
   replayBackdropVideo: ["動画の色", "Colors from the video"],
   replayRealColor: ["実車の色を使う", "Use the real car's colors"],
+  replayCarLights: ["ライト", "Lights"],
   replayReadingColor: ["動画から色を読み取っています…", "Reading colors from the video…"],
   replayNoColor: ["車がはっきり写った場面がなく、色を読み取れませんでした。", "No clear view of the car was found, so its colors could not be read."],
   replayPlayFailed: ["再生できませんでした。もう一度お試しください。", "Playback could not start. Please try again."],
