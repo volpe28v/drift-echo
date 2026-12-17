@@ -5,8 +5,8 @@ import { runInNewContext } from 'node:vm';
 
 const source = ['car-tracking.js', 'drift-analysis.js', 'replay-floor.js', 'replay-car-model.js', 'replay-car.js', 'replay-smoke.js', 'drive-replay.js', 'replay-cuts.js']
   .map(name => readFileSync(new URL('../src/' + name, import.meta.url), 'utf8')).join('\n');
-const { createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarModel, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway } = runInNewContext(
-  source + '\n({ createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarModel, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway });',
+const { createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarModel, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame } = runInNewContext(
+  source + '\n({ createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarModel, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame });',
 );
 const car = { box: { x: 0, y: 0, w: 20, h: 10 }, shape: { length: 20, breadth: 10 }, heading: 0 };
 const samples = [
@@ -552,6 +552,36 @@ test('onboard cuts land on separate slides and stay clear of the start, the end,
   assert.ok(lost.every(cut => cut.end < 14.6 || cut.start > 15.5));
   assert.equal(planReplayCuts(createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3)).length, 0);
   assert.equal(createReplayCutaway(null, null), null);
+});
+
+test('the onboard cut shows the measured drift angle inside the bars in either orientation', () => {
+  for (const side of [1, -1]) {
+    const course = createReplayCourse(sampleDrive(t => {
+      const shape = circle(t);
+      return { ...shape, y: 100 + side * (shape.y - 100), dy: side * shape.dy, drift: side * 36 };
+    }), null, car, 250, 220, 3);
+    assert.ok(Math.abs(replayDriftAngleAt(course, 1.5) - 36) < 4);
+  }
+  const draw = (width, height, angle) => {
+    const bars = [], texts = [];
+    paintFilmFrame({ canvas: { width, height }, save() {}, restore() {},
+      fillRect(x, y, w, h) { bars.push({ x, y, w, h }); },
+      fillText(text, x, y) { texts.push({ text, x, y }); } }, angle);
+    return { bars, texts };
+  };
+  for (const [width, height] of [[1920, 1080], [1080, 1920]]) {
+    const { bars, texts } = draw(width, height, 41.6);
+    assert.deepEqual(bars.map(bar => [bar.x, bar.w]), [[0, width], [0, width]]);
+    assert.equal(bars[0].y, 0);
+    assert.equal(bars[1].y + bars[1].h, height);
+    assert.ok(bars[0].h + bars[1].h < height * .27);
+    assert.deepEqual(texts.map(({ text }) => text), ['DRIFT', '42', '°']);
+    assert.ok(texts.every(({ x, y }) => y > bars[1].y && y < height && x > 0 && x < width));
+  }
+  // Without a measured direction the bars stay and no number is invented.
+  const unknown = draw(1920, 1080, null);
+  assert.equal(unknown.bars.length, 2);
+  assert.equal(unknown.texts.length, 0);
 });
 
 test('tire smoke follows the drift setting, stays put for a seek, and leaves the rear wheels', () => {
