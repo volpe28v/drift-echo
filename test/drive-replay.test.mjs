@@ -554,6 +554,27 @@ test('onboard cuts land on separate slides and stay clear of the start, the end,
   assert.equal(createReplayCutaway(null, null), null);
 });
 
+test('onboard cuts visit different corners and repeat one only when the rest is far weaker', () => {
+  // Slides a whole lap apart share a corner.
+  const lap = (t, seconds) => {
+    const turn = 2 * Math.PI * t / seconds;
+    return { x: 125 + 80 * Math.cos(turn), y: 110 + 80 * Math.sin(turn),
+      dx: -80 * Math.sin(turn), dy: 80 * Math.cos(turn) };
+  };
+  const plan = (slides, seconds) => planReplayCuts(createReplayCourse(sampleDrive(t => ({
+    ...lap(t, seconds), drift: slides.find(([at]) => Math.abs(t - at) < 1.2)?.[1] ?? 0,
+  }), 900), null, car, 250, 220, 30)).map(cut => (cut.start + cut.end) / 2);
+  const closeTo = (centers, expected) => {
+    assert.equal(centers.length, expected.length);
+    for (const [i, center] of centers.entries()) assert.ok(Math.abs(center - expected[i]) < 1, `${centers}`);
+  };
+  // The strongest three are 5, 15, and 25 seconds, all in one corner.
+  closeTo(plan([[5, 50], [12, 35], [15, 45], [18, 35], [25, 45]], 10), [5, 12, 18]);
+  closeTo(plan([[5, 50], [15, 50], [25, 50]], 10), [5, 15, 25]);
+  // The strongest slide, at 8 seconds, is too close to 4.5 but comes round again at 22.
+  closeTo(plan([[4.5, 40], [8, 50], [13.5, 45], [22, 45]], 14), [4.5, 13.5, 22]);
+});
+
 test('the onboard cut shows the measured drift angle inside the bars in either orientation', () => {
   for (const side of [1, -1]) {
     const course = createReplayCourse(sampleDrive(t => {

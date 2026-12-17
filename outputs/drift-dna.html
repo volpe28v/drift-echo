@@ -6517,9 +6517,17 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
 
 const replayCutLength = 2;
 
-// Pick the moments worth riding along: deep, fast slides, spread out so each cut stays a surprise.
+// How much of two cuts drives over the same ground facing the same way, from 0 to 1.
+function replayCutOverlap(a, b) {
+  const near = (from, to) => from.filter(p => to.some(q =>
+    Math.hypot(p.x - q.x, p.z - q.z) < 2 && Math.cos(p.heading - q.heading) > .5)).length / from.length;
+  return Math.max(near(a.path, b.path), near(b.path, a.path));
+}
+
+// Pick the moments worth riding along: deep, fast slides, spread out over time and around the course
+// so each cut stays a surprise.
 function planReplayCuts(course) {
-  const step = .1, spacing = 6;
+  const step = .1, spacing = 5;
   const last = course.points.at(-1).t - 2 - replayCutLength;
   const candidates = [];
   for (let start = course.points[0].t + 3; start <= last; start += step) {
@@ -6533,15 +6541,44 @@ function planReplayCuts(course) {
       const drift = Math.abs(driftAngleDelta(toDegrees(pose.heading), toDegrees(Math.atan2(vz, vx))));
       score += Math.min(drift, 60) * Math.min(speed, 8) * step;
     }
-    if (usable && score > 0) candidates.push({ start, end: start + replayCutLength, score });
+    if (!usable || score <= 0) continue;
+    candidates.push({ start, end: start + replayCutLength, score });
+  }
+  // Keep only the height of each slide, so avoiding a corner never means showing a slide's dull edge.
+  const peaks = candidates.filter((cut, i) => candidates.every((other, j) =>
+    Math.abs(other.start - cut.start) > 1 || (j < i ? other.score < cut.score : other.score <= cut.score)));
+  for (const cut of peaks) {
+    cut.path = Array.from({ length: 11 }, (_, i) => replayPoseAt(course, cut.start + replayCutLength * i / 10));
   }
   const limit = Math.min(3, Math.max(1, Math.floor(course.duration / 8)));
+  // Another lap through the same corner only wins when the rest of the drive is far weaker.
+  const worth = (cut, others) => others.reduce((value, other) =>
+    value - .8 * replayCutOverlap(cut, other) * Math.min(cut.score, other.score), cut.score);
+  const best = others => {
+    let choice = null, value = -Infinity;
+    for (const cut of peaks) {
+      if (others.some(other => Math.abs(other.start - cut.start) < spacing)) continue;
+      const next = worth(cut, others);
+      if (next > value) [choice, value] = [cut, next];
+    }
+    return choice;
+  };
   const cuts = [];
-  for (const cut of candidates.sort((a, b) => b.score - a.score)) {
-    if (cuts.length === limit) break;
-    if (cuts.every(chosen => Math.abs(chosen.start - cut.start) >= spacing)) cuts.push(cut);
+  while (cuts.length < limit) {
+    const cut = best(cuts);
+    if (!cut) break;
+    cuts.push(cut);
   }
-  return cuts.sort((a, b) => a.start - b.start);
+  // The first picks can block a better spread, so swap single cuts for as long as that helps.
+  for (let i = 0, settled = 0; settled < cuts.length; i = (i + 1) % cuts.length) {
+    const others = cuts.filter((_, index) => index !== i);
+    const cut = best(others);
+    if (worth(cut, others) > worth(cuts[i], others) + 1e-6) {
+      cuts[i] = cut;
+      settled = 0;
+    } else settled++;
+  }
+  return cuts.map(({ start, end }) => ({ start, end })).sort((a, b) => a.start - b.start);
 }
 
 // Surround the floor with an out-of-focus strip in the video's own colors. Mirroring it hides the seam.
