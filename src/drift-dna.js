@@ -1840,20 +1840,18 @@ async function completeVideoExport(originalFile, driveStart, sourceStart = 0, cu
   return message;
 }
 
-// Draw at the speed of the video so that effects can be switched at the right moment, unless asked to hurry.
-function createFramePacer(rate, hurry) {
+// Draw at the speed of the video so that effects can be switched at the right moment.
+function createFramePacer(rate) {
   const interval = 1000 / rate;
-  let nextFrameAt;
+  let due, startedAt = -Infinity;
   return async () => {
-    if (hurry()) {
-      nextFrameAt = undefined;
-      return;
-    }
     const now = performance.now();
-    const deadline = nextFrameAt ?? now;
-    if (deadline > now) await new Promise(resolve => setTimeout(resolve, deadline - now));
-    // Avoid a burst of fast preview frames after a slow decode or encode.
-    nextFrameAt = Math.max(deadline + interval, performance.now() + interval * .75);
+    // Make up for slow frames a little at a time, and let go of a long pause instead of rushing through it.
+    if (due === undefined || now - due > 500) due = now;
+    const next = Math.max(due, startedAt + interval * .6);
+    if (next > now) await new Promise(resolve => setTimeout(resolve, next - now));
+    startedAt = performance.now();
+    due += interval;
   };
 }
 
@@ -1880,7 +1878,7 @@ function startLiveCameraTimeline() {
   return liveTimeline;
 }
 
-function createDriveFrameRenderer(timeline = null, cutaway = null) {
+function createDriveFrameRenderer(timeline = null, cutaway = null, previewRate = 15) {
   const labelWidths = new Map();
   const maxChaseDelay = Number($('chaseCount').max) * Number($('chaseDist').max) / 10;
   // The live preview can render just behind the frame being written.
@@ -1910,7 +1908,7 @@ function createDriveFrameRenderer(timeline = null, cutaway = null) {
       if (previewPainted) {
         // The recorded title and mode label stay off the live preview.
         drawRecordedPreview(ctx.canvas, crop);
-        nextPreviewAt = time + 1 / 15;
+        nextPreviewAt = time + 1 / previewRate;
       }
       paintIntroOverlay(ctx, introElapsed);
       if (!introOverlay) paintModeLabel(ctx, labelWidths);
@@ -1920,7 +1918,7 @@ function createDriveFrameRenderer(timeline = null, cutaway = null) {
 
     paintLivePreview(time) {
       draw(time);
-      nextPreviewAt = time + 1 / 15;
+      nextPreviewAt = time + 1 / previewRate;
     },
   };
 }
@@ -1941,16 +1939,17 @@ async function exportFrameByFrame(originalFile) {
     const progress = $('progress');
     const analysis = await getDriveAnalysis(originalFile, session, frameCount, rate);
     let trackDriveFrame = createAnalyzedDriveReplay(analysis);
-    const paceFrame = createFramePacer(rate, () => $('fastDrawing').checked);
-    $('fastDrawingOption').hidden = false;
+    const paceFrame = createFramePacer(rate);
     const timeline = startLiveCameraTimeline();
     // The cuts are decided here, so a later change would not reach this video.
     $('onboardCuts').disabled = true;
     if ($('onboardCuts').checked) {
       cutaway = createReplayCutaway(driveTrack?.replayCourse, backgroundFrame,
         { carScale: driveReplayViewer.carScaleFor(driveTrack?.replayCourse), smoke: replaySmokeSettings() });
+      // Draw each cut once now, because its first frame is slow enough to make the live preview stumble.
+      for (const { start } of cutaway?.cuts ?? []) cutaway.paint(ctx, start + replayCutLength / 2);
     }
-    const renderer = createDriveFrameRenderer(timeline, cutaway);
+    const renderer = createDriveFrameRenderer(timeline, cutaway, rate);
     let outputIndex = 0;
     const animate = async (duration, _fps, paint) => {
       const frames = Math.ceil(duration * rate / 1000);
@@ -2087,8 +2086,6 @@ function openRealtimeRecorder(canvas, type, rate, openingFrame) {
 }
 
 async function exportInRealTime(originalFile) {
-  // Recording from playback cannot run ahead of the video.
-  $('fastDrawingOption').hidden = true;
   $('onboardCuts').disabled = true;
   showWorkProgress('creatingVideo');
   const rate = Number($('rate').value);

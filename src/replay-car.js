@@ -285,9 +285,12 @@ function createReplayCar(model) {
       if (gl.isContextLost()) return false;
       if (hidden && !smoke.length) return true;
       const { width, height } = ctx.canvas;
-      if (canvas.width !== width || canvas.height !== height) {
-        canvas.width = width;
-        canvas.height = height;
+      // Overlapping clouds are the slowest part to draw. On their own they are soft enough for half the size.
+      const detail = hidden ? .5 : 1;
+      const w = Math.ceil(width * detail), h = Math.ceil(height * detail);
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
       }
       const origin = carPoint([0, 0, 0]);
       const axes = [[1, 0, 0], [0, 1, 0], [0, 0, 1]].map(axis => carPoint(axis).map((value, i) => value - origin[i]));
@@ -301,7 +304,7 @@ function createReplayCar(model) {
       const far = reach * 2;
       const projection = [2 * focal / width, 2 * focal / height, (far + near) / (far - near), -2 * far * near / (far - near)];
 
-      gl.viewport(0, 0, width, height);
+      gl.viewport(0, 0, w, h);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       for (const { program, at } of [shadow, car]) {
         gl.useProgram(program);
@@ -312,7 +315,7 @@ function createReplayCar(model) {
 
       if (hidden) {
         drawSmoke(smoke, projection, light);
-        ctx.drawImage(canvas, 0, 0);
+        ctx.drawImage(canvas, 0, 0, width, height);
         return true;
       }
 

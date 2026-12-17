@@ -381,7 +381,6 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
   padding: 4px 2px;
   font-size: 13px;
 }
-.drawingEffect .zoomOption { min-height: 44px; margin: 4px 0 0; }
 .drawingEffectButtons button[aria-pressed="true"] {
   border-color: var(--ink);
   background: var(--ink);
@@ -637,7 +636,6 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
       <button id="strobeQuickEffect" type="button" aria-pressed="false" aria-controls="strobeSettings" data-i18n="strobe">ストロボ</button>
       <button id="chaseQuickEffect" type="button" aria-pressed="false" aria-controls="chaseSettings" data-i18n="chase">追走</button>
     </div>
-    <label id="fastDrawingOption" class="zoomOption"><input id="fastDrawing" type="checkbox"><span data-i18n="fastDrawing">早送りで仕上げる</span></label>
   </div>
 </div>
 <div id="sourceSeek" class="sourceSeek" hidden>
@@ -1110,7 +1108,6 @@ const uiStrings = {
   prepare: ["準備", "Prepare"],
   render: ["描画", "Render"],
   liveEffects: ["描画中も演出を変えられます", "You can switch effects while rendering"],
-  fastDrawing: ["早送りで仕上げる", "Finish at full speed"],
   smoke: ["煙", "Smoke"],
   trail: ["残像", "Trail"],
   strobe: ["ストロボ", "Strobe"],
@@ -5931,9 +5928,12 @@ function createReplayCar(model) {
       if (gl.isContextLost()) return false;
       if (hidden && !smoke.length) return true;
       const { width, height } = ctx.canvas;
-      if (canvas.width !== width || canvas.height !== height) {
-        canvas.width = width;
-        canvas.height = height;
+      // Overlapping clouds are the slowest part to draw. On their own they are soft enough for half the size.
+      const detail = hidden ? .5 : 1;
+      const w = Math.ceil(width * detail), h = Math.ceil(height * detail);
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
       }
       const origin = carPoint([0, 0, 0]);
       const axes = [[1, 0, 0], [0, 1, 0], [0, 0, 1]].map(axis => carPoint(axis).map((value, i) => value - origin[i]));
@@ -5947,7 +5947,7 @@ function createReplayCar(model) {
       const far = reach * 2;
       const projection = [2 * focal / width, 2 * focal / height, (far + near) / (far - near), -2 * far * near / (far - near)];
 
-      gl.viewport(0, 0, width, height);
+      gl.viewport(0, 0, w, h);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       for (const { program, at } of [shadow, car]) {
         gl.useProgram(program);
@@ -5958,7 +5958,7 @@ function createReplayCar(model) {
 
       if (hidden) {
         drawSmoke(smoke, projection, light);
-        ctx.drawImage(canvas, 0, 0);
+        ctx.drawImage(canvas, 0, 0, width, height);
         return true;
       }
 
@@ -10757,20 +10757,18 @@ async function completeVideoExport(originalFile, driveStart, sourceStart = 0, cu
   return message;
 }
 
-// Draw at the speed of the video so that effects can be switched at the right moment, unless asked to hurry.
-function createFramePacer(rate, hurry) {
+// Draw at the speed of the video so that effects can be switched at the right moment.
+function createFramePacer(rate) {
   const interval = 1000 / rate;
-  let nextFrameAt;
+  let due, startedAt = -Infinity;
   return async () => {
-    if (hurry()) {
-      nextFrameAt = undefined;
-      return;
-    }
     const now = performance.now();
-    const deadline = nextFrameAt ?? now;
-    if (deadline > now) await new Promise(resolve => setTimeout(resolve, deadline - now));
-    // Avoid a burst of fast preview frames after a slow decode or encode.
-    nextFrameAt = Math.max(deadline + interval, performance.now() + interval * .75);
+    // Make up for slow frames a little at a time, and let go of a long pause instead of rushing through it.
+    if (due === undefined || now - due > 500) due = now;
+    const next = Math.max(due, startedAt + interval * .6);
+    if (next > now) await new Promise(resolve => setTimeout(resolve, next - now));
+    startedAt = performance.now();
+    due += interval;
   };
 }
 
@@ -10797,7 +10795,7 @@ function startLiveCameraTimeline() {
   return liveTimeline;
 }
 
-function createDriveFrameRenderer(timeline = null, cutaway = null) {
+function createDriveFrameRenderer(timeline = null, cutaway = null, previewRate = 15) {
   const labelWidths = new Map();
   const maxChaseDelay = Number($('chaseCount').max) * Number($('chaseDist').max) / 10;
   // The live preview can render just behind the frame being written.
@@ -10827,7 +10825,7 @@ function createDriveFrameRenderer(timeline = null, cutaway = null) {
       if (previewPainted) {
         // The recorded title and mode label stay off the live preview.
         drawRecordedPreview(ctx.canvas, crop);
-        nextPreviewAt = time + 1 / 15;
+        nextPreviewAt = time + 1 / previewRate;
       }
       paintIntroOverlay(ctx, introElapsed);
       if (!introOverlay) paintModeLabel(ctx, labelWidths);
@@ -10837,7 +10835,7 @@ function createDriveFrameRenderer(timeline = null, cutaway = null) {
 
     paintLivePreview(time) {
       draw(time);
-      nextPreviewAt = time + 1 / 15;
+      nextPreviewAt = time + 1 / previewRate;
     },
   };
 }
@@ -10858,16 +10856,17 @@ async function exportFrameByFrame(originalFile) {
     const progress = $('progress');
     const analysis = await getDriveAnalysis(originalFile, session, frameCount, rate);
     let trackDriveFrame = createAnalyzedDriveReplay(analysis);
-    const paceFrame = createFramePacer(rate, () => $('fastDrawing').checked);
-    $('fastDrawingOption').hidden = false;
+    const paceFrame = createFramePacer(rate);
     const timeline = startLiveCameraTimeline();
     // The cuts are decided here, so a later change would not reach this video.
     $('onboardCuts').disabled = true;
     if ($('onboardCuts').checked) {
       cutaway = createReplayCutaway(driveTrack?.replayCourse, backgroundFrame,
         { carScale: driveReplayViewer.carScaleFor(driveTrack?.replayCourse), smoke: replaySmokeSettings() });
+      // Draw each cut once now, because its first frame is slow enough to make the live preview stumble.
+      for (const { start } of cutaway?.cuts ?? []) cutaway.paint(ctx, start + replayCutLength / 2);
     }
-    const renderer = createDriveFrameRenderer(timeline, cutaway);
+    const renderer = createDriveFrameRenderer(timeline, cutaway, rate);
     let outputIndex = 0;
     const animate = async (duration, _fps, paint) => {
       const frames = Math.ceil(duration * rate / 1000);
@@ -11004,8 +11003,6 @@ function openRealtimeRecorder(canvas, type, rate, openingFrame) {
 }
 
 async function exportInRealTime(originalFile) {
-  // Recording from playback cannot run ahead of the video.
-  $('fastDrawingOption').hidden = true;
   $('onboardCuts').disabled = true;
   showWorkProgress('creatingVideo');
   const rate = Number($('rate').value);
