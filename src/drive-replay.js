@@ -957,7 +957,39 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, w
   const isWalking = () => view === 'watch' && spot === 'walk';
   // In the car and on the sofa the head swings back once let go. On foot it stays where it was turned.
   const isSeated = () => view === 'onboard' || (view === 'watch' && spot === 'sofa');
-  const driveTime = () => Math.max(0, Math.min(course.duration, video.currentTime - driveStart()));
+  const isPlaying = () => !video.paused && !video.ended;
+  const driveTime = () => Math.max(0, Math.min(course.duration, shownTime() - driveStart()));
+
+  // A busy phone shows the video late while its clock runs on. Follow the picture, so that both stay together,
+  // and fall back to the clock when no pictures are reported, as when the video is scrolled out of sight.
+  let videoFrame, shown, paintedAt;
+  const isShownFresh = now => shown !== undefined && now - shown.at < 250;
+  function shownTime() {
+    return isPlaying() && !video.seeking && isShownFresh(performance.now()) ? shown.time : video.currentTime;
+  }
+  function watchVideoFrames() {
+    if (videoFrame !== undefined || !video.requestVideoFrameCallback) return;
+    videoFrame = video.requestVideoFrameCallback((_now, { mediaTime }) => {
+      videoFrame = undefined;
+      shown = { time: mediaTime, at: performance.now(), painted: false };
+      if (panel.open && isPlaying()) watchVideoFrames();
+    });
+  }
+  // While playing, draw once for each picture of the video and never more than about 30 times a second.
+  function isWaitingForVideo(now) {
+    return isPlaying() && (now - paintedAt < 28 || (isShownFresh(performance.now()) && shown.painted));
+  }
+
+  // Draw no more pixels than the page can show. Beyond two per point the difference is lost in the motion.
+  function fitCanvas() {
+    const visible = canvas.clientWidth;
+    if (!visible) return;
+    const width = Math.min(1280, Math.max(480, Math.ceil(visible * Math.min(2, devicePixelRatio || 1) / 16) * 16));
+    if (canvas.width === width) return;
+    canvas.width = width;
+    canvas.height = width * 9 / 16;
+    paint(true);
+  }
 
   function watchFrom(time) {
     const room = backdrop?.room ?? replayRoomAround(course);
@@ -1001,7 +1033,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, w
 
   function paint(force = false) {
     if (!panel.open || !course || !context) return;
-    const time = video.currentTime;
+    const time = shownTime();
     seek.value = String(time);
     const label = formatTimelineTime(time);
     if (timeLabel.textContent !== label) timeLabel.textContent = label;
@@ -1010,6 +1042,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, w
     const visibleCourse = headingMode === 'before' ? { ...course, points: course.before } : course;
     if (!force && renderedAt === trackTime) return;
     renderedAt = trackTime;
+    if (shown) shown.painted = true;
     drawDriveReplay(context, visibleCourse, trackTime, view === 'onboard' ? seat : view === 'watch' ? 'placed' : view,
       view === 'watch' ? watchFrom(trackTime) : orbit, floor,
       Number(carSize.value) / 100, car, smoke, look, backdrop, undefined, carLights.checked);
@@ -1022,9 +1055,16 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, w
     }
   }
 
+  // Dragging reports faster than the video moves on, so leave the drawing to the next picture while it plays.
+  function refresh() {
+    if (isPlaying()) renderedAt = undefined;
+    else paint(true);
+  }
+
   function stopDrawing() {
     if (frame !== undefined) cancelAnimationFrame(frame);
-    frame = undefined;
+    if (videoFrame !== undefined) video.cancelVideoFrameCallback(videoFrame);
+    frame = videoFrame = shown = paintedAt = undefined;
   }
 
   function faceForward() {
@@ -1052,7 +1092,12 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, w
   }
 
   function tick(now) {
+    if (isWaitingForVideo(now)) {
+      frame = requestAnimationFrame(tick);
+      return;
+    }
     frame = undefined;
+    paintedAt = now;
     relaxLook(now);
     if (isWalking()) stepWalk(now);
     sync();
@@ -1063,7 +1108,8 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, w
     const knownDuration = Number.isFinite(video.duration) && video.duration > 0;
     seek.disabled = !knownDuration;
     if (knownDuration && Number(seek.max) !== video.duration) seek.max = String(video.duration);
-    const playing = !video.paused && !video.ended;
+    const playing = isPlaying();
+    if (playing) watchVideoFrames();
     const label = playing ? 'replayPause' : 'replayPlay';
     if (label !== playLabel) {
       setUiText(play, label);
@@ -1129,19 +1175,19 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, w
     if (isWalking()) {
       walk?.turn(dx, dy);
       showTracking();
-      paint(true);
+      refresh();
       return;
     }
     if (isSeated()) {
       returning = false;
       look.yaw = Math.max(-2.9, Math.min(2.9, look.yaw + dx));
       look.pitch = Math.max(-.35, Math.min(.75, look.pitch - dy));
-      paint(true);
+      refresh();
       return;
     }
     orbit.yaw += dx;
     orbit.pitch = Math.max(.12, Math.min(1.42, orbit.pitch + dy));
-    paint(true);
+    refresh();
   }
 
   // Where a garage cannot be drawn, the colors of the video surround the course instead.
@@ -1236,9 +1282,12 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, w
       return;
     }
     if (!sizeChosen) setCarSize(null);
+    fitCanvas();
     sync();
     applyLivery();
   };
+
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(fitCanvas).observe(canvas);
 
   for (const [name, button] of Object.entries(views)) button.onclick = () => setView(name);
   for (const [name, button] of Object.entries(seatButtons)) button.onclick = () => selectSeat(name);

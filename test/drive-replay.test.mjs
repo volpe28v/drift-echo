@@ -1069,6 +1069,7 @@ test('the viewer follows the completed video clock from both sets of controls', 
   const course = createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3);
   let pendingFrame;
   const viewerFactory = runInNewContext(source + '\ncreateDriveReplayViewer', {
+    performance,
     document: { createElement: () => ({ getContext: () => null }) },
     requestAnimationFrame(callback) { pendingFrame = callback; return 1; },
     cancelAnimationFrame() { pendingFrame = undefined; },
@@ -1166,6 +1167,8 @@ test('the viewer follows the completed video clock from both sets of controls', 
   const orbitBefore = [...marks];
   canvas.onpointerdown({ pointerId: 3, button: 0, clientX: 100, clientY: 120 });
   canvas.onpointermove({ pointerId: 3, clientX: 140, clientY: 98 });
+  // While the video plays, a drag shows with its next picture.
+  pendingFrame();
   assert.notDeepEqual(marks, orbitBefore);
   assert.equal(video.currentTime, 2);
 
@@ -1331,4 +1334,67 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
   controls.chase.onclick();
   assert.equal(controls.spots.hidden, true);
   assert.equal(controls.trackCar.hidden, true);
+});
+
+test('the replay draws each shown picture of the video once and stays with it when the video falls behind its clock', () => {
+  let pendingFrame, pendingPicture, now = 0;
+  const drawn = [];
+  const viewerFactory = runInNewContext(source + `
+    createReplayFloor = createReplayCar = () => null;
+    drawDriveReplay = (_ctx, _course, time) => drawn.push(time);
+    createDriveReplayViewer`, { drawn, performance: { now: () => now }, bindUiText() {}, formatTimelineTime: String,
+    requestAnimationFrame(callback) { pendingFrame = callback; return 1; }, cancelAnimationFrame() { pendingFrame = undefined; },
+    setUiText(element, key) { element.textContent = key; } });
+  const control = () => ({ dataset: {}, classList: { toggle() {} }, setAttribute() {}, removeAttribute() {} });
+  const controls = new Proxy({}, { get: (made, name) => made[name] ??= control() });
+  const names = ['onboard', 'chase', 'orbitButton', 'watchButton', 'spots', 'broadcastSpot', 'sofaSpot', 'walkSpot', 'trackCar', 'orbitHelp',
+    'seats', 'driverSeat', 'roadSeat', 'wheelSeat', 'rearSeat', 'original', 'corrected', 'rotationComparison', 'play', 'seek', 'timeLabel',
+    'carSize', 'carSizeValue', 'carType', 'realColor', 'realColorStatus', 'carLights', 'backdropChoice', 'status', 'panel'];
+  const video = { currentTime: 0, duration: 3, paused: true, ended: false,
+    requestVideoFrameCallback(callback) { pendingPicture = callback; return 1; }, cancelVideoFrameCallback() { pendingPicture = undefined; } };
+  const viewer = viewerFactory({ ...Object.fromEntries(names.map(name => [name, controls[name]])), video, driveStart: () => 0,
+    canvas: { ...control(), width: 1280, height: 720, getContext: () => ({}) } });
+  viewer.setCourse(() => createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3));
+  controls.panel.open = true;
+  controls.panel.ontoggle();
+  const screen = picture => {
+    now += 1000 / 60;
+    video.currentTime += 1 / 60;
+    if (picture !== undefined) {
+      const callback = pendingPicture;
+      pendingPicture = undefined;
+      callback(now, { mediaTime: picture });
+    }
+    const callback = pendingFrame;
+    pendingFrame = undefined;
+    callback(now);
+  };
+
+  video.paused = false;
+  viewer.sync();
+  screen(0);
+  drawn.length = 0;
+  // The screen refreshes at 60 and the video is filmed at 30, but only 20 pictures a second arrive.
+  const pictures = [];
+  for (let i = 1; i <= 60; i++) {
+    const picture = i % 3 ? undefined : i / 90;
+    if (picture !== undefined) pictures.push(picture);
+    screen(picture);
+  }
+  assert.deepEqual(drawn, pictures);
+  assert.ok(video.currentTime - drawn.at(-1) > .3);
+
+  // Out of sight, some browsers report no pictures: go on with the clock at a calmer pace than the screen.
+  for (let i = 0; i < 20; i++) screen();
+  drawn.length = 0;
+  for (let i = 0; i < 60; i++) screen();
+  assert.ok(drawn.length >= 25 && drawn.length <= 31, `${drawn.length} drawings`);
+  assert.ok(video.currentTime - drawn.at(-1) < 1 / 25);
+
+  video.paused = true;
+  video.currentTime = 2.7;
+  viewer.sync();
+  assert.equal(drawn.at(-1), 2.7);
+  assert.equal(pendingFrame, undefined);
+  assert.equal(pendingPicture, undefined);
 });
