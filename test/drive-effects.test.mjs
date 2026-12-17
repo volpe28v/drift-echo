@@ -2782,6 +2782,20 @@ test('switching exporters after a failure disposes the first attempt and preserv
   assert.equal(warnings.length, 1);
 });
 
+test('the onboard shot option opens again once an export has finished or failed', async () => {
+  const app = createApp({ mockVideoSource: { async open() {}, async reset() {}, async seek() {} }, warn() {} });
+  await app.element('file').onchange({ target: { files: [new File(['source'], 'drive.mov')] } });
+  app.addCar({ x: 40, y: 40, w: 60, h: 30 }, shape, heading, null);
+  const option = app.element('onboardCuts');
+  for (const result of [() => new Blob(['finished video'], { type: 'video/mp4' }), () => { throw new Error('failed'); }]) {
+    await app.analyzeWith(async () => {
+      option.disabled = true;
+      return result();
+    });
+    assert.equal(option.disabled, false);
+  }
+});
+
 test('real-time recording releases its stream and canvas even if recorder startup throws', () => {
   let streamStops = 0;
   class Recorder {

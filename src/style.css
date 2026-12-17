@@ -241,6 +241,8 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 }
 
 .zoomOption input { margin: 0; accent-color: var(--ink); }
+.zoomOption:has(input:disabled) { color: #8f897c; cursor: not-allowed; }
+.zoomOption input:disabled { cursor: not-allowed; }
 
 .setting {
   display: grid;

@@ -660,6 +660,7 @@ function ready() {
   $('analyze').hidden = !canSelectCar() || !selectedCar;
   setUiText($('analyzeLabel'), outputUrl ? 'remake' : 'create');
   $('uiLanguage').disabled = isExporting();
+  if (!isExporting()) $('onboardCuts').disabled = false;
   $('groundAnglePrompt').hidden = $('analyze').disabled || groundAngleSet;
   $('adjustOutput').hidden = !outputUrl;
   $('webm').disabled = !outputUrl || isExporting() || sharingOutputUrl === outputUrl;
@@ -1894,6 +1895,8 @@ async function exportFrameByFrame(originalFile) {
     let trackDriveFrame = createAnalyzedDriveReplay(analysis);
     const paceFrame = createFramePacer(rate);
     const timeline = startLiveCameraTimeline();
+    // The cuts are decided here, so a later change would not reach this video.
+    $('onboardCuts').disabled = true;
     if ($('onboardCuts').checked) {
       cutaway = createReplayCutaway(driveTrack?.replayCourse, backgroundFrame,
         { carScale: Number($('replayCarSize').value) / 100, smoke: replaySmokeSettings() });
@@ -2035,6 +2038,7 @@ function openRealtimeRecorder(canvas, type, rate, openingFrame) {
 }
 
 async function exportInRealTime(originalFile) {
+  $('onboardCuts').disabled = true;
   showWorkProgress('creatingVideo');
   const rate = Number($('rate').value);
   const interval = 1 / rate;
