@@ -736,6 +736,57 @@ test('the floor image samples the same projection and scale used by the trajecto
   assert.equal(buildReplayFloorTexture(course, null), null);
 });
 
+test('the sky settles into one flat ground color at the horizon', () => {
+  const createElement = () => ({ getContext: () => ({
+    drawImage() {}, translate() {}, scale() {}, putImageData() {},
+    createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+  }) });
+  const { createBackdrop, draw } = runInNewContext(
+    source + '\n({ createBackdrop: createReplayBackdrop, draw: drawDriveReplay })', { document: { createElement } });
+  const backdrop = createBackdrop({ W: 16, H: 16, p: new Uint8ClampedArray(16 * 16 * 4).fill(100) });
+  const events = [];
+  let fillStyle;
+  const ctx = new Proxy({ canvas: { width: 800, height: 450 },
+    drawImage(_image, _x, y, _w, h) { events.push({ kind: 'sky', bottom: y + h }); },
+    createLinearGradient: (_x, _y, _x2, end) => ({ end, stops: [], addColorStop(at, color) { this.stops.push([at, color]); } }),
+    fillRect(_x, y, _w, h) { events.push({ kind: 'fill', style: fillStyle, bottom: y + h }); },
+    fill() { events.push({ kind: 'fill', style: fillStyle }); } },
+  { get: (target, key) => target[key] ?? (() => {}),
+    set(_target, key, value) { if (key === 'fillStyle') fillStyle = value; return true; } });
+  const course = createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3);
+  draw(ctx, course, 1, 'onboard', null, { paint: () => true }, 1, null, null, null, backdrop);
+  const sky = events.findLastIndex(event => event.kind === 'sky');
+  const [fade, ground] = events.slice(sky + 1);
+  assert.deepEqual(fade.style.stops, [[0, 'rgba(100, 100, 100, 0)'], [1, 'rgb(100, 100, 100)']]);
+  assert.ok(Math.abs(fade.bottom - events[sky].bottom) < 1e-6);
+  assert.ok(Math.abs(fade.style.end - (fade.bottom - 2)) < 1e-6);
+  assert.equal(ground.style, 'rgb(100, 100, 100)');
+});
+
+test('the viewer surrounds the floor with colors from the current video', () => {
+  const drawn = [];
+  const viewerFactory = runInNewContext(source + `
+    createReplayFloor = (_course, background) => background && { dispose() {} };
+    createReplayBackdrop = background => 'blurred ' + background;
+    createReplayCar = () => null;
+    drawDriveReplay = (...args) => drawn.push(args.at(-1));
+    createDriveReplayViewer`, { drawn, setUiText() {}, formatTimelineTime: String, cancelAnimationFrame() {} });
+  const control = () => ({ dataset: {}, classList: { toggle() {} }, setAttribute() {}, removeAttribute() {} });
+  const panel = control();
+  const names = ['onboard', 'chase', 'orbitButton', 'orbitHelp', 'seats', 'driverSeat', 'roadSeat', 'wheelSeat', 'rearSeat',
+    'original', 'corrected', 'rotationComparison', 'play', 'seek', 'timeLabel', 'carSize', 'carSizeValue', 'status'];
+  const viewer = viewerFactory({ ...Object.fromEntries(names.map(name => [name, control()])), panel,
+    canvas: { ...control(), width: 800, height: 450, getContext: () => ({}) },
+    video: { currentTime: 1, duration: 3, paused: true, ended: false }, driveStart: () => 0 });
+  const course = createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3);
+  for (const [video, backdrop] of [['first', 'blurred first'], ['second', 'blurred second'], [null, null]]) {
+    viewer.setCourse(() => course, video);
+    panel.open = true;
+    panel.ontoggle();
+    assert.equal(drawn.at(-1), backdrop);
+  }
+});
+
 test('the viewer follows the completed video clock from both sets of controls', async () => {
   const course = createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3);
   let pendingFrame;

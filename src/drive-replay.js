@@ -791,9 +791,16 @@ function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, ca
     for (let x = -turn * span - span; x < width * 1.5; x += span) {
       ctx.drawImage(backdrop.strip, x, -rise - height * 1.2, span + 1, height * 1.2 + 2);
     }
+    // Settle the sky into the ground's color just above the horizon so the two meet without an edge.
+    const settle = height * .16;
+    const fade = ctx.createLinearGradient(0, -rise - settle, 0, -rise);
+    fade.addColorStop(0, `rgba(${backdrop.ground}, 0)`);
+    fade.addColorStop(1, `rgb(${backdrop.ground})`);
+    ctx.fillStyle = fade;
+    ctx.fillRect(-width * 2, -rise - settle, width * 4, settle + 2);
     ctx.restore();
   }
-  ctx.fillStyle = backdrop?.ground ?? '#d9cdb6';
+  ctx.fillStyle = backdrop ? `rgb(${backdrop.ground})` : '#d9cdb6';
   if (tilt) {
     const rise = focal * Math.tan(pitch), reachX = width * 2;
     const horizonAt = x => [width / 2 + x * tiltCos + rise * tiltSin, height / 2 - rise * tiltCos + x * tiltSin];
@@ -885,7 +892,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
   const views = { chase, onboard, orbit: orbitButton };
   const seatButtons = { onboard: driverSeat, road: roadSeat, wheel: wheelSeat, rear: rearSeat };
   const headingModes = { before: original, points: corrected };
-  let loadCourse, course, context, frame, renderedAt, playLabel, background, floor, car, smokeSettings, smoke;
+  let loadCourse, course, context, frame, renderedAt, playLabel, background, floor, backdrop, car, smokeSettings, smoke;
   let view = 'chase', seat = 'onboard', orbit, pointer, headingMode = 'points';
   // Where the rider has turned to look, relative to the seat. It swings back once released.
   const look = { yaw: 0, pitch: 0 };
@@ -903,7 +910,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
     if (!force && renderedAt === trackTime) return;
     renderedAt = trackTime;
     drawDriveReplay(context, visibleCourse, trackTime, view === 'onboard' ? seat : view, orbit, floor,
-      Number(carSize.value) / 100, car, smoke, look);
+      Number(carSize.value) / 100, car, smoke, look, backdrop);
     const inDrive = time >= driveStart() && time <= driveStart() + course.duration;
     const message = inDrive && replayPoseAt(course, trackTime).gap ? 'replayMissingPosition' : '';
     if (status.dataset.message !== message) {
@@ -1020,7 +1027,10 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
     context ??= canvas.getContext('2d');
     const available = Boolean(course && context);
     rotationComparison.hidden = !available || !course.before;
-    if (available && floor === undefined) floor = createReplayFloor(course, background);
+    if (available && floor === undefined) {
+      floor = createReplayFloor(course, background);
+      backdrop = floor && createReplayBackdrop(background);
+    }
     if (available && !car) car = createReplayCar(replayCarModel);
     if (available && smokeSettings && !smoke) smoke = createReplaySmoke(course, smokeSettings);
     if (available) setUiText(corrected, 'replayAfterReference');
@@ -1111,7 +1121,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, o
       stopDrawing();
       floor?.dispose();
       car?.dispose();
-      floor = car = smoke = undefined;
+      floor = backdrop = car = smoke = undefined;
       smokeSettings = smokeEffect;
       background = sourceBackground;
       loadCourse = load;

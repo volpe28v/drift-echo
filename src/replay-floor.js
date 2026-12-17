@@ -132,3 +132,33 @@ function createReplayFloor(course, background) {
     },
   };
 }
+
+// Surround the floor with an out-of-focus strip in the video's own colors. Mirroring it hides the seam.
+function createReplayBackdrop(background) {
+  const photo = document.createElement('canvas');
+  photo.width = background.W;
+  photo.height = background.H;
+  const photoContext = photo.getContext('2d');
+  const image = photoContext.createImageData(background.W, background.H);
+  image.data.set(background.p);
+  photoContext.putImageData(image, 0, 0);
+  const strip = document.createElement('canvas');
+  strip.width = 32;
+  strip.height = 8;
+  const ctx = strip.getContext('2d');
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(photo, 0, 0, 16, 8);
+  ctx.translate(32, 0);
+  ctx.scale(-1, 1);
+  ctx.drawImage(photo, 0, 0, 16, 8);
+  photo.width = photo.height = 0;
+
+  const total = [0, 0, 0];
+  let count = 0;
+  for (let i = 0; i < background.p.length; i += 64) {
+    for (let channel = 0; channel < 3; channel++) total[channel] += background.p[i + channel];
+    count++;
+  }
+  // The ground is one flat color, the video's average, so it reads as a plain floor around the course.
+  return { strip, ground: total.map(value => Math.round(value / count)).join(', ') };
+}
