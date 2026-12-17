@@ -996,6 +996,31 @@ test('livery frames avoid the moments where the front and rear swapped', () => {
   assert.ok(chosen.every(({ t }) => t < 50 / 30 - .29 || t > 60 / 30 + .29));
 });
 
+test('a close car can be read as long as the car itself fits in the picture', () => {
+  // The car circles near the left edge, where the room around it no longer fits but the car still does.
+  const read = left => {
+    const drive = sampleDrive(t => ({ ...circle(t), x: circle(t).x - 72 + left, y: circle(t).y + 300 }), 120);
+    const course = createReplayCourse(drive, null, car, 1000, 800, 4);
+    const seen = drive.map(sample => ({ ...sample, angleObservation: { ...sample.angleObservation, x: sample.x, y: sample.y } }));
+    return livery.chooseLiveryMoments(seen, course, livery.createLiveryCamera(1000, 800, 0, null), 1000, 800);
+  };
+  const size = read(400)[0].crop.size, length = size / 1.7;
+  assert.ok(read(length * .62).some(({ crop }) => crop.x < 0));
+  assert.ok(read(0).every(({ crop }) => crop.x + size / 2 > 0));
+
+  const mesh = livery.readLiveryMesh(livery.replayCarModel);
+  const camera = livery.createLiveryCamera(400, 300, 0, null), tile = livery.liveryTile;
+  const background = { W: 400, H: 300, scale: 1, p: new Uint8ClampedArray(400 * 300 * 4).fill(90) };
+  const pose = { x: 0, y: 0, heading: 0, length: 300 }, crop = { x: -55, y: -105, size: 510 };
+  const pixels = filmCar(mesh, camera, pose, crop);
+  // Nothing was filmed past the edge of the picture.
+  const isOutside = (x, y) => crop.x + x * crop.size < 0 || crop.y + y * crop.size < 0 || crop.x + x * crop.size >= 400 || crop.y + y * crop.size >= 300;
+  for (let i = 0; i < tile * tile; i++) if (isOutside((i % tile + .5) / tile, (Math.floor(i / tile) + .5) / tile)) pixels.fill(0, i * 4, i * 4 + 4);
+  const { outline, distinct } = livery.outlineLiveryCar(pixels, crop, background);
+  assert.ok(livery.fitLiveryPose(mesh, pose, crop, camera, outline).match > .85);
+  assert.ok(distinct.every((value, i) => !value || !isOutside((Math.floor(i % tile / 4) + .5) / (tile / 4), (Math.floor(i / tile / 4) + .5) / (tile / 4))));
+});
+
 test('the real colors are read once when asked for and can be turned off again', async () => {
   const shown = [], disposed = [], warnings = [];
   const viewerFactory = runInNewContext(source + `

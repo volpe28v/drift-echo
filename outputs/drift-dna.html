@@ -5204,6 +5204,20 @@ function rasterLiveryCar(mesh, pose, crop, camera, size) {
   })), size, size);
 }
 
+// The crop leaves room around the car, so a close car's crop reaches past the picture. Only the car itself has to fit.
+function isLiveryCarInside({ x, y, heading, length }, camera, width, height) {
+  const cos = Math.cos(heading), sin = Math.sin(heading);
+  for (const along of [-.5, .5]) {
+    for (const across of [-.22, .22]) {
+      for (const up of [0, .25]) {
+        const [u, v] = camera.shoot(x + length * (along * cos - across * sin), y + length * (along * sin + across * cos), length * up);
+        if (u < 0 || v < 0 || u > width || v > height) return false;
+      }
+    }
+  }
+  return true;
+}
+
 // Pick slow, close moments from every side of the car, away from places where front and rear swapped.
 function chooseLiveryMoments(samples, course, camera, width, height, limit = 24) {
   const sides = 8, spacing = .2;
@@ -5228,14 +5242,15 @@ function chooseLiveryMoments(samples, course, camera, width, height, limit = 24)
     const middle = camera.shoot(at[0], at[1], 0), ahead = camera.shoot(at[0] + length, at[1], 0);
     const size = (ahead[0] - middle[0]) * 1.7;
     const crop = { x: middle[0] - size / 2, y: middle[1] - size / 2, size };
-    if (crop.x < 0 || crop.y < 0 || crop.x + size > width || crop.y + size > height) continue;
+    const pose = { x: at[0], y: at[1], heading, length };
+    if (!isLiveryCarInside(pose, camera, width, height)) continue;
     const before = points[Math.max(0, next - 2)], after = points[Math.min(points.length - 1, next + 2)];
     const elapsed = after.t - before.t;
     const turn = Math.abs(Math.atan2(Math.sin(after.heading - before.heading), Math.cos(after.heading - before.heading)));
     const blur = elapsed > 0 ? (Math.hypot(after.x - before.x, after.z - before.z) + turn * .4) / elapsed : 0;
     const around = Math.atan2(camera.eye[1] - at[1], camera.eye[0] - at[0]) - heading;
     const side = Math.floor((around / (2 * Math.PI) % 1 + 1) % 1 * sides) % sides;
-    groups[side].push({ t: sample.t, pose: { x: at[0], y: at[1], heading, length }, crop, cost: (blur + .5) * 100 / size });
+    groups[side].push({ t: sample.t, pose, crop, cost: (blur + .5) * 100 / size });
   }
   const chosen = [];
   for (const group of groups) {
@@ -5256,8 +5271,9 @@ function outlineLiveryCar(pixels, crop, background) {
   const distinct = new Uint8Array(liveryTile * liveryTile);
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
-      const bx = Math.min(background.W - 1, Math.max(0, Math.floor((crop.x + (x + .5) / size * crop.size) * background.scale)));
-      const by = Math.min(background.H - 1, Math.max(0, Math.floor((crop.y + (y + .5) / size * crop.size) * background.scale)));
+      const bx = Math.floor((crop.x + (x + .5) / size * crop.size) * background.scale);
+      const by = Math.floor((crop.y + (y + .5) / size * crop.size) * background.scale);
+      if (bx < 0 || by < 0 || bx >= background.W || by >= background.H) continue;
       const b = by * background.W + bx;
       const threshold = Math.max(38, 30 + (background.noise?.[b] || 0) * 3);
       let different = 0;
@@ -5642,7 +5658,11 @@ async function readReplayLivery({ file, samples, course, projection, tilt, backg
       signal?.throwIfAborted();
       await source.seek(t + .001);
       signal?.throwIfAborted();
-      ctx.drawImage(video, crop.x, crop.y, crop.size, crop.size, 0, 0, liveryTile, liveryTile);
+      // Keep to the picture, and clear the rest of the tile, which still shows the previous moment.
+      const left = Math.max(0, crop.x), top = Math.max(0, crop.y), zoom = liveryTile / crop.size;
+      const wide = Math.min(width, crop.x + crop.size) - left, high = Math.min(height, crop.y + crop.size) - top;
+      ctx.clearRect(0, 0, liveryTile, liveryTile);
+      ctx.drawImage(video, left, top, wide, high, (left - crop.x) * zoom, (top - crop.y) * zoom, wide * zoom, high * zoom);
       const pixels = ctx.getImageData(0, 0, liveryTile, liveryTile).data;
       const found = outlineLiveryCar(pixels, crop, background);
       if (!found) continue;
