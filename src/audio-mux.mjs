@@ -1,9 +1,10 @@
 import {
-  AudioSample, AudioSampleSink, AudioSampleSource, BlobSource, BufferTarget, CanvasSink, CanvasSource, canEncodeAudio,
+  AudioSample, AudioSampleSink, AudioSampleSource, BlobSource, BufferTarget, CanvasSource, canEncodeAudio,
   canEncodeVideo, EncodedAudioPacketSource, EncodedPacketSink, EncodedVideoPacketSource, Input, MP4, Mp4OutputFormat,
-  Output, QTFF,
+  Output, QTFF, VideoSampleSink,
 } from 'mediabunny';
 import { createCabinSound } from './cabin-sound.mjs';
+import { canReadPlanes, rgbaFromPlanes } from './frame-pixels.mjs';
 
 const audioBitrate = 192000;
 
@@ -126,6 +127,17 @@ async function muxAudio(video, original, driveStart, sourceDuration, sourceStart
   }
 }
 
+// The small picture is null when this browser stores frames in a way that is not read here.
+async function readSmallPicture(sample, width, height, raw) {
+  if (!canReadPlanes(sample.format)) return null;
+  const size = sample.allocationSize();
+  if (raw.data?.length !== size) raw.data = new Uint8Array(size);
+  const layout = await sample.copyTo(raw.data);
+  const { width: storedWidth, height: storedHeight } = sample.visibleRect;
+  return { W: width, H: height, p: rgbaFromPlanes(raw.data, layout, sample.format, storedWidth, storedHeight,
+    sample.rotation, width, height, sample.colorSpace ?? {}) };
+}
+
 export async function openFrameExport(original, canvas, rate) {
   const { width, height } = canvas;
   const bitrate = 16000000;
@@ -149,15 +161,59 @@ export async function openFrameExport(original, canvas, rate) {
     await output.start();
     return {
       sourceStart,
-      frames(frameCount, dimensions = { width, height }) {
-        const sink = new CanvasSink(track, { ...dimensions, fit: 'fill', poolSize: 1 });
+      // Yields each frame as a canvas of the asked size, as the small picture the tracking reads, or as both.
+      // A frame that repeats the one before comes back as it was, without being read again.
+      async* frames(frameCount, { width: canvasWidth = width, height: canvasHeight = height, picture = null, canvas: wanted = true } = {}) {
         function* timestamps() {
           for (let i = 0; i < frameCount; i++) {
             // Include frames rounded just past a grid boundary by the file's timescale.
             yield Math.max(firstVideoTime, sourceStart + i / rate + .0005);
           }
         }
-        return sink.canvasesAtTimestamps(timestamps());
+        let surface, context, raw, last = null, readable = true, failures = 0;
+        const paint = (sample, drawWidth, drawHeight) => {
+          if (!surface) {
+            surface = document.createElement('canvas');
+            surface.width = drawWidth;
+            surface.height = drawHeight;
+            context = surface.getContext('2d', { alpha: false, willReadFrequently: !wanted });
+          }
+          sample.draw(context, 0, 0, drawWidth, drawHeight);
+        };
+        try {
+          for await (const sample of new VideoSampleSink(track).samplesAtTimestamps(timestamps())) {
+            if (!sample) {
+              yield null;
+              continue;
+            }
+            try {
+              if (sample.timestamp !== last?.timestamp) {
+                last = { timestamp: sample.timestamp, canvas: null, picture: null };
+                if (picture && readable) {
+                  try {
+                    last.picture = await readSmallPicture(sample, picture.width, picture.height, raw ??= {});
+                    // A way of storing frames that is not read here will not change from one frame to the next.
+                    readable = last.picture !== null;
+                    failures = 0;
+                  } catch (error) {
+                    // A busy graphics chip can refuse one copy, so only repeated refusals end the attempts.
+                    if (++failures === 1) console.warn('A frame could not be copied out, reading it from a canvas instead:', error);
+                    readable = failures < 5;
+                  }
+                }
+                if (wanted) paint(sample, canvasWidth, canvasHeight);
+                else if (picture && !last.picture) paint(sample, picture.width, picture.height);
+                last.canvas = surface ?? null;
+              }
+            } finally {
+              sample.close();
+            }
+            yield last;
+          }
+        } finally {
+          // A canvas that was handed out stays with whoever asked for it.
+          if (surface && !wanted) surface.width = surface.height = 0;
+        }
       },
       addFrame: index => source.add(index / rate, 1 / rate),
       async finish() {

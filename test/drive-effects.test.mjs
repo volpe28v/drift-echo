@@ -494,8 +494,9 @@ test('fast analysis skips duplicate decoded frames and replays corrected observa
       assert.equal(app.element('drawingEffect').hidden, true);
       assert.equal(progressBar.value, 50);
       assert.equal(count, frameCount);
-      assert.equal(dimensions.width, Math.min(640, width));
-      assert.equal(dimensions.height, Math.round(height * dimensions.width / width));
+      assert.equal(dimensions.canvas, false);
+      assert.equal(dimensions.picture.width, Math.min(640, width));
+      assert.equal(dimensions.picture.height, Math.round(height * dimensions.picture.width / width));
       for (let index = 0; index < count; index++) {
         if (index > 0) {
           assert.ok(progressBar.value > 0 && progressBar.value < 100);
@@ -512,7 +513,6 @@ test('fast analysis skips duplicate decoded frames and replays corrected observa
   assert.equal(app.track(), previousTrack);
   assert.equal(analysis.size, frameCount - 1);
   assert.equal(analysis.has(8), false);
-  assert.equal(finalCanvas.width, 0);
   assert.ok([...analysis.values()].every(entry => !('rotationPatch' in entry)));
   const measured = [...analysis.values()].filter(entry => Number.isFinite(entry.correction?.angle));
   assert.ok(measured.length > 10);

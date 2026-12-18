@@ -1051,13 +1051,19 @@ window.addEventListener('pointercancel', event => {
 });
 window.addEventListener('blur', cancelSelectionGesture);
 function grab(maxWidth = 640, source = v) {
+  // A frame that was already read out of the decoder is used as it is.
+  if (source.picture) return { ...source.picture, scale: source.picture.W / v.videoWidth };
+  if (source.timestamp !== undefined) source = source.canvas;
   const W = Math.min(maxWidth, v.videoWidth);
   const H = Math.round(v.videoHeight * W / v.videoWidth);
   if (cv.width !== W) cv.width = W;
   if (cv.height !== H) cv.height = H;
+  const began = performance.now();
   cx.clearRect(0, 0, W, H);
   cx.drawImage(source, 0, 0, W, H);
-  return { W, H, p: cx.getImageData(0, 0, W, H).data, scale: W / v.videoWidth };
+  const p = cx.getImageData(0, 0, W, H).data;
+  workTiming.add(workTiming.notes.way ? 'drawGrab' : 'analysisGrab', began);
+  return { W, H, p, scale: W / v.videoWidth };
 }
 function captureSprite(frame, position, time, capture) {
   const pixels = captureSpritePixels(frame, position, time, capture, { backgroundFrame });
@@ -1541,7 +1547,9 @@ function createDriveTracker(interval, { analysisOnly = false, measureImageRotati
     track.lastAnalyzedAt = time;
     const beforeAnchor = selectionPath.length > 0 && time <= selectedCar.time + interval;
     const position = beforeAnchor ? selectionPositionAt(selectionPath, time) : null;
+    const finding = performance.now();
     const observed = observeCar(frame, position);
+    if (analysisOnly) workTiming.add('analysisFind', finding);
     const nearPosition = position && observed && Math.hypot(observed.x - position.x, observed.y - position.y) < shape.length * .3;
     // Reverse positions guide the forward detector wherever available. A gap in that guide
     // should not discard a position the forward detector actually found.
@@ -1603,8 +1611,10 @@ function createDriveTracker(interval, { analysisOnly = false, measureImageRotati
       trackingValid, apparentLength: detected?.apparentLength, detectedRectangle, zoomValid, angleObservation };
     track.samples.push(sample);
     if (analysisOnly) {
+      const patching = performance.now();
       const rotationPatch = measureImageRotation && inFrame && !angleObservation?.stopped
         ? captureRotationPatch(frame, track.mask, angleObservation, groundProjection, rotationLength) : null;
+      workTiming.add('analysisPatch', patching);
       return { reading: track.driftReading, sample, capturePosition, rotationPatch };
     }
     updateCarEffects(track, sample);
@@ -1641,45 +1651,62 @@ function showWorkProgress(message, value = null, stage = 'prepare', from = 0, to
   panel.hidden = false;
 }
 
+// Opened with ?timing, the page shows where the time of making a video went, to find what is slow on a phone.
+const workTiming = {
+  on: /[?&]timing\b/.test(globalThis.location?.search ?? ''),
+  ms: {}, notes: {},
+  reset() { this.ms = {}; this.notes = {}; },
+  add(name, since) { this.ms[name] = (this.ms[name] ?? 0) + performance.now() - since; },
+  show() {
+    const panel = $('workTiming');
+    if (!this.on || !panel) return;
+    const frames = this.notes.frames || 1;
+    const each = name => name in this.ms ? `${name} ${(this.ms[name] / frames).toFixed(1)}` : '';
+    panel.textContent = [
+      Object.entries(this.notes).map(([name, value]) => `${name} ${value}`).join(' / '),
+      Object.entries(this.ms).map(([name, value]) => `${name} ${Math.round(value)}ms`).join(' / '),
+      `ms per frame: ${['read', 'wait', 'track', 'paint', 'write', 'draw'].map(each).filter(Boolean).join(' / ')}`,
+    ].join('\n');
+    panel.hidden = false;
+  },
+};
+
 async function analyzeSourceFrames(session, frameCount, rate) {
   const width = Math.min(640, v.videoWidth);
   const height = Math.round(v.videoHeight * width / v.videoWidth);
   const trackFrame = createDriveTracker(1 / rate, { analysisOnly: true, measureImageRotation: true });
   const frames = new Map();
   const patches = [];
-  let index = 0, lastTimestamp, lastCanvas;
+  let index = 0, lastTimestamp;
   let nextProgressAt = performance.now();
   showWorkProgress('trackingCar', 0, 'prepare', 50, 96);
-  try {
-    for await (const decoded of session.frames(frameCount, { width, height })) {
-      if (decoded && decoded.timestamp !== lastTimestamp) {
-        lastCanvas = decoded.canvas;
-        lastTimestamp = decoded.timestamp;
-        const { rotationPatch, ...entry } = trackFrame(index / rate, lastCanvas);
-        patches.push(rotationPatch);
-        frames.set(index, entry);
-      }
-      index++;
-      const now = performance.now();
-      if (now >= nextProgressAt) {
-        showWorkProgress('trackingCar', Math.min(99, Math.round(index / frameCount * 100)), 'prepare', 50, 96);
-        nextProgressAt = now + 100;
-        // Yield for status painting, without waiting for source playback time.
-        await new Promise(resolve => setTimeout(resolve, 0));
-      }
+  for await (const decoded of session.frames(frameCount, { picture: { width, height }, canvas: false })) {
+    if (decoded && decoded.timestamp !== lastTimestamp) {
+      lastTimestamp = decoded.timestamp;
+      const tracked = performance.now();
+      const { rotationPatch, ...entry } = trackFrame(index / rate, decoded);
+      workTiming.add('analysisTrack', tracked);
+      patches.push(rotationPatch);
+      frames.set(index, entry);
     }
-    if (index !== frameCount || !frames.size) throw new Error('Input ended before analysis finished');
-    const observations = Array.from(frames, ([index, entry]) => ({ t: index / rate, observation: entry.sample?.angleObservation }));
-    const corrections = refineFrontWithImageRotation(observations, analyzeDriftDirections(observations), patches);
-    let analysisIndex = 0;
-    for (const entry of frames.values()) {
-      entry.correction = corrections[analysisIndex];
-      analysisIndex++;
+    index++;
+    const now = performance.now();
+    if (now >= nextProgressAt) {
+      showWorkProgress('trackingCar', Math.min(99, Math.round(index / frameCount * 100)), 'prepare', 50, 96);
+      nextProgressAt = now + 100;
+      // Yield for status painting, without waiting for source playback time.
+      await new Promise(resolve => setTimeout(resolve, 0));
     }
-    return frames;
-  } finally {
-    releaseCanvas(lastCanvas);
   }
+  if (index !== frameCount || !frames.size) throw new Error('Input ended before analysis finished');
+  const observations = Array.from(frames, ([index, entry]) => ({ t: index / rate, observation: entry.sample?.angleObservation }));
+  const corrections = refineFrontWithImageRotation(observations, analyzeDriftDirections(observations), patches);
+  let analysisIndex = 0;
+  for (const entry of frames.values()) {
+    entry.correction = corrections[analysisIndex];
+    analysisIndex++;
+  }
+  return frames;
 }
 
 async function getDriveAnalysis(file, session, frameCount, rate) {
@@ -1688,14 +1715,18 @@ async function getDriveAnalysis(file, session, frameCount, rate) {
   const cached = cachedDriveAnalysis;
   if (cached && cached.file === file && cached.car === selectedCar && cached.tilt === tilt &&
       cached.frameCount === frameCount && cached.rate === rate && cached.sourceStart === sourceStart) {
+    workTiming.notes.analysis = 'kept';
     return cached.frames;
   }
   cachedDriveAnalysis = null;
   const car = selectedCar;
   const key = driveAnalysisKey(car, tilt, frameCount, rate, sourceStart);
   const previous = activeEdit?.file === file ? activeEdit.previous?.analysis : null;
+  const began = performance.now();
   const frames = previous?.version === historyAnalysisVersion && previous.key === key && previous.frames?.size
     ? previous.frames : await analyzeSourceFrames(session, frameCount, rate);
+  workTiming.add('analysis', began);
+  if (frames === previous?.frames) workTiming.notes.analysis = 'kept';
   // These entries contain tracking and effect inputs without decoded images or sprites.
   cachedDriveAnalysis = { file, car, tilt, frameCount, rate, sourceStart, frames };
   return frames;
@@ -1973,20 +2004,35 @@ async function exportFrameByFrame(originalFile) {
     await appendIntro(canvas, intro, animate);
     const driveStart = outputIndex / rate;
     let index = 0, nextProgressAt = 0;
-    let source = null;
-    for await (const sample of session.frames(frameCount)) {
+    let source = null, picture = null;
+    const smallWidth = Math.min(640, v.videoWidth);
+    const small = { width: smallWidth, height: Math.round(v.videoHeight * smallWidth / v.videoWidth) };
+    const drawBegan = performance.now();
+    let mark = drawBegan;
+    const lap = name => {
+      workTiming.add(name, mark);
+      mark = performance.now();
+    };
+    workTiming.notes.way = 'frames';
+    for await (const sample of session.frames(frameCount, { picture: small })) {
       if (index >= frameCount) break;
+      lap('read');
       await paceFrame();
+      lap('wait');
       const time = index / rate;
       if (sample) {
         source = sample.canvas;
+        picture = sample;
       }
       if (!source) throw new Error('No source video frame could be decoded');
       if (index === 0) showWorkProgress('drawingEffects', 0, 'draw');
-      trackDriveFrame(index, time, source);
+      trackDriveFrame(index, time, picture);
+      lap('track');
       const frame = renderer.prepare(time);
       renderer.paintRecording(ctx, frame, { source, copyPreview: true, introElapsed: time * 1000 });
+      lap('paint');
       await session.addFrame(outputIndex++);
+      lap('write');
       index++;
       if (time >= nextProgressAt) {
         showWorkProgress('drawingEffects', Math.round(index / frameCount * 100), 'draw');
@@ -1995,6 +2041,9 @@ async function exportFrameByFrame(originalFile) {
       }
     }
     if (index !== frameCount) throw new Error('Input ended before all output frames were written');
+    workTiming.add('draw', drawBegan);
+    workTiming.notes.frames = frameCount;
+    const finishBegan = performance.now();
     showWorkProgress('finishingVideo', null, 'finish');
     timeline.finish();
     trackDriveFrame = null;
@@ -2010,6 +2059,7 @@ async function exportFrameByFrame(originalFile) {
     session = null;
     releaseCanvas(canvas);
     setUiText(progress, await completeVideoExport(originalFile, driveStart, sourceStart, cutaway?.cuts));
+    workTiming.add('finish', finishBegan);
     return true;
   } finally {
     frameExportInProgress = false;
@@ -2028,12 +2078,16 @@ async function analyzeAndExport(originalFile) {
     if (await exportFrameByFrame(originalFile)) return;
   } catch (error) {
     console.warn('Frame export failed, falling back to real-time recording:', error);
+    workTiming.notes.failed = String(error?.message ?? error).slice(0, 80);
     preparedMp4 = null;
     resetCameraTimeline();
     releaseAnalysisImages({ keepBackground: true });
     driveTrack = null;
   }
+  workTiming.notes.way = 'playback';
+  const began = performance.now();
   await exportInRealTime(originalFile);
+  workTiming.add('draw', began);
 }
 
 function openRealtimeRecorder(canvas, type, rate, openingFrame) {
@@ -2156,6 +2210,7 @@ async function exportInRealTime(originalFile) {
       function tick(_, metadata) {
         if (v.ended || v.paused) return;
         try {
+          workTiming.notes.frames = (workTiming.notes.frames ?? 0) + 1;
           const time = metadata?.mediaTime ?? v.currentTime;
           const shouldTrack = time - lastSample >= interval * .85;
           if (shouldTrack) {
@@ -2663,17 +2718,24 @@ $('analyze').onclick = async () => {
     scrollToPreview($('box'), 'instant');
     await holdPreparationPreview();
     await videoSource.reset();
+    workTiming.reset();
+    workTiming.notes.video = `${v.videoWidth}x${v.videoHeight} ${v.duration.toFixed(1)}s`;
+    let began = performance.now();
     if (cachedBackground?.file !== originalFile) {
       showWorkProgress('preparingBackground', 0, 'prepare', 0, 25);
       cachedBackground = { file: originalFile, frame: await buildBackground() };
     }
+    workTiming.add('background', began);
     backgroundFrame = cachedBackground.frame;
+    began = performance.now();
     if (selectedCar.time > .05) {
       showWorkProgress('checkingEarlierFrames', 0, 'prepare', 25, 50);
       selectionPath = await backtrackSelection(selectedCar, backgroundFrame);
     }
+    workTiming.add('earlier', began);
     await loadCardWordmark();
     await analyzeAndExport(originalFile);
+    workTiming.show();
     if (preparedMp4) {
       finishedPhase = 'complete';
       rememberFinishedEdit(originalFile);
