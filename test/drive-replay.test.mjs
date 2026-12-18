@@ -1299,7 +1299,7 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
   const eyes = [];
   const viewerFactory = runInNewContext(source + `
     createReplayFloor = createReplayCar = () => null;
-    drawDriveReplay = (...args) => eyes.push([args[3], args[4]?.eye?.slice()]);
+    drawDriveReplay = (...args) => eyes.push([args[3], args[4]?.eye?.slice(), args[4]?.yaw, args[9]?.yaw]);
     createDriveReplayViewer`, { eyes, bindUiText() {}, formatTimelineTime: String,
     requestAnimationFrame(callback) { pendingFrame = callback; return 1; }, cancelAnimationFrame() { pendingFrame = undefined; },
     setUiText(element, key) { element.textContent = key; } });
@@ -1347,8 +1347,11 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
   // The other thumb looks around at the same time, which stops the automatic tracking.
   assert.equal(controls.trackCar['aria-pressed'], 'true');
   canvas.onpointerdown({ pointerId: 2, button: 0, clientX: 300, clientY: 80 });
+  const facing = eyes.at(-1)[2];
   canvas.onpointermove({ pointerId: 2, clientX: 320, clientY: 80 });
   assert.equal(controls.trackCar['aria-pressed'], 'false');
+  // Dragging to the right looks to the right: the screen's right is the side a growing yaw turns to.
+  assert.ok(eyes.at(-1)[2] > facing);
   const beforeStick = place();
   run(20);
   assert.ok(Math.hypot(place()[0] - beforeStick[0], place()[2] - beforeStick[2]) > .3);
@@ -1356,6 +1359,29 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
   canvas.onpointerup({ pointerId: 2 });
   run(5);
   assert.equal(pendingFrame, undefined);
+
+  // The sofa is watched with the same eyes, so a drag turns the head the same way.
+  controls.sofaSpot.onclick();
+  const seated = eyes.at(-1)[2];
+  canvas.onpointerdown({ pointerId: 3, button: 0, clientX: 300, clientY: 80 });
+  canvas.onpointermove({ pointerId: 3, clientX: 320, clientY: 80 });
+  assert.ok(eyes.at(-1)[2] > seated);
+  canvas.onpointerup({ pointerId: 3 });
+
+  // So is the driver's seat.
+  controls.onboard.onclick();
+  canvas.onpointerdown({ pointerId: 4, button: 0, clientX: 300, clientY: 80 });
+  canvas.onpointermove({ pointerId: 4, clientX: 320, clientY: 80 });
+  assert.ok(eyes.at(-1)[3] > 0);
+  canvas.onpointerup({ pointerId: 4 });
+
+  // And the view that circles the car.
+  controls.orbitButton.onclick();
+  const circling = eyes.at(-1)[2];
+  canvas.onpointerdown({ pointerId: 5, button: 0, clientX: 300, clientY: 80 });
+  canvas.onpointermove({ pointerId: 5, clientX: 320, clientY: 80 });
+  assert.ok(eyes.at(-1)[2] > circling);
+  canvas.onpointerup({ pointerId: 5 });
   controls.chase.onclick();
   assert.equal(controls.spots.hidden, true);
   assert.equal(controls.trackCar.hidden, true);
