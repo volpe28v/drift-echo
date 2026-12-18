@@ -216,6 +216,52 @@ test('the final drift curve removes short dips between steady measured angles', 
   }
 });
 
+test('the front turns without shaking: wobble in the direction of travel is eased and stray frames are dropped', () => {
+  const { steadyReplayAngles, dropReplayFrontSpikes, bridgeReplayFronts } = runInNewContext(
+    source + '\n({ steadyReplayAngles, dropReplayFrontSpikes, bridgeReplayFronts })', {});
+  const points = Array.from({ length: 60 }, (_, i) => ({ t: i / 30 }));
+  const turning = i => 170 + i * 6;
+  const reversals = angles => angles.slice(2).filter((angle, i) => {
+    const first = wrapped(angles[i + 1] - angles[i]), second = wrapped(angle - angles[i + 1]);
+    return first * second < 0 && Math.min(Math.abs(first), Math.abs(second)) > 2;
+  }).length;
+  const wrapped = angle => ((angle % 360) + 540) % 360 - 180;
+
+  // A car turning steadily through 180 degrees, read with a wobble and one frame that points far away.
+  const wobbly = points.map((_, i) => wrapped(turning(i) + 7 * Math.sin(i * 2.3) + (i === 30 ? 150 : 0)));
+  assert.ok(reversals(wobbly) > 10);
+  const eased = steadyReplayAngles(points, wobbly, .08);
+  assert.equal(reversals(eased), 0);
+  for (const [i, angle] of eased.entries()) assert.ok(Math.abs(wrapped(angle - turning(i))) < 4, `frame ${i}`);
+  // A steady turn is not held back, also at both ends, and a break in the tracking is not smoothed across.
+  for (const [i, angle] of steadyReplayAngles(points, points.map((_, i) => wrapped(turning(i))), .08).entries()) {
+    assert.ok(Math.abs(wrapped(angle - turning(i))) < 1e-9);
+  }
+  const broken = steadyReplayAngles(points, points.map((_, i) => i === 20 ? null : i < 20 ? 0 : 90), .08);
+  assert.equal(broken[20], null);
+  assert.ok(Math.abs(broken[19]) < 1e-9 && Math.abs(broken[21] - 90) < 1e-9);
+
+  // One or two frames that leave the turn and come back are a misreading. A quick cutback is a movement.
+  const fronts = points.map((_, i) => wrapped(turning(i) + (i === 20 ? 60 : i === 40 || i === 41 ? -80 : 0)));
+  for (const [i, angle] of dropReplayFrontSpikes(points, fronts).entries()) {
+    assert.ok(Math.abs(wrapped(angle - turning(i))) < 1e-9, `frame ${i}`);
+  }
+  const cutback = points.map((_, i) => 60 * Math.tanh((i - 30) / 1.5));
+  assert.deepEqual([...dropReplayFrontSpikes(points, cutback)], cutback);
+  const peak = points.map((_, i) => 90 - 12 * Math.abs(i - 30));
+  assert.deepEqual([...dropReplayFrontSpikes(points, peak.map(wrapped))], peak.map(wrapped));
+
+  // While the car stands still its path gives no front. It turns on between the moments on both sides
+  // instead of taking the front read from the picture, which points anywhere.
+  const stopped = points.map((_, i) => i >= 20 && i < 26 ? null : i < 20 ? 170 : -160);
+  const bridged = bridgeReplayFronts(points, stopped, () => 0);
+  for (let i = 20; i < 26; i++) assert.ok(Math.abs(wrapped(bridged[i] - (170 + 30 * (i - 19) / 7))) < 1e-9, `frame ${i}`);
+  // After the last fitted moment the car keeps its front. With no fitted moment at all, the picture is all there is.
+  assert.equal(bridgeReplayFronts(points, points.map((_, i) => i < 50 ? 10 : null), () => 33)[55], 10);
+  assert.equal(bridgeReplayFronts(points, points.map((_, i) => i > 50 ? 10 : null), () => 33)[5], 10);
+  assert.equal(bridgeReplayFronts(points, points.map(() => null), () => 33)[25], 33);
+});
+
 test('rear-facing excursions in either direction do not wrap the 3D drift trace at 180 degrees', () => {
   for (const { side, speed, drift, duration, inferred } of [
     { side: 1, speed: 1, drift: 36, duration: .4, inferred: true },
@@ -1255,6 +1301,11 @@ test('the broadcast covers the whole drive, keeps the car in the picture, and ne
       previous = view;
     }
   }
+  // Between the cameras around the mat, the broadcast rides along with no car in the picture.
+  assert.deepEqual({ ...replayBroadcastAt(course, [{ ...shots[0], kind: 'road' }], 1, room) }, { view: 'road' });
+  const kinds = planReplayShots({ ...course, duration: 60 }).map(shot => shot.kind);
+  assert.ok(kinds.includes('road'));
+  assert.ok(kinds.every((kind, i) => kind !== 'road' || (i > 0 && kinds[i - 1] !== 'road')));
   // The same moment always shows the same picture, so seeking agrees with playing.
   assert.deepEqual(replayBroadcastAt(course, shots, 1.2, room), replayBroadcastAt(course, planReplayShots(course), 1.2, room));
 });
@@ -1317,7 +1368,7 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
   const eyes = [];
   const viewerFactory = runInNewContext(source + `
     createReplayFloor = createReplayCar = () => null;
-    drawDriveReplay = (...args) => eyes.push([args[3], args[4]?.eye?.slice(), args[4]?.yaw, args[9]?.yaw]);
+    drawDriveReplay = (...args) => eyes.push([args[3], args[4]?.eye?.slice(), args[4]?.yaw, args[9]?.yaw, args[2]]);
     createDriveReplayViewer`, { eyes, bindUiText() {}, formatTimelineTime: String,
     requestAnimationFrame(callback) { pendingFrame = callback; return 1; }, cancelAnimationFrame() { pendingFrame = undefined; },
     setUiText(element, key) { element.textContent = key; } });
@@ -1418,6 +1469,15 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
   assert.ok(Math.hypot(place()[0] - stood[0], place()[2] - stood[2]) > .3);
   canvas.onpointerup({ pointerId: 7 });
   viewer.fit({ full: false, turned: false });
+
+  // A video of the replay is drawn from the view that is showing, a moment at a time, never past the end of the drive.
+  controls.sofaSpot.onclick();
+  const drawn = eyes.length;
+  assert.equal(viewer.duration, 3);
+  assert.equal(viewer.drawTo({}, 1), true);
+  assert.equal(viewer.drawTo({}, 99), true);
+  assert.equal(eyes.length, drawn + 2);
+  assert.deepEqual(eyes.slice(-2).map(([shown, , , , time]) => [shown, time]), [['placed', 1], ['placed', 3]]);
   controls.chase.onclick();
   assert.equal(controls.spots.hidden, true);
   assert.equal(controls.trackCar.hidden, true);

@@ -1289,6 +1289,84 @@ test('sparse ground correction recovers the drift angle from a foreshortened car
   assert.equal(result.corners.length, 4);
 });
 
+test('a car filmed from low down is read as a box, not as a flat shape stretched away from the camera', () => {
+  const { groundGuideForTilt, createGroundProjection, fitGroundRectangle, fitCarBox, measureCarBox } = runInContext(
+    [trackingSource, perspectiveSource, '({ groundGuideForTilt, createGroundProjection, fitGroundRectangle, fitCarBox, measureCarBox })'].join('\n'),
+    createContext({}));
+  const W = 832, H = 348, guide = groundGuideForTilt(W, H, 60);
+  const projection = createGroundProjection(guide.corners, guide.ratio, guide.eye);
+  const { eye } = projection;
+  const length = 120, breadth = length * .46, tall = length * .28;
+  // Paint a car-sized block standing on the floor by sending points all through it to the picture.
+  function film(imageX, imageY, heading) {
+    const center = projection.toGround(imageX, imageY);
+    const sprite = { x: imageX, y: imageY - 8, w: 120, h: 96 }, mask = { w: 120, h: 96, p: new Uint8Array(120 * 96) };
+    const cos = Math.cos(heading), sin = Math.sin(heading);
+    for (let along = -.5; along <= .5; along += .02) for (let across = -.5; across <= .5; across += .04) for (let up = 0; up <= 1; up += .1) {
+      const x = center.x + along * length * cos - across * breadth * sin, y = center.y + along * length * sin + across * breadth * cos;
+      const lift = eye.height / (eye.height - up * tall);
+      const seen = projection.toImage(eye.x + (x - eye.x) * lift, eye.y + (y - eye.y) * lift);
+      const column = Math.floor(seen.x - (sprite.x - sprite.w / 2)), row = Math.floor(seen.y - (sprite.y - sprite.h / 2));
+      for (const [dx, dy] of [[0, 0], [1, 0], [0, 1]]) {
+        if (column + dx >= 0 && row + dy >= 0 && column + dx < mask.w && row + dy < mask.h) mask.p[(row + dy) * mask.w + column + dx] = 1;
+      }
+    }
+    return { sprite, mask, center };
+  }
+  const apart = (a, b) => Math.abs(Math.atan2(Math.sin(2 * (a - b)), Math.cos(2 * (a - b))) / 2) * 180 / Math.PI;
+
+  // Far from the camera and off to one side, where the line of sight crosses the car at an angle.
+  let flatWorst = 0;
+  for (const degrees of [0, 25, 60, 90, 145, 165]) {
+    const heading = degrees * Math.PI / 180;
+    const { sprite, mask, center } = film(700, 95, heading);
+    const box = fitCarBox(sprite, mask, projection, length);
+    assert.ok(box?.usable, `heading ${degrees}`);
+    assert.ok(apart(box.heading, heading) < 7, `heading ${degrees} read as ${box.heading * 180 / Math.PI}`);
+    assert.ok(Math.hypot(box.x - center.x, box.y - center.y) < length * .2, `position at ${degrees}`);
+    assert.ok(Math.abs(box.length - length) < length * .1, `length ${box.length} at ${degrees}`);
+    // The box drawn over the car surrounds the car: its floor, then its roof above it.
+    assert.equal(box.corners.length, 4);
+    assert.equal(box.frame.length, 8);
+    assert.deepEqual([...box.frame.slice(0, 4)], [...box.corners]);
+    assert.ok(box.frame.slice(4).every((point, i) => point.y < box.frame[i].y));
+    const drawn = box.frame.reduce((sum, point) => [sum[0] + point.x / 8, sum[1] + point.y / 8], [0, 0]);
+    let seenX = 0, seenY = 0, seen = 0;
+    for (let i = 0; i < mask.p.length; i++) if (mask.p[i]) { seen++; seenX += i % mask.w; seenY += Math.floor(i / mask.w); }
+    assert.ok(Math.hypot(drawn[0] - (sprite.x - sprite.w / 2 + seenX / seen), drawn[1] - (sprite.y - sprite.h / 2 + seenY / seen)) < 4,
+      `rectangle at ${degrees}`);
+    const flat = fitGroundRectangle(sprite, mask, projection, {}, true);
+    flatWorst = Math.max(flatWorst, apart(flat.heading, heading));
+  }
+  // The flat reading is what this replaces: it turns the car toward the line of sight.
+  assert.ok(flatWorst > 20, `flat reading was off by at most ${flatWorst}`);
+
+  // Seen end on from there the car is a round blob, and so is a car only half found: neither says which way it points.
+  const endOn = film(700, 95, 110 * Math.PI / 180);
+  assert.equal(fitCarBox(endOn.sprite, endOn.mask, projection, length), null);
+  const half = film(700, 95, 0);
+  const columns = [...half.mask.p.keys()].filter(i => half.mask.p[i]).map(i => i % half.mask.w);
+  const cut = Math.min(...columns) + (Math.max(...columns) - Math.min(...columns)) * .45;
+  half.mask.p.forEach((_, i) => { if (i % half.mask.w > cut) half.mask.p[i] = 0; });
+  assert.equal(fitCarBox(half.sprite, half.mask, projection, length), null);
+  assert.equal(fitCarBox(half.sprite, half.mask, projection, length, true).usable, false);
+
+  // The size of the box comes from the car where it was chosen.
+  const chosen = film(420, 250, .2);
+  const measured = measureCarBox(chosen.sprite, chosen.mask, projection, {});
+  assert.equal(measured.box, true);
+  assert.ok(Math.abs(measured.length - length) < length * .1, `length ${measured.length}`);
+  assert.ok(apart(measured.heading, .2) < 7);
+  // A shape no box covers, like smoke blown two ways, says nothing about the heading.
+  const cross = { w: 40, h: 40, p: Uint8Array.from({ length: 1600 }, (_, i) => Number(Math.abs(i % 40 - 20) < 3 || Math.abs((i / 40 | 0) - 20) < 3)) };
+  assert.equal(fitCarBox({ x: 420, y: 250, w: 150, h: 150 }, cross, projection, length), null);
+  // Without a camera position there is no box to lay over the car, and the flat reading stands.
+  const plain = createGroundProjection(guide.corners, guide.ratio);
+  assert.equal(plain.eye, null);
+  assert.equal(fitCarBox(chosen.sprite, chosen.mask, plain, length), null);
+  assert.equal(measureCarBox(chosen.sprite, chosen.mask, plain, {}).box, undefined);
+});
+
 test('the largest usable floor circle sets the tilt and stays outlined during manual adjustment', async () => {
   const { estimateGroundTilt, groundGuideForTilt, createGroundProjection } = runInContext(
     perspectiveSource + '\n({ estimateGroundTilt, groundGuideForTilt, createGroundProjection })', createContext({}));
@@ -1538,9 +1616,10 @@ test('the selected car rectangle previews tilt changes without rereading video p
   const slider = app.element('groundAngle');
   slider.value = '45';
   slider.oninput();
+  // With a floor to stand on, the car is outlined as a box: its floor, its roof, and the four edges between them.
   const corrected = rectangles.at(-1);
-  assert.equal(corrected.length, 4);
-  assert.notDeepEqual(corrected, original);
+  assert.equal(corrected.length, 16);
+  assert.notDeepEqual(corrected.slice(0, 4), original);
   slider.value = '0';
   slider.oninput();
   assert.deepEqual(rectangles.at(-1), original);

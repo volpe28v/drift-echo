@@ -164,6 +164,84 @@ function smoothReplayVibration(points, samples, angles, options) {
     ? angle + driftAngleDelta(stronger[i], angle) * weights[i] : angle);
 }
 
+// The direction of travel is read from positions a frame apart, so it wobbles by several degrees between frames and
+// now and then jumps for a frame or two. The front is drawn from it, and a real car can do neither: drop the jumps,
+// then ease the rest over about a quarter of a second. Angles are in degrees; null marks a moment without one.
+function steadyReplayAngles(points, angles, spread) {
+  const reach = .07;
+  const turned = [];
+  const joined = (i, j) => angles[i] !== null && angles[j] !== null && Math.abs(points[i].t - points[j].t) <= .14;
+  for (const [i, angle] of angles.entries()) {
+    turned.push(angle === null ? null
+      : i > 0 && joined(i, i - 1) ? turned[i - 1] + driftAngleDelta((angle - turned[i - 1]) % 360, 0) : angle);
+  }
+  // Stay on one side of a break in the tracking: what happened during it is unknown.
+  const side = (i, direction, within) => {
+    const found = [];
+    for (let j = i + direction; points[j] && joined(j, j - direction) && Math.abs(points[j].t - points[i].t) <= within; j += direction) {
+      found.push(j);
+    }
+    return found;
+  };
+  // Looking equally far both ways keeps a steadily turning car where it was measured, also at the ends of a run.
+  const steady = turned.map((angle, i) => {
+    if (angle === null) return null;
+    const before = side(i, -1, reach), after = side(i, 1, reach), each = Math.min(before.length, after.length);
+    return [i, ...before.slice(0, each), ...after.slice(0, each)].map(j => turned[j]).sort((a, b) => a - b)[each];
+  });
+  return steady.map((angle, i) => {
+    if (angle === null) return null;
+    // The line through the neighbors, read at this moment.
+    let n = 0, t1 = 0, t2 = 0, v0 = 0, v1 = 0;
+    for (const j of [i, ...side(i, -1, spread * 3), ...side(i, 1, spread * 3)]) {
+      const time = points[j].t - points[i].t, weight = Math.exp(-.5 * (time / spread) ** 2);
+      n += weight;
+      t1 += weight * time;
+      t2 += weight * time * time;
+      v0 += weight * steady[j];
+      v1 += weight * time * steady[j];
+    }
+    const spreadOut = n * t2 - t1 * t1;
+    return driftAngleDelta((spreadOut > 1e-9 ? (t2 * v0 - t1 * v1) / spreadOut : v0 / n) % 360, 0);
+  });
+}
+
+// One or two frames that leave the turn the car is making and come straight back are a misreading, not a movement.
+// A quick cutback is left alone: there the frames before and after do not agree with each other either.
+function dropReplayFrontSpikes(points, fronts) {
+  const steady = fronts.slice();
+  for (let from = 0; from < steady.length - 2; from++) {
+    for (const length of [1, 2]) {
+      const to = from + length + 1;
+      if (!points[to] || points[to].t - points[from].t > .14 * (length + 1)) break;
+      const turn = driftAngleDelta(steady[to] % 360, steady[from] % 360);
+      const expected = k => steady[from] + turn * (points[k].t - points[from].t) / (points[to].t - points[from].t);
+      const inside = Array.from({ length }, (_, k) => from + 1 + k);
+      if (!inside.every(k => Math.abs(driftAngleDelta(steady[k] % 360, expected(k) % 360)) > Math.max(25, 1.5 * Math.abs(turn)))) continue;
+      for (const k of inside) steady[k] = driftAngleDelta(expected(k) % 360, 0);
+      break;
+    }
+  }
+  return steady;
+}
+
+// Where the path could not be fitted, as when the car stands still, the front read from the picture is on its own and
+// often points the other way. The car keeps turning the way it was between the fitted moments on both sides, and holds
+// its front where there is a fitted moment on one side only.
+function bridgeReplayFronts(points, fronts, measured) {
+  const known = fronts.map((front, i) => front === null ? null : i).filter(i => i !== null);
+  let next = 0;
+  return fronts.map((front, i) => {
+    while (known[next] < i) next++;
+    if (front !== null) return front;
+    const before = known[next - 1], after = known[next];
+    if (before === undefined && after === undefined) return measured(i);
+    if (before === undefined || after === undefined) return fronts[before ?? after];
+    const weight = (points[i].t - points[before].t) / (points[after].t - points[before].t);
+    return fronts[before] + driftAngleDelta(fronts[after] % 360, fronts[before] % 360) * weight;
+  });
+}
+
 function fitReplayReference(points, carLength) {
   const frames = points.map(point => ({ t: point.t, observation: {
     x: point.x * carLength, y: point.z * carLength, length: carLength, stopped: point.stopped,
@@ -227,8 +305,9 @@ function fitReplayReference(points, carLength) {
   const travelSamples = reference.map(model => ({ angle: model?.travel ?? null, inferred: !model || model.estimated }));
   const travel = smoothReplayVibration(points, travelSamples, travelSamples.map(sample => sample.angle),
     { key: 'angle', inferredWeight: .2 });
+  const steady = steadyReplayAngles(points, travel.map((angle, i) => reference[i] ? angle : null), .08);
   for (const [i, model] of reference.entries()) {
-    if (model) model.travel = travel[i];
+    if (model) model.travel = steady[i];
   }
   return reference;
 }
@@ -419,10 +498,12 @@ function alignReplayToReference(points, ideal, reference) {
   }
   guideInferredReplayTurns(points, reference, orientations, headings);
   const readings = new Map();
+  const fronts = dropReplayFrontSpikes(points, bridgeReplayFronts(points, reference.map((model, i) => model ? headings[i] : null),
+    i => toDegrees(points[i].heading ?? ideal[i].heading)));
   const aligned = points.map((point, i) => {
     const model = reference[i];
-    if (!model) return { ...point, travel: null, heading: point.heading ?? ideal[i].heading };
-    const front = headings[i];
+    if (!model) return { ...point, travel: null, heading: fronts[i] * replayRadians };
+    const front = fronts[i];
     const { inferred } = orientations[i];
     readings.set(point.t, { reference: driftAngleDelta(front, model.travel), inferred });
     return { ...point, x: model.x, z: model.z, travel: model.travel * replayRadians, heading: front * replayRadians };
@@ -1057,9 +1138,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, w
     if (!force && renderedAt === trackTime) return;
     renderedAt = trackTime;
     if (shown) shown.painted = true;
-    drawDriveReplay(context, visibleCourse, trackTime, view === 'onboard' ? seat : view === 'watch' ? 'placed' : view,
-      view === 'watch' ? watchFrom(trackTime) : orbit, floor,
-      Number(carSize.value) / 100, car, smoke, look, backdrop, undefined, carLights.checked);
+    draw(context, visibleCourse, trackTime);
     if (isWalking()) paintStick();
     const inDrive = time >= driveStart() && time <= driveStart() + course.duration;
     const message = inDrive && replayPoseAt(course, trackTime).gap ? 'replayMissingPosition' : '';
@@ -1067,6 +1146,14 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, w
       status.dataset.message = message;
       setUiText(status, message);
     }
+  }
+
+  function draw(target, shownCourse, trackTime) {
+    const placed = view === 'watch' ? watchFrom(trackTime) : null;
+    // A broadcast also cuts to a camera on the car, which is drawn as that seat.
+    const shownView = placed ? placed.view ?? 'placed' : view === 'onboard' ? seat : view;
+    drawDriveReplay(target, shownCourse, trackTime, shownView, placed?.view ? undefined : placed ?? orbit, floor,
+      Number(carSize.value) / 100, car, smoke, placed?.view ? null : look, backdrop, undefined, carLights.checked);
   }
 
   // Dragging reports faster than the video moves on, so leave the drawing to the next picture while it plays.
@@ -1432,6 +1519,14 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, w
   };
 
   return {
+    // Draws a moment of the drive, as it is shown now, onto another canvas to make a video of it.
+    get duration() { return course?.duration ?? 0; },
+    drawTo(target, trackTime) {
+      if (!course) return false;
+      draw(target, headingMode === 'before' ? { ...course, points: course.before } : course,
+        Math.max(0, Math.min(course.duration, trackTime)));
+      return true;
+    },
     // Called when the picture starts or stops filling the screen, or is turned on its side there.
     fit(shown) {
       stage = shown;

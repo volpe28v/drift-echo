@@ -506,6 +506,8 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 .driveReplayTransport input, .driveReplaySize input { width: 100%; margin: 0; }
 .driveReplayTransport { grid-template-columns: auto minmax(0, 1fr) 5ch auto; }
 .replayFullOpen { overflow: hidden; }
+.replaySaving { margin-top: 12px; gap: 8px; }
+.replaySaving button { flex: 1 1 auto; }
 .replayStage.replayFull {
   position: fixed;
   inset: 0;

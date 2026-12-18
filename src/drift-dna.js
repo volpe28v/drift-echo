@@ -34,6 +34,79 @@ const driveReplayViewer = createDriveReplayViewer({
   video: outputVideo, driveStart: () => outputDriveStart,
 });
 createReplayFullscreen({ stage: $('replayStage'), button: $('replayFull'), viewer: driveReplayViewer });
+const replayFilename = 'drift-echo-3d.mp4';
+let replayVideo = null, replayVideoSource = null, outputSourceStart = 0;
+
+function forgetReplayVideo() {
+  replayVideo = replayVideoSource = null;
+  $('replaySave').hidden = true;
+  $('replayMake').disabled = false;
+  setUiText($('replaySaveStatus'), '');
+}
+
+// The view, the car and the garage as they are shown now, from the start of the drive to its end, with the video's sound.
+async function makeReplayVideo() {
+  const make = $('replayMake'), status = $('replaySaveStatus');
+  const original = activeEdit?.file ?? $('file').files[0], rate = 30, length = driveReplayViewer.duration;
+  if (make.disabled || !original || !length) return;
+  forgetReplayVideo();
+  replayVideoSource = original;
+  make.disabled = true;
+  outputVideo.pause();
+  const canvas = document.createElement('canvas');
+  canvas.width = 1280;
+  canvas.height = 720;
+  let session;
+  try {
+    session = await DriftAudio.openCanvasExport(canvas, rate);
+    if (!session) throw new Error('This browser cannot encode the video');
+    const ctx = canvas.getContext('2d'), frames = Math.max(1, Math.ceil(length * rate - .000001));
+    let shownPercent = -1;
+    for (let index = 0; index < frames; index++) {
+      if (replayVideoSource !== original || !driveReplayViewer.drawTo(ctx, index / rate)) throw new Error('The replay was closed');
+      await session.addFrame(index);
+      const percent = Math.floor(index / frames * 100);
+      if (percent !== shownPercent) {
+        shownPercent = percent;
+        setUiText(status, 'replayMaking', percent);
+        await new Promise(resolve => setTimeout(resolve, 0));
+      }
+    }
+    let video = await session.finish(), message = 'replayMade';
+    try {
+      video = await DriftAudio.addOriginalAudio(video, original, 0, length, outputSourceStart) ?? video;
+    } catch (error) {
+      console.warn('Sound could not be added to the 3D video:', error);
+      message = 'replayMadeSilent';
+    }
+    if (replayVideoSource !== original) return;
+    replayVideo = video;
+    $('replaySave').hidden = false;
+    setUiText(status, message);
+  } catch (error) {
+    await session?.close().catch(() => {});
+    if (replayVideoSource !== original) return;
+    console.warn('The 3D video could not be made:', error);
+    setUiText(status, 'replayMakeFailed');
+  } finally {
+    releaseCanvas(canvas);
+    if (replayVideoSource === original) make.disabled = false;
+  }
+}
+$('replayMake').onclick = makeReplayVideo;
+$('replaySave').onclick = async () => {
+  if (!replayVideo) return;
+  const file = new File([replayVideo], replayFilename, { type: 'video/mp4' }), data = { files: [file] };
+  if (usesMobileSaveMenu() && navigator.share && navigator.canShare?.(data)) {
+    try {
+      await navigator.share(data);
+      return;
+    } catch (error) {
+      if (error.name === 'AbortError') return;
+    }
+  }
+  download(replayVideo, replayFilename);
+};
 const outputVectors = $('outputVectors');
 const outputVectorContext = outputVectors.getContext('2d');
 const showTrackingRectangle = $('showTrackingRectangle');
@@ -229,9 +302,18 @@ function paintTrackingRectangle(ctx, rectangle, scaleX, scaleY) {
   ctx.save();
   if (!orientationCandidate) ctx.setLineDash([4, 3]);
   ctx.beginPath();
-  ctx.moveTo(corners[0].x * scaleX, corners[0].y * scaleY);
-  for (let i = 1; i < corners.length; i++) ctx.lineTo(corners[i].x * scaleX, corners[i].y * scaleY);
-  ctx.closePath();
+  // A car read as a box is drawn as one: its floor, its roof, and the four edges between them.
+  const { frame } = rectangle;
+  for (const loop of frame ? [frame.slice(0, 4), frame.slice(4)] : [corners]) {
+    ctx.moveTo(loop[0].x * scaleX, loop[0].y * scaleY);
+    for (let i = 1; i < loop.length; i++) ctx.lineTo(loop[i].x * scaleX, loop[i].y * scaleY);
+    ctx.closePath();
+  }
+  for (let i = 0; frame && i < 4; i++) {
+    ctx.moveTo(frame[i].x * scaleX, frame[i].y * scaleY);
+    ctx.lineTo(frame[i + 4].x * scaleX, frame[i + 4].y * scaleY);
+  }
+  ctx.lineJoin = 'round';
   ctx.lineWidth = 4;
   ctx.strokeStyle = '#152923';
   ctx.stroke();
@@ -494,7 +576,7 @@ function paintSelectionBox(box) {
   if (box === selectedCar?.box) {
     const corrected = selectedCar.groundRectangle;
     const raw = selectedCar.detectedRectangle;
-    const rectangle = corrected ? { corners: corrected.corners, orientationCandidate: corrected.usable }
+    const rectangle = corrected ? { corners: corrected.corners, frame: corrected.frame, orientationCandidate: corrected.usable }
       : raw && { ...raw, orientationCandidate: !groundProjection &&
         raw.apparentLength !== undefined };
     if (rectangle) {
@@ -694,7 +776,7 @@ function setGroundAngle(angle, estimated = false) {
   $('groundAngle').value = String(angle);
   const guide = angle > 0 ? groundGuideForTilt(v.videoWidth, v.videoHeight, angle) : null;
   groundGuide = guide?.corners ?? [];
-  groundProjection = guide ? createGroundProjection(guide.corners, guide.ratio) : null;
+  groundProjection = guide ? createGroundProjection(guide.corners, guide.ratio, guide.eye) : null;
   showGroundAngle(angle, estimated);
 }
 
@@ -793,7 +875,7 @@ function restoreSelectionSprite({ sprite, mask, cropOrigin }) {
 function refreshSelectedCarRectangle() {
   if (!selectedCar) return;
   selectedCar.groundRectangle = groundProjection
-    ? fitGroundRectangle(selectedCar.sprite, selectedCar.mask, groundProjection, selectedCar.groundWorkspace, true)
+    ? measureCarBox(selectedCar.sprite, selectedCar.mask, groundProjection, selectedCar.groundWorkspace)
     : null;
 }
 
@@ -1307,6 +1389,8 @@ function applyEditEffects(effects) {
 $('png').onclick=()=>{let c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;let z=c.getContext('2d');z.drawImage(v,0,0);paintAfterimages(z,v.currentTime);download(new Promise(r=>c.toBlob(r,'image/png')),'drift-afterimage.png')};
 function resetOutput() {
   driveReplayViewer.setCourse(null);
+  forgetReplayVideo();
+  outputSourceStart = 0;
   preparedMp4 = null;
   outputPoster = '';
   updateOutputDiagnostics = null;
@@ -1604,7 +1688,7 @@ function createDriveTracker(interval, { analysisOnly = false, measureImageRotati
     const zoomValid = detected?.apparentLength !== undefined && inFrame;
     let detectedRectangle = detected;
     if (corrected) {
-      if (corrected.corners) detectedRectangle = { corners: corrected.corners, orientationCandidate: true };
+      if (corrected.corners) detectedRectangle = { corners: corrected.corners, frame: corrected.frame, orientationCandidate: true };
       else if (detected) detectedRectangle = { ...detected, orientationCandidate: false };
     }
     const sample = { index: track.samples.length, t: time, x: center.x, y: center.y, heading, travel, speed, pathDistance, drift,
@@ -2055,7 +2139,7 @@ async function exportFrameByFrame(originalFile) {
     await appendEndCard(canvas, animate);
     releaseAnalysisImages({ keepBackground: true });
     preparedMp4 = await session.finish();
-    const sourceStart = session.sourceStart;
+    const sourceStart = outputSourceStart = session.sourceStart;
     await session.close();
     session = null;
     releaseCanvas(canvas);

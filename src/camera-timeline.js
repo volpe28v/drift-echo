@@ -35,6 +35,7 @@ function trackingVectors(track, crop, includeRectangle = false) {
     compareDirections: track.driftCorrection?.previousAngle !== undefined,
     rectangle: rectangle?.corners ? {
       corners: rectangle.corners.map(point => ({ x: (point.x - cropX) * zoom, y: (point.y - cropY) * zoom })),
+      frame: rectangle.frame?.map(point => ({ x: (point.x - cropX) * zoom, y: (point.y - cropY) * zoom })),
       orientationCandidate: rectangle.orientationCandidate,
     } : rectangle ? {
       x: (rectangle.x - cropX) * zoom,

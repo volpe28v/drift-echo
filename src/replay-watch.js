@@ -41,6 +41,10 @@ function replayZoom(eye, subject, share, widest, longest) {
 
 // Each shot places its camera from the course alone, so seeking always shows the same picture.
 const replayShots = {
+  // Through the windscreen, with no car in the picture: what the driver would see. The replay draws this one itself.
+  road() {
+    return { view: 'road' };
+  },
   // Beside the road, where the car slides past.
   corner(course, time, { anchor, side }, room) {
     const [x, z] = keepInReplayRoom(room, anchor.x + anchor.across[0] * 1.7 * side, anchor.z + anchor.across[1] * 1.7 * side);
@@ -110,8 +114,8 @@ function createReplayBearing(course) {
 
 // Cut every few seconds. A camera that waits for the car stands where the car will be in the middle of its shot.
 function planReplayShots(course) {
-  const order = ['crane', 'lead', 'corner', 'spin', 'ground', 'side', 'top', 'corner', 'lead', 'ground'];
-  const lengths = { crane: 4.5, lead: 3.5, corner: 3.5, spin: 4, ground: 2.5, side: 3.5, top: 3.5 };
+  const order = ['crane', 'lead', 'corner', 'road', 'spin', 'ground', 'side', 'top', 'road', 'corner', 'lead', 'ground'];
+  const lengths = { crane: 4.5, lead: 3.5, corner: 3.5, road: 2.5, spin: 4, ground: 2.5, side: 3.5, top: 3.5 };
   const bearing = createReplayBearing(course);
   const shots = [], end = Math.max(course.duration, course.points.at(-1).t);
   for (let start = 0, i = 0; start < end; i++) {

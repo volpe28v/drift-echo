@@ -138,6 +138,29 @@ async function readSmallPicture(sample, width, height, raw) {
     sample.rotation, width, height, sample.colorSpace ?? {}) };
 }
 
+// Writes pictures drawn on a canvas as a video without sound. Null when this browser cannot.
+export async function openCanvasExport(canvas, rate) {
+  const { width, height } = canvas;
+  const bitrate = 8000000, latencyMode = 'quality';
+  if (!await canEncodeVideo('avc', { width, height, bitrate, frameRate: rate, latencyMode })) return null;
+  const target = new BufferTarget();
+  const output = new Output({ target, format: new Mp4OutputFormat() });
+  const source = new CanvasSource(canvas, { codec: 'avc', bitrate, latencyMode });
+  output.addVideoTrack(source, { frameRate: rate });
+  await output.start();
+  return {
+    addFrame: index => source.add(index / rate, 1 / rate),
+    async finish() {
+      source.close();
+      await output.finalize();
+      return new Blob([target.buffer], { type: 'video/mp4' });
+    },
+    async close() {
+      if (output.state === 'started' || output.state === 'finalizing') await output.cancel();
+    },
+  };
+}
+
 export async function openFrameExport(original, canvas, rate) {
   const { width, height } = canvas;
   const bitrate = 16000000;
