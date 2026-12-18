@@ -291,9 +291,9 @@ test('the final drift curve removes short dips between steady measured angles', 
   }
 });
 
-test('the front turns without shaking: wobble in the direction of travel is eased and stray frames are dropped', () => {
-  const { steadyReplayAngles, dropReplayFrontSpikes, bridgeReplayFronts } = runInNewContext(
-    source + '\n({ steadyReplayAngles, dropReplayFrontSpikes, bridgeReplayFronts })', {});
+test('the front turns without shaking: wobble in the direction of travel is eased, and a standing car keeps its front', () => {
+  const { steadyReplayAngles, bridgeReplayFronts } = runInNewContext(
+    source + '\n({ steadyReplayAngles, bridgeReplayFronts })', {});
   const points = Array.from({ length: 60 }, (_, i) => ({ t: i / 30 }));
   const turning = i => 170 + i * 6;
   const reversals = angles => angles.slice(2).filter((angle, i) => {
@@ -315,16 +315,6 @@ test('the front turns without shaking: wobble in the direction of travel is ease
   const broken = steadyReplayAngles(points, points.map((_, i) => i === 20 ? null : i < 20 ? 0 : 90), .08);
   assert.equal(broken[20], null);
   assert.ok(Math.abs(broken[19]) < 1e-9 && Math.abs(broken[21] - 90) < 1e-9);
-
-  // One or two frames that leave the turn and come back are a misreading. A quick cutback is a movement.
-  const fronts = points.map((_, i) => wrapped(turning(i) + (i === 20 ? 60 : i === 40 || i === 41 ? -80 : 0)));
-  for (const [i, angle] of dropReplayFrontSpikes(points, fronts).entries()) {
-    assert.ok(Math.abs(wrapped(angle - turning(i))) < 1e-9, `frame ${i}`);
-  }
-  const cutback = points.map((_, i) => 60 * Math.tanh((i - 30) / 1.5));
-  assert.deepEqual([...dropReplayFrontSpikes(points, cutback)], cutback);
-  const peak = points.map((_, i) => 90 - 12 * Math.abs(i - 30));
-  assert.deepEqual([...dropReplayFrontSpikes(points, peak.map(wrapped))], peak.map(wrapped));
 
   // While the car stands still its path gives no front. It turns on between the moments on both sides
   // instead of taking the front read from the picture, which points anywhere.
@@ -379,6 +369,26 @@ test('the replay smooths position jumps between adjacent frames without changing
   // A piecewise linear track changes velocity at the fitted points.
   assert.ok(Math.hypot(after.x - 2 * center.x + before.x, after.z - 2 * center.z + before.z) / dt < .04);
   assert.ok(Math.hypot(center.x * 20 + 10 - circle(t).x, center.z * 20 + 5 - circle(t).y) < 1);
+});
+
+test('a car that is lost before it sets off and after it stops does not leap to what was found in its place', () => {
+  const clean = sampleDrive(circle);
+  // Two frames of something else before the car is found, and four more once it has been lost at the end.
+  const drive = clean.map((sample, i) => i < 2 ? { ...sample, x: sample.x + 60 } :
+    i < 17 ? { ...sample, trackingValid: false } :
+      i >= 86 ? { ...sample, x: sample.x + [50, -40, 30, -60][i - 86], y: sample.y + [-30, 40, -50, 20][i - 86] } : sample);
+  const course = createReplayCourse(drive, null, car, 250, 220, 3);
+  assert.equal(course.points[0].t, clean[17].t);
+  assert.equal(course.points.at(-1).t, clean[85].t);
+  for (const [i, point] of course.points.slice(1).entries()) {
+    const from = course.points[i];
+    assert.ok(Math.hypot(point.x - from.x, point.z - from.z) < .3, `leap at ${point.t}`);
+  }
+  // Until it is found the car waits where it sets off from, and it stays where it was last seen.
+  for (const [time, sample] of [[0, clean[17]], [clean[89].t, clean[85]]]) {
+    const pose = replayPoseAt(course, time);
+    assert.ok(Math.hypot(pose.x * 20 + 10 - sample.x, pose.z * 20 + 5 - sample.y) < 3, `waiting at ${time}`);
+  }
 });
 
 test('a short tracking jump is replaced before the replay tangent and drift are calculated', () => {

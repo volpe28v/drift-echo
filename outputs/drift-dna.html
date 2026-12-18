@@ -8099,6 +8099,39 @@ function replayPaintPalette(canvas) {
     `rgb(${paint.map(channel => Math.min(255, Math.round(channel * shade))).join(', ')})`);
 }
 
+// Where the tracking loses the car, at the edge of the picture or once it has stopped, it finds something else for a
+// frame or a few and the car seems to leap there. A step no car could take, most of a car length at once and far
+// faster than this one ever drove, marks such a place. What was found only for a moment is left out where the car
+// leapt there and back, or where nothing was found before or after it, so that the car waits where it was instead of
+// jumping. A leap onward from which the car drives on is the wavering of where it was found, and stays.
+function dropReplayLeaps(points) {
+  const driven = points.slice(1).map((point, i) => ({ elapsed: point.t - points[i].t, distance: Math.hypot(point.x - points[i].x, point.z - points[i].z) }))
+    .filter(step => step.elapsed <= .12).map(step => step.distance / step.elapsed).sort((a, b) => a - b);
+  if (driven.length < 20) return points;
+  // The speed the car mostly keeps below, read low enough that the leaps themselves do not raise it.
+  const limit = Math.max(12, 3 * driven[Math.floor(driven.length * .8)]);
+  let kept = points;
+  for (let pass = 0; pass < 8; pass++) {
+    const step = i => {
+      const x = kept[i].x - kept[i - 1].x, z = kept[i].z - kept[i - 1].z, elapsed = kept[i].t - kept[i - 1].t;
+      const distance = Math.hypot(x, z);
+      return { x, z, distance, lost: elapsed > replayGap, leap: distance >= .8 && distance / elapsed > limit };
+    };
+    const next = [];
+    for (let start = 0, end; start < kept.length; start = end) {
+      for (end = start + 1; end < kept.length && !step(end).lost && !step(end).leap; end++);
+      const into = start > 0 ? step(start) : null, out = end < kept.length ? step(end) : null;
+      const brief = kept[end - 1].t - kept[start].t < .3 && (into || out);
+      const alone = !into || into.lost || !out || out.lost;
+      const back = !alone && into.x * out.x + into.z * out.z < -.4 * into.distance * out.distance;
+      if (!(brief && (alone || back))) next.push(...kept.slice(start, end));
+    }
+    if (next.length === kept.length) break;
+    kept = next;
+  }
+  return kept;
+}
+
 function repairReplayPositions(points) {
   const steps = points.map((point, i) => {
     const previous = points[i - 1];
@@ -8252,24 +8285,6 @@ function steadyReplayAngles(points, angles, spread) {
   });
 }
 
-// One or two frames that leave the turn the car is making and come straight back are a misreading, not a movement.
-// A quick cutback is left alone: there the frames before and after do not agree with each other either.
-function dropReplayFrontSpikes(points, fronts) {
-  const steady = fronts.slice();
-  for (let from = 0; from < steady.length - 2; from++) {
-    for (const length of [1, 2]) {
-      const to = from + length + 1;
-      if (!points[to] || points[to].t - points[from].t > .14 * (length + 1)) break;
-      const turn = driftAngleDelta(steady[to] % 360, steady[from] % 360);
-      const expected = k => steady[from] + turn * (points[k].t - points[from].t) / (points[to].t - points[from].t);
-      const inside = Array.from({ length }, (_, k) => from + 1 + k);
-      if (!inside.every(k => Math.abs(driftAngleDelta(steady[k] % 360, expected(k) % 360)) > Math.max(25, 1.5 * Math.abs(turn)))) continue;
-      for (const k of inside) steady[k] = driftAngleDelta(expected(k) % 360, 0);
-      break;
-    }
-  }
-  return steady;
-}
 
 // Where the path could not be fitted, as when the car stands still, the front read from the picture is on its own and
 // often points the other way. The car keeps turning the way it was between the fitted moments on both sides, and holds
@@ -8436,95 +8451,8 @@ function rejectRearFacingReplayRuns(points, reference, headings) {
   }
 }
 
-function bridgeReplayAxes(points, reference, measured) {
-  const bridged = [];
-  let left = -1;
-  for (const [i, point] of points.entries()) {
-    const model = reference[i];
-    if (!model || point.t - points[i - 1]?.t > .14 || (left >= 0 && point.t - points[left].t > replayGap)) left = -1;
-    if (!model || measured[i] === null) continue;
-    if (left >= 0 && i > left + 1) {
-      const from = driftAngleDelta(measured[left], reference[left].travel);
-      const to = driftAngleDelta(measured[i], model.travel);
-      const change = driftAngleDelta(to, from);
-      if (Math.abs(change) <= 65) {
-        const span = point.t - points[left].t;
-        for (let j = left + 1; j < i; j++) {
-          const fraction = (points[j].t - points[left].t) / span;
-          const slip = from + change * fraction;
-          const next = reference[j];
-          // Avoid extending a doubtful outward pose through the middle of a steady bend.
-          if (Math.abs(next.drift) < 25 || slip * Math.sign(next.drift) > -25) {
-            bridged[j] = next.travel + slip;
-          }
-        }
-      }
-    }
-    left = i;
-  }
-  return bridged;
-}
 
-function guideInferredReplayTurns(points, reference, orientations, headings) {
-  const smoothed = headings.map((angle, i) => ({ angle, inferred: orientations[i].inferred }));
-  let left = -1;
-  for (const [i, point] of points.entries()) {
-    if (!reference[i] || point.t - points[i - 1]?.t > .14 || (left >= 0 && point.t - points[left].t > replayGap)) left = -1;
-    if (!reference[i] || orientations[i].inferred) continue;
-    if (left >= 0 && i > left + 1) {
-      let pathTurn = 0, pathRotation = 0, clockwise = 0, counterclockwise = 0;
-      for (let j = left + 1; j <= i; j++) {
-        const turn = driftAngleDelta(reference[j].travel, reference[j - 1].travel);
-        pathTurn += turn;
-        pathRotation += Math.abs(turn);
-        const step = driftAngleDelta(headings[j], headings[j - 1]);
-        clockwise += Math.max(0, step);
-        counterclockwise += Math.max(0, -step);
-      }
-      const shortest = driftAngleDelta(headings[i], headings[left]);
-      const rotation = shortest + 360 * Math.round((pathTurn - shortest) / 360);
-      const opposite = pathTurn > 0 ? counterclockwise : clockwise;
-      // Use the course to resolve ambiguous rotation only when both measured ends can support it.
-      if (Math.abs(pathTurn) >= 22 && Math.abs(pathTurn) >= .8 * pathRotation && opposite > .5 &&
-          rotation * pathTurn >= 0 && Math.abs(rotation - pathTurn) <= 65) {
-        const headingAt = directionCurve(points, smoothed, left, i, 'angle', rotation);
-        const span = point.t - points[left].t;
-        for (let j = left + 1; j < i; j++) {
-          headings[j] = driftAngleDelta(headingAt((points[j].t - points[left].t) / span) % 360, 0);
-        }
-      }
-    }
-    left = i;
-  }
-}
 
-function smoothReplayDrift(points, reference, measured, headings) {
-  const drift = reference.map((model, i) => ({
-    angle: model ? driftAngleDelta(headings[i], model.travel) : null,
-    inferred: measured[i] === null,
-  }));
-  let left = -1;
-  for (const [i, point] of points.entries()) {
-    if (!reference[i] || point.t - points[i - 1]?.t > .14 || (left >= 0 && point.t - points[left].t > .36)) left = -1;
-    if (!reference[i] || measured[i] === null) continue;
-    if (left >= 0 && i > left + 1) {
-      const from = driftAngleDelta(measured[left], reference[left].travel);
-      const to = driftAngleDelta(measured[i], reference[i].travel);
-      const change = driftAngleDelta(to, from);
-      // Similar readings on both sides support a short gap without pulling it toward the ideal run.
-      if (Math.abs(change) <= 25) {
-        const span = point.t - points[left].t;
-        for (let j = left + 1; j < i; j++) {
-          const fraction = (points[j].t - points[left].t) / span;
-          drift[j].angle = from + change * fraction;
-        }
-      }
-    }
-    left = i;
-  }
-  const options = { key: 'angle', stiffnessTime: .035, inferredWeight: .3 };
-  return smoothReplayVibration(points, drift, fitAngularSeries(points, drift, options), options);
-}
 
 // Solves a symmetric system whose entries lie within two places of the diagonal.
 function solveReplayBand(diagonal, first, second, right) {
@@ -8548,7 +8476,6 @@ function solveReplayBand(diagonal, first, second, right) {
 // reading. This is the time over which the angle between the car and its path is evened out: the side the car leans
 // to, how deep, and when it swings back all come from the readings, and the wavering in between does not.
 const replayTurnTime = .18;
-const replaySettlesFronts = true;
 // The time over which the turning of the car's body itself is evened out.
 const replayBodyTime = .14;
 
@@ -8670,43 +8597,15 @@ function settleReplayFronts(points, reference, measured) {
 function alignReplayToReference(points, ideal, reference) {
   const measured = resolveReplayAxes(points, ideal, reference);
   rejectRearFacingReplayRuns(points, reference, measured);
-  if (replaySettlesFronts) {
-    const settled = settleReplayFronts(points, reference, measured);
-    const readings = new Map();
-    const fronts = bridgeReplayFronts(points, settled.map(front => front === null ? null : driftAngleDelta(((front % 360) + 360) % 360, 0)),
-      i => toDegrees(points[i].heading ?? ideal[i].heading));
-    const aligned = points.map((point, i) => {
-      const model = reference[i];
-      if (!model) return { ...point, travel: null, heading: fronts[i] * replayRadians };
-      readings.set(point.t, { reference: driftAngleDelta(fronts[i], model.travel), inferred: measured[i] === null });
-      return { ...point, x: model.x, z: model.z, travel: model.travel * replayRadians, heading: fronts[i] * replayRadians };
-    });
-    return { aligned, readings };
-  }
-  const bridged = bridgeReplayAxes(points, reference, measured);
-  const orientations = reference.map((model, i) => ({
-    angle: model ? driftAngleDelta((measured[i] ?? bridged[i] ?? model.travel + model.drift) % 360, 0) : null,
-    travel: model?.travel,
-    inferred: measured[i] === null,
-  }));
-  // Smooth the body rotation in time, then measure its offset from the same path tangent used by the replay.
-  const options = { key: 'angle', stiffnessTime: .045, inferredWeight: .2, referenceKey: 'travel' };
-  const headings = smoothReplayVibration(points, orientations, fitAngularSeries(points, orientations, options), options);
-  const angles = smoothReplayDrift(points, reference, measured, headings);
-  for (const [i, model] of reference.entries()) {
-    if (model) headings[i] = driftAngleDelta((model.travel + angles[i]) % 360, 0);
-  }
-  guideInferredReplayTurns(points, reference, orientations, headings);
+  const settled = settleReplayFronts(points, reference, measured);
   const readings = new Map();
-  const fronts = dropReplayFrontSpikes(points, bridgeReplayFronts(points, reference.map((model, i) => model ? headings[i] : null),
-    i => toDegrees(points[i].heading ?? ideal[i].heading)));
+  const fronts = bridgeReplayFronts(points, settled.map(front => front === null ? null : driftAngleDelta(((front % 360) + 360) % 360, 0)),
+    i => toDegrees(points[i].heading ?? ideal[i].heading));
   const aligned = points.map((point, i) => {
     const model = reference[i];
     if (!model) return { ...point, travel: null, heading: fronts[i] * replayRadians };
-    const front = fronts[i];
-    const { inferred } = orientations[i];
-    readings.set(point.t, { reference: driftAngleDelta(front, model.travel), inferred });
-    return { ...point, x: model.x, z: model.z, travel: model.travel * replayRadians, heading: front * replayRadians };
+    readings.set(point.t, { reference: driftAngleDelta(fronts[i], model.travel), inferred: measured[i] === null });
+    return { ...point, x: model.x, z: model.z, travel: model.travel * replayRadians, heading: fronts[i] * replayRadians };
   });
   return { aligned, readings };
 }
@@ -8898,7 +8797,7 @@ function createReplayCourse(samples, projection, car, width, height, duration) {
   const before = priorHeadings.size ? sourcePoints.map(point => ({
     ...point, heading: priorHeadings.has(point) ? priorHeadings.get(point) : point.heading,
   })) : null;
-  const points = repairReplayPositions(sourcePoints);
+  const points = dropReplayLeaps(repairReplayPositions(sourcePoints));
   const reference = fitReplayReference(points, carLength);
   if (replayLineTime) easeReplayLine(points, reference);
   const ideal = points.map((point, i) => {
