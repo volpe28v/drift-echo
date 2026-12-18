@@ -504,6 +504,35 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
   font-variant-numeric: tabular-nums;
 }
 .driveReplayTransport input, .driveReplaySize input { width: 100%; margin: 0; }
+.driveReplayTransport { grid-template-columns: auto minmax(0, 1fr) 5ch auto; }
+.replayFullOpen { overflow: hidden; }
+.replayStage.replayFull {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: #000;
+}
+.replayStage.replayTurned {
+  inset: 0 auto auto 0;
+  width: 100vh;
+  width: 100dvh;
+  height: 100vw;
+  transform-origin: top left;
+  transform: translateX(100vw) rotate(90deg);
+}
+.replayStage.replayFull canvas { width: 100%; height: 100%; border-radius: 0; }
+.replayStage.replayFull .driveReplayTransport {
+  position: absolute;
+  top: max(8px, env(safe-area-inset-top));
+  left: max(8px, env(safe-area-inset-left));
+  right: max(8px, env(safe-area-inset-right));
+  margin: 0;
+  padding: 4px 8px;
+  border-radius: 10px;
+  color: #fff;
+  background: rgba(0, 0, 0, .38);
+}
+.replayStage.replayFull .driveReplayTransport button { min-height: 36px; }
 .driveReplaySize { grid-template-columns: auto minmax(0, 1fr) 10ch; }
 .replayCarLook { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; margin-top: 8px; font-size: 13px; }
 .replayCarType { display: flex; align-items: center; gap: 12px; }

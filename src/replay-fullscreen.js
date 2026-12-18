@@ -1,0 +1,56 @@
+// The replay fills the screen. A phone held upright shows it on its side, so turning the phone gives the wide picture
+// even where the browser can neither go full screen nor turn the page itself, as on an iPhone.
+function createReplayFullscreen({ stage, button, viewer, page = window, sheet = document }) {
+  const { screen } = page;
+  let open = false;
+
+  function arrange() {
+    if (!open) return;
+    const upright = page.innerHeight > page.innerWidth;
+    // A window on a desk is simply filled, however narrow it is.
+    const turned = upright && Boolean(page.matchMedia?.('(pointer: coarse)').matches);
+    stage.classList.toggle('replayTurned', turned);
+    viewer.fit({ full: true, turned });
+  }
+
+  function show(full) {
+    open = full;
+    stage.classList.toggle('replayFull', full);
+    sheet.documentElement.classList.toggle('replayFullOpen', full);
+    setUiText(button, full ? 'replayFullExit' : 'replayFull');
+    if (full) return arrange();
+    stage.classList.remove('replayTurned');
+    viewer.fit({ full: false, turned: false });
+  }
+
+  async function enter() {
+    show(true);
+    try {
+      await stage.requestFullscreen?.();
+      // Where the page can be turned, the picture does not need to be.
+      await screen?.orientation?.lock?.('landscape');
+    } catch {
+      // Filling the window, already done above, is what is left.
+    }
+    arrange();
+  }
+
+  function leave() {
+    if (!open) return;
+    show(false);
+    screen?.orientation?.unlock?.();
+    if (sheet.fullscreenElement === stage) sheet.exitFullscreen?.().catch?.(() => {});
+  }
+
+  button.onclick = () => open ? leave() : enter();
+  page.addEventListener('resize', arrange);
+  sheet.addEventListener('fullscreenchange', () => {
+    if (open && stage.requestFullscreen && sheet.fullscreenElement !== stage) leave();
+    else arrange();
+  });
+  sheet.addEventListener('keydown', event => {
+    if (open && event.key === 'Escape') leave();
+  });
+  setUiText(button, 'replayFull');
+  return { enter, leave, get open() { return open; } };
+}

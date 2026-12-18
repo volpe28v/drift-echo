@@ -945,6 +945,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, w
   const spotButtons = { broadcast: broadcastSpot, sofa: sofaSpot, walk: walkSpot };
   const seatButtons = { onboard: driverSeat, road: roadSeat, wheel: wheelSeat, rear: rearSeat };
   const headingModes = { before: original, points: corrected };
+  let stage = { full: false, turned: false };
   let loadCourse, course, context, frame, renderedAt, playLabel, background, floor, backdrop, car, smokeSettings, smoke;
   let sizeChosen = false;
   let readLivery, livery;
@@ -985,11 +986,24 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, w
     const visible = canvas.clientWidth;
     if (!visible) return;
     const width = Math.min(1280, Math.max(480, Math.ceil(visible * Math.min(2, devicePixelRatio || 1) / 16) * 16));
-    if (canvas.width === width) return;
+    // Filling the screen, the picture takes the shape of the screen.
+    const shape = stage.full && canvas.clientHeight ? Math.max(.3, Math.min(1, canvas.clientHeight / visible)) : 9 / 16;
+    const height = Math.round(width * shape);
+    if (canvas.width === width && canvas.height === height) return;
     canvas.width = width;
-    canvas.height = width * 9 / 16;
+    canvas.height = height;
     paint(true);
   }
+
+  // Where a touch lies on the picture, and how far it moved along it, also while the picture is shown on its side.
+  function touchAt(event) {
+    const { left, top, right, width, height } = canvas.getBoundingClientRect();
+    return stage.turned
+      ? { x: event.clientY - top, y: right - event.clientX, width: height, height: width }
+      : { x: event.clientX - left, y: event.clientY - top, width, height };
+  }
+  const movedBy = (event, from) => stage.turned
+    ? [event.clientY - from.y, from.x - event.clientX] : [event.clientX - from.x, event.clientY - from.y];
 
   function watchFrom(time) {
     const room = backdrop?.room ?? replayRoomAround(course);
@@ -1014,7 +1028,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, w
 
   // The stick shows where to put the thumb, and how far it is pushed.
   function paintStick() {
-    const scale = canvas.width / (canvas.getBoundingClientRect().width || canvas.width), radius = 34 * scale;
+    const scale = canvas.width / (canvas.clientWidth || canvas.getBoundingClientRect().width || canvas.width), radius = 34 * scale;
     const x = 56 * scale, y = canvas.height - 50 * scale;
     context.save();
     context.lineWidth = 1.5 * scale;
@@ -1354,8 +1368,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, w
   canvas.onpointerdown = event => {
     if (!isTurnable() || event.button !== 0) return;
     if (isWalking() && !stick) {
-      const { left, top, width, height } = canvas.getBoundingClientRect();
-      const x = event.clientX - left, y = event.clientY - top;
+      const { x, y, width, height } = touchAt(event);
       // One thumb walks from the lower left while the other looks around.
       if (x < Math.min(width * .42, 150) && y > height * .4) {
         stick = { id: event.pointerId, x: event.clientX, y: event.clientY, dx: 0, dy: 0 };
@@ -1371,14 +1384,15 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, w
   };
   canvas.onpointermove = event => {
     if (stick?.id === event.pointerId) {
-      const dx = (event.clientX - stick.x) / 34, dy = (event.clientY - stick.y) / 34, size = Math.max(1, Math.hypot(dx, dy));
+      const [alongX, alongY] = movedBy(event, stick);
+      const dx = alongX / 34, dy = alongY / 34, size = Math.max(1, Math.hypot(dx, dy));
       stick.dx = dx / size;
       stick.dy = dy / size;
       sync();
       return;
     }
     if (pointer?.id !== event.pointerId) return;
-    const dx = event.clientX - pointer.x, dy = event.clientY - pointer.y;
+    const [dx, dy] = movedBy(event, pointer);
     pointer = { id: event.pointerId, x: event.clientX, y: event.clientY };
     // Every view turns the way the finger goes, as in a game.
     rotate(dx * .012, dy * .012);
@@ -1418,6 +1432,11 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, w
   };
 
   return {
+    // Called when the picture starts or stops filling the screen, or is turned on its side there.
+    fit(shown) {
+      stage = shown;
+      fitCanvas();
+    },
     setCourse(load, sourceBackground, smokeEffect = null, loadLivery = null) {
       stopDrawing();
       floor?.dispose();

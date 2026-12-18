@@ -5,8 +5,8 @@ import { runInNewContext } from 'node:vm';
 
 const source = ['car-tracking.js', 'perspective.js', 'drift-analysis.js', 'replay-floor.js', 'replay-car-model.js', 'replay-car-types.js', 'replay-livery.js', 'replay-car.js', 'replay-garage.js', 'replay-watch.js', 'replay-smoke.js', 'drive-replay.js', 'replay-cuts.js']
   .map(name => readFileSync(new URL('../src/' + name, import.meta.url), 'utf8')).join('\n');
-const { createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, replayLamps, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut, replayRoomAround, planReplayShots, replayBroadcastAt, replaySofaAt, createReplayWalker, aimedReplayCamera } = runInNewContext(
-  source + '\n({ createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, replayLamps, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut, replayRoomAround, planReplayShots, replayBroadcastAt, replaySofaAt, createReplayWalker, aimedReplayCamera });',
+const { createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, replayLamps, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut, replayRoomAround, planReplayShots, replayBroadcastAt, replaySofaAt, createReplayWalker, aimedReplayCamera, replayGarageWalls, replayGarageStyles } = runInNewContext(
+  source + '\n({ createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, replayLamps, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut, replayRoomAround, planReplayShots, replayBroadcastAt, replaySofaAt, createReplayWalker, aimedReplayCamera, replayGarageWalls, replayGarageStyles });',
 );
 const car = { box: { x: 0, y: 0, w: 20, h: 10 }, shape: { length: 20, breadth: 10 }, heading: 0 };
 const samples = [
@@ -1259,6 +1259,24 @@ test('the broadcast covers the whole drive, keeps the car in the picture, and ne
   assert.deepEqual(replayBroadcastAt(course, shots, 1.2, room), replayBroadcastAt(course, planReplayShots(course), 1.2, room));
 });
 
+test('the sofa faces the long side of the mat, whichever way the video was filmed', () => {
+  // Walls are [far, right, near, left]. Turning them together keeps every neighbor where it was.
+  for (const { walls } of Object.values(replayGarageStyles)) {
+    const wide = replayGarageWalls(walls, true), tall = replayGarageWalls(walls, false);
+    assert.equal(wide[2], 'sofa');
+    assert.ok(tall[1] === 'sofa' || tall[3] === 'sofa');
+    for (const turned of [wide, tall]) {
+      const by = turned.indexOf(walls[0]);
+      assert.deepEqual(Array.from(turned, (_, i) => turned[(i + by) % 4]), [...walls]);
+    }
+  }
+  // Without a garage the seat does the same.
+  const spread = (width, depth) => ({ points: [{ x: 0, z: 0 }, { x: width, z: depth }] });
+  const [wideX, , wideZ] = replayRoomAround(spread(30, 10)).seat, [tallX, , tallZ] = replayRoomAround(spread(10, 30)).seat;
+  assert.ok(wideZ > 10 && wideX === 15);
+  assert.ok(tallX > 10 && tallZ === 15);
+});
+
 test('the sofa view turns its head with the car but stays in the seat', () => {
   const course = createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3), room = replayRoomAround(course);
   const still = { yaw: 0, pitch: 0 };
@@ -1304,7 +1322,7 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
     requestAnimationFrame(callback) { pendingFrame = callback; return 1; }, cancelAnimationFrame() { pendingFrame = undefined; },
     setUiText(element, key) { element.textContent = key; } });
   const control = () => ({ dataset: {}, classList: { toggle() {} }, setPointerCapture() {}, removeAttribute() {},
-    setAttribute(name, value) { this[name] = value; }, getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 225 }) });
+    setAttribute(name, value) { this[name] = value; }, getBoundingClientRect: () => ({ left: 0, top: 0, right: 400, width: 400, height: 225 }) });
   const controls = new Proxy({}, { get: (made, name) => made[name] ??= control() });
   const context = new Proxy({}, { get: () => () => {}, set: () => true });
   const canvas = { ...control(), width: 800, height: 450, getContext: () => context };
@@ -1382,6 +1400,24 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
   canvas.onpointermove({ pointerId: 5, clientX: 320, clientY: 80 });
   assert.ok(eyes.at(-1)[2] > circling);
   canvas.onpointerup({ pointerId: 5 });
+
+  // Shown on its side on an upright phone, the picture's right is the screen's bottom.
+  viewer.fit({ full: true, turned: true });
+  const sideways = eyes.at(-1)[2];
+  canvas.onpointerdown({ pointerId: 6, button: 0, clientX: 300, clientY: 80 });
+  canvas.onpointermove({ pointerId: 6, clientX: 300, clientY: 100 });
+  assert.ok(eyes.at(-1)[2] > sideways);
+  canvas.onpointerup({ pointerId: 6 });
+  // The walking thumb sits at the picture's lower left, which is then the screen's upper left.
+  controls.watchButton.onclick();
+  controls.walkSpot.onclick();
+  const stood = place();
+  canvas.onpointerdown({ pointerId: 7, button: 0, clientX: 20, clientY: 30 });
+  canvas.onpointermove({ pointerId: 7, clientX: 60, clientY: 30 });
+  run(20);
+  assert.ok(Math.hypot(place()[0] - stood[0], place()[2] - stood[2]) > .3);
+  canvas.onpointerup({ pointerId: 7 });
+  viewer.fit({ full: false, turned: false });
   controls.chase.onclick();
   assert.equal(controls.spots.hidden, true);
   assert.equal(controls.trackCar.hidden, true);

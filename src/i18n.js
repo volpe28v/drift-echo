@@ -115,6 +115,8 @@ const uiStrings = {
   replayCanvas: ["ラジコンの走行を再現した3Dリプレイ", "3D replay of your RC car run"],
   replayPlay: ["再生", "Play"],
   replayPause: ["一時停止", "Pause"],
+  replayFull: ["全画面", "Full screen"],
+  replayFullExit: ["閉じる", "Close"],
   replaySeek: ["完成動画とリプレイの再生位置", "Video and replay position"],
   replayCarSize: ["車体サイズ", "Car size"],
   replayAutoCarSize: ["自動 {0}%", "Auto {0}%"],

@@ -125,6 +125,13 @@ const replayGarageStyles = {
     shutter: true,
   },
 };
+// The sofa looks across the long side of the mat, so the garage is turned around the mat until it does:
+// to the near wall for a mat that is wide in the video, to a side wall for one that runs away from the camera.
+function replayGarageWalls(walls, wide) {
+  const from = walls.indexOf('sofa'), to = wide ? 2 : from % 2 ? from : 1;
+  return walls.map((_, i) => walls[(i + from - to + 4) % 4]);
+}
+
 // A home garage seen from a palm-sized car: the mat lies on its floor and everything around it is life size.
 function createReplayGarage(course, kind) {
   if (!Object.hasOwn(replayGarageStyles, kind)) return null;
@@ -140,7 +147,8 @@ function createReplayGarage(course, kind) {
     depth = { front: 8.5, sofa: 8, car: 13.5, bike: 8.5 };
   const xs = course.points.map(p => p.x).filter(Number.isFinite),
     zs = course.points.map(p => p.z).filter(Number.isFinite);
-  const [far, right, close, left] = style.walls,
+  const walls = replayGarageWalls(style.walls, Math.max(...xs) - Math.min(...xs) >= Math.max(...zs) - Math.min(...zs));
+  const [far, right, close, left] = walls,
     X0 = Math.min(...xs) - depth[left] * K,
     X1 = Math.max(...xs) + depth[right] * K,
     Z0 = Math.min(...zs) - depth[far] * K,
@@ -584,7 +592,7 @@ function createReplayGarage(course, kind) {
     at(x, z, a, K);
     return L / K;
   };
-  for (const name of style.walls) {
+  for (const name of walls) {
     const L = face(name);
     quad(
       style.lining ?? 'concrete',

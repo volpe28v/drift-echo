@@ -523,6 +523,35 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
   font-variant-numeric: tabular-nums;
 }
 .driveReplayTransport input, .driveReplaySize input { width: 100%; margin: 0; }
+.driveReplayTransport { grid-template-columns: auto minmax(0, 1fr) 5ch auto; }
+.replayFullOpen { overflow: hidden; }
+.replayStage.replayFull {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: #000;
+}
+.replayStage.replayTurned {
+  inset: 0 auto auto 0;
+  width: 100vh;
+  width: 100dvh;
+  height: 100vw;
+  transform-origin: top left;
+  transform: translateX(100vw) rotate(90deg);
+}
+.replayStage.replayFull canvas { width: 100%; height: 100%; border-radius: 0; }
+.replayStage.replayFull .driveReplayTransport {
+  position: absolute;
+  top: max(8px, env(safe-area-inset-top));
+  left: max(8px, env(safe-area-inset-left));
+  right: max(8px, env(safe-area-inset-right));
+  margin: 0;
+  padding: 4px 8px;
+  border-radius: 10px;
+  color: #fff;
+  background: rgba(0, 0, 0, .38);
+}
+.replayStage.replayFull .driveReplayTransport button { min-height: 36px; }
 .driveReplaySize { grid-template-columns: auto minmax(0, 1fr) 10ch; }
 .replayCarLook { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; margin-top: 8px; font-size: 13px; }
 .replayCarType { display: flex; align-items: center; gap: 12px; }
@@ -792,17 +821,20 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
       <button id="replayWheelSeat" type="button" aria-pressed="false" data-i18n="replayWheelSeat">後輪の横</button>
       <button id="replayRearSeat" type="button" aria-pressed="false" data-i18n="replayRearSeat">後ろ</button>
     </div>
-    <canvas id="replayCanvas" width="1280" height="720" aria-label="ラジコンの走行を再現した3Dリプレイ" data-i18n-aria-label="replayCanvas"></canvas>
+    <div id="replayStage" class="replayStage">
+      <canvas id="replayCanvas" width="1280" height="720" aria-label="ラジコンの走行を再現した3Dリプレイ" data-i18n-aria-label="replayCanvas"></canvas>
+      <div class="driveReplayTransport">
+        <button id="replayPlay" type="button" data-i18n="replayPlay">再生</button>
+        <input id="replaySeek" type="range" min="0" max="0" value="0" step="any" aria-label="完成動画とリプレイの再生位置" data-i18n-aria-label="replaySeek">
+        <span id="replayTime">0:00.0</span>
+        <button id="replayFull" type="button" data-i18n="replayFull">全画面</button>
+      </div>
+    </div>
     <p id="replayOrbitHelp" hidden data-i18n="replayOrbitHelp">ドラッグやスワイプで視点を回せます。矢印キーでも操作できます。</p>
     <button id="replayTrackCar" class="replayTrackCar" type="button" aria-pressed="true" data-i18n="replayTrackCar" hidden>車を目で追う</button>
     <div id="replayRotationComparison" class="row driveReplayViews replayRotationComparison" role="group" aria-label="前方の補正を比較" data-i18n-aria-label="replayRotationComparison" hidden>
       <button id="replayBeforeRotation" type="button" aria-pressed="false" data-i18n="replayBeforeRotation">画像補正前</button>
       <button id="replayAfterRotation" type="button" aria-pressed="true" data-i18n="replayAfterRotation">画像補正後</button>
-    </div>
-    <div class="driveReplayTransport">
-      <button id="replayPlay" type="button" data-i18n="replayPlay">再生</button>
-      <input id="replaySeek" type="range" min="0" max="0" value="0" step="any" aria-label="完成動画とリプレイの再生位置" data-i18n-aria-label="replaySeek">
-      <span id="replayTime">0:00.0</span>
     </div>
     <div class="driveReplaySize">
       <label for="replayCarSize" data-i18n="replayCarSize">車体サイズ</label>
@@ -1223,6 +1255,8 @@ const uiStrings = {
   replayCanvas: ["ラジコンの走行を再現した3Dリプレイ", "3D replay of your RC car run"],
   replayPlay: ["再生", "Play"],
   replayPause: ["一時停止", "Pause"],
+  replayFull: ["全画面", "Full screen"],
+  replayFullExit: ["閉じる", "Close"],
   replaySeek: ["完成動画とリプレイの再生位置", "Video and replay position"],
   replayCarSize: ["車体サイズ", "Car size"],
   replayAutoCarSize: ["自動 {0}%", "Auto {0}%"],
@@ -6320,6 +6354,13 @@ const replayGarageStyles = {
     shutter: true,
   },
 };
+// The sofa looks across the long side of the mat, so the garage is turned around the mat until it does:
+// to the near wall for a mat that is wide in the video, to a side wall for one that runs away from the camera.
+function replayGarageWalls(walls, wide) {
+  const from = walls.indexOf('sofa'), to = wide ? 2 : from % 2 ? from : 1;
+  return walls.map((_, i) => walls[(i + from - to + 4) % 4]);
+}
+
 // A home garage seen from a palm-sized car: the mat lies on its floor and everything around it is life size.
 function createReplayGarage(course, kind) {
   if (!Object.hasOwn(replayGarageStyles, kind)) return null;
@@ -6335,7 +6376,8 @@ function createReplayGarage(course, kind) {
     depth = { front: 8.5, sofa: 8, car: 13.5, bike: 8.5 };
   const xs = course.points.map(p => p.x).filter(Number.isFinite),
     zs = course.points.map(p => p.z).filter(Number.isFinite);
-  const [far, right, close, left] = style.walls,
+  const walls = replayGarageWalls(style.walls, Math.max(...xs) - Math.min(...xs) >= Math.max(...zs) - Math.min(...zs));
+  const [far, right, close, left] = walls,
     X0 = Math.min(...xs) - depth[left] * K,
     X1 = Math.max(...xs) + depth[right] * K,
     Z0 = Math.min(...zs) - depth[far] * K,
@@ -6779,7 +6821,7 @@ function createReplayGarage(course, kind) {
     at(x, z, a, K);
     return L / K;
   };
-  for (const name of style.walls) {
+  for (const name of walls) {
     const L = face(name);
     quad(
       style.lining ?? 'concrete',
@@ -7669,7 +7711,9 @@ const replayWalkSpeed = 2.6;
 function replayRoomAround(course) {
   const xs = course.points.map(point => point.x), zs = course.points.map(point => point.z);
   const left = Math.min(...xs), right = Math.max(...xs), far = Math.min(...zs), close = Math.max(...zs);
-  return { left: left - 11, right: right + 11, far: far - 11, close: close + 11, seat: [(left + right) / 2, 5.2, close + 7] };
+  // The seat looks across the long side of the mat.
+  const seat = right - left >= close - far ? [(left + right) / 2, 5.2, close + 7] : [right + 7, 5.2, (far + close) / 2];
+  return { left: left - 11, right: right + 11, far: far - 11, close: close + 11, seat };
 }
 
 function keepInReplayRoom(room, x, z, margin = .7) {
@@ -8798,6 +8842,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, w
   const spotButtons = { broadcast: broadcastSpot, sofa: sofaSpot, walk: walkSpot };
   const seatButtons = { onboard: driverSeat, road: roadSeat, wheel: wheelSeat, rear: rearSeat };
   const headingModes = { before: original, points: corrected };
+  let stage = { full: false, turned: false };
   let loadCourse, course, context, frame, renderedAt, playLabel, background, floor, backdrop, car, smokeSettings, smoke;
   let sizeChosen = false;
   let readLivery, livery;
@@ -8838,11 +8883,24 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, w
     const visible = canvas.clientWidth;
     if (!visible) return;
     const width = Math.min(1280, Math.max(480, Math.ceil(visible * Math.min(2, devicePixelRatio || 1) / 16) * 16));
-    if (canvas.width === width) return;
+    // Filling the screen, the picture takes the shape of the screen.
+    const shape = stage.full && canvas.clientHeight ? Math.max(.3, Math.min(1, canvas.clientHeight / visible)) : 9 / 16;
+    const height = Math.round(width * shape);
+    if (canvas.width === width && canvas.height === height) return;
     canvas.width = width;
-    canvas.height = width * 9 / 16;
+    canvas.height = height;
     paint(true);
   }
+
+  // Where a touch lies on the picture, and how far it moved along it, also while the picture is shown on its side.
+  function touchAt(event) {
+    const { left, top, right, width, height } = canvas.getBoundingClientRect();
+    return stage.turned
+      ? { x: event.clientY - top, y: right - event.clientX, width: height, height: width }
+      : { x: event.clientX - left, y: event.clientY - top, width, height };
+  }
+  const movedBy = (event, from) => stage.turned
+    ? [event.clientY - from.y, from.x - event.clientX] : [event.clientX - from.x, event.clientY - from.y];
 
   function watchFrom(time) {
     const room = backdrop?.room ?? replayRoomAround(course);
@@ -8867,7 +8925,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, w
 
   // The stick shows where to put the thumb, and how far it is pushed.
   function paintStick() {
-    const scale = canvas.width / (canvas.getBoundingClientRect().width || canvas.width), radius = 34 * scale;
+    const scale = canvas.width / (canvas.clientWidth || canvas.getBoundingClientRect().width || canvas.width), radius = 34 * scale;
     const x = 56 * scale, y = canvas.height - 50 * scale;
     context.save();
     context.lineWidth = 1.5 * scale;
@@ -9207,8 +9265,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, w
   canvas.onpointerdown = event => {
     if (!isTurnable() || event.button !== 0) return;
     if (isWalking() && !stick) {
-      const { left, top, width, height } = canvas.getBoundingClientRect();
-      const x = event.clientX - left, y = event.clientY - top;
+      const { x, y, width, height } = touchAt(event);
       // One thumb walks from the lower left while the other looks around.
       if (x < Math.min(width * .42, 150) && y > height * .4) {
         stick = { id: event.pointerId, x: event.clientX, y: event.clientY, dx: 0, dy: 0 };
@@ -9224,14 +9281,15 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, w
   };
   canvas.onpointermove = event => {
     if (stick?.id === event.pointerId) {
-      const dx = (event.clientX - stick.x) / 34, dy = (event.clientY - stick.y) / 34, size = Math.max(1, Math.hypot(dx, dy));
+      const [alongX, alongY] = movedBy(event, stick);
+      const dx = alongX / 34, dy = alongY / 34, size = Math.max(1, Math.hypot(dx, dy));
       stick.dx = dx / size;
       stick.dy = dy / size;
       sync();
       return;
     }
     if (pointer?.id !== event.pointerId) return;
-    const dx = event.clientX - pointer.x, dy = event.clientY - pointer.y;
+    const [dx, dy] = movedBy(event, pointer);
     pointer = { id: event.pointerId, x: event.clientX, y: event.clientY };
     // Every view turns the way the finger goes, as in a game.
     rotate(dx * .012, dy * .012);
@@ -9271,6 +9329,11 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, w
   };
 
   return {
+    // Called when the picture starts or stops filling the screen, or is turned on its side there.
+    fit(shown) {
+      stage = shown;
+      fitCanvas();
+    },
     setCourse(load, sourceBackground, smokeEffect = null, loadLivery = null) {
       stopDrawing();
       floor?.dispose();
@@ -9312,6 +9375,63 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, w
     isCarSizeChosen: () => sizeChosen,
     sync,
   };
+}
+
+// The replay fills the screen. A phone held upright shows it on its side, so turning the phone gives the wide picture
+// even where the browser can neither go full screen nor turn the page itself, as on an iPhone.
+function createReplayFullscreen({ stage, button, viewer, page = window, sheet = document }) {
+  const { screen } = page;
+  let open = false;
+
+  function arrange() {
+    if (!open) return;
+    const upright = page.innerHeight > page.innerWidth;
+    // A window on a desk is simply filled, however narrow it is.
+    const turned = upright && Boolean(page.matchMedia?.('(pointer: coarse)').matches);
+    stage.classList.toggle('replayTurned', turned);
+    viewer.fit({ full: true, turned });
+  }
+
+  function show(full) {
+    open = full;
+    stage.classList.toggle('replayFull', full);
+    sheet.documentElement.classList.toggle('replayFullOpen', full);
+    setUiText(button, full ? 'replayFullExit' : 'replayFull');
+    if (full) return arrange();
+    stage.classList.remove('replayTurned');
+    viewer.fit({ full: false, turned: false });
+  }
+
+  async function enter() {
+    show(true);
+    try {
+      await stage.requestFullscreen?.();
+      // Where the page can be turned, the picture does not need to be.
+      await screen?.orientation?.lock?.('landscape');
+    } catch {
+      // Filling the window, already done above, is what is left.
+    }
+    arrange();
+  }
+
+  function leave() {
+    if (!open) return;
+    show(false);
+    screen?.orientation?.unlock?.();
+    if (sheet.fullscreenElement === stage) sheet.exitFullscreen?.().catch?.(() => {});
+  }
+
+  button.onclick = () => open ? leave() : enter();
+  page.addEventListener('resize', arrange);
+  sheet.addEventListener('fullscreenchange', () => {
+    if (open && stage.requestFullscreen && sheet.fullscreenElement !== stage) leave();
+    else arrange();
+  });
+  sheet.addEventListener('keydown', event => {
+    if (open && event.key === 'Escape') leave();
+  });
+  setUiText(button, 'replayFull');
+  return { enter, leave, get open() { return open; } };
 }
 
 const replayCutLength = 2;
@@ -9525,6 +9645,7 @@ const driveReplayViewer = createDriveReplayViewer({
   carLights: $('replayCarLights'), backdropChoice: $('replayBackdrop'),
   video: outputVideo, driveStart: () => outputDriveStart,
 });
+createReplayFullscreen({ stage: $('replayStage'), button: $('replayFull'), viewer: driveReplayViewer });
 const outputVectors = $('outputVectors');
 const outputVectorContext = outputVectors.getContext('2d');
 const showTrackingRectangle = $('showTrackingRectangle');

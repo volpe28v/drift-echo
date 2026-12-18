@@ -7,7 +7,9 @@ const replayWalkSpeed = 2.6;
 function replayRoomAround(course) {
   const xs = course.points.map(point => point.x), zs = course.points.map(point => point.z);
   const left = Math.min(...xs), right = Math.max(...xs), far = Math.min(...zs), close = Math.max(...zs);
-  return { left: left - 11, right: right + 11, far: far - 11, close: close + 11, seat: [(left + right) / 2, 5.2, close + 7] };
+  // The seat looks across the long side of the mat.
+  const seat = right - left >= close - far ? [(left + right) / 2, 5.2, close + 7] : [right + 7, 5.2, (far + close) / 2];
+  return { left: left - 11, right: right + 11, far: far - 11, close: close + 11, seat };
 }
 
 function keepInReplayRoom(room, x, z, margin = .7) {

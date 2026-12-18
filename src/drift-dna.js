@@ -33,6 +33,7 @@ const driveReplayViewer = createDriveReplayViewer({
   carLights: $('replayCarLights'), backdropChoice: $('replayBackdrop'),
   video: outputVideo, driveStart: () => outputDriveStart,
 });
+createReplayFullscreen({ stage: $('replayStage'), button: $('replayFull'), viewer: driveReplayViewer });
 const outputVectors = $('outputVectors');
 const outputVectorContext = outputVectors.getContext('2d');
 const showTrackingRectangle = $('showTrackingRectangle');
