@@ -131,19 +131,94 @@ test('smoothing keeps the observed front and signed drift through figure-eight c
     drift: 58 * Math.tanh(4 * Math.sin((t - .3) * 4)),
   }));
   const course = createReplayCourse(eight, null, car, 250, 220, 3);
+  // The replay rounds a cutback this abrupt into a swing, so the front is held to the reading only once the car has
+  // settled into each drift. The side it leans to changes when the reading's does.
+  const drift = t => 58 * Math.tanh(4 * Math.sin((t - .3) * 4));
+  const shown = course.points.map(point => course.referenceReadings.get(point.t).reference);
   for (const [i, point] of course.points.entries()) {
-    assert.ok(headingAgreement(point.heading, eight[i].replayHeading * Math.PI / 180) > Math.cos(12 * Math.PI / 180),
-      `front at frame ${i}`);
+    const off = Math.acos(Math.min(1, headingAgreement(point.heading, eight[i].replayHeading * Math.PI / 180))) * 180 / Math.PI;
+    assert.ok(off < 60, `front at frame ${i} was ${off} degrees off`);
+    if ([-5, 0, 5].every(step => Math.abs(drift((i + step) / 30)) > 55)) assert.ok(off < 25, `settled front at frame ${i} was ${off} degrees off`);
+    if (i && Math.sign(drift(i / 30)) !== Math.sign(drift((i - 1) / 30))) {
+      assert.ok(shown.slice(Math.max(0, i - 5), i + 5).some((angle, j, near) => j && Math.sign(angle) !== Math.sign(near[j - 1])),
+        `cutback at frame ${i}`);
+    }
   }
+  // Between the readings the drift swings one way at a time: it does not waver.
+  let turns = 0;
+  for (let i = 2; i < shown.length; i++) {
+    if (Math.abs(shown[i] - shown[i - 1]) > 1 && (shown[i] - shown[i - 1]) * (shown[i - 1] - shown[i - 2]) < -1) turns++;
+  }
+  assert.ok(turns <= 4, `the drift changed direction ${turns} times`);
   for (const t of [Math.PI / 8, Math.PI / 4, 3 * Math.PI / 8]) {
     const { x, z } = replayPoseAt(course, t);
-    assert.ok(Math.hypot(x * 20 + 10 - (120 + 58 * Math.sin(t * 2)),
-      z * 20 + 5 - (100 + 33 * Math.sin(t * 4))) < 2);
+    const off = Math.hypot(x * 20 + 10 - (120 + 58 * Math.sin(t * 2)), z * 20 + 5 - (100 + 33 * Math.sin(t * 4)));
+    assert.ok(off < 2, `position at ${t} was ${off} off`);
   }
-  assert.ok(course.referenceReadings.get(eight[45].t).reference < -45);
-  assert.ok(course.referenceReadings.get(eight[55].t).reference < 0);
-  assert.ok(course.referenceReadings.get(eight[57].t).reference > 0);
-  assert.ok(course.referenceReadings.get(eight[62].t).reference > 45);
+  // Deep to one side, through the middle, and deep to the other: the swing is rounded, and its sides are kept.
+  const at = i => course.referenceReadings.get(eight[i].t).reference;
+  assert.ok(at(45) < -45, `frame 45: ${at(45)}`);
+  assert.ok(at(51) < 0, `frame 51: ${at(51)}`);
+  assert.ok(at(58) > 0, `frame 58: ${at(58)}`);
+  assert.ok(at(68) > 40, `frame 68: ${at(68)}`);
+});
+
+test('a stretch of doubtful readings does not make the car waver through a steady drift', () => {
+  // Six frames in a row read 18 degrees off, the way a car is misread while it points along the camera's line of sight.
+  const drive = sampleDrive(t => ({ ...circle(t), drift: 50 })).map((sample, i) => i >= 40 && i < 46 ? {
+    ...sample, replayHeading: sample.replayHeading - 18,
+    angleObservation: { ...sample.angleObservation, axis: sample.angleObservation.axis - 18 },
+  } : sample);
+  const course = createReplayCourse(drive, null, car, 250, 220, 3);
+  const shown = drive.slice(30, 56).map(sample => course.referenceReadings.get(sample.t).reference);
+  assert.ok(Math.min(...shown) > 42, `the drift dipped to ${Math.min(...shown)}`);
+  assert.ok(Math.max(...shown) < 53);
+});
+
+test('the car gathers speed and turns its body evenly where its position was found unevenly', () => {
+  const measure = course => {
+    const points = course.points.slice(8, 82);
+    const speeds = points.slice(1).map((point, i) => Math.hypot(point.x - points[i].x, point.z - points[i].z) * 30);
+    const turns = points.slice(1).map((point, i) => Math.atan2(Math.sin(point.heading - points[i].heading),
+      Math.cos(point.heading - points[i].heading)) * 180 / Math.PI * 30);
+    for (const point of points) {
+      const reading = course.referenceReadings.get(point.t);
+      assert.ok(Math.abs(Math.atan2(Math.sin(point.heading - point.travel), Math.cos(point.heading - point.travel)) * 180 / Math.PI -
+        reading.reference) < 1e-6);
+    }
+    // How much the line changes direction from one step to the next, beyond turning evenly.
+    const ways = points.slice(1).map((point, i) => Math.atan2(point.z - points[i].z, point.x - points[i].x) * 180 / Math.PI);
+    const kinks = ways.slice(2).map((way, i) => Math.abs((way - 2 * ways[i + 1] + ways[i] + 540) % 360 - 180));
+    return { usual: speeds.reduce((sum, speed) => sum + speed, 0) / speeds.length, swing: Math.max(...speeds) - Math.min(...speeds),
+      slowest: Math.min(...turns), fastest: Math.max(...turns), crooked: Math.max(...kinks) };
+  };
+  // The car is found now ahead of and now behind where it was, as it is far from the camera.
+  const along = sampleDrive(t => ({ ...circle(t), drift: 40 })).map((sample, i) => {
+    const { dx, dy } = circle(sample.t), slide = 2 * Math.sin(i * .9) / Math.hypot(dx, dy);
+    return { ...sample, x: sample.x + dx * slide, y: sample.y + dy * slide };
+  });
+  const paced = measure(createReplayCourse(along, null, car, 250, 220, 3));
+  // The circle is driven at 4.8 car lengths a second, turning 115 degrees a second.
+  assert.ok(Math.abs(paced.usual - 4.8) < .2, `speed ${paced.usual}`);
+  assert.ok(paced.swing < .5, `speed swung by ${paced.swing}`);
+  // Found to one side and the other of its line, the path kinks: the body does not whip round with it.
+  const across = sampleDrive(t => ({ ...circle(t), drift: 40 })).map((sample, i) => {
+    const { dx, dy } = circle(sample.t), slide = 6 * Math.sin(i * .6) / Math.hypot(dx, dy);
+    return { ...sample, x: sample.x - dy * slide, y: sample.y + dx * slide };
+  });
+  const turned = measure(createReplayCourse(across, null, car, 250, 220, 3));
+  assert.ok(turned.slowest > 30 && turned.fastest < 200, `turning between ${turned.slowest} and ${turned.fastest}`);
+  // Found unevenly from frame to frame, the car still draws a smooth line, close to the one it drove.
+  const shaken = sampleDrive(t => ({ ...circle(t), drift: 40 })).map((sample, i) => ({ ...sample,
+    x: sample.x + 2 * Math.sin(i * 1.3) + 1.5 * Math.sin(i * .5), y: sample.y + 2 * Math.cos(i * 1.1) + 1.5 * Math.sin(i * .7 + 1) }));
+  const course = createReplayCourse(shaken, null, car, 250, 220, 3);
+  const drawn = measure(course);
+  assert.ok(drawn.crooked < 4, `the line kinked by ${drawn.crooked} degrees`);
+  for (const point of course.points.slice(8, 82)) {
+    const { x, y } = circle(point.t);
+    const off = Math.hypot(point.x * 20 + 10 - x, point.z * 20 + 5 - y);
+    assert.ok(off < 1.6, `line at ${point.t} was ${off} off`);
+  }
 });
 
 test('brief jumps in the measured axis are smoothed in the replay and analysis', () => {

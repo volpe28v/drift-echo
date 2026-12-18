@@ -480,9 +480,163 @@ function smoothReplayDrift(points, reference, measured, headings) {
   return smoothReplayVibration(points, drift, fitAngularSeries(points, drift, options), options);
 }
 
+// Solves a symmetric system whose entries lie within two places of the diagonal.
+function solveReplayBand(diagonal, first, second, right) {
+  const n = diagonal.length, d = diagonal.slice(), a = first.slice(), b = second.slice(), x = right.slice();
+  for (let i = 0; i < n; i++) {
+    if (i >= 1) {
+      a[i - 1] -= i >= 2 ? b[i - 2] * a[i - 2] : 0;
+      a[i - 1] /= d[i - 1];
+    }
+    if (i >= 2) b[i - 2] /= d[i - 2];
+    d[i] -= (i >= 1 ? a[i - 1] ** 2 * d[i - 1] : 0) + (i >= 2 ? b[i - 2] ** 2 * d[i - 2] : 0);
+    x[i] -= (i >= 1 ? a[i - 1] * x[i - 1] : 0) + (i >= 2 ? b[i - 2] * x[i - 2] : 0);
+  }
+  for (let i = n - 1; i >= 0; i--) {
+    x[i] = x[i] / d[i] - (i + 1 < n ? a[i] * x[i + 1] : 0) - (i + 2 < n ? b[i] * x[i + 2] : 0);
+  }
+  return x;
+}
+
+// The replay shows the drive as a clean drift that passes through what was read of it, and no longer follows every
+// reading. This is the time over which the angle between the car and its path is evened out: the side the car leans
+// to, how deep, and when it swings back all come from the readings, and the wavering in between does not.
+const replayTurnTime = .18;
+const replaySettlesFronts = true;
+// The time over which the turning of the car's body itself is evened out.
+const replayBodyTime = .14;
+
+// The readings of the front are evidence, not the answer. Over each stretch of driving the drift angle taken is the one
+// curve that stays closest to the readings while changing its swing as little as it can. A reading far from the curve
+// pulls no harder than a near one, so a few misread frames cannot bend it, and a sharp change of swing costs little
+// more than a gentle one, so a real flick from one side to the other is kept.
+function settleReplayFronts(points, reference, measured) {
+  const fronts = Array(points.length).fill(null);
+  // How deep this driver drifts next to the representative drift: it sets the depth where nothing could be read.
+  const deep = [], usual = [];
+  for (const [i, model] of reference.entries()) {
+    if (!model || measured[i] === null || Math.abs(model.drift) < 20) continue;
+    deep.push(Math.abs(driftAngleDelta(measured[i] % 360, ((model.travel % 360) + 360) % 360)));
+    usual.push(Math.abs(model.drift));
+  }
+  const middle = list => list.slice().sort((a, b) => a - b)[list.length >> 1];
+  const depth = deep.length >= 10 ? Math.max(.6, Math.min(2.2, middle(deep) / middle(usual))) : 1;
+  let start = -1;
+  for (let i = 0; i <= points.length; i++) {
+    const joined = i < points.length && reference[i] && start >= 0 && points[i].t - points[i - 1].t <= .14;
+    if (joined) continue;
+    if (start >= 0) settle(start, i);
+    start = i < points.length && reference[i] ? i : -1;
+  }
+  return fronts;
+
+  function settle(from, to) {
+    const n = to - from;
+    const guide = [], seen = Array(n).fill(null), path = [];
+    for (let k = 0; k < n; k++) {
+      const model = reference[from + k];
+      path.push(k ? path[k - 1] + driftAngleDelta(model.travel % 360, path[k - 1] % 360) : model.travel);
+      guide.push(path[k] + model.drift * depth);
+    }
+    // Follow the readings round, however many times the car turns, and keep the guide on the same turn.
+    let last = -1, shift = 0;
+    const shifts = Array(n).fill(null);
+    for (let k = 0; k < n; k++) {
+      if (measured[from + k] === null) continue;
+      const near = last >= 0 && points[from + k].t - points[from + last].t <= replayGap
+        ? seen[last] + guide[k] - guide[last] : guide[k] + shift;
+      seen[k] = near + driftAngleDelta(measured[from + k] % 360, ((near % 360) + 360) % 360);
+      shift = shifts[k] = 360 * Math.round((seen[k] - guide[k]) / 360);
+      last = k;
+    }
+    for (let k = 0, held = shifts.find(value => value !== null) ?? 0; k < n; k++) {
+      held = shifts[k] ?? held;
+      guide[k] += held;
+    }
+    if (n < 3) {
+      for (let k = 0; k < n; k++) fronts[from + k] = seen[k] ?? guide[k];
+      return;
+    }
+    // From here on the angle is the one between the car and its path: that is what a drift holds steady.
+    for (let k = 0; k < n; k++) {
+      guide[k] -= path[k];
+      if (seen[k] !== null) seen[k] -= path[k];
+    }
+    const time = k => points[from + k].t;
+    const room = Array.from({ length: n }, (_, k) => ((time(Math.min(n - 1, k + 1)) - time(Math.max(0, k - 1))) /
+      (Math.min(n - 1, k + 1) - Math.max(0, k - 1))));
+    // Where nothing was read for a while the representative drift stands in, lightly.
+    const lean = Array.from({ length: n }, (_, k) => {
+      let gap = Infinity;
+      for (let j = k; j >= 0 && time(k) - time(j) <= .3; j--) if (seen[j] !== null) { gap = time(k) - time(j); break; }
+      for (let j = k; j < n && time(j) - time(k) <= .3; j++) if (seen[j] !== null) { gap = Math.min(gap, time(j) - time(k)); break; }
+      return gap > .3 ? .25 : .01;
+    });
+    let answer = null;
+    for (let pass = 0; pass < 12; pass++) {
+      const diagonal = Array(n).fill(0), first = Array(n).fill(0), second = Array(n).fill(0), right = Array(n).fill(0);
+      for (let k = 0; k < n; k++) {
+        let trust = seen[k] === null ? 0 : 1, read = seen[k] ?? 0;
+        if (trust && answer) {
+          // What was read is the line of the car's body. Which end of it is the front was settled frame by frame,
+          // before the drift around it was known: now that it is, the end nearer the drift is the front.
+          read += 180 * Math.round((answer[k] - read) / 180);
+          trust *= Math.min(1, 10 / Math.abs(answer[k] - read));
+        }
+        diagonal[k] = (trust + lean[k]) * room[k];
+        right[k] = (trust * read + lean[k] * guide[k]) * room[k];
+      }
+      for (let k = 1; k < n - 1; k++) {
+        const before = time(k) - time(k - 1), after = time(k + 1) - time(k);
+        const c = [2 / (before * (before + after)), -2 / (before * after), 2 / (after * (before + after))];
+        let stiff = replayTurnTime ** 4 * (before + after) / 2;
+        if (answer) {
+          const jerk = Math.abs(c[0] * answer[k - 1] + c[1] * answer[k] + c[2] * answer[k + 1]), free = 300;
+          stiff *= free / (free + jerk);
+        }
+        // The body has weight of its own: where the path kinks, the car does not whip round with it.
+        const heavy = replayBodyTime ** 4 * (before + after) / 2;
+        const bend = c[0] * path[k - 1] + c[1] * path[k] + c[2] * path[k + 1];
+        stiff += heavy;
+        right[k - 1] -= heavy * c[0] * bend;
+        right[k] -= heavy * c[1] * bend;
+        right[k + 1] -= heavy * c[2] * bend;
+        diagonal[k - 1] += stiff * c[0] * c[0];
+        diagonal[k] += stiff * c[1] * c[1];
+        diagonal[k + 1] += stiff * c[2] * c[2];
+        first[k - 1] += stiff * c[0] * c[1];
+        first[k] += stiff * c[1] * c[2];
+        second[k - 1] += stiff * c[0] * c[2];
+      }
+      // Nothing says how the drift was changing where the driving starts and ends, so it is held level there.
+      for (const k of [0, n - 2]) {
+        const level = replayTurnTime ** 2 / (time(k + 1) - time(k));
+        diagonal[k] += level;
+        diagonal[k + 1] += level;
+        first[k] -= level;
+      }
+      answer = solveReplayBand(diagonal, first, second, right);
+    }
+    for (let k = 0; k < n; k++) fronts[from + k] = answer[k] + path[k];
+  }
+}
+
 function alignReplayToReference(points, ideal, reference) {
   const measured = resolveReplayAxes(points, ideal, reference);
   rejectRearFacingReplayRuns(points, reference, measured);
+  if (replaySettlesFronts) {
+    const settled = settleReplayFronts(points, reference, measured);
+    const readings = new Map();
+    const fronts = bridgeReplayFronts(points, settled.map(front => front === null ? null : driftAngleDelta(((front % 360) + 360) % 360, 0)),
+      i => toDegrees(points[i].heading ?? ideal[i].heading));
+    const aligned = points.map((point, i) => {
+      const model = reference[i];
+      if (!model) return { ...point, travel: null, heading: fronts[i] * replayRadians };
+      readings.set(point.t, { reference: driftAngleDelta(fronts[i], model.travel), inferred: measured[i] === null });
+      return { ...point, x: model.x, z: model.z, travel: model.travel * replayRadians, heading: fronts[i] * replayRadians };
+    });
+    return { aligned, readings };
+  }
   const bridged = bridgeReplayAxes(points, reference, measured);
   const orientations = reference.map((model, i) => ({
     angle: model ? driftAngleDelta((measured[i] ?? bridged[i] ?? model.travel + model.drift) % 360, 0) : null,
@@ -700,6 +854,7 @@ function createReplayCourse(samples, projection, car, width, height, duration) {
   })) : null;
   const points = repairReplayPositions(sourcePoints);
   const reference = fitReplayReference(points, carLength);
+  if (replayLineTime) easeReplayLine(points, reference);
   const ideal = points.map((point, i) => {
     const model = reference[i];
     return { ...point, x: model?.x ?? point.x, z: model?.z ?? point.z,
@@ -711,7 +866,13 @@ function createReplayCourse(samples, projection, car, width, height, duration) {
   if (!hasDetectedHeading && !hasIdeal) return null;
   const matched = hasIdeal ? alignReplayToReference(points, ideal, reference) : null;
   if (hasDetectedHeading) fillReplayHeadings(sourcePoints);
-  const replayPoints = smoothReplayPositions(matched?.aligned ?? points);
+  const replayPoints = evenReplayPace(smoothReplayPositions(matched?.aligned ?? points));
+  for (const point of matched ? replayPoints : []) {
+    const reading = matched.readings.get(point.t);
+    if (reading && point.travel !== null) {
+      reading.reference = driftAngleDelta(((toDegrees(point.heading - point.travel) % 360) + 360) % 360, 0);
+    }
+  }
   const path = replayCoursePath(replayPoints);
   if (!path.length) return null;
   const cameraPoints = addReplayChassis(addReplayFollow(addReplayOnboardGaze(replayPoints)));
@@ -722,6 +883,118 @@ function createReplayCourse(samples, projection, car, width, height, duration) {
     duration: Math.max(previous.t, duration || 0),
     paint: replayPaintPalette(car.sprite?.canvas),
     breadth: Math.max(.29, Math.min(.68, shape.breadth / shape.length || .46)) };
+}
+
+// The curve through a run of values that stays close to them while bending as little as it can: over a time much
+// shorter than `ease` it does not bend at all. The first and last values are kept as they are.
+function easeReplaySeries(time, values, ease) {
+  const n = values.length;
+  const diagonal = Array(n).fill(0), first = Array(n).fill(0), second = Array(n).fill(0), right = Array(n).fill(0);
+  for (let k = 0; k < n; k++) {
+    const trust = k === 0 || k === n - 1 ? 200 : 1;
+    const room = (time(Math.min(n - 1, k + 1)) - time(Math.max(0, k - 1))) / (Math.min(n - 1, k + 1) - Math.max(0, k - 1));
+    diagonal[k] = trust * room;
+    right[k] = trust * room * values[k];
+  }
+  for (let k = 1; k < n - 1; k++) {
+    const before = time(k) - time(k - 1), after = time(k + 1) - time(k);
+    const c = [2 / (before * (before + after)), -2 / (before * after), 2 / (after * (before + after))];
+    const stiff = ease ** 4 * (before + after) / 2;
+    diagonal[k - 1] += stiff * c[0] * c[0];
+    diagonal[k] += stiff * c[1] * c[1];
+    diagonal[k + 1] += stiff * c[2] * c[2];
+    first[k - 1] += stiff * c[0] * c[1];
+    first[k] += stiff * c[1] * c[2];
+    second[k - 1] += stiff * c[0] * c[2];
+  }
+  return solveReplayBand(diagonal, first, second, right);
+}
+
+// The time over which the line the car drove is evened out, and how far, in car lengths, that may move it.
+const replayLineTime = .1, replayLineReach = .5;
+
+// Where the car is found wavers from frame to frame, and through a tight bend that draws a crooked line the car then
+// shakes along. A car's line is smooth, so the line is drawn as the smooth one through where the car was found, and
+// the way the car is going is taken from that line.
+function easeReplayLine(points, reference) {
+  let start = -1;
+  for (let i = 0; i <= points.length; i++) {
+    const joined = i < points.length && reference[i] && start >= 0 && points[i].t - points[i - 1].t <= .14;
+    if (joined) continue;
+    if (start >= 0 && i - start >= 5) ease(start, i);
+    start = i < points.length && reference[i] ? i : -1;
+  }
+
+  function ease(from, to) {
+    const n = to - from, time = k => points[from + k].t;
+    const line = ['x', 'z'].map(axis => easeReplaySeries(time, Array.from({ length: n }, (_, k) => reference[from + k][axis]), replayLineTime));
+    const placed = [];
+    for (let k = 0; k < n; k++) {
+      const model = reference[from + k], dx = line[0][k] - model.x, dz = line[1][k] - model.z;
+      const held = Math.min(1, replayLineReach / Math.max(replayLineReach, Math.hypot(dx, dz)));
+      placed.push({ x: model.x + dx * held, z: model.z + dz * held });
+    }
+    for (let k = 0; k < n; k++) {
+      const model = reference[from + k], before = placed[Math.max(0, k - 1)], after = placed[Math.min(n - 1, k + 1)];
+      const span = time(Math.min(n - 1, k + 1)) - time(Math.max(0, k - 1));
+      // A car hardly moving has no direction to read from its line: there the one it had stands.
+      // Nor do the two ends, which have a neighbor on one side only.
+      if (k > 0 && k < n - 1 && Math.hypot(after.x - before.x, after.z - before.z) / span >= .6) {
+        const toward = toDegrees(Math.atan2(after.z - before.z, after.x - before.x));
+        model.travel += driftAngleDelta(toward, ((model.travel % 360) + 360) % 360);
+      }
+      model.x = placed[k].x;
+      model.z = placed[k].z;
+    }
+  }
+}
+
+// The time over which the car's speed along its path is evened out.
+const replayPaceTime = .16, replayPaceReach = .6;
+
+// Where the car is found wavers a little from frame to frame, most of all far from the camera, and along the path that
+// reads as braking and darting forward. The line it drove stays as it is: only how far along it the car has come at
+// each moment is evened out, so that it gathers and sheds speed the way a car does.
+function evenReplayPace(points) {
+  const paced = points.slice();
+  let start = -1;
+  for (let i = 0; i <= points.length; i++) {
+    const joined = i < points.length && start >= 0 && !points[i].stopped && points[i].t - points[i - 1].t <= .12;
+    if (joined) continue;
+    if (start >= 0 && i - start >= 5) pace(start, i);
+    start = i < points.length && !points[i].stopped ? i : -1;
+  }
+  return paced;
+
+  function pace(from, to) {
+    const n = to - from, along = [0];
+    for (let k = 1; k < n; k++) {
+      const point = points[from + k], last = points[from + k - 1];
+      // Measured along the way the car is going, so a step back is not counted as ground covered.
+      const ahead = points[from + Math.min(n - 1, k + 2)], behind = points[from + Math.max(0, k - 3)];
+      const reach = Math.hypot(ahead.x - behind.x, ahead.z - behind.z);
+      const step = reach > 1e-6 ? ((point.x - last.x) * (ahead.x - behind.x) + (point.z - last.z) * (ahead.z - behind.z)) / reach
+        : Math.hypot(point.x - last.x, point.z - last.z);
+      along.push(along[k - 1] + Math.max(0, step));
+    }
+    const time = k => points[from + k].t;
+    const even = easeReplaySeries(time, along, replayPaceTime);
+    for (let k = 1, at = 0; k < n - 1; k++) {
+      // The car never rolls back along its path, and is never shown far from where it was found.
+      const near = Math.max(along[k] - replayPaceReach, Math.min(along[k] + replayPaceReach, even[k]));
+      const want = Math.min(along[n - 1], Math.max(near, k > 1 ? even[k - 1] : 0));
+      even[k] = want;
+      while (at < n - 2 && along[at + 1] < want) at++;
+      const a = points[from + at], b = points[from + at + 1], span = along[at + 1] - along[at];
+      const part = span > 1e-9 ? Math.max(0, Math.min(1, (want - along[at]) / span)) : 0;
+      const point = points[from + k], moved = { ...point, x: a.x + (b.x - a.x) * part, z: a.z + (b.z - a.z) * part };
+      if (point.travel !== null && a.travel !== null && b.travel !== null) {
+        // The body keeps the way it was facing: only the path under it is the path where the car now is.
+        moved.travel = mixReplayAngle(a.travel, b.travel, part);
+      }
+      paced[from + k] = moved;
+    }
+  }
 }
 
 function replayPositionSlope(before, point, after, axis) {
