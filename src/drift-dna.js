@@ -20,6 +20,23 @@ let showingOutput = false;
 let preparedMp4 = null;
 const outputFilename = 'drift-afterimage.mp4';
 const outputVideo = $('outputVideo');
+// The 3D replay is not announced yet: it is shown only on a device that once opened the page with `?3d` at the end of
+// its address, and `?3d=off` hides it there again. The cuts from the car's cameras do not depend on it.
+const replayUnlocked = (() => {
+  const key = 'drift-echo-3d';
+  const asked = /[?&]3d(?:=([^&]*))?(?:&|$)/.exec(window.location?.search ?? '');
+  const wanted = asked && asked[1] !== 'off';
+  try {
+    if (asked) {
+      if (wanted) window.localStorage?.setItem(key, '1');
+      else window.localStorage?.removeItem(key);
+    }
+    return asked ? wanted : window.localStorage?.getItem(key) === '1';
+  } catch {
+    // Without storage the address decides for this visit.
+    return Boolean(wanted);
+  }
+})();
 const driveReplayViewer = createDriveReplayViewer({
   panel: $('driveReplay'), canvas: $('replayCanvas'), onboard: $('replayOnboard'), chase: $('replayChase'),
   watchButton: $('replayWatch'), spots: $('replaySpots'), broadcastSpot: $('replayBroadcast'), sofaSpot: $('replaySofa'), walkSpot: $('replayWalk'),
@@ -1438,7 +1455,7 @@ function showOutputPreview() {
       }
       return readings.get(model);
     };
-    driveReplayViewer.setCourse(loadCourse, background, replaySmokeSettings(), loadLivery);
+    if (replayUnlocked) driveReplayViewer.setCourse(loadCourse, background, replaySmokeSettings(), loadLivery);
   }
   updateOutputDiagnostics = liveTimeline?.mountReplay($('outputDiagnostics'), paintOutputDirections, setOutputDirectionsVisible, loadCourse);
   syncOutputDiagnostics();

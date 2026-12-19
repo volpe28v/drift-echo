@@ -31,7 +31,7 @@ const editHistorySource = readFileSync(new URL('../src/edit-history.js', import.
 const appSource = readFileSync(new URL('../src/drift-dna.js', import.meta.url), 'utf8');
 
 function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSource, mockEditHistory, onCanvasDraw,
-  navigator = {}, localStorage } = {}) {
+  navigator = {}, localStorage, address = '?3d' } = {}) {
   const video = {
     videoWidth: width, videoHeight: height, duration: 20, currentTime: 0, ended: false,
     addEventListener() {}, pause() {},
@@ -179,7 +179,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
         return createCanvas();
       },
     },
-    window: { localStorage, innerHeight: height * 2, addEventListener(type, listener) { windowEvents.set(type, listener); } },
+    window: { localStorage, location: { search: address }, innerHeight: height * 2, addEventListener(type, listener) { windowEvents.set(type, listener); } },
     ResizeObserver: class { observe() {} },
     ImageData: class {
       constructor(data, width, height) { Object.assign(this, { data, width, height }); }
@@ -242,7 +242,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
         }
       },
       updateCameraWork, zoomCropAt, createDriveFrameRenderer, createFramePacer, drawFollowers, drawStrobe,
-      startLiveCameraTimeline, resetCameraTimeline,
+      startLiveCameraTimeline, resetCameraTimeline, replayUnlocked,
       appendIntro, appendEndCard,
       setCardWordmark(mark) { cardWordmark = mark; },
       setIntro(card) { introOverlay = { card, duration: 1000 }; },
@@ -3214,4 +3214,24 @@ test('mobile save opens the device menu for the finished MP4 and respects cancel
     await save.onclick();
     assert.equal(app.downloads[0].filename, 'drift-afterimage.mp4');
   }
+});
+
+test('the 3D replay is shown only on a device that opened the page with ?3d, until ?3d=off', () => {
+  const stored = new Map();
+  const localStorage = { getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value),
+    removeItem: key => stored.delete(key) };
+  const unlocked = address => createApp({ localStorage, address }).replayUnlocked;
+  assert.equal(unlocked(''), false);
+  assert.equal(unlocked('?3dx'), false);
+  assert.equal(unlocked('?lang=en&3d'), true);
+  // The device remembers, whatever address it comes back with.
+  assert.equal(unlocked(''), true);
+  assert.equal(unlocked('?3d=off'), false);
+  assert.equal(unlocked(''), false);
+  // Without storage the address decides for the one visit.
+  const broken = { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); },
+    removeItem() { throw new Error('blocked'); } };
+  assert.equal(createApp({ localStorage: broken, address: '?3d' }).replayUnlocked, true);
+  assert.equal(createApp({ localStorage: broken, address: '' }).replayUnlocked, false);
+  assert.equal(createApp({ address: '?3d' }).replayUnlocked, true);
 });
