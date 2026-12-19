@@ -116,10 +116,10 @@ function createTrackingReadout(section, duration) {
   };
 }
 
-// Shows the line the car drove in `summary`, drawn once. Returns what moves its dot to where the car is at a time, or
-// hides the dot for `null` and for a time the car was lost at.
-function showDriveLine(summary, course, slides) {
-  const locate = paintDriveLine(summary.querySelector('.driveLinePlot'), course, slides);
+// Shows the line the car drove in `summary`: all of it at once, or with `gradual` as far as the car has come. Returns
+// what moves its dot to where the car is at a time, or hides the dot for `null` and for a time the car was lost at.
+function showDriveLine(summary, course, slides, gradual = false) {
+  const locate = paintDriveLine(summary.querySelector('.driveLinePlot'), course, slides, gradual);
   const dot = summary.querySelector('.driveLineDot');
   summary.hidden = false;
   return time => {
@@ -144,7 +144,7 @@ function createCameraTimeline(section, duration, course = null) {
   let nextTrackingAt = 0;
   const liveSummary = section.querySelector('.driveSummary');
   liveSummary.querySelector('.driveNumbers').hidden = true;
-  const moveLiveDot = course && summarizeDrive(course) ? showDriveLine(liveSummary, course, driveSlides(course)) : null;
+  const moveLiveDot = course && summarizeDrive(course) ? showDriveLine(liveSummary, course, driveSlides(course), true) : null;
 
   function prepareTracking() {
     if (paintTracking) return;

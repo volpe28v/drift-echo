@@ -55,6 +55,9 @@ function summarizeDrive(course) {
     switches };
 }
 
+// The course before the car has driven it, where the line is drawn as the drive goes.
+const driveLineSketch = 'rgb(222, 219, 205)';
+
 function driveLineInk(slide) {
   const depth = Math.max(0, Math.min(1, (Math.abs(slide ?? 0) - driveDriftAngle) / (driveLineFullAngle - driveDriftAngle)));
   const [light, dark] = driveLineInks;
@@ -63,7 +66,9 @@ function driveLineInk(slide) {
 
 // Draws the course from above, darker where the car slid further. Returns where on the picture the car is at a time, as
 // shares of its width and height, so that the car can be shown moving without drawing the line again.
-function paintDriveLine(canvas, course, slides) {
+// With `gradual` the whole course is only sketched faintly, and asking where the car is at a time inks the line up to
+// that time: the line then appears as the car drives it.
+function paintDriveLine(canvas, course, slides, gradual = false) {
   const { points } = course;
   let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
   for (const { x, z } of points) {
@@ -85,20 +90,30 @@ function paintDriveLine(canvas, course, slides) {
   const ctx = canvas.getContext('2d');
   ctx.clearRect(0, 0, width, height);
   ctx.lineCap = ctx.lineJoin = 'round';
-  ctx.lineWidth = 7;
-  // The deepest slides are drawn last, so that a later lap in a straight line does not cover them.
-  for (const drifting of [false, true]) {
-    for (let i = 1; i < points.length; i++) {
-      const slide = slides[i];
-      if (points[i].t - points[i - 1].t > replayGap || (Math.abs(slide ?? 0) >= driveDriftAngle) !== drifting) continue;
-      ctx.strokeStyle = driveLineInk(slide);
-      ctx.beginPath();
-      ctx.moveTo(...place(points[i - 1]));
-      ctx.lineTo(...place(points[i]));
-      ctx.stroke();
+  const stroke = (i, ink, thickness) => {
+    if (points[i].t - points[i - 1].t > replayGap) return;
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = thickness;
+    ctx.beginPath();
+    ctx.moveTo(...place(points[i - 1]));
+    ctx.lineTo(...place(points[i]));
+    ctx.stroke();
+  };
+  if (gradual) {
+    for (let i = 1; i < points.length; i++) stroke(i, driveLineSketch, 3);
+  } else {
+    // The deepest slides are drawn last, so that a later lap in a straight line does not cover them.
+    for (const drifting of [false, true]) {
+      for (let i = 1; i < points.length; i++) {
+        if ((Math.abs(slides[i] ?? 0) >= driveDriftAngle) === drifting) stroke(i, driveLineInk(slides[i]), 7);
+      }
     }
   }
+  let inked = 1;
   return time => {
+    for (; gradual && inked < points.length && points[inked].t <= time; inked++) {
+      stroke(inked, driveLineInk(slides[inked]), 7);
+    }
     const pose = replayPoseAt(course, time);
     if (pose.gap) return null;
     const [x, y] = place(pose);
