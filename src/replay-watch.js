@@ -148,6 +148,16 @@ function replaySofaAt(course, time, room, look) {
 }
 
 // A person of the same scale as the car, so `carScale` shrinks both. `step` pushes ahead and sideways from -1 to 1.
+// How close to the middle of a car a person on foot can come, in car lengths.
+const replayWalkerClearance = .85;
+
+// The cars on the mat, each with the seat a person who walks into it is given.
+function replayCarsAt(course, time, carScale, chased) {
+  const cars = [['onboard', replayPoseAt(course, time)]];
+  if (chased) cars.push(['tandem', replayChaserAt(course, time, carScale)]);
+  return cars;
+}
+
 function createReplayWalker(course, room, time, carScale = 1) {
   const car = replaySubjectAt(course, time);
   const xs = course.points.map(point => point.x), zs = course.points.map(point => point.z);
@@ -164,7 +174,13 @@ function createReplayWalker(course, room, time, carScale = 1) {
       walker.yaw += yaw;
       walker.pitch = Math.max(-1.1, Math.min(1.1, walker.pitch + pitch));
     },
-    step(elapsed, [ahead, aside], now) {
+    // Where the person stands after climbing out: beside that car, facing the way it points.
+    leave(pose, carScale = 1) {
+      const beside = replayWalkerClearance * carScale * 1.35;
+      [walker.x, walker.z] = keepInReplayRoom(room, pose.x + Math.sin(pose.heading) * beside, pose.z - Math.cos(pose.heading) * beside);
+      Object.assign(walker, { size: carScale, yaw: pose.heading, pitch: 0, tracking: true, touched: null, stride: 0 });
+    },
+    step(elapsed, [ahead, aside], now, chased = false) {
       const push = Math.min(1, Math.hypot(ahead, aside)), size = Math.hypot(ahead, aside) || 1;
       const forward = ahead / size * push, sideways = aside / size * push;
       const cos = Math.cos(walker.yaw), sin = Math.sin(walker.yaw), distance = replayWalkSpeed * elapsed;
@@ -172,6 +188,16 @@ function createReplayWalker(course, room, time, carScale = 1) {
         walker.z + (sin * forward + cos * sideways) * distance);
       walker.steps += push * distance;
       walker.stride += (push - walker.stride) * (1 - Math.exp(-elapsed / .12));
+      // Walking into a car is how to get in. A car that drives up to someone standing still only moves them aside.
+      walker.touched = null;
+      for (const [seat, pose] of push > .3 ? replayCarsAt(course, now, walker.size, chased) : []) {
+        const dx = pose.x - walker.x, dz = pose.z - walker.z;
+        const toward = dx * (cos * forward - sin * sideways) + dz * (sin * forward + cos * sideways);
+        if (toward > 0 && Math.hypot(dx, dz) < replayWalkerClearance * walker.size * 1.06) {
+          walker.touched = seat;
+          break;
+        }
+      }
       if (!walker.tracking) return;
       const subject = replaySubjectAt(course, now, .12, .12);
       const aim = aimReplayCamera([walker.x, replayWalkerEye * walker.size, walker.z], [subject.x, .15 * walker.size, subject.z], 1);
@@ -179,15 +205,17 @@ function createReplayWalker(course, room, time, carScale = 1) {
       walker.yaw = mixReplayAngle(walker.yaw, aim.yaw, follow);
       walker.pitch += (Math.max(-.2, Math.min(.5, aim.pitch)) - walker.pitch) * follow;
     },
-    // Step out of the way of the car, which would otherwise drive through the person.
-    view(now, carScale = 1) {
+    // Step out of the way of a car, which would otherwise drive through the person.
+    view(now, carScale = 1, chased = false) {
       walker.size = carScale;
-      const pose = replayPoseAt(course, now), dx = walker.x - pose.x, dz = walker.z - pose.z;
-      const distance = Math.hypot(dx, dz), clearance = .85 * carScale;
-      if (distance < clearance) {
-        const away = distance > .001 ? [dx / distance, dz / distance] : [-Math.sin(pose.heading), Math.cos(pose.heading)];
-        walker.x = pose.x + away[0] * clearance;
-        walker.z = pose.z + away[1] * clearance;
+      for (const [, pose] of replayCarsAt(course, now, carScale, chased)) {
+        const dx = walker.x - pose.x, dz = walker.z - pose.z;
+        const distance = Math.hypot(dx, dz), clearance = replayWalkerClearance * carScale;
+        if (distance < clearance) {
+          const away = distance > .001 ? [dx / distance, dz / distance] : [-Math.sin(pose.heading), Math.cos(pose.heading)];
+          walker.x = pose.x + away[0] * clearance;
+          walker.z = pose.z + away[1] * clearance;
+        }
       }
       const bob = Math.abs(Math.sin(walker.steps * 4.4)) * .016 * walker.stride;
       return { eye: [walker.x, (replayWalkerEye + bob) * carScale, walker.z], lens: .66, yaw: walker.yaw, pitch: walker.pitch, tilt: 0 };

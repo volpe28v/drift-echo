@@ -954,6 +954,9 @@ function replaySteerAt(course, time) {
   return Math.max(-limit, Math.min(limit, angle)) * Math.min(1, Math.hypot(vx, vz) / .6);
 }
 
+// The chasing car's paint, apart from any the car ahead wears.
+const replayChaserPaint = '#3d4a57';
+
 // How far each view leans into a bend, relative to how far the body rolls out of it.
 const replayViewLean = { onboard: 1, road: 1, rear: -1, chase: .2 };
 
@@ -994,8 +997,50 @@ function replayTrailAt(course, time) {
   return Math.atan2(z, x);
 }
 
+// A second car chases the first through the same line, as two cars drift in tandem: it takes each place and angle
+// a moment after the car ahead, closes up to its door while that one slides deep, and drops back as it straightens.
+// Before the car ahead has driven that far, the chaser waits in line behind where it set off.
+function replayChaserAt(course, time, carScale) {
+  const { points } = course;
+  const lead = replayPoseAt(course, time);
+  let slide = 0;
+  for (const ago of [0, .15, .3, .45]) {
+    const past = replayPoseAt(course, time - ago);
+    if (Number.isFinite(past.travel)) slide += Math.abs(Math.sin(past.heading - past.travel)) / 4;
+  }
+  const room = (1.75 - .65 * Math.min(1, slide / .6)) * carScale;
+  const behind = lead.distance - room;
+  const first = points[0];
+  if (behind <= first.distance) {
+    const back = first.distance - behind;
+    return { ...first, x: first.x - Math.cos(first.heading) * back, z: first.z - Math.sin(first.heading) * back, roll: 0, pitch: 0, at: first.t };
+  }
+  let low = 0, high = points.length - 1;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (points[middle].distance <= behind) low = middle;
+    else high = middle - 1;
+  }
+  const from = points[low], to = points[Math.min(points.length - 1, low + 1)];
+  const span = to.distance - from.distance;
+  const at = span > 0 ? from.t + (to.t - from.t) * (behind - from.distance) / span : from.t;
+  return { ...replayPoseAt(course, at), at };
+}
+
 function replayCameraAt(course, time, view, orbit, carScale, look, width, height) {
   const pose = replayPoseAt(course, time);
+  if (view === 'tandem') {
+    // The chaser's driver keeps the eyes on the car ahead, as far as the head turns.
+    const rider = replayChaserAt(course, time, carScale);
+    const { up, pitch, lens } = replayMounts.onboard;
+    // A little behind the driver's seat, so the bonnet stays in the picture while the eyes follow the car ahead.
+    const along = -.06 * carScale;
+    const eyeX = rider.x + Math.cos(rider.heading) * along, eyeZ = rider.z + Math.sin(rider.heading) * along;
+    const toward = mixReplayAngle(rider.heading, Math.atan2(pose.z - eyeZ, pose.x - eyeX), 1) - rider.heading;
+    const glance = Math.max(-1.1, Math.min(1.1, toward * .85 + (look ? look.yaw : 0)));
+    return { ...aimedReplayCamera(pose, eyeX, up * carScale, eyeZ, rider.heading + glance, pitch + (look ? look.pitch : 0),
+      -(rider.roll ?? 0), lens * Math.max(width, height * 1.1)), rider };
+  }
   if (view === 'placed') {
     const { eye: [x, y, z], yaw, pitch, tilt, lens } = orbit;
     return aimedReplayCamera(pose, x, y, z, yaw, pitch, tilt, lens * Math.max(width, height * 1.1));
@@ -1039,11 +1084,13 @@ function aimedReplayCamera(pose, eyeX, eyeHeight, eyeZ, yaw, pitch, tilt, focal)
 
 // The floor averages the views at each of the `exposures`, in seconds around `time`, like an open shutter.
 function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, car = null, smoke = null, look = null, backdrop = null,
-  exposures = [0], lights = false) {
+  exposures = [0], lights = false, chased = false) {
   const { width, height } = ctx.canvas;
   const near = .12, reach = 34;
   const cameraAt = moment => replayCameraAt(course, moment, view, orbit, carScale, look, width, height);
-  const { camera, pose, eyeX, eyeHeight, eyeZ, yaw, tilt, tiltCos, tiltSin, pitch, focal } = cameraAt(time);
+  const { camera, pose, eyeX, eyeHeight, eyeZ, yaw, tilt, tiltCos, tiltSin, pitch, focal, rider } = cameraAt(time);
+  // The car that chases: the one the view rides in, or a second car to watch from outside.
+  const chaser = rider ?? (chased ? replayChaserAt(course, time, carScale) : null);
 
   function drawPath(vertices, closed) {
     ctx.beginPath();
@@ -1136,12 +1183,27 @@ function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, ca
   garage?.paintRoom(ctx);
 
   const breadthScale = Math.max(.92, Math.min(1.1, course.breadth / .43));
+  function paintChaser() {
+    const cos = Math.cos(chaser.heading), sin = Math.sin(chaser.heading);
+    return car?.paint(ctx, ([along, y, across]) => camera(chaser.x + (cos * along - sin * across * breadthScale) * carScale, y * carScale,
+      chaser.z + (sin * along + cos * across * breadthScale) * carScale), {
+      focal, near, reach, heading: chaser.heading, paint: replayChaserPaint, steer: replaySteerAt(course, chaser.at),
+      distance: (chaser.distance ?? 0) / carScale, open: Boolean(rider), hidden: false, roll: chaser.roll ?? 0, pitch: chaser.pitch ?? 0,
+      smoke: [], light: garage ? garage.lightAt(chaser.x, chaser.z) : [1, 1, 1], lit: lights && !rider,
+    });
+  }
+  // Each car is laid over the picture whole, so the farther one goes first. The car the view rides in is always nearest.
+  const chaserBeyond = chaser && !rider && camera(chaser.x, 0, chaser.z)[2] > camera(pose.x, 0, pose.z)[2];
+  if (chaserBeyond) paintChaser();
   if (car?.paint(ctx, ([along, y, across]) => carPoint([along, y, across * breadthScale]), {
     focal, near, reach, heading: pose.heading, paint: course.paint[4], steer: replaySteerAt(course, time),
     distance: (pose.distance ?? 0) / carScale, open: view === 'onboard', hidden, roll: pose.roll ?? 0, pitch: pose.pitch ?? 0,
     smoke: smoke ? replaySmokeAt(smoke, time, camera, carScale) : [],
     light: garage ? garage.lightAt(pose.x, pose.z) : [1, 1, 1], lit: lights,
-  })) return;
+  })) {
+    if (chaser && !chaserBeyond) paintChaser();
+    return;
+  }
 
   if (hidden) return;
 
@@ -1191,12 +1253,12 @@ function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, ca
 }
 
 function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, watchButton, spots, broadcastSpot, sofaSpot, walkSpot, trackCar,
-  orbitHelp, seats, driverSeat, roadSeat, wheelSeat, rearSeat,
+  orbitHelp, seats, driverSeat, roadSeat, wheelSeat, rearSeat, tandemSeat,
   original, corrected, rotationComparison, play, seek, timeLabel, carSize, carSizeValue, carType, realColor, realColorStatus, carLights, backdropChoice,
-  status, video, driveStart }) {
+  status, video, driveStart, chaseCar, getOut }) {
   const views = { chase, onboard, orbit: orbitButton, watch: watchButton };
   const spotButtons = { broadcast: broadcastSpot, sofa: sofaSpot, walk: walkSpot };
-  const seatButtons = { onboard: driverSeat, road: roadSeat, wheel: wheelSeat, rear: rearSeat };
+  const seatButtons = { onboard: driverSeat, road: roadSeat, wheel: wheelSeat, rear: rearSeat, tandem: tandemSeat };
   const headingModes = { before: original, points: corrected };
   let stage = { full: false, turned: false };
   let loadCourse, course, context, frame, renderedAt, playLabel, background, floor, backdrop, car, smokeSettings, smoke;
@@ -1209,6 +1271,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, w
   let spot = 'broadcast', shots, walk, stick, steppedAt;
   const keys = new Set();
   const isWalking = () => view === 'watch' && spot === 'walk';
+  const isChased = () => Boolean(chaseCar?.checked);
   // In the car and on the sofa the head swings back once let go. On foot it stays where it was turned.
   const isSeated = () => view === 'onboard' || (view === 'watch' && spot === 'sofa');
   const isPlaying = () => !video.paused && !video.ended;
@@ -1261,7 +1324,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, w
   function watchFrom(time) {
     const room = backdrop?.room ?? replayRoomAround(course);
     if (spot === 'sofa') return replaySofaAt(course, time, room, look);
-    if (spot === 'walk') return (walk ??= createReplayWalker(course, room, time, carScaleFor(course))).view(time, carScaleFor(course));
+    if (spot === 'walk') return (walk ??= createReplayWalker(course, room, time, carScaleFor(course))).view(time, carScaleFor(course), isChased());
     return replayBroadcastAt(course, shots ??= planReplayShots(course), time, room);
   }
 
@@ -1275,8 +1338,30 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, w
     const elapsed = Number.isFinite(now - steppedAt) ? Math.max(0, Math.min(.05, (now - steppedAt) / 1000)) : 1 / 60;
     steppedAt = now;
     if (!walk) return;
-    walk.step(elapsed, walkingPush(), driveTime());
+    walk.step(elapsed, walkingPush(), driveTime(), isChased());
     renderedAt = undefined;
+    if (walk.walker.touched) climbIn(walk.walker.touched);
+  }
+
+  // A person who walks into a car rides in it, and steps out beside it again.
+  function climbIn(name) {
+    walk.walker.touched = null;
+    setView('onboard');
+    selectSeat(name);
+  }
+
+  function climbOut() {
+    if (!course || view !== 'onboard') return;
+    const time = driveTime(), scale = carScaleFor(course);
+    walk ??= createReplayWalker(course, backdrop?.room ?? replayRoomAround(course), time, scale);
+    walk.leave(seat === 'tandem' ? replayChaserAt(course, time, scale) : replayPoseAt(course, time), scale);
+    // Turn to the car at once, even while the video is paused.
+    walk.step(1, [0, 0], time, isChased());
+    spot = 'walk';
+    for (const [name, button] of Object.entries(spotButtons)) button.setAttribute('aria-pressed', String(name === spot));
+    setView('watch');
+    showTracking();
+    paint(true);
   }
 
   // The stick shows where to put the thumb, and how far it is pushed.
@@ -1325,7 +1410,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, w
     // A broadcast also cuts to a camera on the car, which is drawn as that seat.
     const shownView = placed ? placed.view ?? 'placed' : view === 'onboard' ? seat : view;
     drawDriveReplay(target, shownCourse, trackTime, shownView, placed?.view ? undefined : placed ?? orbit, floor,
-      Number(carSize.value) / 100, car, smoke, placed?.view ? null : look, backdrop, undefined, carLights.checked);
+      Number(carSize.value) / 100, car, smoke, placed?.view ? null : look, backdrop, undefined, carLights.checked, isChased());
   }
 
   // Dragging reports faster than the video moves on, so leave the drawing to the next picture while it plays.
@@ -1548,7 +1633,9 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, w
     carSize.disabled = !available;
     carType.disabled = realColor.disabled = carLights.disabled = !available || !car;
     backdropChoice.disabled = !available || !floor;
-    for (const button of [...Object.values(views), ...Object.values(seatButtons), ...Object.values(spotButtons), trackCar]) button.disabled = !available;
+    for (const button of [...Object.values(views), ...Object.values(seatButtons), ...Object.values(spotButtons), trackCar, ...(getOut ? [getOut] : [])]) {
+      button.disabled = !available;
+    }
     if (!available) {
       seek.disabled = true;
       setUiText(status, 'replayUnavailable');
@@ -1564,6 +1651,8 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, w
 
   for (const [name, button] of Object.entries(views)) button.onclick = () => setView(name);
   for (const [name, button] of Object.entries(seatButtons)) button.onclick = () => selectSeat(name);
+  if (chaseCar) chaseCar.onchange = () => paint(true);
+  if (getOut) getOut.onclick = climbOut;
   for (const [name, button] of Object.entries(spotButtons)) button.onclick = () => selectSpot(name);
   trackCar.onclick = () => {
     if (!walk) return;
