@@ -9173,8 +9173,9 @@ function aimedReplayCamera(pose, eyeX, eyeHeight, eyeZ, yaw, pitch, tilt, focal)
 }
 
 // The floor averages the views at each of the `exposures`, in seconds around `time`, like an open shutter.
-function drawDriveReplay(ctx, course, time, view, orbit, floor, carScale = 1, car = null, smoke = null, look = null, backdrop = null,
-  exposures = [0], lights = false, chased = false) {
+// `chased` adds the second car that follows the first.
+function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, car = null, smoke = null, look = null, backdrop = null,
+  exposures = [0], lights = false, chased = false } = {}) {
   const { width, height } = ctx.canvas;
   const near = .12, reach = 34;
   const cameraAt = moment => replayCameraAt(course, moment, view, orbit, carScale, look, width, height);
@@ -9499,8 +9500,10 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, w
     const placed = view === 'watch' ? watchFrom(trackTime) : null;
     // A broadcast also cuts to a camera on the car, which is drawn as that seat.
     const shownView = placed ? placed.view ?? 'placed' : view === 'onboard' ? seat : view;
-    drawDriveReplay(target, shownCourse, trackTime, shownView, placed?.view ? undefined : placed ?? orbit, floor,
-      Number(carSize.value) / 100, car, smoke, placed?.view ? null : look, backdrop, undefined, carLights.checked, isChased());
+    drawDriveReplay(target, shownCourse, trackTime, shownView, {
+      orbit: placed?.view ? undefined : placed ?? orbit, look: placed?.view ? null : look,
+      floor, backdrop, car, smoke, carScale: Number(carSize.value) / 100, lights: carLights.checked, chased: isChased(),
+    });
   }
 
   // Dragging reports faster than the video moves on, so leave the drawing to the next picture while it plays.
@@ -10142,8 +10145,8 @@ function createReplayCutaway(course, background, { carScale = 1, smoke = null } 
         scene.height = h;
       }
       // Average a few instants within the exposure so the passing road blurs like a real camera.
-      drawDriveReplay(sceneContext, course, time, cut === rear ? 'rear' : 'road', undefined, floor,
-        carScale, car, puffs, null, backdrop, [-.01, -.005, 0, .005, .01]);
+      drawDriveReplay(sceneContext, course, time, cut === rear ? 'rear' : 'road',
+        { floor, backdrop, car, smoke: puffs, carScale, exposures: [-.01, -.005, 0, .005, .01] });
       ctx.save();
       ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(scene, 0, 0, width, height);

@@ -155,8 +155,10 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, w
     const placed = view === 'watch' ? watchFrom(trackTime) : null;
     // A broadcast also cuts to a camera on the car, which is drawn as that seat.
     const shownView = placed ? placed.view ?? 'placed' : view === 'onboard' ? seat : view;
-    drawDriveReplay(target, shownCourse, trackTime, shownView, placed?.view ? undefined : placed ?? orbit, floor,
-      Number(carSize.value) / 100, car, smoke, placed?.view ? null : look, backdrop, undefined, carLights.checked, isChased());
+    drawDriveReplay(target, shownCourse, trackTime, shownView, {
+      orbit: placed?.view ? undefined : placed ?? orbit, look: placed?.view ? null : look,
+      floor, backdrop, car, smoke, carScale: Number(carSize.value) / 100, lights: carLights.checked, chased: isChased(),
+    });
   }
 
   // Dragging reports faster than the video moves on, so leave the drawing to the next picture while it plays.

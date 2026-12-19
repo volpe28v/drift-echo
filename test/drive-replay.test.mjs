@@ -441,7 +441,7 @@ test('all replay views draw finite perspective coordinates, including at the nea
       moveTo(x, y) { points.push(x, y); },
       lineTo(x, y) { points.push(x, y); },
     };
-    drawDriveReplay(ctx, course, .1, view, { yaw: 2, pitch: .8 });
+    drawDriveReplay(ctx, course, .1, view, { orbit: { yaw: 2, pitch: .8 } });
     assert.ok(points.length > 30 && points.every(Number.isFinite));
     return points;
   }
@@ -462,7 +462,7 @@ test('the onboard camera looks into both directions of a bend from the car seat'
     assert.ok(side * relative > .25 && side * relative < .80);
     const ctx = { canvas: { width: 800, height: 450 }, beginPath() {}, closePath() {}, fillRect() {}, stroke() {},
       moveTo() {}, lineTo() {}, fill() {} };
-    drawDriveReplay(ctx, course, t, 'onboard', undefined, {
+    drawDriveReplay(ctx, course, t, 'onboard', { floor: {
       paint(_context, [camera]) {
         const ahead = camera(pose.x + Math.cos(pose.gaze), 0, pose.z + Math.sin(pose.gaze));
         const here = camera(pose.x, 0, pose.z);
@@ -470,7 +470,7 @@ test('the onboard camera looks into both directions of a bend from the car seat'
         assert.ok(Math.abs(ahead[0] - here[0]) < .03);
         return true;
       },
-    });
+    } });
   }
 });
 
@@ -522,7 +522,7 @@ test('the replay renders the mapped floor without painting the recorded path ove
   const ctx = { canvas: { width: 800, height: 450 }, beginPath() {}, closePath() {}, fillRect() {}, stroke() {},
     moveTo() {}, lineTo() {}, fill() { fills.push(this.fillStyle); } };
   let floorDrawn = false;
-  drawDriveReplay(ctx, course, .5, 'chase', undefined, { paint() { floorDrawn = true; return true; } });
+  drawDriveReplay(ctx, course, .5, 'chase', { floor: { paint() { floorDrawn = true; return true; } } });
   assert.equal(floorDrawn, true);
   assert.ok(fills.includes(course.paint[0]));
   assert.ok(!fills.includes('rgba(255, 235, 203, .28)'));
@@ -550,7 +550,7 @@ test('the car renderer receives wheel travel that follows the path, and the flat
     let fills = 0;
     const ctx = { canvas: { width: 800, height: 450 }, beginPath() {}, closePath() {}, fillRect() {}, stroke() {},
       moveTo() {}, lineTo() {}, fill() { fills += course.paint.includes(this.fillStyle); } };
-    const draw = (time, scale = 1) => drawDriveReplay(ctx, course, time, 'onboard', undefined, null, scale, renderer);
+    const draw = (time, scale = 1) => drawDriveReplay(ctx, course, time, 'onboard', { floor: null, carScale: scale, car: renderer });
     return { draw, count: () => fills };
   };
   const seen = [];
@@ -595,10 +595,10 @@ test('the driver leans into either bend while the body rolls out and the outside
       let tilt, roll;
       const ctx = { canvas: { width: 800, height: 450 }, beginPath() {}, closePath() {}, fillRect() {}, stroke() {},
         moveTo() {}, lineTo() {}, fill() {} };
-      drawDriveReplay(ctx, course, 1.5, view, { yaw: 0, pitch: .4 }, { paint(_ctx, [camera]) {
+      drawDriveReplay(ctx, course, 1.5, view, { orbit: { yaw: 0, pitch: .4 }, floor: { paint(_ctx, [camera]) {
         const low = camera(0, 0, 0), high = camera(0, 1, 0);
         tilt = Math.atan2(high[0] - low[0], high[1] - low[1]) * 180 / Math.PI;
-      } }, 1, { paint(_ctx, _carPoint, options) { roll = options.roll; return true; } });
+      } }, carScale: 1, car: { paint(_ctx, _carPoint, options) { roll = options.roll; return true; } } });
       assert.equal(roll, pose.roll);
       return tilt;
     };
@@ -617,12 +617,12 @@ test('the chase camera trails the direction of travel and never swings round to 
     let yaw;
     const ctx = { canvas: { width: 800, height: 450 }, beginPath() {}, closePath() {}, fillRect() {}, stroke() {},
       moveTo() {}, lineTo() {}, fill() {} };
-    drawDriveReplay(ctx, course, t, 'chase', undefined, null, 1, { paint(_ctx, carPoint) {
+    drawDriveReplay(ctx, course, t, 'chase', { floor: null, carScale: 1, car: { paint(_ctx, carPoint) {
       const tail = carPoint([0, 0, 0]), nose = carPoint([.5, 0, 0]);
       yaw = Math.atan2(nose[0] - tail[0], (nose[2] - tail[2]) / Math.cos(.33)) * 180 / Math.PI;
       assert.ok(Math.abs(tail[0]) < .1 && tail[2] > 1.5, 'the car stays in the middle of the view');
       return true;
-    } });
+    } } });
     return yaw;
   };
   const turn = (drift, side = 1) => createReplayCourse(sampleDrive(t => {
@@ -650,10 +650,10 @@ test('the road view hides the car, and looking around turns the camera in its se
     const ctx = { canvas: { width: 800, height: 450 }, beginPath() {}, closePath() {}, fillRect() {}, stroke() {},
       moveTo() {}, lineTo() {}, fill() { shot.fills++; } };
     shot = { fills: 0 };
-    drawDriveReplay(ctx, course, 1.5, view, undefined, null, 1, { paint(_ctx, carPoint, options) {
+    drawDriveReplay(ctx, course, 1.5, view, { floor: null, carScale: 1, car: { paint(_ctx, carPoint, options) {
       Object.assign(shot, { hidden: options.hidden, open: options.open, at: carPoint });
       return false;
-    } }, null, look);
+    } }, smoke: null, look });
     return shot;
   };
   const driver = draw('onboard'), road = draw('road'), wheel = draw('wheel');
@@ -696,7 +696,7 @@ test('the rear view hides the car and keeps the smoke trail in the middle of a s
     const pose = replayPoseAt(course, 2);
     const ctx = { canvas: { width: 800, height: 450 }, beginPath() {}, closePath() {}, fillRect() {}, stroke() {},
       moveTo() {}, lineTo() {}, fill() {} };
-    drawDriveReplay(ctx, course, 2, 'rear', undefined, null, 1, { paint(_ctx, carPoint, { hidden }) {
+    drawDriveReplay(ctx, course, 2, 'rear', { floor: null, carScale: 1, car: { paint(_ctx, carPoint, { hidden }) {
       assert.equal(hidden, true);
       for (const ago of [.5, .8]) {
         const past = replayPoseAt(course, 2 - ago);
@@ -706,7 +706,7 @@ test('the rear view hides the car and keeps the smoke trail in the middle of a s
         assert.ok(point[2] > 0 && Math.abs(point[0] / point[2]) < .45, `trail ${point[0] / point[2]}`);
       }
       return true;
-    } });
+    } } });
   }
 });
 
@@ -716,10 +716,10 @@ test('the chase car view rides close behind the drifting car and keeps it in the
     moveTo() {}, lineTo() {}, fill() {} };
   for (const time of [0, .1, 1, 1.7, 2.4]) {
     const drawn = [];
-    drawDriveReplay(ctx, course, time, 'tandem', undefined, null, 1, { paint(_ctx, carPoint, { open, heading }) {
+    drawDriveReplay(ctx, course, time, 'tandem', { floor: null, carScale: 1, car: { paint(_ctx, carPoint, { open, heading }) {
       drawn.push({ open, heading, middle: carPoint([0, .2, 0]), nose: carPoint([.5, .2, 0]), tail: carPoint([-.5, .2, 0]) });
       return true;
-    } });
+    } } });
     // The car ahead whole, then the one the view rides in, opened like the driver's seat.
     assert.deepEqual(drawn.map(({ open }) => open), [false, true]);
     const [ahead, own] = drawn;
@@ -742,10 +742,10 @@ test('a chase car watched from outside is drawn whole, with the farther car firs
     moveTo() {}, lineTo() {}, fill() {} };
   const shoot = (view, orbit, chased) => {
     const drawn = [];
-    drawDriveReplay(ctx, course, 2, view, orbit, null, 1, { paint(_ctx, carPoint, { open, smoke }) {
+    drawDriveReplay(ctx, course, 2, view, { orbit, floor: null, carScale: 1, car: { paint(_ctx, carPoint, { open, smoke }) {
       drawn.push({ open, depth: carPoint([0, 0, 0])[2], smoke });
       return true;
-    } }, null, null, null, [0], false, chased);
+    } }, smoke: null, look: null, backdrop: null, exposures: [0], lights: false, chased });
     return drawn;
   };
   assert.equal(shoot('chase', undefined, false).length, 1);
@@ -765,8 +765,7 @@ test('an open shutter blurs the floor across its exposures but draws the scene o
   const shots = [];
   let cars = 0;
   const floor = { paint(_ctx, cameras) { shots.push(cameras.map(camera => camera(0, 0, 0))); return true; } };
-  const draw = (time, exposures) => drawDriveReplay(ctx, course, time, 'road', undefined, floor, 1,
-    { paint() { cars++; return true; } }, null, null, null, exposures);
+  const draw = (time, exposures) => drawDriveReplay(ctx, course, time, 'road', { floor, carScale: 1, car: { paint() { cars++; return true; } }, smoke: null, look: null, backdrop: null, exposures });
   draw(1.5, [-.01, 0, .01]);
   assert.equal(cars, 1);
   for (const time of [1.49, 1.5, 1.51]) draw(time);
@@ -993,7 +992,7 @@ test('the sky settles into one flat ground color at the horizon', () => {
   { get: (target, key) => target[key] ?? (() => {}),
     set(_target, key, value) { if (key === 'fillStyle') fillStyle = value; return true; } });
   const course = createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3);
-  draw(ctx, course, 1, 'onboard', null, { paint: () => true }, 1, null, null, null, backdrop);
+  draw(ctx, course, 1, 'onboard', { orbit: null, floor: { paint: () => true }, carScale: 1, car: null, smoke: null, look: null, backdrop });
   const sky = events.findLastIndex(event => event.kind === 'sky');
   const [fade, ground] = events.slice(sky + 1);
   assert.deepEqual(fade.style.stops, [[0, 'rgba(100, 100, 100, 0)'], [1, 'rgb(100, 100, 100)']]);
@@ -1008,7 +1007,7 @@ test('the viewer surrounds the floor with colors from the current video', () => 
     createReplayFloor = (_course, background) => background && { dispose() {} };
     createReplayBackdrop = background => 'blurred ' + background;
     createReplayCar = () => null;
-    drawDriveReplay = (...args) => drawn.push(args[10]);
+    drawDriveReplay = (...args) => drawn.push(args[4].backdrop);
     createDriveReplayViewer`, { drawn, setUiText() {}, bindUiText() {}, formatTimelineTime: String, cancelAnimationFrame() {} });
   const control = () => ({ dataset: {}, classList: { toggle() {} }, setAttribute() {}, removeAttribute() {} });
   const panel = control();
@@ -1033,7 +1032,7 @@ test('a garage is laid under the course, furnished over it, and lights the car',
   const painted = { paint(_ctx, _point, { light }) { steps.push('car'); lights.push([...light]); return true; } };
   let lost = false;
   const garage = { paintGround: () => !lost && Boolean(steps.push('ground')), paintRoom: () => steps.push('room'), lightAt: () => [.9, .8, .7] };
-  const draw = () => drawDriveReplay(ctx, course, 1, 'chase', null, floor, 1, painted, null, null, garage);
+  const draw = () => drawDriveReplay(ctx, course, 1, 'chase', { orbit: null, floor, carScale: 1, car: painted, smoke: null, look: null, backdrop: garage });
   draw();
   assert.deepEqual(steps, ['ground', 'course', 'room', 'car']);
   assert.deepEqual(lights, [[.9, .8, .7]]);
@@ -1053,7 +1052,7 @@ test('the beams fall on the course before the furniture covers them, and only wi
   const floor = { paint: () => steps.push('course') };
   const painted = { paintBeams: () => steps.push('beams'), paint(_ctx, _point, { lit }) { steps.push(lit ? 'lit car' : 'car'); return true; } };
   const garage = { paintGround: () => Boolean(steps.push('ground')), paintRoom: () => steps.push('room'), lightAt: () => [1, 1, 1] };
-  const draw = lights => drawDriveReplay(ctx, course, 1, 'chase', null, floor, 1, painted, null, null, garage, undefined, lights);
+  const draw = lights => drawDriveReplay(ctx, course, 1, 'chase', { orbit: null, floor, carScale: 1, car: painted, smoke: null, look: null, backdrop: garage, lights });
   draw(true);
   assert.deepEqual(steps.splice(0), ['ground', 'course', 'beams', 'room', 'lit car']);
   draw(false);
@@ -1081,7 +1080,7 @@ test('switching the background keeps one garage at a time and falls back to the 
       return garage;
     };
     createReplayCar = () => null;
-    drawDriveReplay = (...args) => drawn.push(args[10]);
+    drawDriveReplay = (...args) => drawn.push(args[4].backdrop);
     createDriveReplayViewer`, { drawn, alive, unsupported: new Set(['wood']), setUiText() {}, bindUiText() {}, formatTimelineTime: String, cancelAnimationFrame() {} });
   const control = () => ({ dataset: {}, classList: { toggle() {} }, setAttribute() {}, removeAttribute() {} });
   const panel = control(), backdropChoice = control();
@@ -1545,7 +1544,7 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
   const eyes = [];
   const viewerFactory = runInNewContext(source + `
     createReplayFloor = createReplayCar = () => null;
-    drawDriveReplay = (...args) => eyes.push([args[3], args[4]?.eye?.slice(), args[4]?.yaw, args[9]?.yaw, args[2]]);
+    drawDriveReplay = (...args) => eyes.push([args[3], args[4].orbit?.eye?.slice(), args[4].orbit?.yaw, args[4].look?.yaw, args[2]]);
     createDriveReplayViewer`, { eyes, bindUiText() {}, formatTimelineTime: String,
     requestAnimationFrame(callback) { pendingFrame = callback; return 1; }, cancelAnimationFrame() { pendingFrame = undefined; },
     setUiText(element, key) { element.textContent = key; } });

@@ -157,8 +157,8 @@ function createReplayCutaway(course, background, { carScale = 1, smoke = null } 
         scene.height = h;
       }
       // Average a few instants within the exposure so the passing road blurs like a real camera.
-      drawDriveReplay(sceneContext, course, time, cut === rear ? 'rear' : 'road', undefined, floor,
-        carScale, car, puffs, null, backdrop, [-.01, -.005, 0, .005, .01]);
+      drawDriveReplay(sceneContext, course, time, cut === rear ? 'rear' : 'road',
+        { floor, backdrop, car, smoke: puffs, carScale, exposures: [-.01, -.005, 0, .005, .01] });
       ctx.save();
       ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(scene, 0, 0, width, height);
