@@ -1750,13 +1750,12 @@ test('a car that stands still is not drifting, whichever way it points', () => {
 
 test('the line of a drive fits its canvas, is darker where the car slid further, and puts the drifts on top', () => {
   const course = slidingDrive(3, t => t < 1 ? 0 : t < 2 ? 20 : 60);
-  const strokes = [], dots = [];
+  const strokes = [];
   let from;
   const canvas = { width: 0, height: 0, getContext: () => ctx };
   const ctx = { clearRect() {}, beginPath() {}, fill() {}, moveTo(x, y) { from = [x, y]; },
-    lineTo(x, y) { strokes.push({ from, to: [x, y], ink: ctx.strokeStyle }); }, stroke() {},
-    arc(x, y) { dots.push([x, y]); } };
-  paintDriveLine(canvas, course, driveSlides(course), 1.5);
+    lineTo(x, y) { strokes.push({ from, to: [x, y], ink: ctx.strokeStyle }); }, stroke() {} };
+  const locate = paintDriveLine(canvas, course, driveSlides(course));
   assert.ok(canvas.width > 0 && canvas.height >= canvas.width * .3);
   for (const { from: [x, y], to } of strokes) {
     assert.ok(x >= 0 && x <= canvas.width && y >= 0 && y <= canvas.height && to[0] <= canvas.width);
@@ -1769,9 +1768,8 @@ test('the line of a drive fits its canvas, is darker where the car slid further,
   // Every stretch without a drift is drawn before the first with one.
   const firstDrift = strokes.findIndex(stroke => stroke.ink !== strokes[0].ink);
   assert.ok(strokes.slice(firstDrift).every(stroke => brightness(stroke.ink) < brightness(strokes[0].ink)));
-  // The dot is the car, halfway along at half time.
-  assert.ok(Math.abs(dots[0][0] - (start + end) / 2) < 2);
-  dots.length = 0;
-  paintDriveLine(canvas, course, driveSlides(course), null);
-  assert.equal(dots.length, 0);
+  // The car is halfway along at half time, and nowhere at a time it was not followed.
+  const car = locate(1.5);
+  assert.ok(Math.abs(car.x * canvas.width - (start + end) / 2) < 2 && car.y > 0 && car.y < 1);
+  assert.equal(locate(9), null);
 });

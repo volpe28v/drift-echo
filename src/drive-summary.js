@@ -61,8 +61,9 @@ function driveLineInk(slide) {
   return `rgb(${light.map((value, i) => Math.round(value + (dark[i] - value) * depth)).join(', ')})`;
 }
 
-// Draws the course from above, darker where the car slid further, with a dot where the car is at `time`.
-function paintDriveLine(canvas, course, slides, time) {
+// Draws the course from above, darker where the car slid further. Returns where on the picture the car is at a time, as
+// shares of its width and height, so that the car can be shown moving without drawing the line again.
+function paintDriveLine(canvas, course, slides) {
   const { points } = course;
   let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
   for (const { x, z } of points) {
@@ -97,16 +98,10 @@ function paintDriveLine(canvas, course, slides, time) {
       ctx.stroke();
     }
   }
-  if (time === null || time === undefined) return;
-  const pose = replayPoseAt(course, time);
-  if (pose.gap) return;
-  const [x, y] = place(pose);
-  ctx.beginPath();
-  ctx.arc(x, y, 13, 0, 2 * Math.PI);
-  ctx.fillStyle = '#f1ebde';
-  ctx.fill();
-  ctx.beginPath();
-  ctx.arc(x, y, 9, 0, 2 * Math.PI);
-  ctx.fillStyle = '#893e30';
-  ctx.fill();
+  return time => {
+    const pose = replayPoseAt(course, time);
+    if (pose.gap) return null;
+    const [x, y] = place(pose);
+    return { x: x / width, y: y / height };
+  };
 }

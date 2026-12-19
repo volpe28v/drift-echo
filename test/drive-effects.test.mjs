@@ -66,12 +66,14 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
     }
     const angle = createAnglePlot();
     const parts = { '.trackingValue': value, '.detectionPlot': detection, '.anglePlot': angle };
-    // The line the car drove records the dot it draws for the car, which is the only circle on it.
-    const dots = [];
-    const linePlot = { width: 0, height: 0, dots, getContext: () => new Proxy({ arc(x, y) { dots.push({ x, y }); } },
+    // The line the car drove counts the times it is drawn.
+    const linePlot = { width: 0, height: 0, paints: 0, getContext: () => new Proxy({ clearRect() { linePlot.paints++; } },
       { get: (target, key) => target[key] ?? (() => {}), set: () => true }) };
     const summaryParts = { '.driveLinePlot': linePlot };
-    const summary = { hidden: true, querySelector: selector => summaryParts[selector] ??= { textContent: '' } };
+    const summary = {
+      hidden: true,
+      querySelector: selector => summaryParts[selector] ??= { textContent: '', hidden: false, style: {} },
+    };
     const trackingRow = { querySelector: selector => parts[selector] };
     const trackingTime = { textContent: '' };
     const trackingPanel = {
@@ -240,7 +242,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
         }
       },
       updateCameraWork, zoomCropAt, createDriveFrameRenderer, createFramePacer, drawFollowers, drawStrobe,
-      startLiveCameraTimeline,
+      startLiveCameraTimeline, resetCameraTimeline,
       appendIntro, appendEndCard,
       setCardWordmark(mark) { cardWordmark = mark; },
       setIntro(card) { introOverlay = { card, duration: 1000 }; },
@@ -2392,6 +2394,47 @@ test('stable travel bridges a weak front run without flattening a supported cutb
   assert.ok(changing.slice(9, 18).every(point => !point.inferred));
 });
 
+test('the line of the drive is shown while the video is drawn, and its numbers only once the video is finished', () => {
+  const app = createApp();
+  const points = Array.from({ length: 61 }, (_, i) => {
+    const t = i / 30, travel = t * .5;
+    return { t, x: 4 * Math.sin(travel), z: -4 * Math.cos(travel), travel, heading: travel + 30 * Math.PI / 180,
+      stopped: false, roll: 0, pitch: 0 };
+  });
+  const timeline = app.startLiveCameraTimeline({ points });
+  const section = app.element('cameraTimeline');
+  const summary = section.querySelector('.driveSummary');
+  const line = summary.querySelector('.driveLinePlot'), dot = summary.querySelector('.driveLineDot');
+  assert.equal(summary.hidden, false);
+  assert.equal(summary.querySelector('.driveNumbers').hidden, true);
+  assert.equal(line.paints, 1);
+  const track = { samples: [] };
+  const lefts = [];
+  for (const { t } of points) {
+    track.lastAnalyzedAt = t;
+    track.samples.push({ t, drift: 30, trackingValid: true });
+    timeline.record(t, null, track);
+    lefts.push(parseFloat(dot.style.left));
+  }
+  assert.ok(!dot.hidden && lefts.at(-1) > lefts[0] + 10);
+  assert.equal(line.paints, 1);
+  timeline.finish();
+  const container = app.element('outputDiagnostics');
+  timeline.mountReplay(container, null, null, () => ({ points }));
+  const finished = container.child.querySelector('.driveSummary');
+  assert.equal(finished.hidden, true);
+  assert.equal(finished.querySelector('.driveNumbers').hidden, false);
+  container.child.open = true;
+  container.child.ontoggle();
+  assert.equal(finished.hidden, false);
+  assert.equal(finished.querySelector('.drivePeak').textContent, '30°');
+  // A drive without a 3D course shows no line.
+  app.resetCameraTimeline();
+  assert.equal(summary.hidden, true);
+  app.startLiveCameraTimeline();
+  assert.equal(summary.hidden, true);
+});
+
 test('the finished analysis works out the numbers and the line of the drive once, when it is first opened', () => {
   const app = createApp();
   const timeline = app.startLiveCameraTimeline();
@@ -2427,15 +2470,20 @@ test('the finished analysis works out the numbers and the line of the drive once
   assert.equal(summary.querySelector('.driveShare').textContent, '100%');
   assert.equal(summary.querySelector('.driveLongest').textContent, '1.0秒');
   assert.equal(summary.querySelector('.driveSwitches').textContent, '1回');
-  // The dot starts where the video already is, and follows it.
-  const first = line.dots.at(-1);
-  assert.ok(line.width > 0 && first.x > 0 && first.x < line.width && first.y > 0 && first.y < line.height);
+  // The dot starts where the video already is, and follows it without the line being drawn again.
+  const dot = summary.querySelector('.driveLineDot');
+  const first = parseFloat(dot.style.left);
+  assert.ok(line.width > 0 && !dot.hidden && first > 0 && first < 100 && parseFloat(dot.style.top) > 0);
   sync(1.5);
-  assert.ok(line.dots.at(-1).x > first.x + 50);
+  assert.ok(parseFloat(dot.style.left) > first + 4);
+  assert.equal(line.paints, 1);
   assert.equal(container.child.querySelector('.trackingValue').textContent, '位置あり　角度 -30°');
   assert.ok(parseFloat(container.child.style['--tracking-cursor']) > 0);
   container.child.ontoggle();
   assert.equal(loads, 1);
+  // Outside the drive, in the opening and the end card, there is no car to show.
+  sync(-1);
+  assert.equal(dot.hidden, true);
 });
 
 test('the completed replay draws the arrows at the current crop, and only while the analysis is open', () => {

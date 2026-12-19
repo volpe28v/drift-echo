@@ -116,7 +116,24 @@ function createTrackingReadout(section, duration) {
   };
 }
 
-function createCameraTimeline(section, duration) {
+// Shows the line the car drove in `summary`, drawn once. Returns what moves its dot to where the car is at a time, or
+// hides the dot for `null` and for a time the car was lost at.
+function showDriveLine(summary, course, slides) {
+  const locate = paintDriveLine(summary.querySelector('.driveLinePlot'), course, slides);
+  const dot = summary.querySelector('.driveLineDot');
+  summary.hidden = false;
+  return time => {
+    const place = time === null ? null : locate(time);
+    dot.hidden = !place;
+    if (!place) return;
+    dot.style.left = `${place.x * 100}%`;
+    dot.style.top = `${place.y * 100}%`;
+  };
+}
+
+// `course` is the 3D course of the drive, which is known before the video is drawn: its line is shown from the start,
+// and its numbers are kept for the finished page.
+function createCameraTimeline(section, duration, course = null) {
   let lastTime = -Infinity;
   const trackingFrames = [];
   let maxAngle = 1;
@@ -125,6 +142,9 @@ function createCameraTimeline(section, duration) {
   let showTracking;
   let paintTracking;
   let nextTrackingAt = 0;
+  const liveSummary = section.querySelector('.driveSummary');
+  liveSummary.querySelector('.driveNumbers').hidden = true;
+  const moveLiveDot = course && summarizeDrive(course) ? showDriveLine(liveSummary, course, driveSlides(course)) : null;
 
   function prepareTracking() {
     if (paintTracking) return;
@@ -160,6 +180,7 @@ function createCameraTimeline(section, duration) {
       if (held) pendingAngleIndex = Math.min(pendingAngleIndex, trackingFrames.length);
       else resolveHeldAngles(degrees, observedAt);
       trackingFrames.push({ t: time, reading, directions: trackingVectors(track, crop) });
+      moveLiveDot?.(time);
       const previous = previousAngleObservation;
       if (!held && observedAt !== previous?.t) {
         // Require support from a neighboring observation before rescaling for a new peak.
@@ -199,20 +220,22 @@ function createCameraTimeline(section, duration) {
       const row = replay.querySelector('.trackingTimeline').querySelector('.trackingCar');
       createTrackingPlots(row, trackingFrames, duration)(maxAngle, Infinity, true);
       const summary = replay.querySelector('.driveSummary');
-      let course, slides, shownAt = null;
+      summary.hidden = true;
+      summary.querySelector('.driveNumbers').hidden = false;
+      let loaded = false, moveDot, shownAt = null;
       container.replaceChildren(replay);
       replay.ontoggle = () => {
-        if (replay.open && course === undefined) {
-          course = loadCourse?.() ?? null;
-          const numbers = course && summarizeDrive(course);
+        if (replay.open && !loaded) {
+          loaded = true;
+          const drive = loadCourse?.() ?? null;
+          const numbers = drive && summarizeDrive(drive);
           if (numbers) {
-            slides = driveSlides(course);
             setUiText(summary.querySelector('.drivePeak'), 'drivePeakValue', Math.round(numbers.peak));
             setUiText(summary.querySelector('.driveShare'), 'driveShareValue', Math.round(numbers.share * 100));
             setUiText(summary.querySelector('.driveLongest'), 'driveLongestValue', numbers.longest.toFixed(1));
             setUiText(summary.querySelector('.driveSwitches'), 'driveSwitchesValue', numbers.switches);
-            summary.hidden = false;
-            paintDriveLine(summary.querySelector('.driveLinePlot'), course, slides, shownAt);
+            moveDot = showDriveLine(summary, drive, driveSlides(drive));
+            moveDot(shownAt);
           }
         }
         setDirectionsVisible?.(replay.open);
@@ -223,7 +246,7 @@ function createCameraTimeline(section, duration) {
         if (replay.open) paintDirections?.(frame?.directions);
         if (directionsOnly) return;
         shownAt = driving ? time : null;
-        if (slides && replay.open) paintDriveLine(summary.querySelector('.driveLinePlot'), course, slides, shownAt);
+        moveDot?.(shownAt);
         showReplayTracking(shownAt, frame?.reading, maxAngle);
       };
     },

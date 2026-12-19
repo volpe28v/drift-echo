@@ -444,7 +444,12 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 .driveNumbers div { padding: 8px 10px; border: 1px solid var(--line); border-radius: 5px; background: var(--sheet); }
 .driveNumbers dt { color: var(--soft-ink); font-size: 11px; }
 .driveNumbers dd { margin: 2px 0 0; color: var(--ink); font: 700 20px/1.2 var(--serif); font-variant-numeric: tabular-nums; }
+.driveLineFrame { position: relative; }
 .driveLinePlot { display: block; width: 100%; border-radius: 3px; background: #f1ebde; }
+.driveLineDot {
+  position: absolute; width: 10px; height: 10px; border: 2px solid #f1ebde; border-radius: 50%;
+  background: #893e30; transform: translate(-50%, -50%); pointer-events: none;
+}
 .driveLineKey::before {
   content: ""; display: inline-block; width: 44px; height: 6px; margin-inline-end: 6px; border-radius: 3px;
   vertical-align: middle; background: linear-gradient(to right, rgb(196, 208, 202), rgb(18, 58, 57));

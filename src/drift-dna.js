@@ -1979,16 +1979,18 @@ function resetCameraTimeline() {
   section.classList.remove('has-tracking-cursor');
   const trackingPanel = section.querySelector('.trackingTimeline');
   trackingPanel.hidden = true;
-  for (const canvas of trackingPanel.querySelectorAll('canvas')) releaseCanvas(canvas);
+  section.querySelector('.driveSummary').hidden = true;
+  for (const canvas of section.querySelectorAll('canvas')) releaseCanvas(canvas);
 }
 
-function startLiveCameraTimeline() {
+// `course` is the 3D course of the drive about to be drawn, when it has one.
+function startLiveCameraTimeline(course = null) {
   const section = $('cameraTimeline');
   section.hidden = false;
   const preview = $('box');
   const { top, bottom } = preview.getBoundingClientRect();
   if (top < 0 || bottom > window.innerHeight) scrollToPreview(preview, 'instant');
-  liveTimeline = createCameraTimeline(section, v.duration);
+  liveTimeline = createCameraTimeline(section, v.duration, course);
   return liveTimeline;
 }
 
@@ -2054,7 +2056,7 @@ async function exportFrameByFrame(originalFile) {
     const analysis = await getDriveAnalysis(originalFile, session, frameCount, rate);
     let trackDriveFrame = createAnalyzedDriveReplay(analysis);
     const paceFrame = createFramePacer(rate);
-    const timeline = startLiveCameraTimeline();
+    const timeline = startLiveCameraTimeline(driveTrack?.replayCourse);
     // The cuts are decided here, so a later change would not reach this video.
     $('onboardCuts').disabled = true;
     if ($('onboardCuts').checked) {
@@ -2240,7 +2242,7 @@ async function exportInRealTime(originalFile) {
   let driveStart;
   let lastSample = -Infinity;
   let nextProgressAt = 0;
-  const timeline = startLiveCameraTimeline();
+  const timeline = startLiveCameraTimeline(driveTrack?.replayCourse);
   const renderer = createDriveFrameRenderer(timeline);
   let lastExportSlot = -1;
   let animationFrame;
