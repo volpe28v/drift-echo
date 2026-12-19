@@ -1772,6 +1772,10 @@ test('the line of a drive fits its canvas, is darker where the car slid further,
   const car = locate(1.5);
   assert.ok(Math.abs(car.x * canvas.width - (start + end) / 2) < 2 && car.y > 0 && car.y < 1);
   assert.equal(locate(9), null);
+  // The car points 20 degrees off the way it moves there, which is along the picture.
+  assert.ok(Math.abs(car.front - 20 * Math.PI / 180) < 1e-9 && car.travel === 0);
+  const parked = slidingDrive(3, () => 20, () => true);
+  assert.equal(paintDriveLine(canvas, parked, driveSlides(parked))(1.5).travel, null);
   // Drawn as the drive goes, the whole course is sketched first, and each stretch is inked once the car has driven it.
   strokes.length = 0;
   const follow = paintDriveLine(canvas, course, driveSlides(course), true);

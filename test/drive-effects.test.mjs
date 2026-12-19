@@ -476,9 +476,29 @@ test('an onboard cut replaces the source picture only while it lasts', () => {
     painted.push('onboard');
     return true;
   } };
-  const renderer = app.createDriveFrameRenderer(null, cutaway);
+  // The arrows belong to the car in the video, so none are kept for a frame the cut takes.
+  const arrows = [];
+  const timeline = { record(_time, _crop, _track, shown) { arrows.push(shown); } };
+  const renderer = app.createDriveFrameRenderer(timeline, cutaway);
   for (const time of [.5, 1.5, 2.5]) renderer.paintRecording(ctx, renderer.prepare(time), { source });
   assert.deepEqual(painted, ['source', 'onboard', 'source']);
+  assert.deepEqual(arrows, [true, false, true]);
+  const kept = app.startLiveCameraTimeline();
+  const track = { samples: [{ t: 0, x: 4, y: 5, heading: 1, travel: 1, frontValid: true, travelValid: true }], lastAnalyzedAt: 0,
+    shape: { length: 10 } };
+  kept.record(0, null, track, false);
+  track.samples.push({ ...track.samples[0], t: .1 });
+  track.lastAnalyzedAt = .1;
+  kept.record(.1, null, track);
+  kept.finish();
+  const shown = [];
+  const container = app.element('outputDiagnostics');
+  const sync = kept.mountReplay(container, directions => shown.push(directions));
+  container.child.open = true;
+  sync(0);
+  sync(.1);
+  assert.equal(shown[0], null);
+  assert.equal(shown[1].x, 4);
 });
 
 test('fast analysis skips duplicate decoded frames and replays corrected observations without retaining sprites', async () => {
@@ -2419,6 +2439,11 @@ test('the line of the drive is shown while the video is drawn, and its numbers o
     lefts.push(parseFloat(dot.style.left));
   }
   assert.ok(!dot.hidden && lefts.at(-1) > lefts[0] + 10);
+  // The arrows start at the dot: the car points 30 degrees off the way it moves.
+  const front = summary.querySelector('.driveLineFront'), travel = summary.querySelector('.driveLineTravel');
+  assert.ok(!front.hidden && !travel.hidden && front.style.left === dot.style.left && travel.style.top === dot.style.top);
+  const turn = arrow => Number(arrow.style.transform.match(/rotate\((.+)rad\)/)[1]);
+  assert.ok(Math.abs(turn(front) - turn(travel) - 30 * Math.PI / 180) < 1e-9);
   assert.equal(line.paints, 1);
   timeline.finish();
   const container = app.element('outputDiagnostics');

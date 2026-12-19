@@ -465,6 +465,16 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 .driveNumbers dd { margin: 2px 0 0; color: var(--ink); font: 700 20px/1.2 var(--serif); font-variant-numeric: tabular-nums; }
 .driveLineFrame { position: relative; }
 .driveLinePlot { display: block; width: 100%; border-radius: 3px; background: #f1ebde; }
+.driveLineArrow {
+  position: absolute; height: 3px; border-radius: 2px; background: var(--shot-color); outline: 1px solid #fff;
+  transform-origin: 0 50%; pointer-events: none;
+}
+.driveLineArrow::after {
+  content: ""; position: absolute; left: 100%; top: 50%; transform: translate(-3px, -50%);
+  border: 5px solid transparent; border-left: 8px solid var(--shot-color); border-right: 0;
+}
+.driveLineTravel { --shot-color: #1676d2; width: 34px; }
+.driveLineFront { --shot-color: #de7517; width: 23px; }
 .driveLineDot {
   position: absolute; width: 10px; height: 10px; border: 2px solid #f1ebde; border-radius: 50%;
   background: #893e30; transform: translate(-50%, -50%); pointer-events: none;
@@ -736,6 +746,8 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
     </div>
     <div class="driveLineFrame">
       <canvas class="driveLinePlot" role="img" aria-label="真上から見た走行ライン" data-i18n-aria-label="driveLineAlt"></canvas>
+      <span class="driveLineArrow driveLineTravel" hidden></span>
+      <span class="driveLineArrow driveLineFront" hidden></span>
       <span class="driveLineDot" hidden></span>
     </div>
   </div>
@@ -4425,14 +4437,23 @@ function createTrackingReadout(section, duration) {
 }
 
 // Shows the line the car drove in `summary`: all of it at once, or with `gradual` as far as the car has come. Returns
-// what moves its dot to where the car is at a time, or hides the dot for `null` and for a time the car was lost at.
+// what moves its dot to where the car is at a time, with the arrows for the ways the car points and moves there, or
+// hides them for `null` and for a time the car was lost at.
 function showDriveLine(summary, course, slides, gradual = false) {
   const locate = paintDriveLine(summary.querySelector('.driveLinePlot'), course, slides, gradual);
   const dot = summary.querySelector('.driveLineDot');
+  const arrows = { travel: summary.querySelector('.driveLineTravel'), front: summary.querySelector('.driveLineFront') };
   summary.hidden = false;
   return time => {
     const place = time === null ? null : locate(time);
     dot.hidden = !place;
+    for (const [way, arrow] of Object.entries(arrows)) {
+      arrow.hidden = !place || !Number.isFinite(place[way]);
+      if (arrow.hidden) continue;
+      arrow.style.left = `${place.x * 100}%`;
+      arrow.style.top = `${place.y * 100}%`;
+      arrow.style.transform = `translateY(-50%) rotate(${place[way]}rad)`;
+    }
     if (!place) return;
     dot.style.left = `${place.x * 100}%`;
     dot.style.top = `${place.y * 100}%`;
@@ -4478,7 +4499,8 @@ function createCameraTimeline(section, duration, course = null) {
   }
 
   return {
-    record(time, crop, track) {
+    // `arrows` is false while the video shows something other than the car being followed.
+    record(time, crop, track, arrows = true) {
       if (!track || time <= lastTime || time >= duration) return;
       lastTime = time;
       const reading = trackingReading(track);
@@ -4487,7 +4509,7 @@ function createCameraTimeline(section, duration, course = null) {
       const held = track.driftReading?.held;
       if (held) pendingAngleIndex = Math.min(pendingAngleIndex, trackingFrames.length);
       else resolveHeldAngles(degrees, observedAt);
-      trackingFrames.push({ t: time, reading, directions: trackingVectors(track, crop) });
+      trackingFrames.push({ t: time, reading, directions: arrows ? trackingVectors(track, crop) : null });
       moveLiveDot?.(time);
       const previous = previousAngleObservation;
       if (!held && observedAt !== previous?.t) {
@@ -4548,11 +4570,10 @@ function createCameraTimeline(section, duration, course = null) {
         }
         setDirectionsVisible?.(replay.open);
       };
-      return (time, directionsOnly = false) => {
+      return time => {
         const driving = time >= 0 && time < duration;
         const frame = driving ? trackingFrames[sampleIndexAtOrBefore(trackingFrames, time)] : undefined;
         if (replay.open) paintDirections?.(frame?.directions);
-        if (directionsOnly) return;
         shownAt = driving ? time : null;
         moveDot?.(shownAt);
         showReplayTracking(shownAt, frame?.reading, maxAngle);
@@ -9176,7 +9197,8 @@ function driveLineInk(slide) {
 }
 
 // Draws the course from above, darker where the car slid further. Returns where on the picture the car is at a time, as
-// shares of its width and height, so that the car can be shown moving without drawing the line again.
+// shares of its width and height, with the ways it points and moves there as angles on the picture (it moves no way
+// while it stands still), so that the car can be shown moving without drawing the line again.
 // With `gradual` the whole course is only sketched faintly, and asking where the car is at a time inks the line up to
 // that time: the line then appears as the car drives it.
 function paintDriveLine(canvas, course, slides, gradual = false) {
@@ -9228,7 +9250,7 @@ function paintDriveLine(canvas, course, slides, gradual = false) {
     const pose = replayPoseAt(course, time);
     if (pose.gap) return null;
     const [x, y] = place(pose);
-    return { x: x / width, y: y / height };
+    return { x: x / width, y: y / height, front: pose.heading, travel: pose.stopped ? null : pose.travel };
   };
 }
 
@@ -10435,13 +10457,14 @@ function paintLiveVectors(crop) {
     ov.width / devicePixelRatio / v.videoWidth, ov.height / devicePixelRatio / v.videoHeight);
 }
 
-function drawRecordedPreview(canvas, crop) {
+// `arrows` is false for a picture that is not the video, where the arrows would point at nothing.
+function drawRecordedPreview(canvas, crop, arrows = true) {
   o.save();
   o.setTransform(1, 0, 0, 1, 0, 0);
   o.clearRect(0, 0, ov.width, ov.height);
   o.drawImage(canvas, 0, 0, ov.width, ov.height);
   o.restore();
-  paintLiveVectors(crop);
+  if (arrows) paintLiveVectors(crop);
 }
 
 function forEachFollower(samples, time, count, delay, drawFollower) {
@@ -11535,7 +11558,7 @@ function queueOutputVectorFrame() {
   if (outputVectors.hidden || outputVideo.paused || outputVectorFrame !== null || !outputVideo.requestVideoFrameCallback) return;
   outputVectorFrame = outputVideo.requestVideoFrameCallback((_now, { mediaTime }) => {
     outputVectorFrame = null;
-    updateOutputDiagnostics?.(mediaTime - outputDriveStart, true);
+    updateOutputDiagnostics?.(mediaTime - outputDriveStart);
     queueOutputVectorFrame();
   });
 }
@@ -12072,16 +12095,18 @@ function createDriveFrameRenderer(timeline = null, cutaway = null, previewRate =
     },
 
     paintRecording(ctx, { time, crop, previewDue }, { source = v, copyPreview, introElapsed }) {
-      if (!cutaway?.paint(ctx, time)) paintDriveFrame(ctx, time, { source, crop });
+      // A cut from the car's cameras takes the place of the video, and the arrows over the video go with it.
+      const cut = Boolean(cutaway?.paint(ctx, time));
+      if (!cut) paintDriveFrame(ctx, time, { source, crop });
       const previewPainted = copyPreview && previewDue;
       if (previewPainted) {
         // The recorded title and mode label stay off the live preview.
-        drawRecordedPreview(ctx.canvas, crop);
+        drawRecordedPreview(ctx.canvas, crop, !cut);
         nextPreviewAt = time + 1 / previewRate;
       }
       paintIntroOverlay(ctx, introElapsed);
       if (!introOverlay) paintModeLabel(ctx, labelWidths);
-      timeline?.record(time, crop, driveTrack);
+      timeline?.record(time, crop, driveTrack, !cut);
       return previewPainted;
     },
 

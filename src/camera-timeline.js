@@ -118,14 +118,23 @@ function createTrackingReadout(section, duration) {
 }
 
 // Shows the line the car drove in `summary`: all of it at once, or with `gradual` as far as the car has come. Returns
-// what moves its dot to where the car is at a time, or hides the dot for `null` and for a time the car was lost at.
+// what moves its dot to where the car is at a time, with the arrows for the ways the car points and moves there, or
+// hides them for `null` and for a time the car was lost at.
 function showDriveLine(summary, course, slides, gradual = false) {
   const locate = paintDriveLine(summary.querySelector('.driveLinePlot'), course, slides, gradual);
   const dot = summary.querySelector('.driveLineDot');
+  const arrows = { travel: summary.querySelector('.driveLineTravel'), front: summary.querySelector('.driveLineFront') };
   summary.hidden = false;
   return time => {
     const place = time === null ? null : locate(time);
     dot.hidden = !place;
+    for (const [way, arrow] of Object.entries(arrows)) {
+      arrow.hidden = !place || !Number.isFinite(place[way]);
+      if (arrow.hidden) continue;
+      arrow.style.left = `${place.x * 100}%`;
+      arrow.style.top = `${place.y * 100}%`;
+      arrow.style.transform = `translateY(-50%) rotate(${place[way]}rad)`;
+    }
     if (!place) return;
     dot.style.left = `${place.x * 100}%`;
     dot.style.top = `${place.y * 100}%`;
@@ -171,7 +180,8 @@ function createCameraTimeline(section, duration, course = null) {
   }
 
   return {
-    record(time, crop, track) {
+    // `arrows` is false while the video shows something other than the car being followed.
+    record(time, crop, track, arrows = true) {
       if (!track || time <= lastTime || time >= duration) return;
       lastTime = time;
       const reading = trackingReading(track);
@@ -180,7 +190,7 @@ function createCameraTimeline(section, duration, course = null) {
       const held = track.driftReading?.held;
       if (held) pendingAngleIndex = Math.min(pendingAngleIndex, trackingFrames.length);
       else resolveHeldAngles(degrees, observedAt);
-      trackingFrames.push({ t: time, reading, directions: trackingVectors(track, crop) });
+      trackingFrames.push({ t: time, reading, directions: arrows ? trackingVectors(track, crop) : null });
       moveLiveDot?.(time);
       const previous = previousAngleObservation;
       if (!held && observedAt !== previous?.t) {
@@ -241,11 +251,10 @@ function createCameraTimeline(section, duration, course = null) {
         }
         setDirectionsVisible?.(replay.open);
       };
-      return (time, directionsOnly = false) => {
+      return time => {
         const driving = time >= 0 && time < duration;
         const frame = driving ? trackingFrames[sampleIndexAtOrBefore(trackingFrames, time)] : undefined;
         if (replay.open) paintDirections?.(frame?.directions);
-        if (directionsOnly) return;
         shownAt = driving ? time : null;
         moveDot?.(shownAt);
         showReplayTracking(shownAt, frame?.reading, maxAngle);

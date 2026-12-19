@@ -382,13 +382,14 @@ function paintLiveVectors(crop) {
     ov.width / devicePixelRatio / v.videoWidth, ov.height / devicePixelRatio / v.videoHeight);
 }
 
-function drawRecordedPreview(canvas, crop) {
+// `arrows` is false for a picture that is not the video, where the arrows would point at nothing.
+function drawRecordedPreview(canvas, crop, arrows = true) {
   o.save();
   o.setTransform(1, 0, 0, 1, 0, 0);
   o.clearRect(0, 0, ov.width, ov.height);
   o.drawImage(canvas, 0, 0, ov.width, ov.height);
   o.restore();
-  paintLiveVectors(crop);
+  if (arrows) paintLiveVectors(crop);
 }
 
 function forEachFollower(samples, time, count, delay, drawFollower) {
@@ -1482,7 +1483,7 @@ function queueOutputVectorFrame() {
   if (outputVectors.hidden || outputVideo.paused || outputVectorFrame !== null || !outputVideo.requestVideoFrameCallback) return;
   outputVectorFrame = outputVideo.requestVideoFrameCallback((_now, { mediaTime }) => {
     outputVectorFrame = null;
-    updateOutputDiagnostics?.(mediaTime - outputDriveStart, true);
+    updateOutputDiagnostics?.(mediaTime - outputDriveStart);
     queueOutputVectorFrame();
   });
 }
@@ -2019,16 +2020,18 @@ function createDriveFrameRenderer(timeline = null, cutaway = null, previewRate =
     },
 
     paintRecording(ctx, { time, crop, previewDue }, { source = v, copyPreview, introElapsed }) {
-      if (!cutaway?.paint(ctx, time)) paintDriveFrame(ctx, time, { source, crop });
+      // A cut from the car's cameras takes the place of the video, and the arrows over the video go with it.
+      const cut = Boolean(cutaway?.paint(ctx, time));
+      if (!cut) paintDriveFrame(ctx, time, { source, crop });
       const previewPainted = copyPreview && previewDue;
       if (previewPainted) {
         // The recorded title and mode label stay off the live preview.
-        drawRecordedPreview(ctx.canvas, crop);
+        drawRecordedPreview(ctx.canvas, crop, !cut);
         nextPreviewAt = time + 1 / previewRate;
       }
       paintIntroOverlay(ctx, introElapsed);
       if (!introOverlay) paintModeLabel(ctx, labelWidths);
-      timeline?.record(time, crop, driveTrack);
+      timeline?.record(time, crop, driveTrack, !cut);
       return previewPainted;
     },
 

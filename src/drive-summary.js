@@ -65,7 +65,8 @@ function driveLineInk(slide) {
 }
 
 // Draws the course from above, darker where the car slid further. Returns where on the picture the car is at a time, as
-// shares of its width and height, so that the car can be shown moving without drawing the line again.
+// shares of its width and height, with the ways it points and moves there as angles on the picture (it moves no way
+// while it stands still), so that the car can be shown moving without drawing the line again.
 // With `gradual` the whole course is only sketched faintly, and asking where the car is at a time inks the line up to
 // that time: the line then appears as the car drives it.
 function paintDriveLine(canvas, course, slides, gradual = false) {
@@ -117,6 +118,6 @@ function paintDriveLine(canvas, course, slides, gradual = false) {
     const pose = replayPoseAt(course, time);
     if (pose.gap) return null;
     const [x, y] = place(pose);
-    return { x: x / width, y: y / height };
+    return { x: x / width, y: y / height, front: pose.heading, travel: pose.stopped ? null : pose.travel };
   };
 }
