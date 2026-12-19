@@ -6,8 +6,8 @@ import { pageScripts, readPageScripts } from '../test-support/page-scripts.mjs';
 // Every script of the page but the one that runs the page itself. The texts are left out too, so that a label reads as
 // its name here.
 const source = readPageScripts(...pageScripts.filter(name => !['i18n.js', 'drift-dna.js'].includes(name)));
-const { createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, replayLamps, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut, replayRoomAround, planReplayShots, replayBroadcastAt, replaySofaAt, createReplayWalker, replayChaserAt, aimedReplayCamera, replayGarageWalls, replayGarageStyles } = runInNewContext(
-  source + '\n({ createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, replayLamps, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut, replayRoomAround, planReplayShots, replayBroadcastAt, replaySofaAt, createReplayWalker, replayChaserAt, aimedReplayCamera, replayGarageWalls, replayGarageStyles });',
+const { summarizeDrive, driveSlides, paintDriveLine, createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, replayLamps, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut, replayRoomAround, planReplayShots, replayBroadcastAt, replaySofaAt, createReplayWalker, replayChaserAt, aimedReplayCamera, replayGarageWalls, replayGarageStyles } = runInNewContext(
+  source + '\n({ summarizeDrive, driveSlides, paintDriveLine, createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, replayLamps, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut, replayRoomAround, planReplayShots, replayBroadcastAt, replaySofaAt, createReplayWalker, replayChaserAt, aimedReplayCamera, replayGarageWalls, replayGarageStyles });',
 );
 const car = { box: { x: 0, y: 0, w: 20, h: 10 }, shape: { length: 20, breadth: 10 }, heading: 0 };
 
@@ -1715,4 +1715,63 @@ test('the replay draws each shown picture of the video once and stays with it wh
   assert.equal(drawn.at(-1), 2.7);
   assert.equal(pendingFrame, undefined);
   assert.equal(pendingPicture, undefined);
+});
+
+// A drive along a straight line at two car lengths a second, sliding by `slideAt(t)` degrees.
+function slidingDrive(seconds, slideAt, stoppedAt = () => false) {
+  return { points: Array.from({ length: Math.round(seconds * 30) + 1 }, (_, i) => {
+    const t = i / 30;
+    return { t, x: 2 * t, z: 0, travel: 0, heading: slideAt(t) * Math.PI / 180, stopped: stoppedAt(t), roll: 0, pitch: 0 };
+  }) };
+}
+
+test('the numbers of a drive count a drift through a short dip, and a change of side only between held drifts', () => {
+  // Left for 1.2 seconds with a dip under the angle in the middle, a flick to the right, left again, then right.
+  const course = slidingDrive(4, t => t < .5 ? 30 : t < .6 ? 8 : t < 1.2 ? 42 : t < 1.3 ? -20 : t < 2 ? 25 :
+    Math.abs(t - 2.5) < .01 ? -120 : t < 3 ? -35 : 5);
+  const numbers = summarizeDrive(course);
+  // The one frame read at 120 degrees is not an angle the car held.
+  assert.equal(Math.round(numbers.peak), 42);
+  // The dip does not end the first drift, and the flick is too short to be a change of side.
+  assert.ok(Math.abs(numbers.longest - 1.2) < .05, `longest ${numbers.longest}`);
+  assert.equal(numbers.switches, 1);
+  assert.ok(Math.abs(numbers.share - 2.9 / 4) < .03, `share ${numbers.share}`);
+});
+
+test('a car that stands still is not drifting, whichever way it points', () => {
+  assert.equal(summarizeDrive(slidingDrive(2, () => 60, () => true)), null);
+  const parked = slidingDrive(2, () => 60);
+  for (const point of parked.points) point.x = 0;
+  assert.equal(summarizeDrive(parked), null);
+  // Standing still at the end takes nothing from the share of the time spent drifting.
+  const numbers = summarizeDrive(slidingDrive(3, () => 30, t => t > 2));
+  assert.ok(numbers.share > .97, `share ${numbers.share}`);
+});
+
+test('the line of a drive fits its canvas, is darker where the car slid further, and puts the drifts on top', () => {
+  const course = slidingDrive(3, t => t < 1 ? 0 : t < 2 ? 20 : 60);
+  const strokes = [], dots = [];
+  let from;
+  const canvas = { width: 0, height: 0, getContext: () => ctx };
+  const ctx = { clearRect() {}, beginPath() {}, fill() {}, moveTo(x, y) { from = [x, y]; },
+    lineTo(x, y) { strokes.push({ from, to: [x, y], ink: ctx.strokeStyle }); }, stroke() {},
+    arc(x, y) { dots.push([x, y]); } };
+  paintDriveLine(canvas, course, driveSlides(course), 1.5);
+  assert.ok(canvas.width > 0 && canvas.height >= canvas.width * .3);
+  for (const { from: [x, y], to } of strokes) {
+    assert.ok(x >= 0 && x <= canvas.width && y >= 0 && y <= canvas.height && to[0] <= canvas.width);
+  }
+  const brightness = ink => ink.match(/\d+/g).reduce((sum, value) => sum + Number(value), 0);
+  const inkAt = x => strokes.find(stroke => stroke.from[0] <= x && stroke.to[0] >= x).ink;
+  const [start, end] = [strokes[0].from[0], Math.max(...strokes.map(stroke => stroke.to[0]))];
+  const at = share => inkAt(start + (end - start) * share);
+  assert.ok(brightness(at(.1)) > brightness(at(.5)) && brightness(at(.5)) > brightness(at(.9)));
+  // Every stretch without a drift is drawn before the first with one.
+  const firstDrift = strokes.findIndex(stroke => stroke.ink !== strokes[0].ink);
+  assert.ok(strokes.slice(firstDrift).every(stroke => brightness(stroke.ink) < brightness(strokes[0].ink)));
+  // The dot is the car, halfway along at half time.
+  assert.ok(Math.abs(dots[0][0] - (start + end) / 2) < 2);
+  dots.length = 0;
+  paintDriveLine(canvas, course, driveSlides(course), null);
+  assert.equal(dots.length, 0);
 });

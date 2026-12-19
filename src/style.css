@@ -433,42 +433,23 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 .trackingLegend .notDetected { --shot-color: #e4dccd; }
 .anglePlotLabel { display: flex; justify-content: space-between; gap: 8px; margin: 7px 0 3px; color: var(--ink); font-size: 12px; font-weight: 650; }
 .anglePlotKey { color: var(--soft-ink); font-size: 11px; font-weight: 400; }
-.controlSheet .angleChanges { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0 0 7px; font-size: 12px; }
-.angleChangedCount { color: #8a4332; }
-.angleInferredCount { color: #345f5d; }
-.angleChangedCount::before, .angleInferredCount::before {
-  content: "";
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  border-radius: 2px;
-  margin-inline-end: 4px;
-  background: currentColor;
-}
-.vectorOption { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 13px; }
 .vectorLegend .frontVector { --shot-color: #de7517; }
 .vectorLegend .travelVector { --shot-color: #1676d2; }
-.vectorLegend .rectangleLegend { --shot-color: #138665; }
 .trackingPlots { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .trackingPlotArea { position: relative; }
 .trackingPlots canvas { display: block; width: 100%; }
 .detectionPlot { height: 10px; }
-.anglePlot, .rawAnglePlot, .referenceAnglePlot { height: 58px; background: #f1ebde; }
-.referenceAnglePlot, .trackingCar:has(.referenceAnglePanel:not([hidden])) .anglePlot { height: 84px; }
-.rawAnglePlot, .trackingCar:has(.rawAnglePanel:not([hidden])) .anglePlot { height: 84px; }
-.directionPlots { margin-top: 10px; }
-.directionPlots .anglePlotLabel { flex-wrap: wrap; }
-.rawDirectionKey::before {
-  content: "";
-  display: inline-block;
-  width: 14px;
-  margin-inline-end: 4px;
-  vertical-align: middle;
-  border-top: 2px dashed #71685c;
+.anglePlot { height: 58px; background: #f1ebde; }
+.driveNumbers { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 8px; margin: 4px 0 12px; }
+.driveNumbers div { padding: 8px 10px; border: 1px solid var(--line); border-radius: 5px; background: var(--sheet); }
+.driveNumbers dt { color: var(--soft-ink); font-size: 11px; }
+.driveNumbers dd { margin: 2px 0 0; color: var(--ink); font: 700 20px/1.2 var(--serif); font-variant-numeric: tabular-nums; }
+.driveLinePlot { display: block; width: 100%; border-radius: 3px; background: #f1ebde; }
+.driveLineKey::before {
+  content: ""; display: inline-block; width: 44px; height: 6px; margin-inline-end: 6px; border-radius: 3px;
+  vertical-align: middle; background: linear-gradient(to right, rgb(196, 208, 202), rgb(18, 58, 57));
 }
-.travelDirectionLabel { color: #1676d2; }
-.frontDirectionLabel { color: #a84d08; }
-.travelDirectionPlot, .frontDirectionPlot { height: 72px; background: #f1ebde; }
+.trackingCar .trackingValue { margin: 4px 0 0; }
 .cameraTimeline.has-tracking-cursor .trackingPlotArea::after {
   content: ""; position: absolute; inset-block: 0; left: var(--tracking-cursor);
   border-left: 1px solid var(--ink); z-index: 2; pointer-events: none;
@@ -572,7 +553,6 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
   color: var(--ink);
   font-size: 12px;
 }
-.diagnostics:not(:has(.cameraTimeline[open])) #liveTrackingVectors { display: none; }
 .releaseHistory {
   max-width: 560px;
   margin: 24px auto 0;

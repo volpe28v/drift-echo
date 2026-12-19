@@ -127,59 +127,42 @@
 <div class="diagnostics">
 <details id="cameraTimeline" class="cameraTimeline" hidden>
   <summary data-i18n="analysis">走行の分析</summary>
-  <ul class="cameraTimelineLegend vectorLegend" aria-label="検出表示の凡例" data-i18n-aria-label="vectorLegend">
-    <li class="frontVector" data-i18n="heading">前方</li>
-    <li class="travelVector" data-i18n="travel">進行方向</li>
-    <li class="rectangleLegend" hidden data-i18n="boxLegend">検出矩形（破線は向きの推定対象外）</li>
-  </ul>
-  <p class="directionComparisonKey" hidden data-i18n="arrowLegend">矢印の破線は検出時、実線は補正後</p>
+  <div class="driveSummary" hidden>
+    <dl class="driveNumbers">
+      <div><dt data-i18n="drivePeak">最大ドリフト角</dt><dd class="drivePeak"></dd></div>
+      <div><dt data-i18n="driveShare">ドリフトしていた時間</dt><dd class="driveShare"></dd></div>
+      <div><dt data-i18n="driveLongest">最長のドリフト</dt><dd class="driveLongest"></dd></div>
+      <div><dt data-i18n="driveSwitches">切り返し</dt><dd class="driveSwitches"></dd></div>
+    </dl>
+    <div class="anglePlotLabel">
+      <span data-i18n="driveLine">走行ライン</span>
+      <span class="anglePlotKey driveLineKey" data-i18n="driveLineKey">濃いほどドリフト角が大きい</span>
+    </div>
+    <canvas class="driveLinePlot" role="img" aria-label="真上から見た走行ライン" data-i18n-aria-label="driveLineAlt"></canvas>
+  </div>
   <div class="trackingTimeline" hidden>
-    <p class="trackingTime"></p>
+    <div class="anglePlotLabel">
+      <span data-i18n="driftAngle">ドリフト角</span>
+      <span class="anglePlotKey trackingTime"></span>
+    </div>
+    <div class="trackingCar">
+      <div class="trackingPlots">
+        <div class="trackingPlotArea"><canvas class="anglePlot" aria-hidden="true"></canvas></div>
+        <div class="trackingPlotArea"><canvas class="detectionPlot" aria-hidden="true"></canvas></div>
+      </div>
+      <p class="trackingValue"></p>
+    </div>
     <ul class="cameraTimelineLegend trackingLegend" aria-label="車体の検出状況" data-i18n-aria-label="trackingLegend">
       <li class="positionDetected" data-i18n="positionTracked">位置あり</li>
       <li class="bodyDetected" data-i18n="bodyOnly">車体のみ</li>
       <li class="notDetected" data-i18n="notTracked">未検出</li>
     </ul>
-    <div class="trackingCar">
-      <p class="trackingValue"></p>
-      <p class="angleChanges" hidden><span class="angleChangedCount"></span><span class="angleInferredCount"></span></p>
-      <div class="trackingPlots">
-        <div class="trackingPlotArea"><canvas class="detectionPlot" aria-hidden="true"></canvas></div>
-        <div class="rawAnglePanel" hidden>
-          <div class="anglePlotLabel" data-i18n="detectedAngle">オリジナル（検出値）</div>
-          <div class="trackingPlotArea"><canvas class="rawAnglePlot" aria-hidden="true"></canvas></div>
-        </div>
-        <div class="anglePlotLabel correctedAngleLabel" hidden>
-          <span data-i18n="existingAngle">既存の補正</span>
-          <span class="anglePlotKey"><span class="previousAngleKey" hidden data-i18n="legacyAngle">灰色は従来の補正 · </span><span data-i18n="estimatedAngle">破線は補完</span></span>
-        </div>
-        <div class="trackingPlotArea"><canvas class="anglePlot" aria-hidden="true"></canvas></div>
-        <div class="referenceAnglePanel" hidden>
-          <div class="anglePlotLabel">
-            <span data-i18n="referenceAngle">3D軌跡と車体軸から算出</span>
-            <span class="anglePlotKey" data-i18n="estimatedByReference">破線は位置・車体軸の補完</span>
-          </div>
-          <div class="trackingPlotArea"><canvas class="referenceAnglePlot" aria-hidden="true"></canvas></div>
-          <p class="referenceRawDifference" hidden></p>
-          <p class="referenceExistingDifference" hidden></p>
-        </div>
-        <div class="directionPlots" hidden>
-          <div class="anglePlotLabel">
-            <span data-i18n="screenAngle">画面上の向き（−180°〜+180°）</span>
-            <span class="anglePlotKey"><span class="rawDirectionKey" data-i18n="detectedDirection">灰色の破線は検出値</span> <span data-i18n="correctedDirection">· 色付きの実線は補正後</span></span>
-          </div>
-          <div class="anglePlotLabel travelDirectionLabel" data-i18n="travel">進行方向</div>
-          <div class="trackingPlotArea"><canvas class="travelDirectionPlot" role="img" aria-label="進行方向の時系列グラフ" data-i18n-aria-label="travelChart"></canvas></div>
-          <div class="anglePlotLabel frontDirectionLabel" data-i18n="bodyHeading">車体前方</div>
-          <div class="trackingPlotArea"><canvas class="frontDirectionPlot" role="img" aria-label="車体前方の時系列グラフ" data-i18n-aria-label="headingChart"></canvas></div>
-        </div>
-      </div>
-    </div>
   </div>
+  <ul class="cameraTimelineLegend vectorLegend" aria-label="動画に重ねる矢印の凡例" data-i18n-aria-label="vectorLegend">
+    <li class="frontVector" data-i18n="heading">前方</li>
+    <li class="travelVector" data-i18n="travel">進行方向</li>
+  </ul>
 </details>
-<div id="liveTrackingVectors" hidden>
-  <label class="vectorOption"><input id="showTrackingRectangle" type="checkbox"> <span data-i18n="showBoxes">検出矩形も表示</span></label>
-</div>
 </div>
 </div>
 </section>
@@ -310,4 +293,4 @@
   </details>
 </section>
 </main>
-<script src="i18n.js"></script><script src="video-source.js"></script><script src="car-selection.js"></script><script src="car-tracking.js"></script><script src="car-sprite.js"></script><script src="perspective.js"></script><script src="auto-director.js"></script><script src="drift-analysis.js"></script><script src="car-rotation.js"></script><script src="camera-timeline.js"></script><script src="intro-card.js"></script><script src="edit-history.js"></script><script src="replay-floor.js"></script><script src="replay-car-model.js"></script><script src="replay-car-types.js"></script><script src="replay-livery.js"></script><script src="replay-car.js"></script><script src="replay-garage.js"></script><script src="replay-smoke.js"></script><script src="replay-watch.js"></script><script src="replay-course.js"></script><script src="replay-view.js"></script><script src="drive-replay.js"></script><script src="replay-fullscreen.js"></script><script src="replay-cuts.js"></script><script src="drift-dna.js"></script></body></html>
+<script src="i18n.js"></script><script src="video-source.js"></script><script src="car-selection.js"></script><script src="car-tracking.js"></script><script src="car-sprite.js"></script><script src="perspective.js"></script><script src="auto-director.js"></script><script src="drift-analysis.js"></script><script src="car-rotation.js"></script><script src="camera-timeline.js"></script><script src="intro-card.js"></script><script src="edit-history.js"></script><script src="replay-floor.js"></script><script src="replay-car-model.js"></script><script src="replay-car-types.js"></script><script src="replay-livery.js"></script><script src="replay-car.js"></script><script src="replay-garage.js"></script><script src="replay-smoke.js"></script><script src="replay-watch.js"></script><script src="replay-course.js"></script><script src="replay-view.js"></script><script src="drive-summary.js"></script><script src="drive-replay.js"></script><script src="replay-fullscreen.js"></script><script src="replay-cuts.js"></script><script src="drift-dna.js"></script></body></html>

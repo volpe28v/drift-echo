@@ -109,7 +109,6 @@ $('replaySave').onclick = async () => {
 };
 const outputVectors = $('outputVectors');
 const outputVectorContext = outputVectors.getContext('2d');
-const showTrackingRectangle = $('showTrackingRectangle');
 let outputUrl = null;
 let outputPoster = '';
 let sharingOutputUrl = null;
@@ -323,16 +322,15 @@ function paintTrackingRectangle(ctx, rectangle, scaleX, scaleY) {
   ctx.restore();
 }
 
-function paintTrackingVectors(ctx, vectors, scaleX, scaleY, compare = false) {
+// `settled` draws the directions as the analysis left them, where it changed what was first read.
+function paintTrackingVectors(ctx, vectors, scaleX, scaleY, settled = false) {
   if (!vectors || !scaleX || !scaleY) return;
-  if (vectors.rectangle) paintTrackingRectangle(ctx, vectors.rectangle, scaleX, scaleY);
   const x = vectors.x * scaleX, y = vectors.y * scaleY;
   const size = Math.max(20, Math.min(110, vectors.length * Math.min(scaleX, scaleY)));
-  const comparison = compare && vectors.compareDirections;
   ctx.save();
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  function paintArrow(direction, length, color, dashed) {
+  function paintArrow(direction, length, color) {
     if (!Number.isFinite(direction)) return;
     const dx = Math.cos(direction) * scaleX, dy = Math.sin(direction) * scaleY;
     const screenDirection = Math.atan2(dy, dx);
@@ -347,29 +345,24 @@ function paintTrackingVectors(ctx, vectors, scaleX, scaleY, compare = false) {
       ctx.moveTo(tipX, tipY);
       ctx.lineTo(tipX - Math.cos(angle) * head, tipY - Math.sin(angle) * head);
     }
-    if (comparison) ctx.setLineDash(dashed ? [3, 4] : []);
-    ctx.lineWidth = dashed ? 4 : 6;
+    ctx.lineWidth = 6;
     ctx.strokeStyle = '#fff';
     ctx.stroke();
-    ctx.lineWidth = dashed ? 2 : 3.5;
+    ctx.lineWidth = 3.5;
     ctx.strokeStyle = color;
     ctx.stroke();
   }
-  const corrected = comparison ? vectors.corrected : vectors;
+  const shown = (settled && vectors.corrected) || {};
   // The travel arrow extends past the front arrow when both point the same way.
-  if (comparison) {
-    paintArrow(vectors.travel, size * 1.25, '#1676d2', true);
-    paintArrow(vectors.front, size * .85, '#de7517', true);
-  }
-  paintArrow(corrected?.travel, size * 1.25, '#1676d2', false);
-  paintArrow(corrected?.front, size * .85, '#de7517', false);
+  paintArrow(shown.travel ?? vectors.travel, size * 1.25, '#1676d2');
+  paintArrow(shown.front ?? vectors.front, size * .85, '#de7517');
   ctx.restore();
 }
 
 function paintLiveVectors(crop) {
   const diagnosis = $('cameraTimeline');
   if (diagnosis.hidden || !diagnosis.open) return;
-  paintTrackingVectors(o, trackingVectors(driveTrack, crop, showTrackingRectangle.checked),
+  paintTrackingVectors(o, trackingVectors(driveTrack, crop),
     ov.width / devicePixelRatio / v.videoWidth, ov.height / devicePixelRatio / v.videoHeight);
 }
 
@@ -1980,7 +1973,6 @@ function createFramePacer(rate) {
 
 function resetCameraTimeline() {
   liveTimeline = null;
-  $('liveTrackingVectors').hidden = true;
   const section = $('cameraTimeline');
   section.hidden = true;
   section.open = false;
@@ -1992,7 +1984,6 @@ function resetCameraTimeline() {
 
 function startLiveCameraTimeline() {
   const section = $('cameraTimeline');
-  $('liveTrackingVectors').hidden = false;
   section.hidden = false;
   const preview = $('box');
   const { top, bottom } = preview.getBoundingClientRect();
@@ -2846,7 +2837,6 @@ $('analyze').onclick = async () => {
     }
     workspacePhase = finishedPhase;
     if (preparedMp4) {
-      $('liveTrackingVectors').hidden = true;
       showOutputPreview();
       copyUiText($('outputPreviewStatus'), $('progress'));
       setUiText($('progress'), '');
