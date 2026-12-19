@@ -206,7 +206,7 @@ function steadyReplayAngles(points, angles, spread) {
   const joined = (i, j) => angles[i] !== null && angles[j] !== null && Math.abs(points[i].t - points[j].t) <= .14;
   for (const [i, angle] of angles.entries()) {
     turned.push(angle === null ? null
-      : i > 0 && joined(i, i - 1) ? turned[i - 1] + driftAngleDelta((angle - turned[i - 1]) % 360, 0) : angle);
+      : i > 0 && joined(i, i - 1) ? turned[i - 1] + driftAngleDelta(angle, turned[i - 1]) : angle);
   }
   // Stay on one side of a break in the tracking: what happened during it is unknown.
   const side = (i, direction, within) => {
@@ -235,7 +235,7 @@ function steadyReplayAngles(points, angles, spread) {
       v1 += weight * time * steady[j];
     }
     const spreadOut = n * t2 - t1 * t1;
-    return driftAngleDelta((spreadOut > 1e-9 ? (t2 * v0 - t1 * v1) / spreadOut : v0 / n) % 360, 0);
+    return driftAngleDelta(spreadOut > 1e-9 ? (t2 * v0 - t1 * v1) / spreadOut : v0 / n, 0);
   });
 }
 
@@ -253,7 +253,7 @@ function bridgeReplayFronts(points, fronts, measured) {
     if (before === undefined && after === undefined) return measured(i);
     if (before === undefined || after === undefined) return fronts[before ?? after];
     const weight = (points[i].t - points[before].t) / (points[after].t - points[before].t);
-    return fronts[before] + driftAngleDelta(fronts[after] % 360, fronts[before] % 360) * weight;
+    return fronts[before] + driftAngleDelta(fronts[after], fronts[before]) * weight;
   });
 }
 
@@ -443,7 +443,7 @@ function settleReplayFronts(points, reference, measured) {
   const deep = [], usual = [];
   for (const [i, model] of reference.entries()) {
     if (!model || measured[i] === null || Math.abs(model.drift) < 20) continue;
-    deep.push(Math.abs(driftAngleDelta(measured[i] % 360, ((model.travel % 360) + 360) % 360)));
+    deep.push(Math.abs(driftAngleDelta(measured[i], model.travel)));
     usual.push(Math.abs(model.drift));
   }
   const middle = list => list.slice().sort((a, b) => a - b)[list.length >> 1];
@@ -462,7 +462,7 @@ function settleReplayFronts(points, reference, measured) {
     const guide = [], seen = Array(n).fill(null), path = [];
     for (let k = 0; k < n; k++) {
       const model = reference[from + k];
-      path.push(k ? path[k - 1] + driftAngleDelta(model.travel % 360, path[k - 1] % 360) : model.travel);
+      path.push(k ? path[k - 1] + driftAngleDelta(model.travel, path[k - 1]) : model.travel);
       guide.push(path[k] + model.drift * depth);
     }
     // Follow the readings round, however many times the car turns, and keep the guide on the same turn.
@@ -472,7 +472,7 @@ function settleReplayFronts(points, reference, measured) {
       if (measured[from + k] === null) continue;
       const near = last >= 0 && points[from + k].t - points[from + last].t <= replayGap
         ? seen[last] + guide[k] - guide[last] : guide[k] + shift;
-      seen[k] = near + driftAngleDelta(measured[from + k] % 360, ((near % 360) + 360) % 360);
+      seen[k] = near + driftAngleDelta(measured[from + k], near);
       shift = shifts[k] = 360 * Math.round((seen[k] - guide[k]) / 360);
       last = k;
     }
@@ -553,7 +553,7 @@ function alignReplayToReference(points, ideal, reference) {
   rejectRearFacingReplayRuns(points, reference, measured);
   const settled = settleReplayFronts(points, reference, measured);
   const readings = new Map();
-  const fronts = bridgeReplayFronts(points, settled.map(front => front === null ? null : driftAngleDelta(((front % 360) + 360) % 360, 0)),
+  const fronts = bridgeReplayFronts(points, settled.map(front => front === null ? null : driftAngleDelta(front, 0)),
     i => toDegrees(points[i].heading ?? ideal[i].heading));
   const aligned = points.map((point, i) => {
     const model = reference[i];
@@ -625,7 +625,7 @@ function addReplayOnboardGaze(points) {
     // In a tight reversal the distant target can cross behind the driver's seat.
     const forward = Math.min(1, Math.max(0, (170 - Math.abs(glance)) / 30));
     const angle = body + Math.max(-48, Math.min(48, glance)) * influence * forward;
-    return { angle: driftAngleDelta(angle % 360, 0) };
+    return { angle: driftAngleDelta(angle, 0) };
   });
   const gaze = fitAngularSeries(points, targets, { key: 'angle', stiffnessTime: .19 });
   return points.map((point, i) => ({ ...point, gaze: gaze[i] * replayRadians }));
@@ -652,7 +652,7 @@ function addReplayFollow(points) {
     const influence = Math.min(1, Math.max(0, (Math.hypot(dx, dz) / elapsed - .3) / .9));
     const slide = driftAngleDelta(toDegrees(Math.atan2(dz, dx)), body);
     const angle = body + limitReplaySlide(slide) * influence;
-    return { angle: driftAngleDelta(angle % 360, 0) };
+    return { angle: driftAngleDelta(angle, 0) };
   });
   const follow = fitAngularSeries(points, targets, { key: 'angle', stiffnessTime: .16 });
   return points.map((point, i) => ({ ...point, follow: follow[i] * replayRadians }));
@@ -769,7 +769,7 @@ function createReplayCourse(samples, projection, car, width, height, duration) {
   for (const point of matched ? replayPoints : []) {
     const reading = matched.readings.get(point.t);
     if (reading && point.travel !== null) {
-      reading.reference = driftAngleDelta(((toDegrees(point.heading - point.travel) % 360) + 360) % 360, 0);
+      reading.reference = driftAngleDelta(toDegrees(point.heading - point.travel), 0);
     }
   }
   const path = replayCoursePath(replayPoints);
@@ -840,7 +840,7 @@ function easeReplayLine(points, reference) {
       // Nor do the two ends, which have a neighbor on one side only.
       if (k > 0 && k < n - 1 && Math.hypot(after.x - before.x, after.z - before.z) / span >= .6) {
         const toward = toDegrees(Math.atan2(after.z - before.z, after.x - before.x));
-        model.travel += driftAngleDelta(toward, ((model.travel % 360) + 360) % 360);
+        model.travel += driftAngleDelta(toward, model.travel);
       }
       model.x = placed[k].x;
       model.z = placed[k].z;
@@ -980,7 +980,7 @@ function replayFollowAt(course, time) {
   const lag = pose.gap || earlier.gap ? 0 : driftAngleDelta(toDegrees(earlier.follow), toDegrees(pose.follow));
   const body = toDegrees(pose.heading);
   // Limit the angle last, because smoothing and lag also open it up when the body rotates quickly.
-  const slide = driftAngleDelta((toDegrees(pose.follow) + 12 * Math.tanh(lag / 12)) % 360, body);
+  const slide = driftAngleDelta(toDegrees(pose.follow) + 12 * Math.tanh(lag / 12), body);
   return (body + limitReplaySlide(slide)) * replayRadians;
 }
 

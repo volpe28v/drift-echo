@@ -580,10 +580,10 @@ function fitAngularSection(frames, baseline, result, start, end,
     if (referenceKey) {
       // Keep the heading on the same revolution as its reference before fitting the curve.
       const reference = sample[referenceKey];
-      referenceAngle = i === 0 ? reference : referenceAngle + driftAngleDelta(reference, referenceAngle % 360);
+      referenceAngle = i === 0 ? reference : referenceAngle + driftAngleDelta(reference, referenceAngle);
       values[i] = referenceAngle + driftAngleDelta(angle, reference);
     } else {
-      values[i] = i === 0 ? angle : values[i - 1] + driftAngleDelta(angle, values[i - 1] % 360);
+      values[i] = i === 0 ? angle : values[i - 1] + driftAngleDelta(angle, values[i - 1]);
     }
     weights[i] = sample.inferred ? inferredWeight : (observationWeight?.(frames[start + i].observation) ?? 1);
     if (weights[i] > 0) observations++;
@@ -625,7 +625,7 @@ function fitAngularSection(frames, baseline, result, start, end,
   }
 
   for (let i = 0; i < size; i++) {
-    result[start + i] = driftAngleDelta(estimate[i] % 360, 0);
+    result[start + i] = driftAngleDelta(estimate[i], 0);
   }
 }
 

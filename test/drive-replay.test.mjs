@@ -36,6 +36,14 @@ function headingAgreement(a, b) {
   return Math.cos(a - b);
 }
 
+test('the turn between two angles is the short way round, however many turns apart they are', () => {
+  const delta = runInNewContext(source + '\ndriftAngleDelta', {});
+  for (const [angle, reference, turn] of [[10, 350, 20], [350, 10, -20], [190, 0, -170], [-1000, 0, 80], [0, 1000, 80],
+    [725, -725, 10], [-3600, 3600, 0], [180, 0, -180]]) {
+    assert.ok(Math.abs(delta(angle, reference) - turn) < 1e-9, `${angle} from ${reference} gave ${delta(angle, reference)}`);
+  }
+});
+
 test('the replay uses the fitted path and resolves a reversed front from the same measured axis', () => {
   const drive = sampleDrive(circle);
   const distorted = drive.map((sample, i) => i >= 29 && i <= 47 ? {
