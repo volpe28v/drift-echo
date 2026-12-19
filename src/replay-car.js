@@ -265,7 +265,15 @@ function createReplayCarProgram(gl, vertexSource, fragmentSource) {
     console.warn('Replay car shader failed:', gl.getProgramInfoLog(program));
     return null;
   }
-  return { program, at: name => gl.getUniformLocation(program, name) };
+  // Asking the graphics driver where a value goes is slow, and the answer never changes, so each is asked for once.
+  const places = new Map();
+  function found(kind, name, find) {
+    const key = kind + name;
+    if (!places.has(key)) places.set(key, find());
+    return places.get(key);
+  }
+  return { program, at: name => found('u:', name, () => gl.getUniformLocation(program, name)),
+    attributeAt: name => found('a:', name, () => gl.getAttribLocation(program, name)) };
 }
 
 // Find the lamps in the mesh, so that every type of car lights up in the right places.
@@ -327,17 +335,17 @@ function createReplayCar(model) {
   gl.enable(gl.BLEND);
   gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
-  function attribute(program, name, size, type, normalized, stride, offset) {
-    const location = gl.getAttribLocation(program, name);
+  function attribute(shader, name, size, type, normalized, stride, offset) {
+    const location = shader.attributeAt(name);
     gl.enableVertexAttribArray(location);
     gl.vertexAttribPointer(location, size, type, normalized, stride, offset);
   }
   function drawMesh(mesh, center, mirror, steer, spin) {
     gl.bindBuffer(gl.ARRAY_BUFFER, mesh.vertices);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.indices);
-    attribute(car.program, 'position', 3, gl.SHORT, false, 10, 0);
-    attribute(car.program, 'normal', 3, gl.BYTE, true, 10, 6);
-    attribute(car.program, 'material', 1, gl.UNSIGNED_BYTE, false, 10, 9);
+    attribute(car, 'position', 3, gl.SHORT, false, 10, 0);
+    attribute(car, 'normal', 3, gl.BYTE, true, 10, 6);
+    attribute(car, 'material', 1, gl.UNSIGNED_BYTE, false, 10, 9);
     gl.uniform3fv(car.at('center'), center);
     gl.uniform1f(car.at('mirror'), mirror);
     gl.uniform2f(car.at('steer'), Math.cos(steer), Math.sin(steer));
@@ -370,7 +378,7 @@ function createReplayCar(model) {
     gl.useProgram(halo.program);
     gl.uniform4fv(halo.at('projection'), projection);
     gl.bindBuffer(gl.ARRAY_BUFFER, square);
-    attribute(halo.program, 'corner', 2, gl.FLOAT, false, 8, 0);
+    attribute(halo, 'corner', 2, gl.FLOAT, false, 8, 0);
     gl.depthMask(false);
     for (const [place, end, radius, color, strength] of [[lamps.head, 1, .30, [1, .95, .82], .95], [lamps.tail, -1, .20, [1, .16, .10], .8]]) {
       for (const side of [-1, 1]) {
@@ -402,9 +410,9 @@ function createReplayCar(model) {
     gl.uniform4fv(smokeProgram.at('tail'), tail);
     gl.bindBuffer(gl.ARRAY_BUFFER, smokeVertices);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.DYNAMIC_DRAW);
-    attribute(smokeProgram.program, 'cloud', 4, gl.FLOAT, false, 36, 0);
-    attribute(smokeProgram.program, 'look', 4, gl.FLOAT, false, 36, 16);
-    attribute(smokeProgram.program, 'tint', 1, gl.FLOAT, false, 36, 32);
+    attribute(smokeProgram, 'cloud', 4, gl.FLOAT, false, 36, 0);
+    attribute(smokeProgram, 'look', 4, gl.FLOAT, false, 36, 16);
+    attribute(smokeProgram, 'tint', 1, gl.FLOAT, false, 36, 32);
     // The car hides smoke behind it, while overlapping clouds blend with each other.
     gl.depthMask(false);
     gl.drawArrays(gl.TRIANGLES, 0, smoke.length * 6);
@@ -434,7 +442,7 @@ function createReplayCar(model) {
       gl.uniform3fv(beam.at('headlamp'), lamps.head);
       gl.uniform3fv(beam.at('taillamp'), lamps.tail);
       gl.bindBuffer(gl.ARRAY_BUFFER, beamGround);
-      attribute(beam.program, 'corner', 2, gl.FLOAT, false, 8, 0);
+      attribute(beam, 'corner', 2, gl.FLOAT, false, 8, 0);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       ctx.save();
       ctx.globalCompositeOperation = 'color-dodge';
@@ -474,7 +482,7 @@ function createReplayCar(model) {
       gl.useProgram(shadow.program);
       gl.depthMask(false);
       gl.bindBuffer(gl.ARRAY_BUFFER, ground);
-      attribute(shadow.program, 'corner', 2, gl.FLOAT, false, 8, 0);
+      attribute(shadow, 'corner', 2, gl.FLOAT, false, 8, 0);
       gl.uniform2f(shadow.at('offset'), -sun[0] * .13, -sun[2] * .13);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       gl.depthMask(true);
