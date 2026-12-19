@@ -143,7 +143,6 @@ function createReplayGarage(course, kind) {
   const M = 4.4,
     K = 6.1 / M,
     h = 2.55 * M,
-    H = h * K,
     depth = { front: 8.5, sofa: 8, car: 13.5, bike: 8.5 };
   const xs = course.points.map(p => p.x).filter(Number.isFinite),
     zs = course.points.map(p => p.z).filter(Number.isFinite);
@@ -991,10 +990,7 @@ function createReplayGarage(course, kind) {
     soft(x + .6, 3.6, z, 2.5, 1.05, 1.15, .5, style.tank, { gloss: .95, n: 7 });
     soft(x - 1.6, 3.4, z, 2.7, .42, .95, .2, '#5a3820', { gloss: .25 });
     soft(x - .1, 1.5, z, 2, 1.15, 1.25, .3, '#4b4d4e', { gloss: .6 });
-    for (const [a, b] of [
-      [.35, 2.65],
-      [-.45, 2.65],
-    ])
+    for (const a of [.35, -.45])
       for (let i = 0; i < 5; i++) box(x + a, 2.05 + i * .17, z, .85, .07, .95, '#6f7170', { gloss: .7 });
     tube([x + .6, 2.1, z + .6], [x + .9, 1, z + .75], .12, '#c9c2b0', { gloss: 1 });
     tube([x + .9, 1, z + .75], [x - 3.5, 1.15, z + .75], .15, '#c9c2b0', { r1: .22, gloss: 1 });
