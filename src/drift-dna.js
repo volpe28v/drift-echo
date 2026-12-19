@@ -1909,7 +1909,6 @@ function createAnalyzedDriveReplay(frames) {
     if (!entry.sample) return;
     const sprite = entry.capturePosition ? captureSprite(grab(640, source), entry.capturePosition, time, track) : null;
     const sample = { ...entry.sample, sprite, drift: angle };
-    if (course) sample.replayDirections = replayImageDirections(course, sample.t);
     if (entry.correction && sample.detectedRectangle && frontObservationIsAmbiguous(sample.angleObservation)) {
       sample.detectedRectangle = { ...sample.detectedRectangle, orientationCandidate: false };
     }

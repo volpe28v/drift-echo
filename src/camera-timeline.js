@@ -17,19 +17,19 @@ function trackingReading(track) {
 }
 
 function trackingVectors(track, crop) {
-  const sample = track?.samples.at(-1);
-  if (!sample || sample.t !== track.lastAnalyzedAt ||
-      (!sample.frontValid && !sample.travelValid && !sample.replayDirections)) return null;
-  // The arrows follow the car of the 3D course where there is one, which is steadier than the reading of one frame.
-  const replay = sample.replayDirections;
   const zoom = crop?.zoom ?? 1;
-  return {
-    x: (sample.x - (crop?.x ?? 0)) * zoom,
-    y: (sample.y - (crop?.y ?? 0)) * zoom,
-    length: (sample.apparentLength ?? track.shape.length) * zoom,
-    front: replay ? replay.front : sample.frontValid ? sample.heading : null,
-    travel: replay ? replay.travel : sample.travelValid ? sample.travel : null,
-  };
+  const inCrop = ({ x, y, length, front, travel }) =>
+    ({ x: (x - (crop?.x ?? 0)) * zoom, y: (y - (crop?.y ?? 0)) * zoom, length: length * zoom, front, travel });
+  // The arrows are those of the 3D car where the drive has a course: the reading of one frame shakes, and has frames
+  // without a car or without a way it points.
+  if (track?.replayCourse) {
+    const arrows = replayImageArrows(track.replayCourse, track.lastAnalyzedAt);
+    return arrows && inCrop(arrows);
+  }
+  const sample = track?.samples.at(-1);
+  if (!sample || sample.t !== track.lastAnalyzedAt || (!sample.frontValid && !sample.travelValid)) return null;
+  return inCrop({ x: sample.x, y: sample.y, length: sample.apparentLength ?? track.shape.length,
+    front: sample.frontValid ? sample.heading : null, travel: sample.travelValid ? sample.travel : null });
 }
 
 function createTrackingPlots(row, frames, duration) {

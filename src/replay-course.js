@@ -939,22 +939,27 @@ function replayPoseAt(course, time) {
     heading: mixReplayAngle(from.heading, to.heading, weight), stopped: from.stopped && to.stopped, gap: false };
 }
 
-// The way the car of a course points and the way it moves at a time, as directions in the picture the course was read
-// from. A car that stands still moves no way, and a car that was lost has neither.
-function replayImageDirections(course, time) {
+// The arrows that show the car of a course over the picture the course was read from: where the car is, how long it looks
+// there, and the ways it points and moves. A car that stands still moves no way, and a car that was lost has no arrows.
+function replayImageArrows(course, time) {
+  if (!Number.isFinite(time)) return null;
   const pose = replayPoseAt(course, time);
   if (pose.gap) return null;
   const { origin, carLength, projection } = course;
   const x = origin.x + pose.x * carLength, y = origin.y + pose.z * carLength;
-  const from = projection ? projection.toImage(x, y) : { x, y };
-  const direction = angle => {
-    if (!from || !Number.isFinite(angle)) return null;
-    const reach = carLength / 4;
+  const inPicture = (reach, angle) => {
     const tipX = x + Math.cos(angle) * reach, tipY = y + Math.sin(angle) * reach;
-    const tip = projection ? projection.toImage(tipX, tipY) : { x: tipX, y: tipY };
-    return tip ? Math.atan2(tip.y - from.y, tip.x - from.x) : null;
+    return projection ? projection.toImage(tipX, tipY) : { x: tipX, y: tipY };
   };
-  return { front: direction(pose.heading), travel: pose.stopped ? null : direction(pose.travel) };
+  const centre = inPicture(0, 0);
+  if (!centre) return null;
+  const direction = angle => {
+    const tip = Number.isFinite(angle) ? inPicture(carLength / 4, angle) : null;
+    return tip ? Math.atan2(tip.y - centre.y, tip.x - centre.x) : null;
+  };
+  const nose = inPicture(carLength / 2, pose.heading), tail = inPicture(-carLength / 2, pose.heading);
+  return { x: centre.x, y: centre.y, length: nose && tail ? Math.hypot(nose.x - tail.x, nose.y - tail.y) : carLength,
+    front: direction(pose.heading), travel: pose.stopped ? null : direction(pose.travel) };
 }
 
 function replaySteerAt(course, time) {

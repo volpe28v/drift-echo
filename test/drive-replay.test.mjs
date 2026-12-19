@@ -6,8 +6,8 @@ import { pageScripts, readPageScripts } from '../test-support/page-scripts.mjs';
 // Every script of the page but the one that runs the page itself. The texts are left out too, so that a label reads as
 // its name here.
 const source = readPageScripts(...pageScripts.filter(name => !['i18n.js', 'drift-dna.js'].includes(name)));
-const { summarizeDrive, driveSlides, paintDriveLine, createReplayCourse, replayPoseAt, replayImageDirections, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, replayLamps, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut, replayRoomAround, planReplayShots, replayBroadcastAt, replaySofaAt, createReplayWalker, replayChaserAt, aimedReplayCamera, replayGarageWalls, replayGarageStyles } = runInNewContext(
-  source + '\n({ summarizeDrive, driveSlides, paintDriveLine, createReplayCourse, replayPoseAt, replayImageDirections, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, replayLamps, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut, replayRoomAround, planReplayShots, replayBroadcastAt, replaySofaAt, createReplayWalker, replayChaserAt, aimedReplayCamera, replayGarageWalls, replayGarageStyles });',
+const { summarizeDrive, driveSlides, paintDriveLine, createReplayCourse, replayPoseAt, replayImageArrows, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, replayLamps, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut, replayRoomAround, planReplayShots, replayBroadcastAt, replaySofaAt, createReplayWalker, replayChaserAt, aimedReplayCamera, replayGarageWalls, replayGarageStyles } = runInNewContext(
+  source + '\n({ summarizeDrive, driveSlides, paintDriveLine, createReplayCourse, replayPoseAt, replayImageArrows, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, replayLamps, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut, replayRoomAround, planReplayShots, replayBroadcastAt, replaySofaAt, createReplayWalker, replayChaserAt, aimedReplayCamera, replayGarageWalls, replayGarageStyles });',
 );
 const car = { box: { x: 0, y: 0, w: 20, h: 10 }, shape: { length: 20, breadth: 10 }, heading: 0 };
 
@@ -1793,16 +1793,20 @@ test('the arrows over the video point the way the car of the 3D course points an
     projection: { toImage: (x, y) => ({ x: x / 3, y: y / 2 }) } };
   const pose = replayPoseAt(course, 1.01);
   const inPicture = angle => Math.atan2(Math.sin(angle) / 2, Math.cos(angle) / 3);
-  const arrows = replayImageDirections(course, 1.01);
+  const arrows = replayImageArrows(course, 1.01);
   assert.ok(Math.abs(arrows.front - inPicture(pose.heading)) < 1e-9);
   assert.ok(Math.abs(arrows.travel - inPicture(pose.travel)) < 1e-9);
   assert.ok(Math.abs(arrows.front - arrows.travel) > .2);
+  // The arrows start at the car, and are sized by how long the car looks in the picture.
+  assert.ok(Math.abs(arrows.x - (6 + pose.x * 2) / 3) < 1e-9 && Math.abs(arrows.y - 4 / 2) < 1e-9);
+  assert.ok(Math.abs(arrows.length - 2 * Math.hypot(Math.cos(pose.heading) / 3, Math.sin(pose.heading) / 2)) < 1e-9);
   // Without a projection the floor is the picture.
-  const flat = replayImageDirections({ ...course, projection: null }, 1.01);
+  const flat = replayImageArrows({ ...course, projection: null }, 1.01);
   assert.ok(Math.abs(flat.front - pose.heading) < 1e-9);
   // A car that stands still moves no way, and a car that was lost points no way.
   const parked = { ...course, points: course.points.map(point => ({ ...point, stopped: true })) };
-  assert.equal(replayImageDirections(parked, 1.01).travel, null);
-  assert.ok(Number.isFinite(replayImageDirections(parked, 1.01).front));
-  assert.equal(replayImageDirections(course, 9), null);
+  assert.equal(replayImageArrows(parked, 1.01).travel, null);
+  assert.ok(Number.isFinite(replayImageArrows(parked, 1.01).front));
+  assert.equal(replayImageArrows(course, 9), null);
+  assert.equal(replayImageArrows(course, undefined), null);
 });
