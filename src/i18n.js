@@ -147,6 +147,7 @@ const uiStrings = {
   readjust: ["設定を調整して作り直す", "Adjust settings and remake"],
   releases: ["更新履歴", "What's new"],
   olderReleases: ["過去の更新履歴", "Earlier releases"],
+  r020: ["ドリフト角の読み取りをなめらかにし、煙の出方が走りに合うようになりました。車載カメラの視点のカットを動画に差し込みます。タイトルは走ったラインを筆で描く演出になり、走行の分析に走行ラインと数字のまとめを加えました。", "Smoothed the drift-angle reading so the smoke follows the drive more closely. Videos now cut to views from the car's cameras. The opening draws the line you drove in ink, and the driving analysis adds the line of the drive and a summary in numbers."],
   r010: ["試作リリース。日本語・英語の切り替えに対応し、白煙の量の上限を従来の1.5倍にしました。", "Prototype release. Added Japanese and English language switching and raised the maximum white smoke amount by 50%."],
   r27: ["部屋が消えていく間に視点が真上へ移り、車体の残像で走ったコースを描く終了演出を追加しました。", "Added an outro that moves to an overhead view and reveals the course in car afterimages as the room fades away."],
   r26: ["タップやドラッグでの車体指定、ドリフト角の事前補正、完成動画の走行分析を追加しました。描画中は動画の下で演出を切り替えられ、完成後は設定を調整して作り直せます。", "Added tap and drag car selection, drift-angle correction, and driving analysis. You can switch effects while rendering and adjust settings after export."],
