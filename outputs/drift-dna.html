@@ -4670,7 +4670,10 @@ function captureIntroSprite(source, sprite, left, top) {
   }
 }
 
-function createIntroCard({ width, height }, car, wordmark) {
+// The opening shows the title beside the line the car drove, drawn in ink, when `drive` has it: the 3D course, how far
+// the car slid at each of its points, and the widest angle it held. A drive without a course gets the car itself, cut
+// from the video, which is only as sharp as the car was large in the picture.
+function createIntroCard({ width, height }, car, wordmark, drive = null) {
   const card = document.createElement('canvas');
   card.width = width;
   card.height = height;
@@ -4712,6 +4715,70 @@ function createIntroCard({ width, height }, car, wordmark) {
     w: Math.min(width * (portrait ? .70 : .43), height * .45 * sprite.w / sprite.h),
   } : null;
   if (subject) subject.h = subject.w * sprite.h / sprite.w;
+
+  const titleX = width * (portrait ? .10 : .075), titleY = height * (portrait ? .23 : .38);
+  const titleWidth = Math.min(width * (portrait ? .80 : .43), height * .86);
+  const line = drive?.course.points.length > 1 ? (() => {
+    const { points } = drive.course;
+    let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+    for (const { x, z } of points) {
+      left = Math.min(left, x);
+      right = Math.max(right, x);
+      top = Math.min(top, z);
+      bottom = Math.max(bottom, z);
+    }
+    // Beside the title on a wide picture, under it on a tall one.
+    const area = portrait ? { x: width * .09, y: height * .47, w: width * .82, h: height * .43 }
+      : { x: width * .52, y: height * .13, w: width * .41, h: height * .74 };
+    const scale = Math.min(area.w / Math.max(1, right - left), area.h / Math.max(1, bottom - top));
+    return points.map(({ x, z, t }, i) => ({
+      x: area.x + area.w / 2 + (x - (left + right) / 2) * scale, y: area.y + area.h / 2 + (z - (top + bottom) / 2) * scale,
+      // The brush presses harder where the car slid further.
+      press: Math.max(0, Math.min(1, (Math.abs(drive.slides[i] ?? 0) - 20) / 60)),
+      lifted: i === 0 || t - points[i - 1].t > .45,
+    }));
+  })() : null;
+
+  // Each stroke is opaque, so that the short stretches it is made of do not show where they overlap: first the pale
+  // edges of the brush, then the line itself, and the hardest pressed stretches on top.
+  function paintLine(elapsed) {
+    const shown = Math.ceil(line.length * introEase(elapsed, 0, 760));
+    ctx.save();
+    ctx.lineCap = ctx.lineJoin = 'round';
+    const passes = [
+      { side: -.62, thickness: .34, color: '#b9bfb4' }, { side: .66, thickness: .26, color: '#c6c9bd' },
+      { side: 0, thickness: 1, color: '#74827e', pressed: false }, { side: 0, thickness: 1, color: ink, pressed: true },
+    ];
+    for (const { side, thickness, color, pressed } of passes) {
+      ctx.strokeStyle = color;
+      for (let i = 1; i < shown; i++) {
+        const { x, y, press, lifted } = line[i];
+        if (lifted || (pressed !== undefined && (press > .4) !== pressed)) continue;
+        const breadth = size * (.004 + .013 * press);
+        const dx = x - line[i - 1].x, dy = y - line[i - 1].y, reach = Math.hypot(dx, dy) || 1;
+        const offX = -dy / reach * breadth * side, offY = dx / reach * breadth * side;
+        ctx.lineWidth = Math.max(1, breadth * thickness);
+        ctx.beginPath();
+        ctx.moveTo(line[i - 1].x + offX, line[i - 1].y + offY);
+        ctx.lineTo(x + offX, y + offY);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  function paintPeak() {
+    if (!Number.isFinite(drive.peak)) return;
+    const fontSize = size * .044;
+    ctx.save();
+    ctx.font = `700 ${fontSize}px Georgia, "Times New Roman", serif`;
+    ctx.fillStyle = '#8e382f';
+    ctx.textBaseline = 'top';
+    ctx.textAlign = 'left';
+    const titleHeight = wordmark ? titleWidth * wordmark.height / wordmark.width : fontSize * 4.4;
+    ctx.fillText(`MAX ${Math.round(drive.peak)}°`, titleX + titleWidth * .06, titleY + titleHeight + fontSize * .35);
+    ctx.restore();
+  }
 
   function paintInk(elapsed) {
     const progress = introEase(elapsed, 0, 560);
@@ -4758,9 +4825,7 @@ function createIntroCard({ width, height }, car, wordmark) {
 
   function paintTitle() {
     if (wordmark) {
-      const logoWidth = Math.min(width * (portrait ? .80 : .43), height * .86);
-      ctx.drawImage(wordmark, width * (portrait ? .10 : .075), height * (portrait ? .23 : .38),
-        logoWidth, logoWidth * wordmark.height / wordmark.width);
+      ctx.drawImage(wordmark, titleX, titleY, titleWidth, titleWidth * wordmark.height / wordmark.width);
       return;
     }
     const fontSize = Math.min(width * (portrait ? .205 : .136), height * (portrait ? .19 : .28));
@@ -4790,6 +4855,12 @@ function createIntroCard({ width, height }, car, wordmark) {
       if (texture) {
         ctx.fillStyle = texture;
         ctx.fillRect(0, 0, width, height);
+      }
+      if (line) {
+        paintLine(elapsed);
+        paintTitle();
+        paintPeak();
+        return;
       }
       paintInk(elapsed);
       if (subject) paintSubject(subject, elapsed);
@@ -12816,9 +12887,13 @@ function appendIntro(canvas, intro, animate = animateFrames) {
 }
 
 function prepareOutputIntro(canvas) {
-  const intro = createIntroCard(canvas, selectedCar, cardWordmark);
+  const course = driveTrack?.replayCourse;
+  const numbers = course && summarizeDrive(course);
+  const intro = createIntroCard(canvas, selectedCar, cardWordmark,
+    numbers && { course, slides: driveSlides(course), peak: numbers.peak });
   introOverlay = { card: intro.card, start: null, duration: 1000 };
-  intro.paint(0);
+  // The still shown before the video plays is the finished opening, with the whole line drawn.
+  intro.paint(introDuration);
 
   // Show the opening even on devices that defer decoding until playback starts.
   const poster = document.createElement('canvas');
@@ -12834,6 +12909,7 @@ function prepareOutputIntro(canvas) {
   } finally {
     releaseCanvas(poster);
   }
+  intro.paint(0);
   return intro;
 }
 

@@ -2798,6 +2798,56 @@ test('the first frame shows the banner wordmark and the car cutout while the ink
   }
 });
 
+test('the opening draws the line the car drove in ink, pressed harder where it slid, in place of the car', () => {
+  const images = [], letters = [], strokes = [];
+  const gradient = { addColorStop() {} };
+  function createCanvas() {
+    let from;
+    const ctx = {
+      createRadialGradient: () => gradient, createLinearGradient: () => gradient, createPattern: () => null,
+      save() {}, restore() {}, beginPath() {}, rect() {}, clip() {}, bezierCurveTo() {}, stroke() {},
+      translate() {}, rotate() {}, fillRect() {},
+      moveTo(x, y) { from = [x, y]; },
+      lineTo(x, y) { strokes.push({ from, to: [x, y], width: this.lineWidth, color: this.strokeStyle }); },
+      drawImage(image) { images.push(image); },
+      fillText(text, x, y) { letters.push({ text, x, y }); },
+    };
+    return { getContext: () => ctx };
+  }
+  const createIntroCard = runInContext(introCardSource + '\ncreateIntroCard', createContext({
+    document: { createElement: createCanvas },
+  }));
+  const sprite = { w: 64, h: 40, canvas: { width: 64, height: 40 } };
+  const wordmark = { width: 860, height: 234 };
+  // A straight run of three seconds: no slide in the first half, 70 degrees in the second.
+  const points = Array.from({ length: 91 }, (_, i) => ({ t: i / 30, x: i / 10, z: 0 }));
+  const slides = points.map(({ t }) => t < 1.5 ? 0 : 70);
+  for (const [width, height] of [[1280, 720], [720, 1280]]) {
+    const intro = createIntroCard({ width, height }, { sprite, heading: .5 }, wordmark, { course: { points }, slides, peak: 87.6 });
+    intro.paint(0);
+    assert.equal(strokes.length, 0);
+    assert.deepEqual(images.splice(0), [wordmark]);
+    assert.deepEqual(letters.splice(0).map(letter => letter.text), ['MAX 88°']);
+    intro.paint(450);
+    const partly = strokes.splice(0);
+    assert.ok(partly.length > 0);
+    intro.paint(900);
+    const whole = strokes.splice(0);
+    assert.ok(whole.length > partly.length);
+    assert.ok(whole.every(({ from, to }) => [from, to].every(([x, y]) => x >= 0 && x <= width && y >= 0 && y <= height)));
+    // The line itself is drawn once for each stretch, wider where the car slid, and those stretches come last.
+    const body = whole.filter(stroke => stroke.width === Math.max(...whole.map(other => other.width)));
+    assert.equal(body.length, 46);
+    assert.ok(body.every(stroke => stroke.color === gradient) && whole.at(-1).color === gradient);
+    const left = whole.filter(({ to }) => to[0] < Math.min(...body.map(stroke => stroke.from[0])));
+    assert.ok(left.length > 0 && left.every(stroke => stroke.width < body[0].width / 2));
+    // The car cut from the video is not drawn at any moment.
+    assert.deepEqual(images.splice(0), [wordmark, wordmark]);
+    const [{ x, y }] = letters.splice(0);
+    assert.ok(x > 0 && x < width / 2 && y > 0 && y < height);
+  }
+});
+
 test('the opening car uses a bounded crop of the original video with the selection mask', () => {
   const operations = [];
   const ctx = {

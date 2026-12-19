@@ -2724,9 +2724,13 @@ function appendIntro(canvas, intro, animate = animateFrames) {
 }
 
 function prepareOutputIntro(canvas) {
-  const intro = createIntroCard(canvas, selectedCar, cardWordmark);
+  const course = driveTrack?.replayCourse;
+  const numbers = course && summarizeDrive(course);
+  const intro = createIntroCard(canvas, selectedCar, cardWordmark,
+    numbers && { course, slides: driveSlides(course), peak: numbers.peak });
   introOverlay = { card: intro.card, start: null, duration: 1000 };
-  intro.paint(0);
+  // The still shown before the video plays is the finished opening, with the whole line drawn.
+  intro.paint(introDuration);
 
   // Show the opening even on devices that defer decoding until playback starts.
   const poster = document.createElement('canvas');
@@ -2742,6 +2746,7 @@ function prepareOutputIntro(canvas) {
   } finally {
     releaseCanvas(poster);
   }
+  intro.paint(0);
   return intro;
 }
 
