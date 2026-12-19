@@ -323,7 +323,7 @@ function paintTrackingRectangle(ctx, rectangle, scaleX, scaleY) {
 }
 
 // `settled` draws the directions as the analysis left them, where it changed what was first read.
-function paintTrackingVectors(ctx, vectors, scaleX, scaleY, settled = false) {
+function paintTrackingVectors(ctx, vectors, scaleX, scaleY) {
   if (!vectors || !scaleX || !scaleY) return;
   const x = vectors.x * scaleX, y = vectors.y * scaleY;
   const size = Math.max(20, Math.min(110, vectors.length * Math.min(scaleX, scaleY)));
@@ -352,10 +352,9 @@ function paintTrackingVectors(ctx, vectors, scaleX, scaleY, settled = false) {
     ctx.strokeStyle = color;
     ctx.stroke();
   }
-  const shown = (settled && vectors.corrected) || {};
   // The travel arrow extends past the front arrow when both point the same way.
-  paintArrow(shown.travel ?? vectors.travel, size * 1.25, '#1676d2');
-  paintArrow(shown.front ?? vectors.front, size * .85, '#de7517');
+  paintArrow(vectors.travel, size * 1.25, '#1676d2');
+  paintArrow(vectors.front, size * .85, '#de7517');
   ctx.restore();
 }
 
@@ -1459,7 +1458,7 @@ function paintOutputDirections(directions) {
   }
   outputVectorContext.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
   outputVectorContext.clearRect(0, 0, width, height);
-  paintTrackingVectors(outputVectorContext, directions, width / outputVideo.videoWidth, height / outputVideo.videoHeight, true);
+  paintTrackingVectors(outputVectorContext, directions, width / outputVideo.videoWidth, height / outputVideo.videoHeight);
 }
 
 function queueOutputVectorFrame() {
@@ -1881,19 +1880,6 @@ $('replayRealColor').onchange = event => {
   return saveReplayChoice({ replayRealColor: event.target.checked });
 };
 
-function correctedImageDirections(correction, observation, projection) {
-  if (!correction || !observation || correction.angle === null) return null;
-  const origin = projection?.toImage(observation.x, observation.y);
-  function imageDirection(degrees) {
-    const angle = degrees * Math.PI / 180;
-    if (!projection) return angle;
-    const distance = observation.length / 4;
-    const tip = projection.toImage(observation.x + Math.cos(angle) * distance, observation.y + Math.sin(angle) * distance);
-    return origin && tip ? Math.atan2(tip.y - origin.y, tip.x - origin.x) : null;
-  }
-  return { front: imageDirection(correction.heading), travel: imageDirection(correction.travel) };
-}
-
 function createAnalyzedDriveReplay(frames) {
   const track = createDriveTrack();
   const cached = cachedDriveAnalysis?.frames === frames ? cachedDriveAnalysis : null;
@@ -1923,11 +1909,9 @@ function createAnalyzedDriveReplay(frames) {
     if (!entry.sample) return;
     const sprite = entry.capturePosition ? captureSprite(grab(640, source), entry.capturePosition, time, track) : null;
     const sample = { ...entry.sample, sprite, drift: angle };
-    if (entry.correction) {
-      sample.correctedDirections = correctedImageDirections(entry.correction, sample.angleObservation, groundProjection);
-      if (sample.detectedRectangle && frontObservationIsAmbiguous(sample.angleObservation)) {
-        sample.detectedRectangle = { ...sample.detectedRectangle, orientationCandidate: false };
-      }
+    if (course) sample.replayDirections = replayImageDirections(course, sample.t);
+    if (entry.correction && sample.detectedRectangle && frontObservationIsAmbiguous(sample.angleObservation)) {
+      sample.detectedRectangle = { ...sample.detectedRectangle, orientationCandidate: false };
     }
     track.samples.push(sample);
     updateCarEffects(track, sample);

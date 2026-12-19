@@ -936,7 +936,25 @@ function replayPoseAt(course, time) {
     distance: from.distance + (to.distance - from.distance) * weight,
     roll: from.roll + (to.roll - from.roll) * weight,
     pitch: from.pitch + (to.pitch - from.pitch) * weight,
-    heading: mixReplayAngle(from.heading, to.heading, weight), gap: false };
+    heading: mixReplayAngle(from.heading, to.heading, weight), stopped: from.stopped && to.stopped, gap: false };
+}
+
+// The way the car of a course points and the way it moves at a time, as directions in the picture the course was read
+// from. A car that stands still moves no way, and a car that was lost has neither.
+function replayImageDirections(course, time) {
+  const pose = replayPoseAt(course, time);
+  if (pose.gap) return null;
+  const { origin, carLength, projection } = course;
+  const x = origin.x + pose.x * carLength, y = origin.y + pose.z * carLength;
+  const from = projection ? projection.toImage(x, y) : { x, y };
+  const direction = angle => {
+    if (!from || !Number.isFinite(angle)) return null;
+    const reach = carLength / 4;
+    const tipX = x + Math.cos(angle) * reach, tipY = y + Math.sin(angle) * reach;
+    const tip = projection ? projection.toImage(tipX, tipY) : { x: tipX, y: tipY };
+    return tip ? Math.atan2(tip.y - from.y, tip.x - from.x) : null;
+  };
+  return { front: direction(pose.heading), travel: pose.stopped ? null : direction(pose.travel) };
 }
 
 function replaySteerAt(course, time) {

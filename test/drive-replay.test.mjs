@@ -6,8 +6,8 @@ import { pageScripts, readPageScripts } from '../test-support/page-scripts.mjs';
 // Every script of the page but the one that runs the page itself. The texts are left out too, so that a label reads as
 // its name here.
 const source = readPageScripts(...pageScripts.filter(name => !['i18n.js', 'drift-dna.js'].includes(name)));
-const { summarizeDrive, driveSlides, paintDriveLine, createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, replayLamps, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut, replayRoomAround, planReplayShots, replayBroadcastAt, replaySofaAt, createReplayWalker, replayChaserAt, aimedReplayCamera, replayGarageWalls, replayGarageStyles } = runInNewContext(
-  source + '\n({ summarizeDrive, driveSlides, paintDriveLine, createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, replayLamps, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut, replayRoomAround, planReplayShots, replayBroadcastAt, replaySofaAt, createReplayWalker, replayChaserAt, aimedReplayCamera, replayGarageWalls, replayGarageStyles });',
+const { summarizeDrive, driveSlides, paintDriveLine, createReplayCourse, replayPoseAt, replayImageDirections, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, replayLamps, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut, replayRoomAround, planReplayShots, replayBroadcastAt, replaySofaAt, createReplayWalker, replayChaserAt, aimedReplayCamera, replayGarageWalls, replayGarageStyles } = runInNewContext(
+  source + '\n({ summarizeDrive, driveSlides, paintDriveLine, createReplayCourse, replayPoseAt, replayImageDirections, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, replayLamps, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut, replayRoomAround, planReplayShots, replayBroadcastAt, replaySofaAt, createReplayWalker, replayChaserAt, aimedReplayCamera, replayGarageWalls, replayGarageStyles });',
 );
 const car = { box: { x: 0, y: 0, w: 20, h: 10 }, shape: { length: 20, breadth: 10 }, heading: 0 };
 
@@ -1785,4 +1785,24 @@ test('the line of a drive fits its canvas, is darker where the car slid further,
   assert.equal(strokes.length - sketched, half);
   follow(3);
   assert.equal(strokes.length, 2 * sketched);
+});
+
+test('the arrows over the video point the way the car of the 3D course points and moves', () => {
+  // The picture is the floor seen with x stretched threefold and y twofold, so a direction on the floor turns with it.
+  const course = { ...slidingDrive(2, () => 30), origin: { x: 6, y: 4 }, carLength: 2,
+    projection: { toImage: (x, y) => ({ x: x / 3, y: y / 2 }) } };
+  const pose = replayPoseAt(course, 1.01);
+  const inPicture = angle => Math.atan2(Math.sin(angle) / 2, Math.cos(angle) / 3);
+  const arrows = replayImageDirections(course, 1.01);
+  assert.ok(Math.abs(arrows.front - inPicture(pose.heading)) < 1e-9);
+  assert.ok(Math.abs(arrows.travel - inPicture(pose.travel)) < 1e-9);
+  assert.ok(Math.abs(arrows.front - arrows.travel) > .2);
+  // Without a projection the floor is the picture.
+  const flat = replayImageDirections({ ...course, projection: null }, 1.01);
+  assert.ok(Math.abs(flat.front - pose.heading) < 1e-9);
+  // A car that stands still moves no way, and a car that was lost points no way.
+  const parked = { ...course, points: course.points.map(point => ({ ...point, stopped: true })) };
+  assert.equal(replayImageDirections(parked, 1.01).travel, null);
+  assert.ok(Number.isFinite(replayImageDirections(parked, 1.01).front));
+  assert.equal(replayImageDirections(course, 9), null);
 });

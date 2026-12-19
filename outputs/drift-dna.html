@@ -4326,15 +4326,16 @@ function trackingReading(track) {
 function trackingVectors(track, crop) {
   const sample = track?.samples.at(-1);
   if (!sample || sample.t !== track.lastAnalyzedAt ||
-      (!sample.frontValid && !sample.travelValid && !sample.correctedDirections)) return null;
+      (!sample.frontValid && !sample.travelValid && !sample.replayDirections)) return null;
+  // The arrows follow the car of the 3D course where there is one, which is steadier than the reading of one frame.
+  const replay = sample.replayDirections;
   const zoom = crop?.zoom ?? 1;
   return {
     x: (sample.x - (crop?.x ?? 0)) * zoom,
     y: (sample.y - (crop?.y ?? 0)) * zoom,
     length: (sample.apparentLength ?? track.shape.length) * zoom,
-    front: sample.frontValid ? sample.heading : null,
-    travel: sample.travelValid ? sample.travel : null,
-    corrected: sample.correctedDirections,
+    front: replay ? replay.front : sample.frontValid ? sample.heading : null,
+    travel: replay ? replay.travel : sample.travelValid ? sample.travel : null,
   };
 }
 
@@ -8768,7 +8769,25 @@ function replayPoseAt(course, time) {
     distance: from.distance + (to.distance - from.distance) * weight,
     roll: from.roll + (to.roll - from.roll) * weight,
     pitch: from.pitch + (to.pitch - from.pitch) * weight,
-    heading: mixReplayAngle(from.heading, to.heading, weight), gap: false };
+    heading: mixReplayAngle(from.heading, to.heading, weight), stopped: from.stopped && to.stopped, gap: false };
+}
+
+// The way the car of a course points and the way it moves at a time, as directions in the picture the course was read
+// from. A car that stands still moves no way, and a car that was lost has neither.
+function replayImageDirections(course, time) {
+  const pose = replayPoseAt(course, time);
+  if (pose.gap) return null;
+  const { origin, carLength, projection } = course;
+  const x = origin.x + pose.x * carLength, y = origin.y + pose.z * carLength;
+  const from = projection ? projection.toImage(x, y) : { x, y };
+  const direction = angle => {
+    if (!from || !Number.isFinite(angle)) return null;
+    const reach = carLength / 4;
+    const tipX = x + Math.cos(angle) * reach, tipY = y + Math.sin(angle) * reach;
+    const tip = projection ? projection.toImage(tipX, tipY) : { x: tipX, y: tipY };
+    return tip ? Math.atan2(tip.y - from.y, tip.x - from.x) : null;
+  };
+  return { front: direction(pose.heading), travel: pose.stopped ? null : direction(pose.travel) };
 }
 
 function replaySteerAt(course, time) {
@@ -10352,7 +10371,7 @@ function paintTrackingRectangle(ctx, rectangle, scaleX, scaleY) {
 }
 
 // `settled` draws the directions as the analysis left them, where it changed what was first read.
-function paintTrackingVectors(ctx, vectors, scaleX, scaleY, settled = false) {
+function paintTrackingVectors(ctx, vectors, scaleX, scaleY) {
   if (!vectors || !scaleX || !scaleY) return;
   const x = vectors.x * scaleX, y = vectors.y * scaleY;
   const size = Math.max(20, Math.min(110, vectors.length * Math.min(scaleX, scaleY)));
@@ -10381,10 +10400,9 @@ function paintTrackingVectors(ctx, vectors, scaleX, scaleY, settled = false) {
     ctx.strokeStyle = color;
     ctx.stroke();
   }
-  const shown = (settled && vectors.corrected) || {};
   // The travel arrow extends past the front arrow when both point the same way.
-  paintArrow(shown.travel ?? vectors.travel, size * 1.25, '#1676d2');
-  paintArrow(shown.front ?? vectors.front, size * .85, '#de7517');
+  paintArrow(vectors.travel, size * 1.25, '#1676d2');
+  paintArrow(vectors.front, size * .85, '#de7517');
   ctx.restore();
 }
 
@@ -11488,7 +11506,7 @@ function paintOutputDirections(directions) {
   }
   outputVectorContext.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
   outputVectorContext.clearRect(0, 0, width, height);
-  paintTrackingVectors(outputVectorContext, directions, width / outputVideo.videoWidth, height / outputVideo.videoHeight, true);
+  paintTrackingVectors(outputVectorContext, directions, width / outputVideo.videoWidth, height / outputVideo.videoHeight);
 }
 
 function queueOutputVectorFrame() {
@@ -11910,19 +11928,6 @@ $('replayRealColor').onchange = event => {
   return saveReplayChoice({ replayRealColor: event.target.checked });
 };
 
-function correctedImageDirections(correction, observation, projection) {
-  if (!correction || !observation || correction.angle === null) return null;
-  const origin = projection?.toImage(observation.x, observation.y);
-  function imageDirection(degrees) {
-    const angle = degrees * Math.PI / 180;
-    if (!projection) return angle;
-    const distance = observation.length / 4;
-    const tip = projection.toImage(observation.x + Math.cos(angle) * distance, observation.y + Math.sin(angle) * distance);
-    return origin && tip ? Math.atan2(tip.y - origin.y, tip.x - origin.x) : null;
-  }
-  return { front: imageDirection(correction.heading), travel: imageDirection(correction.travel) };
-}
-
 function createAnalyzedDriveReplay(frames) {
   const track = createDriveTrack();
   const cached = cachedDriveAnalysis?.frames === frames ? cachedDriveAnalysis : null;
@@ -11952,11 +11957,9 @@ function createAnalyzedDriveReplay(frames) {
     if (!entry.sample) return;
     const sprite = entry.capturePosition ? captureSprite(grab(640, source), entry.capturePosition, time, track) : null;
     const sample = { ...entry.sample, sprite, drift: angle };
-    if (entry.correction) {
-      sample.correctedDirections = correctedImageDirections(entry.correction, sample.angleObservation, groundProjection);
-      if (sample.detectedRectangle && frontObservationIsAmbiguous(sample.angleObservation)) {
-        sample.detectedRectangle = { ...sample.detectedRectangle, orientationCandidate: false };
-      }
+    if (course) sample.replayDirections = replayImageDirections(course, sample.t);
+    if (entry.correction && sample.detectedRectangle && frontObservationIsAmbiguous(sample.angleObservation)) {
+      sample.detectedRectangle = { ...sample.detectedRectangle, orientationCandidate: false };
     }
     track.samples.push(sample);
     updateCarEffects(track, sample);

@@ -545,7 +545,9 @@ test('fast analysis skips duplicate decoded frames and replays corrected observa
   const sync = timeline.mountReplay(output, value => { directions = value; });
   output.child.open = true;
   sync(measured.at(-1).sample.t);
-  assert.ok(Number.isFinite(directions.corrected.front) && Number.isFinite(directions.corrected.travel));
+  // The arrows are the 3D course's, not the reading of the one frame.
+  assert.ok(Number.isFinite(directions.front) && Number.isFinite(directions.travel));
+  assert.equal(directions.front, app.track().samples[measured.at(-1).sample.index].replayDirections.front);
   const rendered = app.track().samples;
   assert.equal(rendered.length, [...analysis.values()].filter(entry => entry.sample).length);
   assert.ok(measured.some(({ sample, correction }) => readings.get(sample.t)?.reference !== correction.angle));
@@ -2503,7 +2505,7 @@ test('the completed replay draws the arrows at the current crop, and only while 
   assert.equal(directions, undefined);
   output.child.open = true;
   sync(0);
-  assert.deepEqual({ ...directions }, { x: 20, y: 10, length: 60, front: 1, travel: .5, corrected: undefined });
+  assert.deepEqual({ ...directions }, { x: 20, y: 10, length: 60, front: 1, travel: .5 });
   sync(.5);
   assert.equal(directions, null);
 });
