@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { readPageScripts } from '../test-support/page-scripts.mjs';
 import { createContext, runInContext } from 'node:vm';
 
 const width = 640;
@@ -19,14 +20,18 @@ const perspectiveSource = readFileSync(new URL('../src/perspective.js', import.m
 const selectionSource = readFileSync(new URL('../src/car-selection.js', import.meta.url), 'utf8');
 const videoSourceScript = readFileSync(new URL('../src/video-source.js', import.meta.url), 'utf8');
 const driftAnalysisSource = readFileSync(new URL('../src/drift-analysis.js', import.meta.url), 'utf8');
+const carRotationSource = readFileSync(new URL('../src/car-rotation.js', import.meta.url), 'utf8');
 const i18nSource = readFileSync(new URL('../src/i18n.js', import.meta.url), 'utf8');
+const replayFloorSource = readFileSync(new URL('../src/replay-floor.js', import.meta.url), 'utf8');
+const driveReplaySource = readPageScripts('replay-car-model.js', 'replay-car-types.js', 'replay-garage.js', 'replay-watch.js', 'replay-course.js', 'replay-view.js', 'drive-summary.js', 'drive-replay.js', 'replay-fullscreen.js');
+const replayCutsSource = readFileSync(new URL('../src/replay-cuts.js', import.meta.url), 'utf8');
 const cameraTimelineSource = readFileSync(new URL('../src/camera-timeline.js', import.meta.url), 'utf8');
 const introCardSource = readFileSync(new URL('../src/intro-card.js', import.meta.url), 'utf8');
 const editHistorySource = readFileSync(new URL('../src/edit-history.js', import.meta.url), 'utf8');
 const appSource = readFileSync(new URL('../src/drift-dna.js', import.meta.url), 'utf8');
 
 function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSource, mockEditHistory, onCanvasDraw,
-  navigator = {}, localStorage } = {}) {
+  navigator = {}, localStorage, address = '?3d' } = {}) {
   const video = {
     videoWidth: width, videoHeight: height, duration: 20, currentTime: 0, ended: false,
     addEventListener() {}, pause() {},
@@ -59,18 +64,22 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
       };
       return { width: 300, height: 150, marks, lineStyles, strokeColors, highlightColors, points, getContext: () => plot };
     }
-    const angle = createAnglePlot(), originalAngle = createAnglePlot();
-    const travelDirection = createAnglePlot(), frontDirection = createAnglePlot();
-    const parts = { '.trackingValue': value, '.detectionPlot': detection, '.anglePlot': angle, '.rawAnglePlot': originalAngle,
-      '.directionPlots': { hidden: true }, '.travelDirectionPlot': travelDirection, '.frontDirectionPlot': frontDirection,
-      '.rawAnglePanel': { hidden: true }, '.correctedAngleLabel': { hidden: true }, '.previousAngleKey': { hidden: true },
-      '.angleChanges': { hidden: true }, '.angleChangedCount': {}, '.angleInferredCount': {} };
+    const angle = createAnglePlot();
+    const parts = { '.trackingValue': value, '.detectionPlot': detection, '.anglePlot': angle };
+    // The line the car drove counts the times it is drawn.
+    const linePlot = { width: 0, height: 0, paints: 0, getContext: () => new Proxy({ clearRect() { linePlot.paints++; } },
+      { get: (target, key) => target[key] ?? (() => {}), set: () => true }) };
+    const summaryParts = { '.driveLinePlot': linePlot };
+    const summary = {
+      hidden: true,
+      querySelector: selector => summaryParts[selector] ??= { textContent: '', hidden: false, style: {} },
+    };
     const trackingRow = { querySelector: selector => parts[selector] };
     const trackingTime = { textContent: '' };
     const trackingPanel = {
       hidden: true,
       querySelector(selector) { return selector === '.trackingCar' ? trackingRow : trackingTime; },
-      querySelectorAll: () => [detection, originalAngle, angle, travelDirection, frontDirection],
+      querySelectorAll: () => [detection, angle],
     };
     return {
       hidden: true,
@@ -88,6 +97,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
         if (selector === '.trackingTimeline') return trackingPanel;
         if (selector === '.trackingTime') return trackingTime;
         if (selector === '.trackingValue') return value;
+        if (selector === '.driveSummary') return summary;
         if (!timelineParts.has(selector)) {
           timelineParts.set(selector, { textContent: '' });
         }
@@ -133,8 +143,9 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
   const element = id => elements[id] ??= {
     ...(id === 'video' ? video : id === 'overlay' ? createCanvas() :
       id === 'outputVectors' ? createCanvas() : id === 'cameraTimeline' ? timelineSection : id === 'outputDiagnostics' ? outputDiagnostics : {}),
-    checked: id === 'autoZoom' ? autoZoom : id !== 'showTrackingRectangle', value: values[id], max: limits[id],
+    checked: id === 'autoZoom' ? autoZoom : id !== 'replayRealColor', value: values[id], max: limits[id],
     selectedOptions: [{ label: '煙' }],
+    dataset: {},
     style: id === 'cameraTimeline' ? timelineSection.style : { setProperty(name, value) { this[name] = value; } },
     classList: { add() {}, remove() {}, toggle() {} },
     scrollIntoView() { scrollTargets.push(id); },
@@ -157,6 +168,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
   const context = createContext({
     document: {
       documentElement: { lang: 'ja' },
+      addEventListener() {},
       getElementById: element,
       querySelectorAll(selector) {
         const name = selector.slice(1, -1);
@@ -167,7 +179,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
         return createCanvas();
       },
     },
-    window: { localStorage, innerHeight: height * 2, addEventListener(type, listener) { windowEvents.set(type, listener); } },
+    window: { localStorage, location: { search: address }, innerHeight: height * 2, addEventListener(type, listener) { windowEvents.set(type, listener); } },
     ResizeObserver: class { observe() {} },
     ImageData: class {
       constructor(data, width, height) { Object.assign(this, { data, width, height }); }
@@ -229,8 +241,8 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
           exportInRealTime = previousFallback;
         }
       },
-      updateCameraWork, zoomCropAt, createDriveFrameRenderer, drawFollowers, drawStrobe,
-      startLiveCameraTimeline,
+      updateCameraWork, zoomCropAt, createDriveFrameRenderer, createFramePacer, drawFollowers, drawStrobe,
+      startLiveCameraTimeline, resetCameraTimeline, replayUnlocked,
       appendIntro, appendEndCard,
       setCardWordmark(mark) { cardWordmark = mark; },
       setIntro(card) { introOverlay = { card, duration: 1000 }; },
@@ -245,7 +257,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
     };
   `;
   runInContext([i18nSource, videoSourceScript, selectionSource, trackingSource, spriteSource, perspectiveSource, directorSource, driftAnalysisSource, cameraTimelineSource,
-    introCardSource, editHistorySource, 'Math.random = () => 0;', 'if (mockVideoSource) createVideoSource = () => mockVideoSource;',
+    introCardSource, editHistorySource, carRotationSource, replayFloorSource, driveReplaySource, replayCutsSource, 'Math.random = () => 0;', 'if (mockVideoSource) createVideoSource = () => mockVideoSource;',
     'if (mockEditHistory) createEditHistory = () => mockEditHistory;'].join('\n') + '\n' +
     appSource.replace(/\}\)\(\);\s*$/, hooks + '\n})();'), context);
   return { ...context.app, video: element('video'), overlay: element('overlay'), element, videoUrls,
@@ -343,9 +355,42 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   first.element('trailTab').onclick();
   first.element('trailLen').value = '4';
   first.element('autoZoom').checked = false;
+  first.element('onboardCuts').checked = false;
   const analyzed = await exportEdit(first, original);
   assert.equal(decodes, 1);
   assert.equal(backgrounds, 1);
+  assert.ok(saved.analysis && saved.background);
+  assert.equal(saved.effects.replayCarSizeChosen, false);
+  const size = first.element('replayCarSize');
+  size.value = '100';
+  size.oninput();
+  assert.equal(saved.effects.replayCarSizeChosen, false);
+  await size.onchange();
+  assert.equal(saved.effects.replayCarSize, 100);
+  assert.equal(saved.effects.replayCarSizeChosen, true);
+  size.value = '75';
+  size.oninput();
+  await size.onchange();
+  assert.equal(saved.effects.replayCarSize, 75);
+  const realColor = first.element('replayRealColor');
+  assert.equal(saved.effects.replayRealColor, false);
+  realColor.checked = true;
+  await realColor.onchange({ target: realColor });
+  assert.equal(saved.effects.replayRealColor, true);
+  const lights = first.element('replayCarLights');
+  assert.equal(saved.effects.replayCarLights, true);
+  lights.checked = false;
+  await lights.onchange({ target: lights });
+  assert.equal(saved.effects.replayCarLights, false);
+  const carType = first.element('replayCarType');
+  carType.value = 'yaris';
+  await carType.onchange({ target: carType });
+  assert.equal(saved.effects.replayCarType, 'yaris');
+  const surroundings = first.element('replayBackdrop');
+  assert.equal(saved.effects.replayBackdrop, 'loft');
+  surroundings.value = 'wood';
+  await surroundings.onchange({ target: surroundings });
+  assert.equal(saved.effects.replayBackdrop, 'wood');
   assert.ok(saved.analysis && saved.background);
 
   const replay = openApp();
@@ -360,12 +405,19 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   assert.equal(replay.element('visualMode').value, 'trail');
   assert.equal(replay.element('trailLen').value, '4');
   assert.equal(replay.element('autoZoom').checked, false);
+  assert.equal(replay.element('onboardCuts').checked, false);
+  assert.equal(replay.element('replayCarSize').value, '75');
+  assert.equal(replay.element('replayRealColor').checked, true);
+  assert.equal(replay.element('replayCarLights').checked, false);
+  assert.equal(replay.element('replayCarType').value, 'yaris');
+  assert.equal(replay.element('replayBackdrop').value, 'wood');
   assert.equal(replay.element('analyze').disabled, false);
   replay.element('strobeTab').onclick();
   const restored = await exportEdit(replay, renamed);
   assert.deepEqual(structuredClone([...restored]), structuredClone([...analyzed]));
   assert.equal(decodes, 1);
   assert.equal(backgrounds, 1);
+  assert.equal(replay.element('replayCarSizeValue').textContent, '75%');
 
   replay.element('adjustOutput').onclick();
   setTilt(replay, 32);
@@ -377,12 +429,77 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   replay.element('startFreshEdit').onclick();
   assert.equal(replay.selectionBox(), null);
   assert.equal(replay.element('visualMode').value, 'auto');
+  assert.equal(replay.element('replayCarSize').value, '100');
+  assert.equal(replay.element('replayRealColor').checked, false);
+  assert.equal(replay.element('replayCarLights').checked, true);
+  assert.equal(replay.element('replayCarType').value, 'sedan');
+  assert.equal(replay.element('replayBackdrop').value, 'loft');
   assert.equal(replay.element('analyze').disabled, true);
   chooseCar(replay);
   setTilt(replay, 32);
   await exportEdit(replay, replay.element('file').files[0]);
   assert.equal(decodes, 3);
   assert.equal(backgrounds, 1);
+
+  // Older edits hold only a size: 100% was the untouched default, anything else was chosen.
+  for (const [size, shown] of [[100, '自動 100%'], [80, '80%']]) {
+    delete saved.effects.replayCarSizeChosen;
+    saved.effects.replayCarSize = size;
+    await load(replay, 'renamed.mp4');
+    await replay.element('restoreEdit').onclick();
+    assert.equal(replay.element('replayCarSizeValue').textContent, shown);
+  }
+
+  delete saved.effects.replayCarSize;
+  delete saved.effects.onboardCuts;
+  delete saved.effects.replayRealColor;
+  delete saved.effects.replayCarLights;
+  delete saved.effects.replayCarType;
+  delete saved.effects.replayBackdrop;
+  await load(replay, 'renamed.mp4');
+  await replay.element('restoreEdit').onclick();
+  assert.equal(replay.element('replayCarSize').value, '100');
+  // An edit saved before the cuts existed gets them, as a new video does.
+  assert.equal(replay.element('onboardCuts').checked, true);
+  assert.equal(replay.element('replayRealColor').checked, false);
+  assert.equal(replay.element('replayCarLights').checked, true);
+  assert.equal(replay.element('replayBackdrop').value, 'loft');
+});
+
+test('an onboard cut replaces the source picture only while it lasts', () => {
+  const app = createApp({ autoZoom: false });
+  start(app);
+  const source = {}, painted = [];
+  const ctx = { canvas: { width, height }, save() {}, restore() {}, measureText: () => ({ width: 20 }), fillRect() {}, fillText() {},
+    drawImage(image) { if (image === source) painted.push('source'); } };
+  const cutaway = { paint(_ctx, time) {
+    if (time < 1 || time >= 2) return false;
+    painted.push('onboard');
+    return true;
+  } };
+  // The arrows belong to the car in the video, so none are kept for a frame the cut takes.
+  const arrows = [];
+  const timeline = { record(_time, _crop, _track, shown) { arrows.push(shown); } };
+  const renderer = app.createDriveFrameRenderer(timeline, cutaway);
+  for (const time of [.5, 1.5, 2.5]) renderer.paintRecording(ctx, renderer.prepare(time), { source });
+  assert.deepEqual(painted, ['source', 'onboard', 'source']);
+  assert.deepEqual(arrows, [true, false, true]);
+  const kept = app.startLiveCameraTimeline();
+  const track = { samples: [{ t: 0, x: 4, y: 5, heading: 1, travel: 1, frontValid: true, travelValid: true }], lastAnalyzedAt: 0,
+    shape: { length: 10 } };
+  kept.record(0, null, track, false);
+  track.samples.push({ ...track.samples[0], t: .1 });
+  track.lastAnalyzedAt = .1;
+  kept.record(.1, null, track);
+  kept.finish();
+  const shown = [];
+  const container = app.element('outputDiagnostics');
+  const sync = kept.mountReplay(container, directions => shown.push(directions));
+  container.child.open = true;
+  sync(0);
+  sync(.1);
+  assert.equal(shown[0], null);
+  assert.equal(shown[1].x, 4);
 });
 
 test('fast analysis skips duplicate decoded frames and replays corrected observations without retaining sprites', async () => {
@@ -401,8 +518,9 @@ test('fast analysis skips duplicate decoded frames and replays corrected observa
       assert.equal(app.element('drawingEffect').hidden, true);
       assert.equal(progressBar.value, 50);
       assert.equal(count, frameCount);
-      assert.equal(dimensions.width, Math.min(640, width));
-      assert.equal(dimensions.height, Math.round(height * dimensions.width / width));
+      assert.equal(dimensions.canvas, false);
+      assert.equal(dimensions.picture.width, Math.min(640, width));
+      assert.equal(dimensions.picture.height, Math.round(height * dimensions.picture.width / width));
       for (let index = 0; index < count; index++) {
         if (index > 0) {
           assert.ok(progressBar.value > 0 && progressBar.value < 100);
@@ -419,7 +537,7 @@ test('fast analysis skips duplicate decoded frames and replays corrected observa
   assert.equal(app.track(), previousTrack);
   assert.equal(analysis.size, frameCount - 1);
   assert.equal(analysis.has(8), false);
-  assert.equal(finalCanvas.width, 0);
+  assert.ok([...analysis.values()].every(entry => !('rotationPatch' in entry)));
   const measured = [...analysis.values()].filter(entry => Number.isFinite(entry.correction?.angle));
   assert.ok(measured.length > 10);
   assert.ok(measured.every(entry => entry.sample.sprite === null));
@@ -427,25 +545,35 @@ test('fast analysis skips duplicate decoded frames and replays corrected observa
 
   const replay = app.createAnalyzedDriveReplay(analysis);
   const timeline = app.startLiveCameraTimeline();
+  const readings = app.track().replayCourse.referenceReadings;
+  let appliedToMotion = false;
   for (let i = 0; i < frameCount; i++) {
     replay(i, i / 30, scene(i));
+    if (analysis.has(i)) {
+      const angle = readings.get(i / 30)?.reference ?? null;
+      assert.equal(app.track().driftReading.angle, angle);
+      if (Number.isFinite(angle) && app.track().motion.movingWithConfidence) {
+        assert.equal(app.track().motion.degrees, Math.abs(angle));
+        appliedToMotion = true;
+      }
+    }
     timeline.record(i / 30, null, app.track());
   }
+  assert.equal(appliedToMotion, true);
   timeline.finish();
   const output = app.element('outputDiagnostics');
   let directions;
   const sync = timeline.mountReplay(output, value => { directions = value; });
-  const row = output.child.querySelector('.trackingTimeline').querySelector('.trackingCar');
-  assert.equal(row.querySelector('.previousAngleKey').hidden, false);
-  assert.equal(output.child.querySelector('.directionComparisonKey').hidden, false);
   output.child.open = true;
   sync(measured.at(-1).sample.t);
-  assert.equal(directions.compareDirections, true);
-  assert.ok(Number.isFinite(directions.corrected.front) && Number.isFinite(directions.corrected.travel));
+  // The arrows are those of the 3D car, which has them for every frame of the drive, not the reading of the one frame.
+  assert.ok(Number.isFinite(directions.front) && Number.isFinite(directions.travel));
+  assert.ok(Number.isFinite(directions.x) && directions.length > 0);
   const rendered = app.track().samples;
   assert.equal(rendered.length, [...analysis.values()].filter(entry => entry.sample).length);
-  for (const { sample, correction } of measured) {
-    assert.equal(rendered[sample.index].drift, correction.angle);
+  assert.ok(measured.some(({ sample, correction }) => readings.get(sample.t)?.reference !== correction.angle));
+  for (const { sample } of measured) {
+    assert.equal(rendered[sample.index].drift, readings.get(sample.t)?.reference ?? null);
     assert.equal(rendered[sample.index].angleObservation.raw, sample.angleObservation.raw);
     assert.ok(rendered[sample.index].sprite?.canvas);
   }
@@ -476,9 +604,14 @@ test('a repeat export reuses completed analysis until a tracking input changes',
   };
   const analyze = (original = file, session = decoder, rate = 30) => app.getDriveAnalysis(original, session, 12, rate);
   const first = await analyze();
+  app.createAnalyzedDriveReplay(first);
+  const course = app.track().replayCourse;
+  assert.ok(course);
   app.element('visualMode').value = 'strobe';
   app.element('autoZoom').checked = false;
   assert.equal(await analyze(), first);
+  app.createAnalyzedDriveReplay(first);
+  assert.equal(app.track().replayCourse, course);
   assert.equal(passes, 1);
 
   const tilt = app.element('groundAngle');
@@ -690,9 +823,14 @@ test('the source slider moves the selection frame without requiring a new video'
     if (canvas === app.overlay.getContext().canvas && source === snapshot) frozenPreviewDraws++;
   } });
   app.video.pixels = background;
+  // The steps say what to do next: choose a video, tap the car, then draw.
+  const steps = () => ['stepChoose', 'stepTap', 'stepDraw'].map(id =>
+    app.element(id).ariaCurrent === 'step' ? 'now' : app.element(id).className || 'later');
   const file = app.element('file');
   file.files = [{ name: 'drive.mp4', size: 20 }];
   await file.onchange({ target: file });
+  assert.deepEqual(steps(), ['done', 'now', 'later']);
+  assert.equal(app.element('setupSteps').hidden, false);
   const slider = app.element('sourceTime');
   assert.equal(slider.disabled, false);
   assert.equal(app.element('sourceSeek').hidden, false);
@@ -704,6 +842,7 @@ test('the source slider moves the selection frame without requiring a new video'
 
   app.addCar({ x: 110, y: 80, w: 66, h: 56 }, shape, heading, null);
   assert.equal(app.element('analyze').disabled, false);
+  assert.deepEqual(steps(), ['done', 'done', 'now']);
   assert.equal(app.element('setupStatus').textContent, '車体を選択しました。');
   slider.value = '3';
   slider.oninput({ target: slider });
@@ -714,6 +853,7 @@ test('the source slider moves the selection frame without requiring a new video'
   measuring = true;
   await app.analyzeWith(async () => {
     assert.equal(app.video.currentTime, 0);
+    assert.equal(app.element('setupSteps').hidden, true);
     assert.equal(app.element('sourceSeek').hidden, true);
     assert.equal(snapshotTime, 2.5);
     const draws = frozenPreviewDraws;
@@ -1177,6 +1317,84 @@ test('sparse ground correction recovers the drift angle from a foreshortened car
   assert.equal(result.corners.length, 4);
 });
 
+test('a car filmed from low down is read as a box, not as a flat shape stretched away from the camera', () => {
+  const { groundGuideForTilt, createGroundProjection, fitGroundRectangle, fitCarBox, measureCarBox } = runInContext(
+    [trackingSource, perspectiveSource, '({ groundGuideForTilt, createGroundProjection, fitGroundRectangle, fitCarBox, measureCarBox })'].join('\n'),
+    createContext({}));
+  const W = 832, H = 348, guide = groundGuideForTilt(W, H, 60);
+  const projection = createGroundProjection(guide.corners, guide.ratio, guide.eye);
+  const { eye } = projection;
+  const length = 120, breadth = length * .46, tall = length * .28;
+  // Paint a car-sized block standing on the floor by sending points all through it to the picture.
+  function film(imageX, imageY, heading) {
+    const center = projection.toGround(imageX, imageY);
+    const sprite = { x: imageX, y: imageY - 8, w: 120, h: 96 }, mask = { w: 120, h: 96, p: new Uint8Array(120 * 96) };
+    const cos = Math.cos(heading), sin = Math.sin(heading);
+    for (let along = -.5; along <= .5; along += .02) for (let across = -.5; across <= .5; across += .04) for (let up = 0; up <= 1; up += .1) {
+      const x = center.x + along * length * cos - across * breadth * sin, y = center.y + along * length * sin + across * breadth * cos;
+      const lift = eye.height / (eye.height - up * tall);
+      const seen = projection.toImage(eye.x + (x - eye.x) * lift, eye.y + (y - eye.y) * lift);
+      const column = Math.floor(seen.x - (sprite.x - sprite.w / 2)), row = Math.floor(seen.y - (sprite.y - sprite.h / 2));
+      for (const [dx, dy] of [[0, 0], [1, 0], [0, 1]]) {
+        if (column + dx >= 0 && row + dy >= 0 && column + dx < mask.w && row + dy < mask.h) mask.p[(row + dy) * mask.w + column + dx] = 1;
+      }
+    }
+    return { sprite, mask, center };
+  }
+  const apart = (a, b) => Math.abs(Math.atan2(Math.sin(2 * (a - b)), Math.cos(2 * (a - b))) / 2) * 180 / Math.PI;
+
+  // Far from the camera and off to one side, where the line of sight crosses the car at an angle.
+  let flatWorst = 0;
+  for (const degrees of [0, 25, 60, 90, 145, 165]) {
+    const heading = degrees * Math.PI / 180;
+    const { sprite, mask, center } = film(700, 95, heading);
+    const box = fitCarBox(sprite, mask, projection, length);
+    assert.ok(box?.usable, `heading ${degrees}`);
+    assert.ok(apart(box.heading, heading) < 7, `heading ${degrees} read as ${box.heading * 180 / Math.PI}`);
+    assert.ok(Math.hypot(box.x - center.x, box.y - center.y) < length * .2, `position at ${degrees}`);
+    assert.ok(Math.abs(box.length - length) < length * .1, `length ${box.length} at ${degrees}`);
+    // The box drawn over the car surrounds the car: its floor, then its roof above it.
+    assert.equal(box.corners.length, 4);
+    assert.equal(box.frame.length, 8);
+    assert.deepEqual([...box.frame.slice(0, 4)], [...box.corners]);
+    assert.ok(box.frame.slice(4).every((point, i) => point.y < box.frame[i].y));
+    const drawn = box.frame.reduce((sum, point) => [sum[0] + point.x / 8, sum[1] + point.y / 8], [0, 0]);
+    let seenX = 0, seenY = 0, seen = 0;
+    for (let i = 0; i < mask.p.length; i++) if (mask.p[i]) { seen++; seenX += i % mask.w; seenY += Math.floor(i / mask.w); }
+    assert.ok(Math.hypot(drawn[0] - (sprite.x - sprite.w / 2 + seenX / seen), drawn[1] - (sprite.y - sprite.h / 2 + seenY / seen)) < 4,
+      `rectangle at ${degrees}`);
+    const flat = fitGroundRectangle(sprite, mask, projection, {}, true);
+    flatWorst = Math.max(flatWorst, apart(flat.heading, heading));
+  }
+  // The flat reading is what this replaces: it turns the car toward the line of sight.
+  assert.ok(flatWorst > 20, `flat reading was off by at most ${flatWorst}`);
+
+  // Seen end on from there the car is a round blob, and so is a car only half found: neither says which way it points.
+  const endOn = film(700, 95, 110 * Math.PI / 180);
+  assert.equal(fitCarBox(endOn.sprite, endOn.mask, projection, length), null);
+  const half = film(700, 95, 0);
+  const columns = [...half.mask.p.keys()].filter(i => half.mask.p[i]).map(i => i % half.mask.w);
+  const cut = Math.min(...columns) + (Math.max(...columns) - Math.min(...columns)) * .45;
+  half.mask.p.forEach((_, i) => { if (i % half.mask.w > cut) half.mask.p[i] = 0; });
+  assert.equal(fitCarBox(half.sprite, half.mask, projection, length), null);
+  assert.equal(fitCarBox(half.sprite, half.mask, projection, length, true).usable, false);
+
+  // The size of the box comes from the car where it was chosen.
+  const chosen = film(420, 250, .2);
+  const measured = measureCarBox(chosen.sprite, chosen.mask, projection, {});
+  assert.equal(measured.box, true);
+  assert.ok(Math.abs(measured.length - length) < length * .1, `length ${measured.length}`);
+  assert.ok(apart(measured.heading, .2) < 7);
+  // A shape no box covers, like smoke blown two ways, says nothing about the heading.
+  const cross = { w: 40, h: 40, p: Uint8Array.from({ length: 1600 }, (_, i) => Number(Math.abs(i % 40 - 20) < 3 || Math.abs((i / 40 | 0) - 20) < 3)) };
+  assert.equal(fitCarBox({ x: 420, y: 250, w: 150, h: 150 }, cross, projection, length), null);
+  // Without a camera position there is no box to lay over the car, and the flat reading stands.
+  const plain = createGroundProjection(guide.corners, guide.ratio);
+  assert.equal(plain.eye, null);
+  assert.equal(fitCarBox(chosen.sprite, chosen.mask, plain, length), null);
+  assert.equal(measureCarBox(chosen.sprite, chosen.mask, plain, {}).box, undefined);
+});
+
 test('the largest usable floor circle sets the tilt and stays outlined during manual adjustment', async () => {
   const { estimateGroundTilt, groundGuideForTilt, createGroundProjection } = runInContext(
     perspectiveSource + '\n({ estimateGroundTilt, groundGuideForTilt, createGroundProjection })', createContext({}));
@@ -1426,9 +1644,10 @@ test('the selected car rectangle previews tilt changes without rereading video p
   const slider = app.element('groundAngle');
   slider.value = '45';
   slider.oninput();
+  // With a floor to stand on, the car is outlined as a box: its floor, its roof, and the four edges between them.
   const corrected = rectangles.at(-1);
-  assert.equal(corrected.length, 4);
-  assert.notDeepEqual(corrected, original);
+  assert.equal(corrected.length, 16);
+  assert.notDeepEqual(corrected.slice(0, 4), original);
   slider.value = '0';
   slider.oninput();
   assert.deepEqual(rectangles.at(-1), original);
@@ -1688,10 +1907,26 @@ test('rally dust leaves pale haze after the dense clouds fade in recorded frames
   paint(.25);
   paint(.5);
   assert.equal(textures[0], textures[1]);
-  for (const color of textures[0].gradientStops.values()) {
-    assert.match(color, /^rgba\(239, 241, 243,/);
-  }
-  assert.equal(textures[0].tintStops, undefined);
+  // Compare the red and blue light in a cloud to tell neutral smoke from warm dust and paler haze.
+  const warmth = ({ pixels }) => {
+    let red = 0, blue = 0;
+    for (let i = 0; i < pixels.length; i += 4) {
+      red += pixels[i] * pixels[i + 3];
+      blue += pixels[i + 2] * pixels[i + 3];
+    }
+    return red / blue;
+  };
+  const isDust = texture => warmth(texture) > 1.25;
+  const isHaze = texture => warmth(texture) > 1.08 && !isDust(texture);
+  assert.ok(Math.abs(warmth(textures[0]) - 1) < .04);
+  const { pixels, width: size } = textures[0];
+  const row = y => Array.from({ length: size }, (_, x) => (y * size + x) * 4);
+  for (const i of [...row(0), ...row(size - 1)]) assert.equal(pixels[i + 3], 0);
+  const brightness = y => {
+    const lit = row(y).filter(i => pixels[i + 3] > 60);
+    return lit.reduce((sum, i) => sum + pixels[i], 0) / lit.length;
+  };
+  assert.ok(brightness(Math.round(size * .3)) > brightness(Math.round(size * .7)), 'the underside is in shade');
 
   app.element('smokeColor').value = 'dust';
   for (let frame = 0; frame <= 45; frame++) {
@@ -1703,15 +1938,12 @@ test('rally dust leaves pale haze after the dense clouds fade in recorded frames
   assert.ok(nearClouds.every(puff => puff.life < 1 && puff.vx < 0));
   assert.ok(hazeClouds.every(puff => puff.life >= 2.75 && puff.alpha < nearClouds.at(-1).alpha));
   paint(1.5);
-  const dust = textures.find(texture => texture.tintStops?.get(0) === '#f1e9dc');
-  assert.deepEqual(dust.gradientStops, textures[0].gradientStops);
-  assert.equal(dust.getContext().globalCompositeOperation, 'source-in');
-  assert.deepEqual([...dust.tintStops.values()], ['#f1e9dc', '#dfcdb2']);
+  assert.ok(textures.some(isDust));
 
   textures.length = 0;
   paint(3.6);
   assert.ok(textures.length > 0);
-  assert.ok(textures.every(texture => texture.tintStops?.get(0) === '#f5efe6'));
+  assert.ok(textures.every(isHaze));
   textures.length = 0;
   paint(4.8);
   assert.equal(textures.length, 0);
@@ -2192,85 +2424,108 @@ test('stable travel bridges a weak front run without flattening a supported cutb
   assert.ok(changing.slice(9, 18).every(point => !point.inferred));
 });
 
-test('the finished graphs separate original and corrected angles on a shared scale and replay cursor', () => {
+test('the line of the drive is shown while the video is drawn, and its numbers only once the video is finished', () => {
+  const app = createApp();
+  const points = Array.from({ length: 61 }, (_, i) => {
+    const t = i / 30, travel = t * .5;
+    return { t, x: 4 * Math.sin(travel), z: -4 * Math.cos(travel), travel, heading: travel + 30 * Math.PI / 180,
+      stopped: false, roll: 0, pitch: 0 };
+  });
+  const timeline = app.startLiveCameraTimeline({ points });
+  const section = app.element('cameraTimeline');
+  const summary = section.querySelector('.driveSummary');
+  const line = summary.querySelector('.driveLinePlot'), dot = summary.querySelector('.driveLineDot');
+  assert.equal(summary.hidden, false);
+  assert.equal(summary.querySelector('.driveNumbers').hidden, true);
+  assert.equal(line.paints, 1);
+  const track = { samples: [] };
+  const lefts = [];
+  for (const { t } of points) {
+    track.lastAnalyzedAt = t;
+    track.samples.push({ t, drift: 30, trackingValid: true });
+    timeline.record(t, null, track);
+    lefts.push(parseFloat(dot.style.left));
+  }
+  assert.ok(!dot.hidden && lefts.at(-1) > lefts[0] + 10);
+  // The arrows start at the dot: the car points 30 degrees off the way it moves.
+  const front = summary.querySelector('.driveLineFront'), travel = summary.querySelector('.driveLineTravel');
+  assert.ok(!front.hidden && !travel.hidden && front.style.left === dot.style.left && travel.style.top === dot.style.top);
+  const turn = arrow => Number(arrow.style.transform.match(/rotate\((.+)rad\)/)[1]);
+  assert.ok(Math.abs(turn(front) - turn(travel) - 30 * Math.PI / 180) < 1e-9);
+  assert.equal(line.paints, 1);
+  timeline.finish();
+  const container = app.element('outputDiagnostics');
+  timeline.mountReplay(container, null, null, () => ({ points }));
+  const finished = container.child.querySelector('.driveSummary');
+  assert.equal(finished.hidden, true);
+  assert.equal(finished.querySelector('.driveNumbers').hidden, false);
+  container.child.open = true;
+  container.child.ontoggle();
+  assert.equal(finished.hidden, false);
+  assert.equal(finished.querySelector('.drivePeak').textContent, '30°');
+  // A drive without a 3D course shows no line.
+  app.resetCameraTimeline();
+  assert.equal(summary.hidden, true);
+  app.startLiveCameraTimeline();
+  assert.equal(summary.hidden, true);
+});
+
+test('the finished analysis works out the numbers and the line of the drive once, when it is first opened', () => {
   const app = createApp();
   const timeline = app.startLiveCameraTimeline();
   const track = { samples: [] };
-  for (const [time, raw] of [[0, 32], [.04, -145], [.08, null], [.12, 39]]) {
-    track.lastAnalyzedAt = time;
-    track.samples.push({ t: time, drift: raw, trackingValid: true, angleObservation: driftObservation(time, raw) });
-    timeline.record(time, null, track);
-    if (time === .04) timeline.record(.05, null, track);
-  }
-  timeline.finish();
-  const container = app.element('outputDiagnostics');
-  const replay = timeline.mountReplay(container);
-  const panel = container.child.querySelector('.trackingTimeline');
-  const row = panel.querySelector('.trackingCar');
-  assert.equal(row.querySelector('.rawAnglePanel').hidden, false);
-  assert.equal(row.querySelector('.correctedAngleLabel').hidden, false);
-  assert.equal(row.querySelector('.previousAngleKey').hidden, true);
-  assert.equal(row.querySelector('.angleChanges').hidden, false);
-  assert.equal(row.querySelector('.angleChangedCount').textContent, '補正 1コマ（差 5°以上）');
-  assert.equal(row.querySelector('.angleInferredCount').textContent, '補完 1コマ');
-  assert.deepEqual(new Set(row.querySelector('.anglePlot').highlightColors), new Set(['#8a4332', '#345f5d']));
-  assert.ok(row.querySelector('.anglePlot').lineStyles.some(pattern => pattern.length > 0));
-  const rawPlot = row.querySelector('.rawAnglePlot'), correctedPlot = row.querySelector('.anglePlot');
-  assert.equal(rawPlot.height, correctedPlot.height);
-  assert.deepEqual(rawPlot.highlightColors, []);
-  const rawSpike = rawPlot.points.find(point => point.y === 81);
-  assert.ok(rawSpike);
-  assert.ok(correctedPlot.points.some(point => point.x === rawSpike.x && point.y < 42));
-  assert.ok(!correctedPlot.points.some(point => point.y === 81));
-  replay(.04);
-  assert.equal(row.querySelector('.trackingValue').textContent, '位置あり　検出 -145°　補正 +35°（差 180°）');
-  replay(.08);
-  assert.equal(row.querySelector('.trackingValue').textContent, '位置あり　検出 —　補完 +37°');
-  assert.match(container.child.querySelector('.trackingTime').textContent, /−145°〜\+145°/);
-});
-
-test('direction graphs show raw and corrected vectors and split a continuous 180-degree crossing at the edges', () => {
-  const app = createApp();
-  const timeline = app.startLiveCameraTimeline();
-  const track = { shape: { length: 30 }, samples: [] };
-  function record(t, travel, heading) {
+  // A car that slides 30 degrees one way round a bend for a second, then 30 degrees the other way for a second.
+  const points = Array.from({ length: 61 }, (_, i) => {
+    const t = i / 30, travel = t * .5;
+    return { t, x: 4 * Math.sin(travel), z: -4 * Math.cos(travel), travel, heading: travel + (t < 1 ? 30 : -30) * Math.PI / 180,
+      stopped: false, roll: 0, pitch: 0 };
+  });
+  for (const { t } of points) {
     track.lastAnalyzedAt = t;
-    track.samples = [{ t, x: 30, y: 30, travel: travel * Math.PI / 180,
-      heading: heading * Math.PI / 180, frontValid: true, travelValid: true,
-      correctedDirections: { travel: travel * Math.PI / 180, front: 0 } }];
+    track.samples.push({ t, drift: t < 1 ? 30 : -30, trackingValid: true });
     timeline.record(t, null, track);
   }
-  record(0, 175, 30);
-  record(.04, -175, 40);
-  track.lastAnalyzedAt = .08;
-  timeline.record(.08, null, track);
-  record(.12, -160, 50);
   timeline.finish();
-  const output = app.element('outputDiagnostics');
-  const sync = timeline.mountReplay(output);
-  const row = output.child.querySelector('.trackingTimeline').querySelector('.trackingCar');
-  assert.equal(row.querySelector('.directionPlots').hidden, false);
-  const travel = row.querySelector('.travelDirectionPlot');
-  assert.ok(travel.points.some(point => point.y === 3));
-  assert.ok(travel.points.some(point => point.y === 69));
-  assert.equal(travel.marks.length, 4);
-  const front = row.querySelector('.frontDirectionPlot');
-  assert.ok(front.points.some(point => point.y === 36));
-  assert.ok(front.points.some(point => point.y < 36));
-  assert.ok(front.lineStyles.some(style => style.length));
-  assert.ok(front.lineStyles.some(style => !style.length));
-  assert.deepEqual(travel.strokeColors, ['#71685c', '#1676d2']);
-  assert.deepEqual(front.strokeColors, ['#71685c', '#de7517']);
-  sync(.04);
-  assert.ok(parseFloat(output.child.style['--tracking-cursor']) > 0);
+  let loads = 0;
+  const container = app.element('outputDiagnostics');
+  const sync = timeline.mountReplay(container, null, null, () => {
+    loads++;
+    return { points };
+  });
+  const summary = container.child.querySelector('.driveSummary');
+  const line = summary.querySelector('.driveLinePlot');
+  sync(.5);
+  assert.equal(loads, 0);
+  assert.equal(summary.hidden, true);
+  container.child.open = true;
+  container.child.ontoggle();
+  assert.equal(loads, 1);
+  assert.equal(summary.hidden, false);
+  assert.equal(summary.querySelector('.drivePeak').textContent, '30°');
+  assert.equal(summary.querySelector('.driveShare').textContent, '100%');
+  assert.equal(summary.querySelector('.driveLongest').textContent, '1.0秒');
+  assert.equal(summary.querySelector('.driveSwitches').textContent, '1回');
+  // The dot starts where the video already is, and follows it without the line being drawn again.
+  const dot = summary.querySelector('.driveLineDot');
+  const first = parseFloat(dot.style.left);
+  assert.ok(line.width > 0 && !dot.hidden && first > 0 && first < 100 && parseFloat(dot.style.top) > 0);
+  sync(1.5);
+  assert.ok(parseFloat(dot.style.left) > first + 4);
+  assert.equal(line.paints, 1);
+  assert.equal(container.child.querySelector('.trackingValue').textContent, '位置あり　角度 -30°');
+  assert.ok(parseFloat(container.child.style['--tracking-cursor']) > 0);
+  container.child.ontoggle();
+  assert.equal(loads, 1);
+  // Outside the drive, in the opening and the end card, there is no car to show.
+  sync(-1);
+  assert.equal(dot.hidden, true);
 });
 
-test('the completed replay shows the detected rectangle at the current crop even without direction arrows', () => {
+test('the completed replay draws the arrows at the current crop, and only while the analysis is open', () => {
   const app = createApp();
   const timeline = app.startLiveCameraTimeline();
-  const track = { lastAnalyzedAt: 0, shape: { length: 30 }, samples: [{ t: 0, x: 30, y: 30,
-    detectedRectangle: { corners: [{ x: 25, y: 27 }, { x: 40, y: 27 }, { x: 40, y: 33 }, { x: 25, y: 33 }],
-      orientationCandidate: false } }] };
+  const track = { lastAnalyzedAt: 0, shape: { length: 30 }, samples: [{ t: 0, x: 30, y: 30, heading: 1, travel: .5,
+    frontValid: true, travelValid: true }] };
   timeline.record(0, { x: 20, y: 25, zoom: 2 }, track);
   track.lastAnalyzedAt = .5;
   timeline.record(.5, null, track);
@@ -2279,14 +2534,11 @@ test('the completed replay shows the detected rectangle at the current crop even
   const output = app.element('outputDiagnostics');
   let directions;
   const sync = timeline.mountReplay(output, value => { directions = value; });
-  assert.equal(output.child.querySelector('.rectangleLegend').hidden, false);
   sync(0);
   assert.equal(directions, undefined);
   output.child.open = true;
   sync(0);
-  assert.equal(directions.front, null);
-  assert.equal(directions.rectangle.orientationCandidate, false);
-  assert.deepEqual({ ...directions.rectangle.corners[0] }, { x: 10, y: 4 });
+  assert.deepEqual({ ...directions }, { x: 20, y: 10, length: 60, front: 1, travel: .5 });
   sync(.5);
   assert.equal(directions, null);
 });
@@ -2400,11 +2652,6 @@ test('the preview is copied before recording-only titles and labels are painted'
   diagnosis.open = true;
   renderer.paintRecording(ctx, renderer.prepare(1), { source, copyPreview: true, introElapsed: 0 });
   assert.deepEqual(events, ['source', 'preview', '#1676d2', '#de7517', 'intro']);
-
-  events.length = 0;
-  app.element('showTrackingRectangle').checked = true;
-  renderer.paintRecording(ctx, renderer.prepare(2), { source, copyPreview: true, introElapsed: 0 });
-  assert.deepEqual(events, ['source', 'preview', [4, 3], '#152923', '#42dfaa', '#1676d2', '#de7517', 'intro']);
 
   events.length = 0;
   diagnosis.open = false;
@@ -2551,6 +2798,56 @@ test('the first frame shows the banner wordmark and the car cutout while the ink
   }
 });
 
+test('the opening draws the line the car drove in ink, pressed harder where it slid, in place of the car', () => {
+  const images = [], letters = [], strokes = [];
+  const gradient = { addColorStop() {} };
+  function createCanvas() {
+    let from;
+    const ctx = {
+      createRadialGradient: () => gradient, createLinearGradient: () => gradient, createPattern: () => null,
+      save() {}, restore() {}, beginPath() {}, rect() {}, clip() {}, bezierCurveTo() {}, stroke() {},
+      translate() {}, rotate() {}, fillRect() {},
+      moveTo(x, y) { from = [x, y]; },
+      lineTo(x, y) { strokes.push({ from, to: [x, y], width: this.lineWidth, color: this.strokeStyle }); },
+      drawImage(image) { images.push(image); },
+      fillText(text, x, y) { letters.push({ text, x, y }); },
+    };
+    return { getContext: () => ctx };
+  }
+  const createIntroCard = runInContext(introCardSource + '\ncreateIntroCard', createContext({
+    document: { createElement: createCanvas },
+  }));
+  const sprite = { w: 64, h: 40, canvas: { width: 64, height: 40 } };
+  const wordmark = { width: 860, height: 234 };
+  // A straight run of three seconds: no slide in the first half, 70 degrees in the second.
+  const points = Array.from({ length: 91 }, (_, i) => ({ t: i / 30, x: i / 10, z: 0 }));
+  const slides = points.map(({ t }) => t < 1.5 ? 0 : 70);
+  for (const [width, height] of [[1280, 720], [720, 1280]]) {
+    const intro = createIntroCard({ width, height }, { sprite, heading: .5 }, wordmark, { course: { points }, slides, peak: 87.6 });
+    intro.paint(0);
+    assert.equal(strokes.length, 0);
+    assert.deepEqual(images.splice(0), [wordmark]);
+    assert.deepEqual(letters.splice(0).map(letter => letter.text), ['MAX 88°']);
+    intro.paint(450);
+    const partly = strokes.splice(0);
+    assert.ok(partly.length > 0);
+    intro.paint(900);
+    const whole = strokes.splice(0);
+    assert.ok(whole.length > partly.length);
+    assert.ok(whole.every(({ from, to }) => [from, to].every(([x, y]) => x >= 0 && x <= width && y >= 0 && y <= height)));
+    // The line itself is drawn once for each stretch, wider where the car slid, and those stretches come last.
+    const body = whole.filter(stroke => stroke.width === Math.max(...whole.map(other => other.width)));
+    assert.equal(body.length, 46);
+    assert.ok(body.every(stroke => stroke.color === gradient) && whole.at(-1).color === gradient);
+    const left = whole.filter(({ to }) => to[0] < Math.min(...body.map(stroke => stroke.from[0])));
+    assert.ok(left.length > 0 && left.every(stroke => stroke.width < body[0].width / 2));
+    // The car cut from the video is not drawn at any moment.
+    assert.deepEqual(images.splice(0), [wordmark, wordmark]);
+    const [{ x, y }] = letters.splice(0);
+    assert.ok(x > 0 && x < width / 2 && y > 0 && y < height);
+  }
+});
+
 test('the opening car uses a bounded crop of the original video with the selection mask', () => {
   const operations = [];
   const ctx = {
@@ -2667,6 +2964,40 @@ test('switching exporters after a failure disposes the first attempt and preserv
   });
   assert.ok(fellBack);
   assert.equal(warnings.length, 1);
+});
+
+test('drawing catches up with the video after a slow frame without rushing', async () => {
+  const pace = createApp().createFramePacer(20);
+  const starts = [];
+  for (let i = 0; i < 12; i++) {
+    await pace();
+    starts.push(performance.now() - (starts.origin ??= performance.now()));
+    if (i === 2) await new Promise(resolve => setTimeout(resolve, 130));
+  }
+  // The last frame is back on the clock of the video, and no frame was hurried past.
+  assert.ok(Math.abs(starts.at(-1) - 11 * 50) < 25, `last frame at ${starts.at(-1)}`);
+  for (let i = 1; i < starts.length; i++) assert.ok(starts[i] - starts[i - 1] >= 25);
+});
+
+test('the live preview can follow every drawn frame', () => {
+  const app = createApp();
+  const renderer = app.createDriveFrameRenderer(null, { paint: () => true }, 30);
+  const ctx = { canvas: {}, save() {}, restore() {}, fillText() {}, strokeText() {}, measureText: () => ({ width: 10 }), beginPath() {}, roundRect() {}, fill() {}, fillRect() {} };
+  for (let i = 0; i < 6; i++) assert.equal(renderer.paintRecording(ctx, renderer.prepare(i / 30), { copyPreview: true, introElapsed: Infinity }), true);
+});
+
+test('the onboard shot option opens again once an export has finished or failed', async () => {
+  const app = createApp({ mockVideoSource: { async open() {}, async reset() {}, async seek() {} }, warn() {} });
+  await app.element('file').onchange({ target: { files: [new File(['source'], 'drive.mov')] } });
+  app.addCar({ x: 40, y: 40, w: 60, h: 30 }, shape, heading, null);
+  const option = app.element('onboardCuts');
+  for (const result of [() => new Blob(['finished video'], { type: 'video/mp4' }), () => { throw new Error('failed'); }]) {
+    await app.analyzeWith(async () => {
+      option.disabled = true;
+      return result();
+    });
+    assert.equal(option.disabled, false);
+  }
 });
 
 test('real-time recording releases its stream and canvas even if recorder startup throws', () => {
@@ -2797,7 +3128,6 @@ test('export controls recover after a failed repeat and a replacement clears the
     timeline.record(19.9, { zoom: 1.6 }, { lastAnalyzedAt: 19.9, samples: [] });
     timeline.finish();
     assert.equal(panel.hidden, false);
-    assert.equal(app.element('liveTrackingVectors').hidden, false);
   }
   await app.analyzeWith(async () => {
     assert.equal(file.disabled, true);
@@ -2812,7 +3142,6 @@ test('export controls recover after a failed repeat and a replacement clears the
   assert.equal(panel.hidden, false);
   assert.equal(panel.open, false);
   assert.equal(panel.querySelector('.trackingTimeline').hidden, false);
-  assert.equal(app.element('liveTrackingVectors').hidden, true);
   assert.equal(preview.hidden, false);
   assert.deepEqual(app.scrollTargets, ['box', 'outputPreview']);
   assert.equal(adjust.hidden, false);
@@ -2849,7 +3178,7 @@ test('export controls recover after a failed repeat and a replacement clears the
 
   player.currentTime = 1.4;
   player.ontimeupdate();
-  assert.equal(replay.querySelector('.trackingTime').textContent, '0:00.5　ドリフト角（−18°〜+18°）');
+  assert.equal(replay.querySelector('.trackingTime').textContent, '0:00.5　−18°〜+18°');
   assert.equal(replay.querySelector('.trackingValue').textContent, '位置あり　角度 +18°');
   assert.ok(Math.abs(parseFloat(replay.style['--tracking-cursor']) - 2.5) < .001);
   assert.equal(panel.querySelector('.trackingValue').textContent, '未検出　角度 —');
@@ -2968,4 +3297,24 @@ test('mobile save opens the device menu for the finished MP4 and respects cancel
     await save.onclick();
     assert.equal(app.downloads[0].filename, 'drift-afterimage.mp4');
   }
+});
+
+test('the 3D replay is shown only on a device that opened the page with ?3d, until ?3d=off', () => {
+  const stored = new Map();
+  const localStorage = { getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value),
+    removeItem: key => stored.delete(key) };
+  const unlocked = address => createApp({ localStorage, address }).replayUnlocked;
+  assert.equal(unlocked(''), false);
+  assert.equal(unlocked('?3dx'), false);
+  assert.equal(unlocked('?lang=en&3d'), true);
+  // The device remembers, whatever address it comes back with.
+  assert.equal(unlocked(''), true);
+  assert.equal(unlocked('?3d=off'), false);
+  assert.equal(unlocked(''), false);
+  // Without storage the address decides for the one visit.
+  const broken = { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); },
+    removeItem() { throw new Error('blocked'); } };
+  assert.equal(createApp({ localStorage: broken, address: '?3d' }).replayUnlocked, true);
+  assert.equal(createApp({ localStorage: broken, address: '' }).replayUnlocked, false);
+  assert.equal(createApp({ address: '?3d' }).replayUnlocked, true);
 });

@@ -66,7 +66,7 @@ function fitTrajectoryPosition(points) {
   return { x: coefficients(xSum, timeX, squaredX), y: coefficients(ySum, timeY, squaredY) };
 }
 
-function trajectoryTravel(frames, index) {
+function fitObservedTrajectory(frames, index) {
   const frame = frames[index];
   const point = frame.observation;
   if (!point || point.stopped) return null;
@@ -104,7 +104,13 @@ function trajectoryTravel(frames, index) {
   const refined = fitTrajectoryPosition(points) ?? initial;
   const vx = refined.x.velocity / radius, vy = refined.y.velocity / radius;
   if (Math.hypot(vx, vy) < Math.max(6, length * .3)) return null;
-  return toDegrees(Math.atan2(vy, vx));
+  return { x: x + refined.x.position, y: y + refined.y.position,
+    vx, vy, ax: 2 * refined.x.bend / radius ** 2, ay: 2 * refined.y.bend / radius ** 2 };
+}
+
+function trajectoryTravel(frames, index) {
+  const fit = fitObservedTrajectory(frames, index);
+  return fit ? toDegrees(Math.atan2(fit.vy, fit.vx)) : fit;
 }
 
 function supportedFrontAnchor(section, frames, index, observedHeadings) {
@@ -424,9 +430,8 @@ function repairUnstableFrontRuns(frames, result, travel) {
   }
 }
 
-function directionCurve(frames, result, start, end, key) {
+function directionCurve(frames, result, start, end, key, delta = driftAngleDelta(result[end][key], result[start][key])) {
   const from = result[start][key];
-  const delta = driftAngleDelta(result[end][key], from);
   if (Math.abs(delta) < .01) return () => from;
   const span = frames[end].t - frames[start].t;
 
@@ -563,19 +568,25 @@ function solveDriftCurve(diagonal, firstBand, secondBand, target) {
   return true;
 }
 
-function fitAngularSection(frames, baseline, result, start, end, { key, measuredKey, stiffnessTime, observationWeight }) {
+function fitAngularSection(frames, baseline, result, start, end,
+  { key, measuredKey, stiffnessTime, observationWeight, inferredWeight = 0, referenceKey }) {
   const size = end - start;
   const values = new Float64Array(size);
   const weights = new Float64Array(size);
-  let observations = 0;
+  let observations = 0, referenceAngle;
   for (let i = 0; i < size; i++) {
     const sample = baseline[start + i];
     const angle = sample[measuredKey] ?? sample[key];
-    values[i] = i === 0 ? angle : values[i - 1] + driftAngleDelta(angle, values[i - 1] % 360);
-    if (!sample.inferred) {
-      weights[i] = observationWeight?.(frames[start + i].observation) ?? 1;
-      observations++;
+    if (referenceKey) {
+      // Keep the heading on the same revolution as its reference before fitting the curve.
+      const reference = sample[referenceKey];
+      referenceAngle = i === 0 ? reference : referenceAngle + driftAngleDelta(reference, referenceAngle);
+      values[i] = referenceAngle + driftAngleDelta(angle, reference);
+    } else {
+      values[i] = i === 0 ? angle : values[i - 1] + driftAngleDelta(angle, values[i - 1]);
     }
+    weights[i] = sample.inferred ? inferredWeight : (observationWeight?.(frames[start + i].observation) ?? 1);
+    if (weights[i] > 0) observations++;
   }
   if (observations < 3) return;
 
@@ -604,7 +615,7 @@ function fitAngularSection(frames, baseline, result, start, end, { key, measured
     for (let i = 0; i < size; i++) {
       if (!weights[i]) continue;
       const residual = Math.abs(values[i] - estimate[i]);
-      // Huber weights limit the pull of an isolated reading. Inferred values never anchor the fit.
+      // Huber weights limit the pull of an isolated reading.
       const weight = weights[i] * (residual > 9 ? 9 / residual : 1);
       diagonal[i] += weight;
       target[i] = weight * values[i];
@@ -614,7 +625,7 @@ function fitAngularSection(frames, baseline, result, start, end, { key, measured
   }
 
   for (let i = 0; i < size; i++) {
-    result[start + i] = driftAngleDelta(estimate[i] % 360, 0);
+    result[start + i] = driftAngleDelta(estimate[i], 0);
   }
 }
 

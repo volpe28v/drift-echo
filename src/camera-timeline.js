@@ -7,8 +7,6 @@ function formatTimelineTime(seconds) {
 
 const detectionLabels = ['notTracked', 'bodyOnly', 'positionTracked'];
 const detectionColors = ['#e4dccd', '#a0773e', '#517a79'];
-const visibleCorrectionDegrees = 5;
-const angleChangeColors = { corrected: ['#efd7c9', '#8a4332'], inferred: ['#d3e3dd', '#345f5d'] };
 
 function trackingReading(track) {
   const sample = track.samples.at(-1);
@@ -18,47 +16,29 @@ function trackingReading(track) {
   return [position ? 2 : 1, sample.trackingValid && Number.isFinite(sample.drift) ? sample.drift : degrees];
 }
 
-function trackingVectors(track, crop, includeRectangle = false) {
-  const sample = track?.samples.at(-1);
-  const rectangle = includeRectangle ? sample?.detectedRectangle : null;
-  if (!sample || sample.t !== track.lastAnalyzedAt ||
-      (!sample.frontValid && !sample.travelValid && !sample.correctedDirections && !rectangle)) return null;
+function trackingVectors(track, crop) {
   const zoom = crop?.zoom ?? 1;
-  const cropX = crop?.x ?? 0, cropY = crop?.y ?? 0;
-  return {
-    x: (sample.x - cropX) * zoom,
-    y: (sample.y - cropY) * zoom,
-    length: (sample.apparentLength ?? track.shape.length) * zoom,
-    front: sample.frontValid ? sample.heading : null,
-    travel: sample.travelValid ? sample.travel : null,
-    corrected: sample.correctedDirections,
-    compareDirections: track.driftCorrection?.previousAngle !== undefined,
-    rectangle: rectangle?.corners ? {
-      corners: rectangle.corners.map(point => ({ x: (point.x - cropX) * zoom, y: (point.y - cropY) * zoom })),
-      orientationCandidate: rectangle.orientationCandidate,
-    } : rectangle ? {
-      x: (rectangle.x - cropX) * zoom,
-      y: (rectangle.y - cropY) * zoom,
-      length: rectangle.length * zoom,
-      breadth: rectangle.breadth * zoom,
-      heading: rectangle.heading,
-      orientationCandidate: rectangle.orientationCandidate ?? (rectangle.apparentLength !== undefined),
-    } : null,
-  };
+  const inCrop = ({ x, y, length, front, travel }) =>
+    ({ x: (x - (crop?.x ?? 0)) * zoom, y: (y - (crop?.y ?? 0)) * zoom, length: length * zoom, front, travel });
+  // The arrows are those of the 3D car where the drive has a course: the reading of one frame shakes, and has frames
+  // without a car or without a way it points.
+  if (track?.replayCourse) {
+    const arrows = replayImageArrows(track.replayCourse, track.lastAnalyzedAt);
+    return arrows && inCrop(arrows);
+  }
+  const sample = track?.samples.at(-1);
+  if (!sample || sample.t !== track.lastAnalyzedAt || (!sample.frontValid && !sample.travelValid)) return null;
+  return inCrop({ x: sample.x, y: sample.y, length: sample.apparentLength ?? track.shape.length,
+    front: sample.frontValid ? sample.heading : null, travel: sample.travelValid ? sample.travel : null });
 }
 
-function createTrackingPlots(row, frames, duration, comparison = null) {
+function createTrackingPlots(row, frames, duration) {
   const detection = row.querySelector('.detectionPlot');
   const angle = row.querySelector('.anglePlot');
-  const originalAngle = comparison ? row.querySelector('.rawAnglePlot') : null;
   const width = 1440;
   detection.width = angle.width = width;
   detection.height = 10;
-  angle.height = comparison ? 84 : 58;
-  if (originalAngle) {
-    originalAngle.width = width;
-    originalAngle.height = angle.height;
-  }
+  angle.height = 58;
   const bar = detection.getContext('2d');
   const plot = angle.getContext('2d');
   const middle = angle.height / 2;
@@ -70,21 +50,14 @@ function createTrackingPlots(row, frames, duration, comparison = null) {
   let angleIndex = 0;
   let plottedMax;
   let previousAngle = null;
-  const paintDirections = createDirectionPlots(row, frames, duration, width);
   return (maxAngle, pendingAngleIndex, finished = false) => {
     const limit = frames.length - (finished ? 0 : 1);
-    paintDirections(limit);
     for (; detectionIndex < limit; detectionIndex++) {
       const { t, reading: [state] } = frames[detectionIndex];
       const x = t / duration * width;
       const end = (frames[detectionIndex + 1]?.t ?? duration) / duration * width;
       bar.fillStyle = detectionColors[state];
       bar.fillRect(x, 0, end - x, detection.height);
-    }
-    if (comparison) {
-      paintReplayAngles(originalAngle, frames, comparison, duration, maxAngle, 'raw');
-      paintReplayAngles(angle, frames, comparison, duration, maxAngle, 'angle');
-      return;
     }
     if (maxAngle !== plottedMax) {
       // Earlier angles need new vertical coordinates when the scale grows.
@@ -117,147 +90,8 @@ function createTrackingPlots(row, frames, duration, comparison = null) {
   };
 }
 
-function createDirectionPlots(row, frames, duration, width) {
-  const panel = row.querySelector('.directionPlots');
-  panel.hidden = true;
-  let frameIndex = 0;
-  const plots = [
-    ['travel', '.travelDirectionPlot', '#1676d2'],
-    ['front', '.frontDirectionPlot', '#de7517'],
-  ].map(([key, selector, color]) => {
-    const canvas = row.querySelector(selector);
-    canvas.width = width;
-    canvas.height = 72;
-    const ctx = canvas.getContext('2d');
-    ctx.fillStyle = '#c4b8a4';
-    ctx.fillRect(0, canvas.height / 2, width, 1);
-    const yAt = degrees => canvas.height / 2 - degrees / 180 * (canvas.height / 2 - 3);
-    const previous = [null, null];
-    return limit => {
-      for (const [series, corrected] of [false, true].entries()) {
-        ctx.fillStyle = ctx.strokeStyle = corrected ? color : '#71685c';
-        ctx.lineWidth = corrected ? 2.5 : 2;
-        ctx.setLineDash(corrected ? [] : [4, 3]);
-        ctx.beginPath();
-        for (let index = frameIndex; index < limit; index++) {
-          const { t, directions } = frames[index];
-          const radians = corrected ? directions?.corrected?.[key] : directions?.[key];
-          const last = previous[series];
-          previous[series] = null;
-          if (!Number.isFinite(radians)) continue;
-          panel.hidden = false;
-          const degrees = driftAngleDelta(toDegrees(radians), 0);
-          const x = t / duration * width;
-          const y = yAt(degrees);
-          if (!last || t - last.t > .16) {
-            ctx.fillRect(x, y, 2, 2);
-          } else {
-            ctx.moveTo(last.x, yAt(last.degrees));
-            if (Math.abs(degrees - last.degrees) > 180) {
-              // A continuous crossing at ±180° re-enters on the opposite edge.
-              const delta = driftAngleDelta(degrees, last.degrees);
-              const edge = delta >= 0 ? 180 : -180;
-              const fraction = delta ? (edge - last.degrees) / delta : 0;
-              const edgeX = last.x + (x - last.x) * fraction;
-              ctx.lineTo(edgeX, yAt(edge));
-              ctx.moveTo(edgeX, yAt(-edge));
-            }
-            ctx.lineTo(x, y);
-          }
-          previous[series] = { t, x, degrees };
-        }
-        ctx.stroke();
-      }
-    };
-  });
-  return limit => {
-    if (limit <= frameIndex) return;
-    for (const paint of plots) paint(limit);
-    frameIndex = limit;
-  };
-}
-
-function paintReplayAngles(canvas, frames, comparison, duration, maxAngle, key) {
-  const ctx = canvas.getContext('2d');
-  const middle = canvas.height / 2;
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-  const scale = canvas.width / duration;
-  const original = key === 'raw';
-  if (!original) {
-    for (const [index, { change }] of comparison.entries()) {
-      if (!change) continue;
-      const x = frames[index].t * scale;
-      const next = (frames[index + 1]?.t ?? duration) * scale;
-      const left = Math.max(0, x - 3);
-      const width = Math.max(6, next - x + 3);
-      const [band, marker] = angleChangeColors[change];
-      ctx.fillStyle = band;
-      ctx.fillRect(left, 0, width, canvas.height);
-      ctx.fillStyle = marker;
-      ctx.fillRect(left, 0, width, 4);
-    }
-  }
-  ctx.fillStyle = '#c4b8a4';
-  ctx.fillRect(0, middle, canvas.width, 1);
-
-  if (!original && comparison.some(entry => entry.previousAngle !== undefined)) {
-    paintAngleTrace(ctx, frames, comparison, scale, middle, maxAngle, 'previousAngle');
-  }
-  paintAngleTrace(ctx, frames, comparison, scale, middle, maxAngle, key);
-  if (!original) paintAngleTrace(ctx, frames, comparison, scale, middle, maxAngle, key, true);
-  ctx.setLineDash([]);
-}
-
-function paintAngleTrace(ctx, frames, comparison, scale, middle, maxAngle, key, inferred = false) {
-  const corrected = key === 'angle';
-  ctx.fillStyle = ctx.strokeStyle = corrected ? '#345f5d' : '#71685c';
-  ctx.lineWidth = corrected ? 2.5 : 2;
-  ctx.setLineDash(inferred ? [5, 4] : []);
-  ctx.beginPath();
-  let previous = null;
-  for (const [index, entry] of comparison.entries()) {
-    const degrees = entry[key];
-    if (!Number.isFinite(degrees)) {
-      previous = null;
-      continue;
-    }
-    const t = frames[index].t;
-    const x = t * scale;
-    const y = middle - degrees / maxAngle * (middle - 3);
-    const connected = previous && t - previous.t <= .16 && Math.abs(degrees - previous.degrees) <= 180;
-    const dashed = entry.inferred || previous?.inferred;
-    if (connected && (!corrected || dashed === inferred)) {
-      ctx.moveTo(previous.x, previous.y);
-      ctx.lineTo(x, y);
-    } else if (!connected && (!corrected || entry.inferred === inferred)) {
-      ctx.fillRect(x, y, 2, 2);
-    }
-    previous = { t, x, y, degrees, inferred: entry.inferred };
-  }
-  ctx.stroke();
-}
-
-function compareRecordedAngles(frames) {
-  if (!frames.some(frame => frame.observation)) return null;
-  // Frame-by-frame export may reuse one decoded image on several output ticks.
-  const observations = frames.filter((frame, index) => index === 0 || frame.observedAt !== frames[index - 1].observedAt);
-  const analyzed = observations.every(frame => frame.correction)
-    ? observations.map(frame => ({ ...frame.correction })) : analyzeDriftFrames(observations);
-  const counts = { corrected: 0, inferred: 0 };
-  for (const entry of analyzed) {
-    if (entry.angle === null) continue;
-    const difference = entry.raw === null ? 0 : Math.abs(driftAngleDelta(entry.angle, entry.raw));
-    if (entry.inferred) entry.change = 'inferred';
-    else if (difference >= visibleCorrectionDegrees) entry.change = 'corrected';
-    if (entry.change) counts[entry.change]++;
-    if (difference >= visibleCorrectionDegrees) entry.difference = Math.round(difference);
-  }
-  const byTime = new Map(observations.map(({ observedAt }, index) => [observedAt, analyzed[index]]));
-  return { values: frames.map(frame => byTime.get(frame.observedAt)), counts };
-}
-
 function formatDriftDegrees(degrees) {
-  if (degrees === null) return '—';
+  if (!Number.isFinite(degrees)) return '—';
   const rounded = Math.round(degrees);
   return `${rounded > 0 ? '+' : ''}${rounded}°`;
 }
@@ -265,7 +99,7 @@ function formatDriftDegrees(degrees) {
 function createTrackingReadout(section, duration) {
   const trackingTime = section.querySelector('.trackingTime');
   const trackingValue = section.querySelector('.trackingValue');
-  return (time, reading, maxAngle, comparison) => {
+  return (time, reading, maxAngle) => {
     section.classList.toggle('has-tracking-cursor', time !== null);
     bindUiText(trackingTime, () => {
       const label = uiText('angleScale', maxAngle);
@@ -278,26 +112,49 @@ function createTrackingReadout(section, duration) {
     section.style.setProperty('--tracking-cursor', `${time / duration * 100}%`);
     const [state, degrees] = reading ?? [0, null];
     bindUiText(trackingValue, () => {
-      const detection = uiText(detectionLabels[state]);
-      const difference = comparison?.difference ? uiText('difference', comparison.difference) : '';
-      trackingValue.textContent = comparison
-        ? uiText('comparisonReading', detection, formatDriftDegrees(comparison.raw),
-          uiText(comparison.inferred ? 'estimated' : 'corrected'), formatDriftDegrees(comparison.angle), difference)
-        : uiText('angleReading', detection, formatDriftDegrees(degrees));
+      trackingValue.textContent = uiText('angleReading', uiText(detectionLabels[state]), formatDriftDegrees(degrees));
     });
   };
 }
 
-function createCameraTimeline(section, duration) {
+// Shows the line the car drove in `summary`: all of it at once, or with `gradual` as far as the car has come. Returns
+// what moves its dot to where the car is at a time, with the arrows for the ways the car points and moves there, or
+// hides them for `null` and for a time the car was lost at.
+function showDriveLine(summary, course, slides, gradual = false) {
+  const locate = paintDriveLine(summary.querySelector('.driveLinePlot'), course, slides, gradual);
+  const dot = summary.querySelector('.driveLineDot');
+  const arrows = { travel: summary.querySelector('.driveLineTravel'), front: summary.querySelector('.driveLineFront') };
+  summary.hidden = false;
+  return time => {
+    const place = time === null ? null : locate(time);
+    dot.hidden = !place;
+    for (const [way, arrow] of Object.entries(arrows)) {
+      arrow.hidden = !place || !Number.isFinite(place[way]);
+      if (arrow.hidden) continue;
+      arrow.style.left = `${place.x * 100}%`;
+      arrow.style.top = `${place.y * 100}%`;
+      arrow.style.transform = `translateY(-50%) rotate(${place[way]}rad)`;
+    }
+    if (!place) return;
+    dot.style.left = `${place.x * 100}%`;
+    dot.style.top = `${place.y * 100}%`;
+  };
+}
+
+// `course` is the 3D course of the drive, which is known before the video is drawn: its line is shown from the start,
+// and its numbers are kept for the finished page.
+function createCameraTimeline(section, duration, course = null) {
   let lastTime = -Infinity;
   const trackingFrames = [];
-  let comparison = null;
   let maxAngle = 1;
   let previousAngleObservation = null;
   let pendingAngleIndex = Infinity;
   let showTracking;
   let paintTracking;
   let nextTrackingAt = 0;
+  const liveSummary = section.querySelector('.driveSummary');
+  liveSummary.querySelector('.driveNumbers').hidden = true;
+  const moveLiveDot = course && summarizeDrive(course) ? showDriveLine(liveSummary, course, driveSlides(course), true) : null;
 
   function prepareTracking() {
     if (paintTracking) return;
@@ -323,7 +180,8 @@ function createCameraTimeline(section, duration) {
   }
 
   return {
-    record(time, crop, track) {
+    // `arrows` is false while the video shows something other than the car being followed.
+    record(time, crop, track, arrows = true) {
       if (!track || time <= lastTime || time >= duration) return;
       lastTime = time;
       const reading = trackingReading(track);
@@ -332,10 +190,8 @@ function createCameraTimeline(section, duration) {
       const held = track.driftReading?.held;
       if (held) pendingAngleIndex = Math.min(pendingAngleIndex, trackingFrames.length);
       else resolveHeldAngles(degrees, observedAt);
-      const sample = track.samples.at(-1);
-      const observation = sample?.t === observedAt ? (sample?.angleObservation ?? null) : null;
-      trackingFrames.push({ t: time, reading, directions: trackingVectors(track, crop, true), observedAt, observation,
-        correction: track.driftCorrection });
+      trackingFrames.push({ t: time, reading, directions: arrows ? trackingVectors(track, crop) : null });
+      moveLiveDot?.(time);
       const previous = previousAngleObservation;
       if (!held && observedAt !== previous?.t) {
         // Require support from a neighboring observation before rescaling for a new peak.
@@ -359,47 +215,49 @@ function createCameraTimeline(section, duration) {
       prepareTracking();
       resolveHeldAngles(null, duration);
       paintTracking(maxAngle, pendingAngleIndex, true);
-      comparison = compareRecordedAngles(trackingFrames);
       const { t, reading } = trackingFrames.at(-1);
       showTracking(t, reading, maxAngle);
     },
 
-    mountReplay(container, paintDirections, setDirectionsVisible) {
+    // The finished page's copy of the analysis. The line the car drove and its numbers come from the 3D course, which
+    // `loadCourse` works out the first time the analysis is opened.
+    mountReplay(container, paintDirections, setDirectionsVisible, loadCourse) {
       if (!trackingFrames.length) return null;
       const replay = section.cloneNode(true);
       replay.removeAttribute('id');
       replay.hidden = false;
       replay.open = false;
-      replay.ontoggle = () => setDirectionsVisible?.(replay.open);
-      const trackingPanel = replay.querySelector('.trackingTimeline');
       const showReplayTracking = createTrackingReadout(replay, duration);
-      replay.querySelector('.rectangleLegend').hidden = !trackingFrames.some(frame => frame.directions?.rectangle);
-      const comparisonMax = comparison?.values.reduce((max, frame) => Math.max(max, Math.ceil(Math.abs(frame.angle ?? 0)),
-        Math.ceil(Math.abs(frame.raw ?? 0)), Math.ceil(Math.abs(frame.previousAngle ?? 0))), 0);
-      const replayMax = comparisonMax || maxAngle;
-      const row = trackingPanel.querySelector('.trackingCar');
-      if (comparison) {
-        row.querySelector('.rawAnglePanel').hidden = false;
-        row.querySelector('.correctedAngleLabel').hidden = false;
-        row.querySelector('.previousAngleKey').hidden = !comparison.values.some(entry => entry.previousAngle !== undefined);
-        row.querySelector('.angleChanges').hidden = false;
-        setUiText(row.querySelector('.angleChangedCount'), 'correctedFrames', comparison.counts.corrected, visibleCorrectionDegrees);
-        setUiText(row.querySelector('.angleInferredCount'), 'estimatedFrames', comparison.counts.inferred);
-        replay.querySelector('.directionComparisonKey').hidden = !trackingFrames.some(frame => frame.directions?.compareDirections);
-      }
-      createTrackingPlots(row, trackingFrames, duration, comparison?.values)(replayMax, Infinity, true);
+      const row = replay.querySelector('.trackingTimeline').querySelector('.trackingCar');
+      createTrackingPlots(row, trackingFrames, duration)(maxAngle, Infinity, true);
+      const summary = replay.querySelector('.driveSummary');
+      summary.hidden = true;
+      summary.querySelector('.driveNumbers').hidden = false;
+      let loaded = false, moveDot, shownAt = null;
       container.replaceChildren(replay);
-      return (time, directionsOnly = false) => {
-        const driving = time >= 0 && time < duration;
-        const index = driving ? sampleIndexAtOrBefore(trackingFrames, time) : -1;
-        const frame = trackingFrames[index];
-        if (replay.open) paintDirections?.(frame?.directions);
-        if (directionsOnly) return;
-        if (!driving) {
-          showReplayTracking(null, null, replayMax);
-          return;
+      replay.ontoggle = () => {
+        if (replay.open && !loaded) {
+          loaded = true;
+          const drive = loadCourse?.() ?? null;
+          const numbers = drive && summarizeDrive(drive);
+          if (numbers) {
+            setUiText(summary.querySelector('.drivePeak'), 'drivePeakValue', Math.round(numbers.peak));
+            setUiText(summary.querySelector('.driveShare'), 'driveShareValue', Math.round(numbers.share * 100));
+            setUiText(summary.querySelector('.driveLongest'), 'driveLongestValue', numbers.longest.toFixed(1));
+            setUiText(summary.querySelector('.driveSwitches'), 'driveSwitchesValue', numbers.switches);
+            moveDot = showDriveLine(summary, drive, driveSlides(drive));
+            moveDot(shownAt);
+          }
         }
-        showReplayTracking(time, frame?.reading, replayMax, comparison?.values[index]);
+        setDirectionsVisible?.(replay.open);
+      };
+      return time => {
+        const driving = time >= 0 && time < duration;
+        const frame = driving ? trackingFrames[sampleIndexAtOrBefore(trackingFrames, time)] : undefined;
+        if (replay.open) paintDirections?.(frame?.directions);
+        shownAt = driving ? time : null;
+        moveDot?.(shownAt);
+        showReplayTracking(shownAt, frame?.reading, maxAngle);
       };
     },
   };

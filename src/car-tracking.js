@@ -136,8 +136,10 @@ function normalizeAngle(angle) {
 
 const driftAngleGapSeconds = .12;
 
+// How far `angle` is turned from `reference`, from -180 up to 180 degrees, however many turns apart the two are.
 function driftAngleDelta(angle, reference) {
-  return (angle - reference + 540) % 360 - 180;
+  const turn = (angle - reference + 540) % 360;
+  return (turn < 0 ? turn + 360 : turn) - 180;
 }
 
 function createDriftAngleFilter() {

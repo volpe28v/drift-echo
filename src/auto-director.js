@@ -345,6 +345,24 @@ class AutoDirector {
   }
 }
 
+const smokeVariants = 8;
+const maxSmokePuffs = 140;
+
+// How thick the smoke grows, from none to 1, for a car sliding at `angle` degrees and moving at `speed` car lengths a
+// second. The smoke in the video and in the 3D replay both come from here, so the two stay alike.
+function smokeDensityFor(angle, speed, startAngle, dust) {
+  const slip = Math.max(0, Math.min(1, (angle - startAngle) / (48 - startAngle)));
+  // On gravel, rolling wheels lift dust even before the car begins to slide.
+  const rolling = Math.max(0, Math.min(1, (speed - .65) / 2.15));
+  const road = dust ? (.06 + .30 * rolling) * (1 + (14 - startAngle) * .025) : 0;
+  return road + (1 - road) * slip * slip * (3 - 2 * slip);
+}
+
+// Smoke builds quickly and trails off slowly, across dips in the drift angle while the car is still moving.
+function settleSmokeDensity(density, target, elapsed) {
+  return density + (target - density) * (1 - Math.exp(-elapsed / (target > density ? .13 : .42)));
+}
+
 function smokeOrigin(samples, length) {
   const current = samples.at(-1);
   const target = current.pathDistance - length * .34;
@@ -395,20 +413,13 @@ class DriftSmoke {
 
     const moving = tracked && elapsed > 0 && elapsed <= .18 &&
       speed > Math.max(9, length * .45) && speed * elapsed <= length * Math.max(.55, 15 * elapsed);
-    const slip = Math.max(0, Math.min(1, (angle - startAngle) / (48 - startAngle)));
-    const driftDensity = slip * slip * (3 - 2 * slip);
-    // On gravel, rolling wheels lift dust even before the car begins to slide.
-    const rolling = Math.max(0, Math.min(1, (speed / length - .65) / 2.15));
-    const roadDust = dust ? (.06 + .30 * rolling) * (1 + (14 - startAngle) * .025) : 0;
-    const target = enabled && moving ? roadDust + (1 - roadDust) * driftDensity : 0;
-    // Let emission trail off across dips in drift angle while the car is still moving.
-    const fadeTime = target > this.density ? .13 : .42;
-    this.density += (target - this.density) * (1 - Math.exp(-Math.max(0, elapsed) / fadeTime));
+    const target = enabled && moving ? smokeDensityFor(angle, speed / length, startAngle, dust) : 0;
+    this.density = settleSmokeDensity(this.density, target, Math.max(0, elapsed));
     if (!enabled || !moving || this.density < .015 || t < this.nextPuffAt) return;
 
     const origin = smokeOrigin(samples, length);
     if (!origin) return;
-    this.nextPuffAt = t + .12 - .076 * this.density;
+    this.nextPuffAt = t + .064 - .034 * this.density;
     const { x, y, forwardX, forwardY } = origin;
     const drag = Math.min(.075, length * .42 / speed);
     const carry = drag * (dust ? .30 : 1);
@@ -416,7 +427,7 @@ class DriftSmoke {
     const wheelOffset = length * (dust ? .055 : .10);
     const opacity = (.12 + .60 * this.density) * Math.min(1, this.density / .20);
     for (const side of [-1, 1]) {
-      if (this.puffs.length >= 48) break;
+      if (this.puffs.length >= maxSmokePuffs) break;
       const spread = length * (.08 + this.random() * .12) * side;
       this.puffs.push({
         kind: dust ? 'dust' : 'white',
@@ -427,12 +438,12 @@ class DriftSmoke {
         size: length * ((dust ? .20 : .28) + this.random() * .16),
         growth: length * ((dust ? .95 : .65) + this.random() * .28) *
           (1 + (amount - 1) * .24) * (.70 + .30 * this.density),
-        lift: dust ? length * .16 : 0,
+        lift: length * (dust ? .16 : .12),
         alpha: Math.min(.95, opacity * (.8 + this.random() * .2) * amount),
-        texture: Math.floor(this.random() * 3),
+        texture: Math.floor(this.random() * smokeVariants),
       });
     }
-    if (dust && t >= this.nextHazeAt && this.puffs.length < 48) {
+    if (dust && t >= this.nextHazeAt && this.puffs.length < maxSmokePuffs) {
       this.nextHazeAt = t + .18;
       // Fine dust lingers near the path, carrying little of the car's forward motion.
       const sideways = length * (.20 + this.random() * .12) * (this.random() < .5 ? -1 : 1);
@@ -445,7 +456,7 @@ class DriftSmoke {
         growth: length * (1.40 + this.random() * .32),
         lift: length * .44,
         alpha: Math.min(.26, opacity * amount * .34),
-        texture: Math.floor(this.random() * 3),
+        texture: Math.floor(this.random() * smokeVariants),
       });
     }
   }

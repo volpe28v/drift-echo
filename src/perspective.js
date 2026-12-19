@@ -8,14 +8,16 @@ function groundGuideForTilt(width, height, degrees) {
       const scale = focalLength / (focalLength - y * Math.sin(tilt));
       return { x: width / 2 + x * scale, y: height / 2 + y * Math.cos(tilt) * scale };
     });
-  return { corners, ratio: halfWidth / halfDepth };
+  // Where that camera stands over the marked floor, in units of the floor's depth: used to allow for the height of the car.
+  const eye = { across: .5, along: .5 + focalLength * Math.sin(tilt) / (2 * halfDepth), height: focalLength * Math.cos(tilt) / (2 * halfDepth) };
+  return { corners, ratio: halfWidth / halfDepth, eye };
 }
 
 function groundFocalLength(width, height) {
   return Math.max(width, height) * .9;
 }
 
-function createGroundProjection(corners, ratio) {
+function createGroundProjection(corners, ratio, eye = null) {
   if (!Number.isFinite(ratio) || ratio < .1 || ratio > 10 || corners.length !== 4) return null;
   const [a, b, c, d] = corners;
   const size = Math.max(...corners.map((p, i) => {
@@ -51,6 +53,7 @@ function createGroundProjection(corners, ratio) {
   const groundHeight = size, groundWidth = ratio * size;
 
   return {
+    eye: eye && { x: eye.across * groundWidth, y: eye.along * groundHeight, height: eye.height * groundHeight },
     toGround(x, y, point = {}) {
       const w = inv[6] * x + inv[7] * y + inv[8];
       if (w <= .01) return null;
@@ -371,6 +374,133 @@ function fitGroundRectangle(sprite, mask, projection, workspace, includeUncertai
   return { x: centerX * cos - centerY * sin, y: centerX * sin + centerY * cos, heading, length, breadth, corners, usable };
 }
 
+// Every part of the car above the floor is seen against floor farther from the camera. Read flat, a car filmed from
+// low down stretches away from the camera by about its own length, which turns its long side toward the camera's line
+// of sight. So the car is read as a box instead: the outline a box of its size would have in the picture is laid over
+// the car, turned to each heading, and the heading whose outline shares most with the car is taken.
+const carBoxBreadth = .46, carBoxHeight = .28, carBoxLong = .35;
+
+function carBoxOutline(projection, x, y, heading, length) {
+  const { eye } = projection;
+  const cos = Math.cos(heading), sin = Math.sin(heading), half = length / 2, side = length * carBoxBreadth / 2;
+  const points = [];
+  for (const lift of [1, eye.height / (eye.height - length * carBoxHeight)]) {
+    for (const [along, across] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+      const cornerX = x + along * half * cos - across * side * sin, cornerY = y + along * half * sin + across * side * cos;
+      const point = projection.toImage(eye.x + (cornerX - eye.x) * lift, eye.y + (cornerY - eye.y) * lift);
+      if (!point) return null;
+      points.push(point);
+    }
+  }
+  // The outline is what surrounds the eight corners.
+  const sorted = points.slice().sort((a, b) => a.x - b.x || a.y - b.y);
+  const turn = (o, a, b) => (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+  const chain = order => {
+    const kept = [];
+    for (const point of order) {
+      while (kept.length >= 2 && turn(kept.at(-2), kept.at(-1), point) <= 0) kept.pop();
+      kept.push(point);
+    }
+    return kept.slice(0, -1);
+  };
+  // The corners stay in order: the four on the floor, then the four of the roof above them.
+  return { outline: [...chain(sorted), ...chain(sorted.reverse())], frame: points };
+}
+
+function fitCarBox(sprite, mask, projection, length, includeUncertain = false) {
+  if (!sprite || !mask || !projection.eye || !(length > 0)) return null;
+  const { w, h, p } = mask;
+  const scale = sprite.w / w, left = sprite.x - sprite.w / 2, top = sprite.y - sprite.h / 2;
+  let count = 0, sumX = 0, sumY = 0, sumXX = 0, sumYY = 0, sumXY = 0;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (p[y * w + x] !== 1) continue;
+      count++;
+      sumX += x;
+      sumY += y;
+      sumXX += x * x;
+      sumYY += y * y;
+      sumXY += x * y;
+    }
+  }
+  if (count < 8) return null;
+  // How far from round the car looks in the picture: nothing for a disc, one for a line.
+  const spreadX = sumXX / count - (sumX / count) ** 2 + 1 / 12, spreadY = sumYY / count - (sumY / count) ** 2 + 1 / 12;
+  const long = Math.hypot(spreadX - spreadY, 2 * (sumXY / count - sumX * sumY / count ** 2)) / (spreadX + spreadY);
+  const middleX = left + (sumX / count + .5) * scale, middleY = top + (sumY / count + .5) * scale;
+  const start = projection.toGround(middleX, middleY);
+  if (!start) return null;
+
+  function shared(heading) {
+    let { x, y } = start, size = length, box;
+    // Put the middle of the outline on the middle of the car, and make it cover as much of the picture as the car does:
+    // the floor is only roughly known, so how large the car looks from each place is not.
+    for (let pass = 0; pass < 4; pass++) {
+      if (size * carBoxHeight >= projection.eye.height * .8) return null;
+      box = carBoxOutline(projection, x, y, heading, size);
+      if (!box || pass === 3) break;
+      let area = 0, centerX = 0, centerY = 0;
+      for (const [i, from] of box.outline.entries()) {
+        const to = box.outline[(i + 1) % box.outline.length], cross = from.x * to.y - to.x * from.y;
+        area += cross;
+        centerX += (from.x + to.x) * cross;
+        centerY += (from.y + to.y) * cross;
+      }
+      const here = projection.toImage(x, y);
+      const moved = here && projection.toGround(here.x + middleX - centerX / (3 * area), here.y + middleY - centerY / (3 * area));
+      if (!moved || !area) return null;
+      ({ x, y } = moved);
+      size *= Math.sqrt(count * scale ** 2 / (Math.abs(area) / 2));
+    }
+    if (!box) return null;
+    const { outline } = box;
+    let area = 0, inside = 0;
+    for (const [i, from] of outline.entries()) {
+      const to = outline[(i + 1) % outline.length];
+      area += from.x * to.y - to.x * from.y;
+    }
+    for (let row = 0; row < h; row++) {
+      const imageY = top + (row + .5) * scale;
+      for (let column = 0; column < w; column++) {
+        if (p[row * w + column] !== 1) continue;
+        const imageX = left + (column + .5) * scale;
+        let within = true;
+        for (let i = 0; within && i < outline.length; i++) {
+          const from = outline[i], to = outline[(i + 1) % outline.length];
+          within = ((to.x - from.x) * (imageY - from.y) - (to.y - from.y) * (imageX - from.x)) * area >= 0;
+        }
+        if (within) inside++;
+      }
+    }
+    return { x, y, heading, size, frame: box.frame, score: inside / (count + Math.abs(area) / 2 / scale ** 2 - inside) };
+  }
+
+  // Every fifteen degrees first, then every three around the best of those.
+  const coarse = Array.from({ length: 12 }, (_, i) => shared(i * Math.PI / 12)).filter(Boolean);
+  if (!coarse.length) return null;
+  let best = coarse.reduce((a, b) => b.score > a.score ? b : a);
+  const around = best.heading;
+  for (const step of [-4, -3, -2, -1, 1, 2, 3, 4]) {
+    const fit = shared(around + step * Math.PI / 60);
+    if (fit && fit.score > best.score) best = fit;
+  }
+  const scores = coarse.map(fit => fit.score).sort((a, b) => a - b);
+  // A car lost in smoke, or one whose outline fits as well turned any way, tells nothing about its heading. Nor does
+  // one seen as a round blob: end on, or with only part of its body found, a few stray pixels decide which way it leans.
+  const usable = long >= carBoxLong && best.score >= .45 && best.score - scores[scores.length >> 1] >= .05;
+  if (!usable && !includeUncertain) return null;
+  const heading = Math.atan2(Math.sin(2 * best.heading), Math.cos(2 * best.heading)) / 2;
+  return { x: best.x, y: best.y, heading, length: best.size, breadth: best.size * carBoxBreadth, corners: best.frame.slice(0, 4), frame: best.frame, usable,
+    score: best.score };
+}
+
+// The box that fits the car where it was chosen. Read flat, the car is at most too long.
+function measureCarBox(sprite, mask, projection, workspace) {
+  const flat = fitGroundRectangle(sprite, mask, projection, workspace, true);
+  const box = flat && fitCarBox(sprite, mask, projection, flat.length, true);
+  return box ? { ...box, box: true } : flat;
+}
+
 function createGroundOrientation(projection, car, startFromObservedHeading = false) {
   const { box, shape, heading } = car;
   const x = box.x + box.w / 2, y = box.y + box.h / 2;
@@ -384,7 +514,8 @@ function createGroundOrientation(projection, car, startFromObservedHeading = fal
   const workspace = {};
 
   return (sprite, mask, center, time) => {
-    const rectangle = fitGroundRectangle(sprite, mask, projection, workspace);
+    const rectangle = selected?.box ? fitCarBox(sprite, mask, projection, groundLength)
+      : fitGroundRectangle(sprite, mask, projection, workspace);
     const point = rectangle ?? projection.toGround(center.x, center.y);
     while (history.length && time - history[0].t > .25) history.shift();
     const travel = point ? measureTravel(history, time, point, groundLength) : undefined;
@@ -412,7 +543,7 @@ function createGroundOrientation(projection, car, startFromObservedHeading = fal
     const pose = measureOrientation(rectangle, travel, time, projectedAlignment);
     const heading = toImageAngle(pose.heading);
     return { heading, frontValid: pose.frontValid && heading !== undefined, frontMeasured: pose.frontMeasured, drift: pose.drift,
-      travel: imageTravel, corners: rectangle?.corners,
+      travel: imageTravel, corners: rectangle?.corners, frame: rectangle?.frame,
       angleGeometry: { x: point.x, y: point.y, length: rectangle?.length ?? groundLength,
         aspectRatio: rectangle && rectangle.length / rectangle.breadth, axis: rectangle?.heading, travel } };
   };

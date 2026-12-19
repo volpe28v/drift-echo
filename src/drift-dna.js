@@ -1,4 +1,4 @@
-(()=>{const $=id=>document.getElementById(id),v=$('video'),ov=$('overlay'),o=ov.getContext('2d'),cv=document.createElement('canvas'),cx=cv.getContext('2d',{willReadFrequently:true}),pendingVideoFrames=new Set(),nativeVideoFrameCallback=v.requestVideoFrameCallback?.bind(v);if(nativeVideoFrameCallback)v.requestVideoFrameCallback=callback=>{let id=nativeVideoFrameCallback((...args)=>{pendingVideoFrames.delete(id);callback(...args)});pendingVideoFrames.add(id);return id};const clearPendingVideoFrames=()=>{pendingVideoFrames.forEach(id=>v.cancelVideoFrameCallback?.(id));pendingVideoFrames.clear()};let roi=null,backgroundFrame=null,backgroundSurface=null,introOverlay=null;
+(()=>{const $=id=>document.getElementById(id),v=$('video'),ov=$('overlay'),o=ov.getContext('2d'),cv=document.createElement('canvas'),cx=cv.getContext('2d',{willReadFrequently:true}),pendingVideoFrames=new Set(),nativeVideoFrameCallback=v.requestVideoFrameCallback?.bind(v);if(nativeVideoFrameCallback)v.requestVideoFrameCallback=callback=>{let id=nativeVideoFrameCallback((...args)=>{pendingVideoFrames.delete(id);callback(...args)});pendingVideoFrames.add(id);return id};const clearPendingVideoFrames=()=>{pendingVideoFrames.forEach(id=>v.cancelVideoFrameCallback?.(id));pendingVideoFrames.clear()};let roi=null,backgroundFrame=null,introOverlay=null;
 function state(message) {
   setUiText($('setupStatus'), message);
 }
@@ -11,7 +11,7 @@ function selectionPoint(event) {
 function screen(p){let r=ov.getBoundingClientRect();return{x:p.x/v.videoWidth*r.width,y:p.y/v.videoHeight*r.height}}
 const videoSource = createVideoSource(v);
 const editHistory = createEditHistory(window);
-const historyAnalysisVersion = 1;
+const historyAnalysisVersion = 2;
 const historyBackgroundVersion = 1;
 let activeEdit;
 const pendingEditSaves = new Map();
@@ -20,9 +20,112 @@ let showingOutput = false;
 let preparedMp4 = null;
 const outputFilename = 'drift-afterimage.mp4';
 const outputVideo = $('outputVideo');
+// The 3D replay is not announced yet: it is shown only on a device that once opened the page with `?3d` at the end of
+// its address, and `?3d=off` hides it there again. The cuts from the car's cameras do not depend on it.
+const replayUnlocked = (() => {
+  const key = 'drift-echo-3d';
+  const asked = /[?&]3d(?:=([^&]*))?(?:&|$)/.exec(window.location?.search ?? '');
+  const wanted = asked && asked[1] !== 'off';
+  try {
+    if (asked) {
+      if (wanted) window.localStorage?.setItem(key, '1');
+      else window.localStorage?.removeItem(key);
+    }
+    return asked ? wanted : window.localStorage?.getItem(key) === '1';
+  } catch {
+    // Without storage the address decides for this visit.
+    return Boolean(wanted);
+  }
+})();
+const driveReplayViewer = createDriveReplayViewer({
+  panel: $('driveReplay'), canvas: $('replayCanvas'), onboard: $('replayOnboard'), chase: $('replayChase'),
+  watchButton: $('replayWatch'), spots: $('replaySpots'), broadcastSpot: $('replayBroadcast'), sofaSpot: $('replaySofa'), walkSpot: $('replayWalk'),
+  trackCar: $('replayTrackCar'),
+  orbitButton: $('replayOrbit'), orbitHelp: $('replayOrbitHelp'),
+  seats: $('replaySeats'), driverSeat: $('replayDriverSeat'), roadSeat: $('replayRoadSeat'), wheelSeat: $('replayWheelSeat'), rearSeat: $('replayRearSeat'), tandemSeat: $('replayTandemSeat'),
+  original: $('replayBeforeRotation'), corrected: $('replayAfterRotation'), rotationComparison: $('replayRotationComparison'),
+  play: $('replayPlay'), seek: $('replaySeek'), timeLabel: $('replayTime'), status: $('replayStatus'),
+  carSize: $('replayCarSize'), carSizeValue: $('replayCarSizeValue'),
+  carType: $('replayCarType'), realColor: $('replayRealColor'), realColorStatus: $('replayRealColorStatus'),
+  carLights: $('replayCarLights'), chaseCar: $('replayChaseCar'), getOut: $('replayGetOut'), backdropChoice: $('replayBackdrop'),
+  video: outputVideo, driveStart: () => outputDriveStart,
+});
+createReplayFullscreen({ stage: $('replayStage'), button: $('replayFull'), viewer: driveReplayViewer });
+const replayFilename = 'drift-echo-3d.mp4';
+let replayVideo = null, replayVideoSource = null, outputSourceStart = 0;
+
+function forgetReplayVideo() {
+  replayVideo = replayVideoSource = null;
+  $('replaySave').hidden = true;
+  $('replayMake').disabled = false;
+  setUiText($('replaySaveStatus'), '');
+}
+
+// The view, the car and the garage as they are shown now, from the start of the drive to its end, with the video's sound.
+async function makeReplayVideo() {
+  const make = $('replayMake'), status = $('replaySaveStatus');
+  const original = activeEdit?.file ?? $('file').files[0], rate = 30, length = driveReplayViewer.duration;
+  if (make.disabled || !original || !length) return;
+  forgetReplayVideo();
+  replayVideoSource = original;
+  make.disabled = true;
+  outputVideo.pause();
+  const canvas = document.createElement('canvas');
+  canvas.width = 1280;
+  canvas.height = 720;
+  let session;
+  try {
+    session = await DriftAudio.openCanvasExport(canvas, rate);
+    if (!session) throw new Error('This browser cannot encode the video');
+    const ctx = canvas.getContext('2d'), frames = Math.max(1, Math.ceil(length * rate - .000001));
+    let shownPercent = -1;
+    for (let index = 0; index < frames; index++) {
+      if (replayVideoSource !== original || !driveReplayViewer.drawTo(ctx, index / rate)) throw new Error('The replay was closed');
+      await session.addFrame(index);
+      const percent = Math.floor(index / frames * 100);
+      if (percent !== shownPercent) {
+        shownPercent = percent;
+        setUiText(status, 'replayMaking', percent);
+        await new Promise(resolve => setTimeout(resolve, 0));
+      }
+    }
+    let video = await session.finish(), message = 'replayMade';
+    try {
+      video = await DriftAudio.addOriginalAudio(video, original, 0, length, outputSourceStart) ?? video;
+    } catch (error) {
+      console.warn('Sound could not be added to the 3D video:', error);
+      message = 'replayMadeSilent';
+    }
+    if (replayVideoSource !== original) return;
+    replayVideo = video;
+    $('replaySave').hidden = false;
+    setUiText(status, message);
+  } catch (error) {
+    await session?.close().catch(() => {});
+    if (replayVideoSource !== original) return;
+    console.warn('The 3D video could not be made:', error);
+    setUiText(status, 'replayMakeFailed');
+  } finally {
+    releaseCanvas(canvas);
+    if (replayVideoSource === original) make.disabled = false;
+  }
+}
+$('replayMake').onclick = makeReplayVideo;
+$('replaySave').onclick = async () => {
+  if (!replayVideo) return;
+  const file = new File([replayVideo], replayFilename, { type: 'video/mp4' }), data = { files: [file] };
+  if (usesMobileSaveMenu() && navigator.share && navigator.canShare?.(data)) {
+    try {
+      await navigator.share(data);
+      return;
+    } catch (error) {
+      if (error.name === 'AbortError') return;
+    }
+  }
+  download(replayVideo, replayFilename);
+};
 const outputVectors = $('outputVectors');
 const outputVectorContext = outputVectors.getContext('2d');
-const showTrackingRectangle = $('showTrackingRectangle');
 let outputUrl = null;
 let outputPoster = '';
 let sharingOutputUrl = null;
@@ -36,6 +139,7 @@ let selectedCar = null;
 let cachedDriveAnalysis = null;
 let cachedBackground = null;
 let cardWordmark;
+const replayLiveries = new WeakMap();
 let selectionPath = [];
 let groundGuide = [];
 let groundProjection = null;
@@ -121,44 +225,47 @@ function paintDriveFrame(ctx, time, { source = v, opacity = 1, preview = false, 
   ctx.restore();
 }
 
+const smokeTints = { white: [250, 251, 255], dust: [226, 203, 169], haze: [238, 226, 207] };
+
+// Bake a billowing cloud with the same shape and shading as the smoke in the 3D replay.
 function makeSmokeTexture(variant, kind) {
   const canvas = document.createElement('canvas');
-  const size = canvas.width = canvas.height = 72;
+  const size = canvas.width = canvas.height = 144;
   const ctx = canvas.getContext('2d');
-  const lobes = [
-    { x: 0, y: 0, rx: .84, ry: .67, opacity: .62 },
-    { x: -.31, y: -.09, rx: .53, ry: .37, opacity: .36 },
-    { x: .28, y: .10, rx: .58, ry: .42, opacity: .40 },
-    { x: -.10, y: .33, rx: .46, ry: .43, opacity: .33 },
-    { x: .16, y: -.32, rx: .41, ry: .48, opacity: .29 },
-  ];
-  ctx.save();
-  ctx.translate(size / 2, size / 2);
-  ctx.rotate(variant * 2.15);
-  ctx.scale(size / 2, size / 2);
-  for (const { x, y, rx, ry, opacity } of lobes) {
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.scale(rx, ry);
-    const mist = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
-    mist.addColorStop(0, `rgba(239, 241, 243, ${opacity})`);
-    mist.addColorStop(.35, `rgba(239, 241, 243, ${opacity * .84})`);
-    mist.addColorStop(.7, `rgba(239, 241, 243, ${opacity * .30})`);
-    mist.addColorStop(1, 'rgba(239, 241, 243, 0)');
-    ctx.fillStyle = mist;
-    ctx.fillRect(-1, -1, 2, 2);
-    ctx.restore();
+  const image = ctx.createImageData(size, size);
+  const seed = variant * 23.7 + 5;
+  const mix = (a, b, weight) => a + (b - a) * weight;
+  const ease = (from, to, value) => {
+    const weight = Math.max(0, Math.min(1, (value - from) / (to - from)));
+    return weight * weight * (3 - 2 * weight);
+  };
+  function hash(x, y) {
+    const value = Math.sin(x * 41.3 + y * 289.1) * 4375.5;
+    return value - Math.floor(value);
   }
-  ctx.restore();
-  if (kind !== 'white') {
-    // Shade the combined cloud in screen space so each lobe does not create its own colored spot.
-    const tint = ctx.createLinearGradient(0, 0, 0, size);
-    tint.addColorStop(0, kind === 'haze' ? '#f5efe6' : '#f1e9dc');
-    tint.addColorStop(1, kind === 'haze' ? '#e9dfd0' : '#dfcdb2');
-    ctx.globalCompositeOperation = 'source-in';
-    ctx.fillStyle = tint;
-    ctx.fillRect(0, 0, size, size);
+  function noise(x, y) {
+    const column = Math.floor(x), row = Math.floor(y);
+    const right = ease(0, 1, x - column), down = ease(0, 1, y - row);
+    return mix(mix(hash(column, row), hash(column + 1, row), right),
+      mix(hash(column, row + 1), hash(column + 1, row + 1), right), down);
   }
+  const tint = smokeTints[kind];
+  for (let row = 0; row < size; row++) {
+    for (let column = 0; column < size; column++) {
+      const x = (column + .5) / size * 2 - 1, y = (row + .5) / size * 2 - 1;
+      const radius = Math.hypot(x, y);
+      if (radius >= 1) continue;
+      const billow = noise(x * 1.7 + seed, y * 1.7 + seed) * .55 + noise(x * 3.9 + seed, y * 3.9 - seed) * .30 +
+        noise(x * 8.6 - seed, y * 8.6 + seed) * .15;
+      // The noise breaks up the outline; the second falloff keeps it inside the square image.
+      const alpha = (1 - ease(.15, 1, radius + (billow - .5) * .8)) * (1 - ease(.82, 1, radius)) * (.7 + .6 * billow);
+      const light = Math.max(.62, Math.min(1, .88 - .13 * y + .34 * (billow - .5)));
+      const at = (row * size + column) * 4;
+      for (let channel = 0; channel < 3; channel++) image.data[at + channel] = tint[channel] * light;
+      image.data[at + 3] = 255 * Math.min(1, alpha);
+    }
+  }
+  ctx.putImageData(image, 0, 0);
   return canvas;
 }
 
@@ -182,12 +289,12 @@ function paintDriftSmoke(ctx, time, opacity) {
     if (alpha <= .008) continue;
     let textures = smokeTextures.get(puff.kind);
     if (!textures) {
-      textures = Array.from({ length: 3 }, (_, variant) => makeSmokeTexture(variant, puff.kind));
+      textures = Array.from({ length: smokeVariants }, (_, variant) => makeSmokeTexture(variant, puff.kind));
       smokeTextures.set(puff.kind, textures);
     }
     const spread = puff.size + puff.growth * (1 - (1 - progress) ** 2);
     const lift = puff.lift ?? 0;
-    const loft = lift ? 1 - Math.exp(-age / (haze ? .55 : .20)) : 0;
+    const loft = lift ? 1 - Math.exp(-age / (haze || puff.kind === 'white' ? .55 : .20)) : 0;
     const height = spread * (haze ? .48 + .20 * loft : .75);
     const x = puff.x + puff.vx * age;
     const y = puff.y + puff.vy * age - lift * loft;
@@ -211,9 +318,18 @@ function paintTrackingRectangle(ctx, rectangle, scaleX, scaleY) {
   ctx.save();
   if (!orientationCandidate) ctx.setLineDash([4, 3]);
   ctx.beginPath();
-  ctx.moveTo(corners[0].x * scaleX, corners[0].y * scaleY);
-  for (let i = 1; i < corners.length; i++) ctx.lineTo(corners[i].x * scaleX, corners[i].y * scaleY);
-  ctx.closePath();
+  // A car read as a box is drawn as one: its floor, its roof, and the four edges between them.
+  const { frame } = rectangle;
+  for (const loop of frame ? [frame.slice(0, 4), frame.slice(4)] : [corners]) {
+    ctx.moveTo(loop[0].x * scaleX, loop[0].y * scaleY);
+    for (let i = 1; i < loop.length; i++) ctx.lineTo(loop[i].x * scaleX, loop[i].y * scaleY);
+    ctx.closePath();
+  }
+  for (let i = 0; frame && i < 4; i++) {
+    ctx.moveTo(frame[i].x * scaleX, frame[i].y * scaleY);
+    ctx.lineTo(frame[i + 4].x * scaleX, frame[i + 4].y * scaleY);
+  }
+  ctx.lineJoin = 'round';
   ctx.lineWidth = 4;
   ctx.strokeStyle = '#152923';
   ctx.stroke();
@@ -223,16 +339,15 @@ function paintTrackingRectangle(ctx, rectangle, scaleX, scaleY) {
   ctx.restore();
 }
 
-function paintTrackingVectors(ctx, vectors, scaleX, scaleY, compare = false) {
+// `settled` draws the directions as the analysis left them, where it changed what was first read.
+function paintTrackingVectors(ctx, vectors, scaleX, scaleY) {
   if (!vectors || !scaleX || !scaleY) return;
-  if (vectors.rectangle) paintTrackingRectangle(ctx, vectors.rectangle, scaleX, scaleY);
   const x = vectors.x * scaleX, y = vectors.y * scaleY;
   const size = Math.max(20, Math.min(110, vectors.length * Math.min(scaleX, scaleY)));
-  const comparison = compare && vectors.compareDirections;
   ctx.save();
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  function paintArrow(direction, length, color, dashed) {
+  function paintArrow(direction, length, color) {
     if (!Number.isFinite(direction)) return;
     const dx = Math.cos(direction) * scaleX, dy = Math.sin(direction) * scaleY;
     const screenDirection = Math.atan2(dy, dx);
@@ -247,39 +362,34 @@ function paintTrackingVectors(ctx, vectors, scaleX, scaleY, compare = false) {
       ctx.moveTo(tipX, tipY);
       ctx.lineTo(tipX - Math.cos(angle) * head, tipY - Math.sin(angle) * head);
     }
-    if (comparison) ctx.setLineDash(dashed ? [3, 4] : []);
-    ctx.lineWidth = dashed ? 4 : 6;
+    ctx.lineWidth = 6;
     ctx.strokeStyle = '#fff';
     ctx.stroke();
-    ctx.lineWidth = dashed ? 2 : 3.5;
+    ctx.lineWidth = 3.5;
     ctx.strokeStyle = color;
     ctx.stroke();
   }
-  const corrected = comparison ? vectors.corrected : vectors;
   // The travel arrow extends past the front arrow when both point the same way.
-  if (comparison) {
-    paintArrow(vectors.travel, size * 1.25, '#1676d2', true);
-    paintArrow(vectors.front, size * .85, '#de7517', true);
-  }
-  paintArrow(corrected?.travel, size * 1.25, '#1676d2', false);
-  paintArrow(corrected?.front, size * .85, '#de7517', false);
+  paintArrow(vectors.travel, size * 1.25, '#1676d2');
+  paintArrow(vectors.front, size * .85, '#de7517');
   ctx.restore();
 }
 
 function paintLiveVectors(crop) {
   const diagnosis = $('cameraTimeline');
   if (diagnosis.hidden || !diagnosis.open) return;
-  paintTrackingVectors(o, trackingVectors(driveTrack, crop, showTrackingRectangle.checked),
+  paintTrackingVectors(o, trackingVectors(driveTrack, crop),
     ov.width / devicePixelRatio / v.videoWidth, ov.height / devicePixelRatio / v.videoHeight);
 }
 
-function drawRecordedPreview(canvas, crop) {
+// `arrows` is false for a picture that is not the video, where the arrows would point at nothing.
+function drawRecordedPreview(canvas, crop, arrows = true) {
   o.save();
   o.setTransform(1, 0, 0, 1, 0, 0);
   o.clearRect(0, 0, ov.width, ov.height);
   o.drawImage(canvas, 0, 0, ov.width, ov.height);
   o.restore();
-  paintLiveVectors(crop);
+  if (arrows) paintLiveVectors(crop);
 }
 
 function forEachFollower(samples, time, count, delay, drawFollower) {
@@ -476,7 +586,7 @@ function paintSelectionBox(box) {
   if (box === selectedCar?.box) {
     const corrected = selectedCar.groundRectangle;
     const raw = selectedCar.detectedRectangle;
-    const rectangle = corrected ? { corners: corrected.corners, orientationCandidate: corrected.usable }
+    const rectangle = corrected ? { corners: corrected.corners, frame: corrected.frame, orientationCandidate: corrected.usable }
       : raw && { ...raw, orientationCandidate: !groundProjection &&
         raw.apparentLength !== undefined };
     if (rectangle) {
@@ -517,6 +627,10 @@ $('file').onchange = async event => {
   selectionGesture = roi = null;
   pendingCarSelection = selectionPointerRelease = null;
   resetOutput();
+  driveReplayViewer.setCarSize(null);
+  driveReplayViewer.setCarType('sedan');
+  driveReplayViewer.setRealColor(false);
+  driveReplayViewer.setBackdrop('loft');
   ready();
   setUiText($('saveStatus'), '');
   setUiText($('progress'), '');
@@ -636,6 +750,13 @@ function ready() {
   const choosingHistory = workspacePhase === 'history' || workspacePhase === 'restoring';
   $('previousEdit').hidden = workspacePhase !== 'history';
   $('editorActions').hidden = workspacePhase === 'empty' || workspacePhase === 'loading' || choosingHistory;
+  // What to do next, for someone who has not made a video before: gone once the video is being made.
+  $('setupSteps').hidden = choosingHistory || isExporting();
+  const step = workspacePhase === 'empty' ? 0 : selectedCar ? 2 : 1;
+  for (const [index, id] of ['stepChoose', 'stepTap', 'stepDraw'].entries()) {
+    $(id).className = index < step ? 'done' : '';
+    $(id).ariaCurrent = index === step ? 'step' : null;
+  }
   $('replaceVideo').hidden = workspacePhase === 'empty' || isExporting();
   $('returnToOutput').hidden = !outputUrl || showingOutput;
   $('sourceSeek').hidden = workspacePhase === 'empty' || workspacePhase === 'loading' || choosingHistory || isExporting();
@@ -647,6 +768,7 @@ function ready() {
   $('analyze').hidden = !canSelectCar() || !selectedCar;
   setUiText($('analyzeLabel'), outputUrl ? 'remake' : 'create');
   $('uiLanguage').disabled = isExporting();
+  if (!isExporting()) $('onboardCuts').disabled = false;
   $('groundAnglePrompt').hidden = $('analyze').disabled || groundAngleSet;
   $('adjustOutput').hidden = !outputUrl;
   $('webm').disabled = !outputUrl || isExporting() || sharingOutputUrl === outputUrl;
@@ -671,7 +793,7 @@ function setGroundAngle(angle, estimated = false) {
   $('groundAngle').value = String(angle);
   const guide = angle > 0 ? groundGuideForTilt(v.videoWidth, v.videoHeight, angle) : null;
   groundGuide = guide?.corners ?? [];
-  groundProjection = guide ? createGroundProjection(guide.corners, guide.ratio) : null;
+  groundProjection = guide ? createGroundProjection(guide.corners, guide.ratio, guide.eye) : null;
   showGroundAngle(angle, estimated);
 }
 
@@ -770,7 +892,7 @@ function restoreSelectionSprite({ sprite, mask, cropOrigin }) {
 function refreshSelectedCarRectangle() {
   if (!selectedCar) return;
   selectedCar.groundRectangle = groundProjection
-    ? fitGroundRectangle(selectedCar.sprite, selectedCar.mask, groundProjection, selectedCar.groundWorkspace, true)
+    ? measureCarBox(selectedCar.sprite, selectedCar.mask, groundProjection, selectedCar.groundWorkspace)
     : null;
 }
 
@@ -1029,13 +1151,19 @@ window.addEventListener('pointercancel', event => {
 });
 window.addEventListener('blur', cancelSelectionGesture);
 function grab(maxWidth = 640, source = v) {
+  // A frame that was already read out of the decoder is used as it is.
+  if (source.picture) return { ...source.picture, scale: source.picture.W / v.videoWidth };
+  if (source.timestamp !== undefined) source = source.canvas;
   const W = Math.min(maxWidth, v.videoWidth);
   const H = Math.round(v.videoHeight * W / v.videoWidth);
   if (cv.width !== W) cv.width = W;
   if (cv.height !== H) cv.height = H;
+  const began = performance.now();
   cx.clearRect(0, 0, W, H);
   cx.drawImage(source, 0, 0, W, H);
-  return { W, H, p: cx.getImageData(0, 0, W, H).data, scale: W / v.videoWidth };
+  const p = cx.getImageData(0, 0, W, H).data;
+  workTiming.add(workTiming.notes.way ? 'drawGrab' : 'analysisGrab', began);
+  return { W, H, p, scale: W / v.videoWidth };
 }
 function captureSprite(frame, position, time, capture) {
   const pixels = captureSpritePixels(frame, position, time, capture, { backgroundFrame });
@@ -1048,7 +1176,6 @@ function captureSprite(frame, position, time, capture) {
   return { canvas, ...geometry };
 }
 
-function waitFrame(){return new Promise(r=>v.requestVideoFrameCallback?r(v.requestVideoFrameCallback(()=>r())):setTimeout(r,10))}
 $('csv').onclick = () => {
   if (!driveTrack) return;
   const header = 'time_s,x_px,y_px,heading_deg,travel_deg,drift_deg,speed_px_s,scale_speed_kmh,quality';
@@ -1243,6 +1370,13 @@ function readEditEffects() {
     mode: $('visualMode').value,
     smokeColor: smokeColor.value,
     autoZoom: isAutoZoomEnabled(),
+    onboardCuts: $('onboardCuts').checked,
+    replayCarSize: Number($('replayCarSize').value),
+    replayCarSizeChosen: driveReplayViewer.isCarSizeChosen(),
+    replayCarType: $('replayCarType').value,
+    replayRealColor: $('replayRealColor').checked,
+    replayCarLights: $('replayCarLights').checked,
+    replayBackdrop: $('replayBackdrop').value,
     sliders: Object.fromEntries(editEffectSliders.map(id => [id, $(id).value])),
   };
 }
@@ -1258,10 +1392,21 @@ function applyEditEffects(effects) {
     input.oninput({ target: input });
   }
   $('autoZoom').checked = effects.autoZoom;
+  $('onboardCuts').checked = effects.onboardCuts ?? true;
+  // Edits saved before sizes were measured count as chosen only if moved from 100%.
+  const sizeChosen = effects.replayCarSizeChosen ?? effects.replayCarSize !== 100;
+  driveReplayViewer.setCarSize(sizeChosen ? effects.replayCarSize : null);
+  driveReplayViewer.setCarType(effects.replayCarType);
+  driveReplayViewer.setRealColor(effects.replayRealColor ?? false);
+  driveReplayViewer.setLights(effects.replayCarLights ?? true);
+  driveReplayViewer.setBackdrop(effects.replayBackdrop);
   selectVisualMode(effects.mode);
 }
 $('png').onclick=()=>{let c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;let z=c.getContext('2d');z.drawImage(v,0,0);paintAfterimages(z,v.currentTime);download(new Promise(r=>c.toBlob(r,'image/png')),'drift-afterimage.png')};
 function resetOutput() {
+  driveReplayViewer.setCourse(null);
+  forgetReplayVideo();
+  outputSourceStart = 0;
   preparedMp4 = null;
   outputPoster = '';
   updateOutputDiagnostics = null;
@@ -1283,13 +1428,44 @@ function resetOutput() {
   URL.revokeObjectURL(previousUrl);
 }
 
+function replaySmokeSettings() {
+  return isAutoSelected()
+    ? { amount: smokeAmount, startAngle: smokeStartAngle, dust: smokeColor.value === 'dust' } : null;
+}
+
 function showOutputPreview() {
   outputUrl = URL.createObjectURL(preparedMp4);
   if (outputPoster) outputVideo.poster = outputPoster;
   outputPoster = '';
   outputVideo.src = outputUrl;
   $('outputPreview').hidden = false;
-  updateOutputDiagnostics = liveTimeline?.mountReplay($('outputDiagnostics'), paintOutputDirections, setOutputDirectionsVisible);
+  let loadCourse;
+  if (driveTrack?.samples.length > 1) {
+    const { samples } = driveTrack;
+    const car = selectedCar, projection = groundProjection;
+    const { videoWidth, videoHeight, duration } = v;
+    let course = driveTrack.replayCourse;
+    loadCourse = () => {
+      if (course === undefined) course = createReplayCourse(samples, projection, car, videoWidth, videoHeight, duration);
+      return course;
+    };
+    const file = activeEdit?.file, background = cachedBackground?.frame, tilt = Number($('groundAngle').value);
+    const { signal } = videoSource;
+    const loadLivery = model => {
+      const drive = loadCourse();
+      if (!file || !drive) return null;
+      if (!replayLiveries.has(drive)) replayLiveries.set(drive, new Map());
+      const readings = replayLiveries.get(drive);
+      if (!readings.has(model)) {
+        const reading = readReplayLivery({ file, samples, course: drive, projection, tilt, background, model, signal });
+        readings.set(model, reading);
+        reading.catch(() => readings.delete(model));
+      }
+      return readings.get(model);
+    };
+    if (replayUnlocked) driveReplayViewer.setCourse(loadCourse, background, replaySmokeSettings(), loadLivery);
+  }
+  updateOutputDiagnostics = liveTimeline?.mountReplay($('outputDiagnostics'), paintOutputDirections, setOutputDirectionsVisible, loadCourse);
   syncOutputDiagnostics();
 }
 
@@ -1307,14 +1483,14 @@ function paintOutputDirections(directions) {
   }
   outputVectorContext.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
   outputVectorContext.clearRect(0, 0, width, height);
-  paintTrackingVectors(outputVectorContext, directions, width / outputVideo.videoWidth, height / outputVideo.videoHeight, true);
+  paintTrackingVectors(outputVectorContext, directions, width / outputVideo.videoWidth, height / outputVideo.videoHeight);
 }
 
 function queueOutputVectorFrame() {
   if (outputVectors.hidden || outputVideo.paused || outputVectorFrame !== null || !outputVideo.requestVideoFrameCallback) return;
   outputVectorFrame = outputVideo.requestVideoFrameCallback((_now, { mediaTime }) => {
     outputVectorFrame = null;
-    updateOutputDiagnostics?.(mediaTime - outputDriveStart, true);
+    updateOutputDiagnostics?.(mediaTime - outputDriveStart);
     queueOutputVectorFrame();
   });
 }
@@ -1335,10 +1511,20 @@ function setOutputDirectionsVisible(visible) {
   }
 }
 
+function syncOutputPlayback() {
+  syncOutputDiagnostics();
+  driveReplayViewer.sync();
+}
 outputVideo.onloadedmetadata = outputVideo.ontimeupdate =
-  outputVideo.onseeking = outputVideo.onseeked = outputVideo.onended = syncOutputDiagnostics;
-outputVideo.onplay = queueOutputVectorFrame;
-outputVideo.onpause = cancelOutputVectorFrame;
+  outputVideo.onseeking = outputVideo.onseeked = outputVideo.onended = syncOutputPlayback;
+outputVideo.onplay = () => {
+  driveReplayViewer.sync();
+  queueOutputVectorFrame();
+};
+outputVideo.onpause = () => {
+  driveReplayViewer.sync();
+  cancelOutputVectorFrame();
+};
 new ResizeObserver(syncOutputDiagnostics).observe(outputVideo);
 
 outputVideo.onerror = () => {
@@ -1353,7 +1539,7 @@ function showCompletedVideo() {
   if (!outputUrl) return;
   showingOutput = true;
   ready();
-  syncOutputDiagnostics();
+  syncOutputPlayback();
   $('outputPreview').focus({ preventScroll: true });
   scrollToPreview($('outputPreview'));
 }
@@ -1438,7 +1624,7 @@ function startDriveEffects(track) {
   driveTrack = track;
 }
 
-function createDriveTracker(interval, { analysisOnly = false } = {}) {
+function createDriveTracker(interval, { analysisOnly = false, measureImageRotation = false } = {}) {
   const track = createDriveTrack();
   const { shape, heading } = track;
   if (!analysisOnly) startDriveEffects(track);
@@ -1448,13 +1634,23 @@ function createDriveTracker(interval, { analysisOnly = false } = {}) {
   const measureOrientation = createCarOrientation(startFromObservedHeading ? undefined : heading);
   const measureGroundOrientation = groundProjection
     ? createGroundOrientation(groundProjection, selectedCar, startFromObservedHeading) : null;
+  let rotationLength = shape.length;
+  if (measureImageRotation && groundProjection) {
+    const x = track.box.x + track.box.w / 2, y = track.box.y + track.box.h / 2;
+    const halfX = Math.cos(heading) * shape.length / 2, halfY = Math.sin(heading) * shape.length / 2;
+    const nose = groundProjection.toGround(x + halfX, y + halfY), tail = groundProjection.toGround(x - halfX, y - halfY);
+    rotationLength = (selectedCar.groundRectangle?.usable && selectedCar.groundRectangle.length) ||
+      (nose && tail ? Math.hypot(nose.x - tail.x, nose.y - tail.y) : 0);
+  }
 
   return (time, source) => {
     const frame = grab(640, source);
     track.lastAnalyzedAt = time;
     const beforeAnchor = selectionPath.length > 0 && time <= selectedCar.time + interval;
     const position = beforeAnchor ? selectionPositionAt(selectionPath, time) : null;
+    const finding = performance.now();
     const observed = observeCar(frame, position);
+    if (analysisOnly) workTiming.add('analysisFind', finding);
     const nearPosition = position && observed && Math.hypot(observed.x - position.x, observed.y - position.y) < shape.length * .3;
     // Reverse positions guide the forward detector wherever available. A gap in that guide
     // should not discard a position the forward detector actually found.
@@ -1508,14 +1704,20 @@ function createDriveTracker(interval, { analysisOnly = false } = {}) {
     const zoomValid = detected?.apparentLength !== undefined && inFrame;
     let detectedRectangle = detected;
     if (corrected) {
-      if (corrected.corners) detectedRectangle = { corners: corrected.corners, orientationCandidate: true };
+      if (corrected.corners) detectedRectangle = { corners: corrected.corners, frame: corrected.frame, orientationCandidate: true };
       else if (detected) detectedRectangle = { ...detected, orientationCandidate: false };
     }
     const sample = { index: track.samples.length, t: time, x: center.x, y: center.y, heading, travel, speed, pathDistance, drift,
       quality: car.n, vx, vy, sprite: analysisOnly ? null : sprite, frontValid, travelValid: previewTravel !== undefined,
       trackingValid, apparentLength: detected?.apparentLength, detectedRectangle, zoomValid, angleObservation };
     track.samples.push(sample);
-    if (analysisOnly) return { reading: track.driftReading, sample, capturePosition };
+    if (analysisOnly) {
+      const patching = performance.now();
+      const rotationPatch = measureImageRotation && inFrame && !angleObservation?.stopped
+        ? captureRotationPatch(frame, track.mask, angleObservation, groundProjection, rotationLength) : null;
+      workTiming.add('analysisPatch', patching);
+      return { reading: track.driftReading, sample, capturePosition, rotationPatch };
+    }
     updateCarEffects(track, sample);
     if (sprite) track.chase.push(sample);
   };
@@ -1550,42 +1752,62 @@ function showWorkProgress(message, value = null, stage = 'prepare', from = 0, to
   panel.hidden = false;
 }
 
+// Opened with ?timing, the page shows where the time of making a video went, to find what is slow on a phone.
+const workTiming = {
+  on: /[?&]timing\b/.test(globalThis.location?.search ?? ''),
+  ms: {}, notes: {},
+  reset() { this.ms = {}; this.notes = {}; },
+  add(name, since) { this.ms[name] = (this.ms[name] ?? 0) + performance.now() - since; },
+  show() {
+    const panel = $('workTiming');
+    if (!this.on || !panel) return;
+    const frames = this.notes.frames || 1;
+    const each = name => name in this.ms ? `${name} ${(this.ms[name] / frames).toFixed(1)}` : '';
+    panel.textContent = [
+      Object.entries(this.notes).map(([name, value]) => `${name} ${value}`).join(' / '),
+      Object.entries(this.ms).map(([name, value]) => `${name} ${Math.round(value)}ms`).join(' / '),
+      `ms per frame: ${['read', 'wait', 'track', 'paint', 'write', 'draw'].map(each).filter(Boolean).join(' / ')}`,
+    ].join('\n');
+    panel.hidden = false;
+  },
+};
+
 async function analyzeSourceFrames(session, frameCount, rate) {
   const width = Math.min(640, v.videoWidth);
   const height = Math.round(v.videoHeight * width / v.videoWidth);
-  const trackFrame = createDriveTracker(1 / rate, { analysisOnly: true });
+  const trackFrame = createDriveTracker(1 / rate, { analysisOnly: true, measureImageRotation: true });
   const frames = new Map();
-  let index = 0, lastTimestamp, lastCanvas;
+  const patches = [];
+  let index = 0, lastTimestamp;
   let nextProgressAt = performance.now();
   showWorkProgress('trackingCar', 0, 'prepare', 50, 96);
-  try {
-    for await (const decoded of session.frames(frameCount, { width, height })) {
-      if (decoded && decoded.timestamp !== lastTimestamp) {
-        lastCanvas = decoded.canvas;
-        lastTimestamp = decoded.timestamp;
-        frames.set(index, trackFrame(index / rate, lastCanvas));
-      }
-      index++;
-      const now = performance.now();
-      if (now >= nextProgressAt) {
-        showWorkProgress('trackingCar', Math.min(99, Math.round(index / frameCount * 100)), 'prepare', 50, 96);
-        nextProgressAt = now + 100;
-        // Yield for status painting, without waiting for source playback time.
-        await new Promise(resolve => setTimeout(resolve, 0));
-      }
+  for await (const decoded of session.frames(frameCount, { picture: { width, height }, canvas: false })) {
+    if (decoded && decoded.timestamp !== lastTimestamp) {
+      lastTimestamp = decoded.timestamp;
+      const tracked = performance.now();
+      const { rotationPatch, ...entry } = trackFrame(index / rate, decoded);
+      workTiming.add('analysisTrack', tracked);
+      patches.push(rotationPatch);
+      frames.set(index, entry);
     }
-    if (index !== frameCount || !frames.size) throw new Error('Input ended before analysis finished');
-    const observations = Array.from(frames, ([index, entry]) => ({ t: index / rate, observation: entry.sample?.angleObservation }));
-    const corrections = analyzeDriftDirections(observations);
-    let analysisIndex = 0;
-    for (const entry of frames.values()) {
-      entry.correction = corrections[analysisIndex];
-      analysisIndex++;
+    index++;
+    const now = performance.now();
+    if (now >= nextProgressAt) {
+      showWorkProgress('trackingCar', Math.min(99, Math.round(index / frameCount * 100)), 'prepare', 50, 96);
+      nextProgressAt = now + 100;
+      // Yield for status painting, without waiting for source playback time.
+      await new Promise(resolve => setTimeout(resolve, 0));
     }
-    return frames;
-  } finally {
-    releaseCanvas(lastCanvas);
   }
+  if (index !== frameCount || !frames.size) throw new Error('Input ended before analysis finished');
+  const observations = Array.from(frames, ([index, entry]) => ({ t: index / rate, observation: entry.sample?.angleObservation }));
+  const corrections = refineFrontWithImageRotation(observations, analyzeDriftDirections(observations), patches);
+  let analysisIndex = 0;
+  for (const entry of frames.values()) {
+    entry.correction = corrections[analysisIndex];
+    analysisIndex++;
+  }
+  return frames;
 }
 
 async function getDriveAnalysis(file, session, frameCount, rate) {
@@ -1594,14 +1816,18 @@ async function getDriveAnalysis(file, session, frameCount, rate) {
   const cached = cachedDriveAnalysis;
   if (cached && cached.file === file && cached.car === selectedCar && cached.tilt === tilt &&
       cached.frameCount === frameCount && cached.rate === rate && cached.sourceStart === sourceStart) {
+    workTiming.notes.analysis = 'kept';
     return cached.frames;
   }
   cachedDriveAnalysis = null;
   const car = selectedCar;
   const key = driveAnalysisKey(car, tilt, frameCount, rate, sourceStart);
   const previous = activeEdit?.file === file ? activeEdit.previous?.analysis : null;
+  const began = performance.now();
   const frames = previous?.version === historyAnalysisVersion && previous.key === key && previous.frames?.size
     ? previous.frames : await analyzeSourceFrames(session, frameCount, rate);
+  workTiming.add('analysis', began);
+  if (frames === previous?.frames) workTiming.notes.analysis = 'kept';
   // These entries contain tracking and effect inputs without decoded images or sprites.
   cachedDriveAnalysis = { file, car, tilt, frameCount, rate, sourceStart, frames };
   return frames;
@@ -1627,7 +1853,7 @@ function rememberFinishedEdit(file) {
     key: driveAnalysisKey(car, degrees, cached.frameCount, cached.rate, cached.sourceStart),
     frames: cached.frames,
   } : null;
-  const record = {
+  edit.finished = {
     width: v.videoWidth,
     height: v.videoHeight,
     selection: { time, box, shape, heading, mask, cropOrigin, sprite: car.sprite && { x, y, w, h } },
@@ -1638,45 +1864,78 @@ function rememberFinishedEdit(file) {
     background: cachedBackground?.file === file
       ? { version: historyBackgroundVersion, frame: cachedBackground.frame } : null,
   };
+  saveFinishedEdit(edit);
+}
+
+function saveFinishedEdit(edit) {
+  const { file, finished: record } = edit;
   const saving = Promise.resolve(pendingEditSaves.get(file.size))
     .then(() => editHistory.save(file, edit.id, record))
     .then(id => { if (id) edit.id = id; })
     .catch(error => console.warn('Could not save this edit locally:', error))
     .finally(() => { if (pendingEditSaves.get(file.size) === saving) pendingEditSaves.delete(file.size); });
   pendingEditSaves.set(file.size, saving);
+  return saving;
 }
 
-function correctedImageDirections(correction, observation, projection) {
-  if (!correction || !observation || correction.angle === null) return null;
-  const origin = projection?.toImage(observation.x, observation.y);
-  function imageDirection(degrees) {
-    const angle = degrees * Math.PI / 180;
-    if (!projection) return angle;
-    const distance = observation.length / 4;
-    const tip = projection.toImage(observation.x + Math.cos(angle) * distance, observation.y + Math.sin(angle) * distance);
-    return origin && tip ? Math.atan2(tip.y - origin.y, tip.x - origin.x) : null;
-  }
-  return { front: imageDirection(correction.heading), travel: imageDirection(correction.travel) };
+function saveReplayChoice(choice) {
+  const edit = activeEdit;
+  const previous = edit?.finished?.effects;
+  if (!previous || Object.entries(choice).every(([name, value]) => previous[name] === value)) return;
+  edit.finished = { ...edit.finished, effects: { ...previous, ...choice } };
+  return saveFinishedEdit(edit);
 }
+
+$('replayCarSize').onchange = () =>
+  saveReplayChoice({ replayCarSize: Number($('replayCarSize').value), replayCarSizeChosen: true });
+$('replayCarType').onchange = event => {
+  driveReplayViewer.showCarType();
+  return saveReplayChoice({ replayCarType: event.target.value });
+};
+$('replayBackdrop').onchange = event => {
+  driveReplayViewer.showBackdrop();
+  return saveReplayChoice({ replayBackdrop: event.target.value });
+};
+$('replayCarLights').onchange = event => {
+  driveReplayViewer.showLights();
+  return saveReplayChoice({ replayCarLights: event.target.checked });
+};
+$('replayRealColor').onchange = event => {
+  driveReplayViewer.showLivery();
+  return saveReplayChoice({ replayRealColor: event.target.checked });
+};
 
 function createAnalyzedDriveReplay(frames) {
   const track = createDriveTrack();
+  const cached = cachedDriveAnalysis?.frames === frames ? cachedDriveAnalysis : null;
+  let course = cached?.course;
+  if (course === undefined) {
+    const samples = [];
+    for (const entry of frames.values()) {
+      if (!entry.sample) continue;
+      const sample = { ...entry.sample, replayAnalysis: entry.correction };
+      if (entry.correction && 'headingBeforeImageRotation' in entry.correction) {
+        sample.replayHeadingBefore = entry.correction.headingBeforeImageRotation;
+      }
+      samples.push(sample);
+    }
+    course = createReplayCourse(samples, groundProjection, selectedCar, v.videoWidth, v.videoHeight, v.duration);
+    if (cached) cached.course = course;
+  }
+  track.replayCourse = course;
   startDriveEffects(track);
   return (index, time, source) => {
     const entry = frames.get(index);
     if (!entry) return;
     track.lastAnalyzedAt = time;
     track.driftCorrection = entry.correction;
-    track.driftReading = entry.correction ? { angle: entry.correction.angle } : entry.reading;
+    const angle = course?.referenceReadings.get(time)?.reference ?? null;
+    track.driftReading = { angle };
     if (!entry.sample) return;
     const sprite = entry.capturePosition ? captureSprite(grab(640, source), entry.capturePosition, time, track) : null;
-    const sample = { ...entry.sample, sprite };
-    if (entry.correction) {
-      sample.drift = entry.correction.angle;
-      sample.correctedDirections = correctedImageDirections(entry.correction, sample.angleObservation, groundProjection);
-      if (sample.detectedRectangle && frontObservationIsAmbiguous(sample.angleObservation)) {
-        sample.detectedRectangle = { ...sample.detectedRectangle, orientationCandidate: false };
-      }
+    const sample = { ...entry.sample, sprite, drift: angle };
+    if (entry.correction && sample.detectedRectangle && frontObservationIsAmbiguous(sample.angleObservation)) {
+      sample.detectedRectangle = { ...sample.detectedRectangle, orientationCandidate: false };
     }
     track.samples.push(sample);
     updateCarEffects(track, sample);
@@ -1684,7 +1943,7 @@ function createAnalyzedDriveReplay(frames) {
   };
 }
 
-async function completeVideoExport(originalFile, driveStart, sourceStart = 0) {
+async function completeVideoExport(originalFile, driveStart, sourceStart = 0, cuts = []) {
   let message;
   if (!preparedMp4?.size || driveStart === undefined) {
     preparedMp4 = null;
@@ -1694,7 +1953,8 @@ async function completeVideoExport(originalFile, driveStart, sourceStart = 0) {
   // Keep the video available even if the source audio format is unsupported.
   showWorkProgress('mixingAudio', null, 'finish');
   try {
-    const withAudio = await DriftAudio.addOriginalAudio(preparedMp4, originalFile, driveStart, v.duration, sourceStart);
+    const withAudio = await DriftAudio.addOriginalAudio(
+      preparedMp4, originalFile, driveStart, v.duration, sourceStart, cuts);
     if (withAudio) preparedMp4 = withAudio;
     message = withAudio ? 'withAudio' : 'noSourceAudio';
   } catch (error) {
@@ -1704,42 +1964,45 @@ async function completeVideoExport(originalFile, driveStart, sourceStart = 0) {
   return message;
 }
 
+// Draw at the speed of the video so that effects can be switched at the right moment.
 function createFramePacer(rate) {
   const interval = 1000 / rate;
-  let nextFrameAt;
+  let due, startedAt = -Infinity;
   return async () => {
     const now = performance.now();
-    const deadline = nextFrameAt ?? now;
-    if (deadline > now) await new Promise(resolve => setTimeout(resolve, deadline - now));
-    // Avoid a burst of fast preview frames after a slow decode or encode.
-    nextFrameAt = Math.max(deadline + interval, performance.now() + interval * .75);
+    // Make up for slow frames a little at a time, and let go of a long pause instead of rushing through it.
+    if (due === undefined || now - due > 500) due = now;
+    const next = Math.max(due, startedAt + interval * .6);
+    if (next > now) await new Promise(resolve => setTimeout(resolve, next - now));
+    startedAt = performance.now();
+    due += interval;
   };
 }
 
 function resetCameraTimeline() {
   liveTimeline = null;
-  $('liveTrackingVectors').hidden = true;
   const section = $('cameraTimeline');
   section.hidden = true;
   section.open = false;
   section.classList.remove('has-tracking-cursor');
   const trackingPanel = section.querySelector('.trackingTimeline');
   trackingPanel.hidden = true;
-  for (const canvas of trackingPanel.querySelectorAll('canvas')) releaseCanvas(canvas);
+  section.querySelector('.driveSummary').hidden = true;
+  for (const canvas of section.querySelectorAll('canvas')) releaseCanvas(canvas);
 }
 
-function startLiveCameraTimeline() {
+// `course` is the 3D course of the drive about to be drawn, when it has one.
+function startLiveCameraTimeline(course = null) {
   const section = $('cameraTimeline');
-  $('liveTrackingVectors').hidden = false;
   section.hidden = false;
   const preview = $('box');
   const { top, bottom } = preview.getBoundingClientRect();
   if (top < 0 || bottom > window.innerHeight) scrollToPreview(preview, 'instant');
-  liveTimeline = createCameraTimeline(section, v.duration);
+  liveTimeline = createCameraTimeline(section, v.duration, course);
   return liveTimeline;
 }
 
-function createDriveFrameRenderer(timeline = null) {
+function createDriveFrameRenderer(timeline = null, cutaway = null, previewRate = 15) {
   const labelWidths = new Map();
   const maxChaseDelay = Number($('chaseCount').max) * Number($('chaseDist').max) / 10;
   // The live preview can render just behind the frame being written.
@@ -1764,22 +2027,24 @@ function createDriveFrameRenderer(timeline = null) {
     },
 
     paintRecording(ctx, { time, crop, previewDue }, { source = v, copyPreview, introElapsed }) {
-      paintDriveFrame(ctx, time, { source, crop });
+      // A cut from the car's cameras takes the place of the video, and the arrows over the video go with it.
+      const cut = Boolean(cutaway?.paint(ctx, time));
+      if (!cut) paintDriveFrame(ctx, time, { source, crop });
       const previewPainted = copyPreview && previewDue;
       if (previewPainted) {
         // The recorded title and mode label stay off the live preview.
-        drawRecordedPreview(ctx.canvas, crop);
-        nextPreviewAt = time + 1 / 15;
+        drawRecordedPreview(ctx.canvas, crop, !cut);
+        nextPreviewAt = time + 1 / previewRate;
       }
       paintIntroOverlay(ctx, introElapsed);
       if (!introOverlay) paintModeLabel(ctx, labelWidths);
-      timeline?.record(time, crop, driveTrack);
+      timeline?.record(time, crop, driveTrack, !cut);
       return previewPainted;
     },
 
     paintLivePreview(time) {
       draw(time);
-      nextPreviewAt = time + 1 / 15;
+      nextPreviewAt = time + 1 / previewRate;
     },
   };
 }
@@ -1789,7 +2054,7 @@ async function exportFrameByFrame(originalFile) {
   const canvas = document.createElement('canvas');
   canvas.width = v.videoWidth;
   canvas.height = v.videoHeight;
-  let session;
+  let session, cutaway;
   try {
     session = await DriftAudio.openFrameExport(originalFile, canvas, rate);
     if (!session) return false;
@@ -1801,8 +2066,16 @@ async function exportFrameByFrame(originalFile) {
     const analysis = await getDriveAnalysis(originalFile, session, frameCount, rate);
     let trackDriveFrame = createAnalyzedDriveReplay(analysis);
     const paceFrame = createFramePacer(rate);
-    const timeline = startLiveCameraTimeline();
-    const renderer = createDriveFrameRenderer(timeline);
+    const timeline = startLiveCameraTimeline(driveTrack?.replayCourse);
+    // The cuts are decided here, so a later change would not reach this video.
+    $('onboardCuts').disabled = true;
+    if ($('onboardCuts').checked) {
+      cutaway = createReplayCutaway(driveTrack?.replayCourse, backgroundFrame,
+        { carScale: driveReplayViewer.carScaleFor(driveTrack?.replayCourse), smoke: replaySmokeSettings() });
+      // Draw each cut once now, because its first frame is slow enough to make the live preview stumble.
+      for (const { start } of cutaway?.cuts ?? []) cutaway.paint(ctx, start + replayCutLength / 2);
+    }
+    const renderer = createDriveFrameRenderer(timeline, cutaway, rate);
     let outputIndex = 0;
     const animate = async (duration, _fps, paint) => {
       const frames = Math.ceil(duration * rate / 1000);
@@ -1818,20 +2091,35 @@ async function exportFrameByFrame(originalFile) {
     await appendIntro(canvas, intro, animate);
     const driveStart = outputIndex / rate;
     let index = 0, nextProgressAt = 0;
-    let source = null;
-    for await (const sample of session.frames(frameCount)) {
+    let source = null, picture = null;
+    const smallWidth = Math.min(640, v.videoWidth);
+    const small = { width: smallWidth, height: Math.round(v.videoHeight * smallWidth / v.videoWidth) };
+    const drawBegan = performance.now();
+    let mark = drawBegan;
+    const lap = name => {
+      workTiming.add(name, mark);
+      mark = performance.now();
+    };
+    workTiming.notes.way = 'frames';
+    for await (const sample of session.frames(frameCount, { picture: small })) {
       if (index >= frameCount) break;
+      lap('read');
       await paceFrame();
+      lap('wait');
       const time = index / rate;
       if (sample) {
         source = sample.canvas;
+        picture = sample;
       }
       if (!source) throw new Error('No source video frame could be decoded');
       if (index === 0) showWorkProgress('drawingEffects', 0, 'draw');
-      trackDriveFrame(index, time, source);
+      trackDriveFrame(index, time, picture);
+      lap('track');
       const frame = renderer.prepare(time);
       renderer.paintRecording(ctx, frame, { source, copyPreview: true, introElapsed: time * 1000 });
+      lap('paint');
       await session.addFrame(outputIndex++);
+      lap('write');
       index++;
       if (time >= nextProgressAt) {
         showWorkProgress('drawingEffects', Math.round(index / frameCount * 100), 'draw');
@@ -1840,6 +2128,9 @@ async function exportFrameByFrame(originalFile) {
       }
     }
     if (index !== frameCount) throw new Error('Input ended before all output frames were written');
+    workTiming.add('draw', drawBegan);
+    workTiming.notes.frames = frameCount;
+    const finishBegan = performance.now();
     showWorkProgress('finishingVideo', null, 'finish');
     timeline.finish();
     trackDriveFrame = null;
@@ -1850,14 +2141,16 @@ async function exportFrameByFrame(originalFile) {
     await appendEndCard(canvas, animate);
     releaseAnalysisImages({ keepBackground: true });
     preparedMp4 = await session.finish();
-    const sourceStart = session.sourceStart;
+    const sourceStart = outputSourceStart = session.sourceStart;
     await session.close();
     session = null;
     releaseCanvas(canvas);
-    setUiText(progress, await completeVideoExport(originalFile, driveStart, sourceStart));
+    setUiText(progress, await completeVideoExport(originalFile, driveStart, sourceStart, cutaway?.cuts));
+    workTiming.add('finish', finishBegan);
     return true;
   } finally {
     frameExportInProgress = false;
+    cutaway?.dispose();
     releaseIntroOverlay();
     try {
       await session?.close();
@@ -1872,12 +2165,16 @@ async function analyzeAndExport(originalFile) {
     if (await exportFrameByFrame(originalFile)) return;
   } catch (error) {
     console.warn('Frame export failed, falling back to real-time recording:', error);
+    workTiming.notes.failed = String(error?.message ?? error).slice(0, 80);
     preparedMp4 = null;
     resetCameraTimeline();
     releaseAnalysisImages({ keepBackground: true });
     driveTrack = null;
   }
+  workTiming.notes.way = 'playback';
+  const began = performance.now();
   await exportInRealTime(originalFile);
+  workTiming.add('draw', began);
 }
 
 function openRealtimeRecorder(canvas, type, rate, openingFrame) {
@@ -1938,6 +2235,7 @@ function openRealtimeRecorder(canvas, type, rate, openingFrame) {
 }
 
 async function exportInRealTime(originalFile) {
+  $('onboardCuts').disabled = true;
   showWorkProgress('creatingVideo');
   const rate = Number($('rate').value);
   const interval = 1 / rate;
@@ -1954,7 +2252,7 @@ async function exportInRealTime(originalFile) {
   let driveStart;
   let lastSample = -Infinity;
   let nextProgressAt = 0;
-  const timeline = startLiveCameraTimeline();
+  const timeline = startLiveCameraTimeline(driveTrack?.replayCourse);
   const renderer = createDriveFrameRenderer(timeline);
   let lastExportSlot = -1;
   let animationFrame;
@@ -1999,6 +2297,7 @@ async function exportInRealTime(originalFile) {
       function tick(_, metadata) {
         if (v.ended || v.paused) return;
         try {
+          workTiming.notes.frames = (workTiming.notes.frames ?? 0) + 1;
           const time = metadata?.mediaTime ?? v.currentTime;
           const shouldTrack = time - lastSample >= interval * .85;
           if (shouldTrack) {
@@ -2094,8 +2393,6 @@ function releaseAnalysisImages({ keepBackground = false } = {}) {
     }
   }
   releaseSmokeTextures();
-  releaseCanvas(backgroundSurface);
-  backgroundSurface = null;
   if (!keepBackground) backgroundFrame = null;
   releaseCanvas(cv);
 }
@@ -2185,7 +2482,6 @@ async function backtrackSelection(car, background) {
   }
   return positions.reverse();
 }
-function drawCleanBackground(ctx,width,height){if(!backgroundFrame)return false;if(!backgroundSurface){backgroundSurface=document.createElement('canvas');backgroundSurface.width=backgroundFrame.W;backgroundSurface.height=backgroundFrame.H;let image=backgroundSurface.getContext('2d').createImageData(backgroundFrame.W,backgroundFrame.H);image.data.set(backgroundFrame.p);backgroundSurface.getContext('2d').putImageData(image,0,0)}ctx.drawImage(backgroundSurface,0,0,width,height);return true}
 function animateFrames(duration, fps, paint) {
   return new Promise((resolve, reject) => {
     const start = performance.now();
@@ -2428,9 +2724,13 @@ function appendIntro(canvas, intro, animate = animateFrames) {
 }
 
 function prepareOutputIntro(canvas) {
-  const intro = createIntroCard(canvas, selectedCar, cardWordmark);
+  const course = driveTrack?.replayCourse;
+  const numbers = course && summarizeDrive(course);
+  const intro = createIntroCard(canvas, selectedCar, cardWordmark,
+    numbers && { course, slides: driveSlides(course), peak: numbers.peak });
   introOverlay = { card: intro.card, start: null, duration: 1000 };
-  intro.paint(0);
+  // The still shown before the video plays is the finished opening, with the whole line drawn.
+  intro.paint(introDuration);
 
   // Show the opening even on devices that defer decoding until playback starts.
   const poster = document.createElement('canvas');
@@ -2446,6 +2746,7 @@ function prepareOutputIntro(canvas) {
   } finally {
     releaseCanvas(poster);
   }
+  intro.paint(0);
   return intro;
 }
 
@@ -2506,17 +2807,24 @@ $('analyze').onclick = async () => {
     scrollToPreview($('box'), 'instant');
     await holdPreparationPreview();
     await videoSource.reset();
+    workTiming.reset();
+    workTiming.notes.video = `${v.videoWidth}x${v.videoHeight} ${v.duration.toFixed(1)}s`;
+    let began = performance.now();
     if (cachedBackground?.file !== originalFile) {
       showWorkProgress('preparingBackground', 0, 'prepare', 0, 25);
       cachedBackground = { file: originalFile, frame: await buildBackground() };
     }
+    workTiming.add('background', began);
     backgroundFrame = cachedBackground.frame;
+    began = performance.now();
     if (selectedCar.time > .05) {
       showWorkProgress('checkingEarlierFrames', 0, 'prepare', 25, 50);
       selectionPath = await backtrackSelection(selectedCar, backgroundFrame);
     }
+    workTiming.add('earlier', began);
     await loadCardWordmark();
     await analyzeAndExport(originalFile);
+    workTiming.show();
     if (preparedMp4) {
       finishedPhase = 'complete';
       rememberFinishedEdit(originalFile);
@@ -2546,7 +2854,6 @@ $('analyze').onclick = async () => {
     }
     workspacePhase = finishedPhase;
     if (preparedMp4) {
-      $('liveTrackingVectors').hidden = true;
       showOutputPreview();
       copyUiText($('outputPreviewStatus'), $('progress'));
       setUiText($('progress'), '');

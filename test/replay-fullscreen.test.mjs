@@ -1,0 +1,72 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import { runInNewContext } from 'node:vm';
+
+const source = readFileSync(new URL('../src/replay-fullscreen.js', import.meta.url), 'utf8');
+
+function setUp({ phone, native }) {
+  const names = () => {
+    const held = new Set();
+    return { held, toggle: (name, on) => on ? held.add(name) : held.delete(name), remove: name => held.delete(name) };
+  };
+  const listeners = {}, fits = [], calls = [];
+  const listen = (type, listener) => { listeners[type] = listener; };
+  const stage = { classList: names() }, button = {}, root = { classList: names() };
+  const sheet = { documentElement: root, fullscreenElement: null, addEventListener: listen,
+    exitFullscreen() { calls.push('exit'); sheet.fullscreenElement = null; return Promise.resolve(); } };
+  if (native) stage.requestFullscreen = async () => { calls.push('full'); sheet.fullscreenElement = stage; };
+  const page = { innerWidth: 375, innerHeight: 812, addEventListener: listen,
+    matchMedia: () => ({ matches: phone }),
+    screen: native ? { orientation: { lock: async way => { calls.push(way); }, unlock: () => calls.push('unlock') } } : {} };
+  const create = runInNewContext(source + '\ncreateReplayFullscreen', { setUiText(element, key) { element.text = key; } });
+  const full = create({ stage, button, viewer: { fit: shown => fits.push(shown) }, page, sheet });
+  return { full, stage, button, root, sheet, page, listeners, fits, calls };
+}
+
+test('an upright phone that cannot go full screen shows the replay on its side until it is turned', async () => {
+  const { stage, button, root, page, listeners, fits } = setUp({ phone: true, native: false });
+  assert.equal(button.text, 'replayFull');
+  await button.onclick();
+  assert.deepEqual([...stage.classList.held].sort(), ['replayFull', 'replayTurned']);
+  assert.equal(root.classList.held.has('replayFullOpen'), true);
+  assert.equal(button.text, 'replayFullExit');
+  assert.deepEqual({ ...fits.at(-1) }, { full: true, turned: true });
+
+  Object.assign(page, { innerWidth: 812, innerHeight: 375 });
+  listeners.resize();
+  assert.equal(stage.classList.held.has('replayTurned'), false);
+  assert.deepEqual({ ...fits.at(-1) }, { full: true, turned: false });
+
+  listeners.keydown({ key: 'Escape' });
+  assert.equal(stage.classList.held.size, 0);
+  assert.equal(root.classList.held.size, 0);
+  assert.equal(button.text, 'replayFull');
+  assert.deepEqual({ ...fits.at(-1) }, { full: false, turned: false });
+  const settled = fits.length;
+  listeners.resize();
+  assert.equal(fits.length, settled);
+});
+
+test('a narrow window on a desk is filled as it is', async () => {
+  const { stage, button } = setUp({ phone: false, native: false });
+  await button.onclick();
+  assert.deepEqual([...stage.classList.held], ['replayFull']);
+});
+
+test('a browser that can go full screen does, asks for the wide way, and closes with it', async () => {
+  const { stage, button, sheet, listeners, calls } = setUp({ phone: true, native: true });
+  await button.onclick();
+  assert.deepEqual(calls, ['full', 'landscape']);
+  assert.equal(stage.classList.held.has('replayFull'), true);
+  // Leaving the browser's full screen by its own gesture closes this one too.
+  sheet.fullscreenElement = null;
+  listeners.fullscreenchange();
+  assert.equal(stage.classList.held.size, 0);
+  assert.deepEqual(calls, ['full', 'landscape', 'unlock']);
+
+  await button.onclick();
+  await button.onclick();
+  assert.deepEqual(calls.slice(-2), ['unlock', 'exit']);
+  assert.equal(stage.classList.held.size, 0);
+});
