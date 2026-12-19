@@ -103,6 +103,16 @@ body {
   background: var(--sheet);
 }
 
+/* The three things to do before a video is made, with the one to do now picked out. */
+.setupSteps {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; margin: 0 0 14px; padding: 0;
+  list-style: none; counter-reset: step; color: var(--soft-ink); font-size: 12px; text-align: center;
+}
+.setupSteps li { counter-increment: step; padding-top: 6px; border-top: 3px solid var(--line); }
+.setupSteps li::before { content: counter(step) ". "; }
+.setupSteps li.done { border-top-color: var(--soft-ink); }
+.setupSteps li.done::before { content: "✓ "; }
+.setupSteps li[aria-current="step"] { border-top-color: var(--progress-ink); color: var(--ink); font-weight: 700; }
 .controlSheet h2 { margin: 0 0 10px; font: 700 20px/1.4 var(--serif); }
 .controlSheet p { margin: 7px 0; color: var(--soft-ink); font-size: 13px; }
 .uploadActions, .saveActions { display: grid; gap: 8px; }

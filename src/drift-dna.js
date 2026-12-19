@@ -750,6 +750,13 @@ function ready() {
   const choosingHistory = workspacePhase === 'history' || workspacePhase === 'restoring';
   $('previousEdit').hidden = workspacePhase !== 'history';
   $('editorActions').hidden = workspacePhase === 'empty' || workspacePhase === 'loading' || choosingHistory;
+  // What to do next, for someone who has not made a video before: gone once the video is being made.
+  $('setupSteps').hidden = choosingHistory || isExporting();
+  const step = workspacePhase === 'empty' ? 0 : selectedCar ? 2 : 1;
+  for (const [index, id] of ['stepChoose', 'stepTap', 'stepDraw'].entries()) {
+    $(id).className = index < step ? 'done' : '';
+    $(id).ariaCurrent = index === step ? 'step' : null;
+  }
   $('replaceVideo').hidden = workspacePhase === 'empty' || isExporting();
   $('returnToOutput').hidden = !outputUrl || showingOutput;
   $('sourceSeek').hidden = workspacePhase === 'empty' || workspacePhase === 'loading' || choosingHistory || isExporting();
@@ -1385,7 +1392,7 @@ function applyEditEffects(effects) {
     input.oninput({ target: input });
   }
   $('autoZoom').checked = effects.autoZoom;
-  $('onboardCuts').checked = effects.onboardCuts ?? false;
+  $('onboardCuts').checked = effects.onboardCuts ?? true;
   // Edits saved before sizes were measured count as chosen only if moved from 100%.
   const sizeChosen = effects.replayCarSizeChosen ?? effects.replayCarSize !== 100;
   driveReplayViewer.setCarSize(sizeChosen ? effects.replayCarSize : null);

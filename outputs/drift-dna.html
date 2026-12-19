@@ -122,6 +122,16 @@ body {
   background: var(--sheet);
 }
 
+/* The three things to do before a video is made, with the one to do now picked out. */
+.setupSteps {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; margin: 0 0 14px; padding: 0;
+  list-style: none; counter-reset: step; color: var(--soft-ink); font-size: 12px; text-align: center;
+}
+.setupSteps li { counter-increment: step; padding-top: 6px; border-top: 3px solid var(--line); }
+.setupSteps li::before { content: counter(step) ". "; }
+.setupSteps li.done { border-top-color: var(--soft-ink); }
+.setupSteps li.done::before { content: "✓ "; }
+.setupSteps li[aria-current="step"] { border-top-color: var(--progress-ink); color: var(--ink); font-weight: 700; }
 .controlSheet h2 { margin: 0 0 10px; font: 700 20px/1.4 var(--serif); }
 .controlSheet p { margin: 7px 0; color: var(--soft-ink); font-size: 13px; }
 .uploadActions, .saveActions { display: grid; gap: 8px; }
@@ -677,6 +687,11 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
   <p id="groundAnglePrompt" role="status" hidden data-i18n="tiltHint">斜めから撮った動画は、緑の枠が車体に沿うように調整できます。</p>
 </div>
 <div class="controlSheet">
+<ol id="setupSteps" class="setupSteps" aria-label="作り方の手順" data-i18n-aria-label="setupSteps">
+  <li id="stepChoose" aria-current="step" data-i18n="chooseVideo">動画を選ぶ</li>
+  <li id="stepTap" data-i18n="stepTap">車体をタップ</li>
+  <li id="stepDraw" data-i18n="create">走りを描く</li>
+</ol>
 <section id="previousEdit" aria-labelledby="previousEditTitle" hidden>
   <h2 id="previousEditTitle" data-i18n="recentEdit">前回の編集が見つかりました</h2>
   <div class="row previousEditActions">
@@ -725,7 +740,7 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
   <div class="setting"><label for="smokeSensitivity" data-i18n="smokeSensitivity">煙の出やすさ</label><input id="smokeSensitivity" type="range" min="1" max="5" value="3" step="1" aria-valuetext="標準" data-i18n-aria-valuetext="normal"><span id="smokeSensitivityVal" class="value" data-i18n="normal">標準</span></div>
 </div>
 <label class="zoomOption"><input id="autoZoom" type="checkbox" checked><span data-i18n="autoZoom">自動拡大</span></label>
-<label class="zoomOption"><input id="onboardCuts" type="checkbox"><span data-i18n="onboardCuts">車載カットを差し込む</span></label>
+<label class="zoomOption"><input id="onboardCuts" type="checkbox" checked><span data-i18n="onboardCuts">車載カットを差し込む</span></label>
 </div>
 </details>
 </div>
@@ -1142,6 +1157,8 @@ const uiStrings = {
   coverAlt: ["かすれて消える墨のカーブ", "A curved ink trail fading away"],
   tagline: ["走った軌跡を、あなただけの作品に。", "Turn your driving line into a work of art."],
   workSteps: ["作成の工程", "Creation stages"],
+  setupSteps: ["作り方の手順", "Steps to make a video"],
+  stepTap: ["車体をタップ", "Tap the car"],
   prepare: ["準備", "Prepare"],
   render: ["描画", "Render"],
   liveEffects: ["描画中も演出を変えられます", "You can switch effects while rendering"],
@@ -10825,6 +10842,13 @@ function ready() {
   const choosingHistory = workspacePhase === 'history' || workspacePhase === 'restoring';
   $('previousEdit').hidden = workspacePhase !== 'history';
   $('editorActions').hidden = workspacePhase === 'empty' || workspacePhase === 'loading' || choosingHistory;
+  // What to do next, for someone who has not made a video before: gone once the video is being made.
+  $('setupSteps').hidden = choosingHistory || isExporting();
+  const step = workspacePhase === 'empty' ? 0 : selectedCar ? 2 : 1;
+  for (const [index, id] of ['stepChoose', 'stepTap', 'stepDraw'].entries()) {
+    $(id).className = index < step ? 'done' : '';
+    $(id).ariaCurrent = index === step ? 'step' : null;
+  }
   $('replaceVideo').hidden = workspacePhase === 'empty' || isExporting();
   $('returnToOutput').hidden = !outputUrl || showingOutput;
   $('sourceSeek').hidden = workspacePhase === 'empty' || workspacePhase === 'loading' || choosingHistory || isExporting();
@@ -11460,7 +11484,7 @@ function applyEditEffects(effects) {
     input.oninput({ target: input });
   }
   $('autoZoom').checked = effects.autoZoom;
-  $('onboardCuts').checked = effects.onboardCuts ?? false;
+  $('onboardCuts').checked = effects.onboardCuts ?? true;
   // Edits saved before sizes were measured count as chosen only if moved from 100%.
   const sizeChosen = effects.replayCarSizeChosen ?? effects.replayCarSize !== 100;
   driveReplayViewer.setCarSize(sizeChosen ? effects.replayCarSize : null);

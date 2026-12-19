@@ -71,6 +71,11 @@
   <p id="groundAnglePrompt" role="status" hidden data-i18n="tiltHint">斜めから撮った動画は、緑の枠が車体に沿うように調整できます。</p>
 </div>
 <div class="controlSheet">
+<ol id="setupSteps" class="setupSteps" aria-label="作り方の手順" data-i18n-aria-label="setupSteps">
+  <li id="stepChoose" aria-current="step" data-i18n="chooseVideo">動画を選ぶ</li>
+  <li id="stepTap" data-i18n="stepTap">車体をタップ</li>
+  <li id="stepDraw" data-i18n="create">走りを描く</li>
+</ol>
 <section id="previousEdit" aria-labelledby="previousEditTitle" hidden>
   <h2 id="previousEditTitle" data-i18n="recentEdit">前回の編集が見つかりました</h2>
   <div class="row previousEditActions">
@@ -119,7 +124,7 @@
   <div class="setting"><label for="smokeSensitivity" data-i18n="smokeSensitivity">煙の出やすさ</label><input id="smokeSensitivity" type="range" min="1" max="5" value="3" step="1" aria-valuetext="標準" data-i18n-aria-valuetext="normal"><span id="smokeSensitivityVal" class="value" data-i18n="normal">標準</span></div>
 </div>
 <label class="zoomOption"><input id="autoZoom" type="checkbox" checked><span data-i18n="autoZoom">自動拡大</span></label>
-<label class="zoomOption"><input id="onboardCuts" type="checkbox"><span data-i18n="onboardCuts">車載カットを差し込む</span></label>
+<label class="zoomOption"><input id="onboardCuts" type="checkbox" checked><span data-i18n="onboardCuts">車載カットを差し込む</span></label>
 </div>
 </details>
 </div>

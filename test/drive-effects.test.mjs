@@ -143,7 +143,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
   const element = id => elements[id] ??= {
     ...(id === 'video' ? video : id === 'overlay' ? createCanvas() :
       id === 'outputVectors' ? createCanvas() : id === 'cameraTimeline' ? timelineSection : id === 'outputDiagnostics' ? outputDiagnostics : {}),
-    checked: id === 'autoZoom' ? autoZoom : !['onboardCuts', 'replayRealColor'].includes(id), value: values[id], max: limits[id],
+    checked: id === 'autoZoom' ? autoZoom : id !== 'replayRealColor', value: values[id], max: limits[id],
     selectedOptions: [{ label: '煙' }],
     dataset: {},
     style: id === 'cameraTimeline' ? timelineSection.style : { setProperty(name, value) { this[name] = value; } },
@@ -355,7 +355,7 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   first.element('trailTab').onclick();
   first.element('trailLen').value = '4';
   first.element('autoZoom').checked = false;
-  first.element('onboardCuts').checked = true;
+  first.element('onboardCuts').checked = false;
   const analyzed = await exportEdit(first, original);
   assert.equal(decodes, 1);
   assert.equal(backgrounds, 1);
@@ -405,7 +405,7 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   assert.equal(replay.element('visualMode').value, 'trail');
   assert.equal(replay.element('trailLen').value, '4');
   assert.equal(replay.element('autoZoom').checked, false);
-  assert.equal(replay.element('onboardCuts').checked, true);
+  assert.equal(replay.element('onboardCuts').checked, false);
   assert.equal(replay.element('replayCarSize').value, '75');
   assert.equal(replay.element('replayRealColor').checked, true);
   assert.equal(replay.element('replayCarLights').checked, false);
@@ -459,7 +459,8 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   await load(replay, 'renamed.mp4');
   await replay.element('restoreEdit').onclick();
   assert.equal(replay.element('replayCarSize').value, '100');
-  assert.equal(replay.element('onboardCuts').checked, false);
+  // An edit saved before the cuts existed gets them, as a new video does.
+  assert.equal(replay.element('onboardCuts').checked, true);
   assert.equal(replay.element('replayRealColor').checked, false);
   assert.equal(replay.element('replayCarLights').checked, true);
   assert.equal(replay.element('replayBackdrop').value, 'loft');
@@ -822,9 +823,14 @@ test('the source slider moves the selection frame without requiring a new video'
     if (canvas === app.overlay.getContext().canvas && source === snapshot) frozenPreviewDraws++;
   } });
   app.video.pixels = background;
+  // The steps say what to do next: choose a video, tap the car, then draw.
+  const steps = () => ['stepChoose', 'stepTap', 'stepDraw'].map(id =>
+    app.element(id).ariaCurrent === 'step' ? 'now' : app.element(id).className || 'later');
   const file = app.element('file');
   file.files = [{ name: 'drive.mp4', size: 20 }];
   await file.onchange({ target: file });
+  assert.deepEqual(steps(), ['done', 'now', 'later']);
+  assert.equal(app.element('setupSteps').hidden, false);
   const slider = app.element('sourceTime');
   assert.equal(slider.disabled, false);
   assert.equal(app.element('sourceSeek').hidden, false);
@@ -836,6 +842,7 @@ test('the source slider moves the selection frame without requiring a new video'
 
   app.addCar({ x: 110, y: 80, w: 66, h: 56 }, shape, heading, null);
   assert.equal(app.element('analyze').disabled, false);
+  assert.deepEqual(steps(), ['done', 'done', 'now']);
   assert.equal(app.element('setupStatus').textContent, '車体を選択しました。');
   slider.value = '3';
   slider.oninput({ target: slider });
@@ -846,6 +853,7 @@ test('the source slider moves the selection frame without requiring a new video'
   measuring = true;
   await app.analyzeWith(async () => {
     assert.equal(app.video.currentTime, 0);
+    assert.equal(app.element('setupSteps').hidden, true);
     assert.equal(app.element('sourceSeek').hidden, true);
     assert.equal(snapshotTime, 2.5);
     const draws = frozenPreviewDraws;
