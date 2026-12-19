@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
+import { pageScripts, readPageScripts } from '../test-support/page-scripts.mjs';
 
-const source = ['car-tracking.js', 'perspective.js', 'drift-analysis.js', 'auto-director.js', 'replay-floor.js', 'replay-car-model.js', 'replay-car-types.js', 'replay-livery.js', 'replay-car.js', 'replay-garage.js', 'replay-watch.js', 'replay-smoke.js', 'replay-course.js', 'replay-view.js', 'drive-replay.js', 'replay-cuts.js']
-  .map(name => readFileSync(new URL('../src/' + name, import.meta.url), 'utf8')).join('\n');
+// Every script of the page but the one that runs the page itself. The texts are left out too, so that a label reads as
+// its name here.
+const source = readPageScripts(...pageScripts.filter(name => !['i18n.js', 'drift-dna.js'].includes(name)));
 const { createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, replayLamps, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut, replayRoomAround, planReplayShots, replayBroadcastAt, replaySofaAt, createReplayWalker, replayChaserAt, aimedReplayCamera, replayGarageWalls, replayGarageStyles } = runInNewContext(
   source + '\n({ createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, replayLamps, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut, replayRoomAround, planReplayShots, replayBroadcastAt, replaySofaAt, createReplayWalker, replayChaserAt, aimedReplayCamera, replayGarageWalls, replayGarageStyles });',
 );
