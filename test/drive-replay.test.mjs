@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 
-const source = ['car-tracking.js', 'perspective.js', 'drift-analysis.js', 'replay-floor.js', 'replay-car-model.js', 'replay-car-types.js', 'replay-livery.js', 'replay-car.js', 'replay-garage.js', 'replay-watch.js', 'replay-smoke.js', 'drive-replay.js', 'replay-cuts.js']
+const source = ['car-tracking.js', 'perspective.js', 'drift-analysis.js', 'auto-director.js', 'replay-floor.js', 'replay-car-model.js', 'replay-car-types.js', 'replay-livery.js', 'replay-car.js', 'replay-garage.js', 'replay-watch.js', 'replay-smoke.js', 'drive-replay.js', 'replay-cuts.js']
   .map(name => readFileSync(new URL('../src/' + name, import.meta.url), 'utf8')).join('\n');
 const { createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, replayLamps, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut, replayRoomAround, planReplayShots, replayBroadcastAt, replaySofaAt, createReplayWalker, replayChaserAt, aimedReplayCamera, replayGarageWalls, replayGarageStyles } = runInNewContext(
   source + '\n({ createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, replayLamps, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut, replayRoomAround, planReplayShots, replayBroadcastAt, replaySofaAt, createReplayWalker, replayChaserAt, aimedReplayCamera, replayGarageWalls, replayGarageStyles });',

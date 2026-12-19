@@ -348,6 +348,21 @@ class AutoDirector {
 const smokeVariants = 8;
 const maxSmokePuffs = 140;
 
+// How thick the smoke grows, from none to 1, for a car sliding at `angle` degrees and moving at `speed` car lengths a
+// second. The smoke in the video and in the 3D replay both come from here, so the two stay alike.
+function smokeDensityFor(angle, speed, startAngle, dust) {
+  const slip = Math.max(0, Math.min(1, (angle - startAngle) / (48 - startAngle)));
+  // On gravel, rolling wheels lift dust even before the car begins to slide.
+  const rolling = Math.max(0, Math.min(1, (speed - .65) / 2.15));
+  const road = dust ? (.06 + .30 * rolling) * (1 + (14 - startAngle) * .025) : 0;
+  return road + (1 - road) * slip * slip * (3 - 2 * slip);
+}
+
+// Smoke builds quickly and trails off slowly, across dips in the drift angle while the car is still moving.
+function settleSmokeDensity(density, target, elapsed) {
+  return density + (target - density) * (1 - Math.exp(-elapsed / (target > density ? .13 : .42)));
+}
+
 function smokeOrigin(samples, length) {
   const current = samples.at(-1);
   const target = current.pathDistance - length * .34;
@@ -398,15 +413,8 @@ class DriftSmoke {
 
     const moving = tracked && elapsed > 0 && elapsed <= .18 &&
       speed > Math.max(9, length * .45) && speed * elapsed <= length * Math.max(.55, 15 * elapsed);
-    const slip = Math.max(0, Math.min(1, (angle - startAngle) / (48 - startAngle)));
-    const driftDensity = slip * slip * (3 - 2 * slip);
-    // On gravel, rolling wheels lift dust even before the car begins to slide.
-    const rolling = Math.max(0, Math.min(1, (speed / length - .65) / 2.15));
-    const roadDust = dust ? (.06 + .30 * rolling) * (1 + (14 - startAngle) * .025) : 0;
-    const target = enabled && moving ? roadDust + (1 - roadDust) * driftDensity : 0;
-    // Let emission trail off across dips in drift angle while the car is still moving.
-    const fadeTime = target > this.density ? .13 : .42;
-    this.density += (target - this.density) * (1 - Math.exp(-Math.max(0, elapsed) / fadeTime));
+    const target = enabled && moving ? smokeDensityFor(angle, speed / length, startAngle, dust) : 0;
+    this.density = settleSmokeDensity(this.density, target, Math.max(0, elapsed));
     if (!enabled || !moving || this.density < .015 || t < this.nextPuffAt) return;
 
     const origin = smokeOrigin(samples, length);

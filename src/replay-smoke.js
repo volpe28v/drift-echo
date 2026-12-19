@@ -17,11 +17,7 @@ function createReplaySmoke(course, { amount, startAngle, dust }) {
     const moving = tracked && speed > .45;
     const travel = Math.atan2(vz, vx);
     const drift = moving ? Math.abs(mixReplayAngle(travel, pose.heading, 1) - travel) / replayRadians : 0;
-    const slip = Math.max(0, Math.min(1, (drift - startAngle) / (48 - startAngle)));
-    const rolling = Math.max(0, Math.min(1, (speed - .65) / 2.15));
-    const road = dust ? (.06 + .30 * rolling) * (1 + (14 - startAngle) * .025) : 0;
-    const target = moving ? road + (1 - road) * slip * slip * (3 - 2 * slip) : 0;
-    density += (target - density) * (1 - Math.exp(-replaySmokeStep / (target > density ? .13 : .42)));
+    density = settleSmokeDensity(density, moving ? smokeDensityFor(drift, speed, startAngle, dust) : 0, replaySmokeStep);
     if (!moving || density < .03) continue;
 
     const cos = Math.cos(pose.heading), sin = Math.sin(pose.heading);
