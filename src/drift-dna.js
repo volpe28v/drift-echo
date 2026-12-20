@@ -785,7 +785,7 @@ function ready() {
   $('analyze').hidden = !canSelectCar() || !selectedCar;
   setUiText($('analyzeLabel'), outputUrl ? 'remake' : 'create');
   $('uiLanguage').disabled = isExporting();
-  if (!isExporting()) $('onboardCuts').disabled = false;
+  if (!isExporting()) $('onboardCuts').disabled = $('onboardWipe').disabled = false;
   $('groundAnglePrompt').hidden = $('analyze').disabled || groundAngleSet;
   $('adjustOutput').hidden = !outputUrl;
   $('webm').disabled = !outputUrl || isExporting() || sharingOutputUrl === outputUrl;
@@ -1388,6 +1388,7 @@ function readEditEffects() {
     smokeColor: smokeColor.value,
     autoZoom: isAutoZoomEnabled(),
     onboardCuts: $('onboardCuts').checked,
+    onboardWipe: $('onboardWipe').checked,
     replayCarSize: Number($('replayCarSize').value),
     replayCarSizeChosen: driveReplayViewer.isCarSizeChosen(),
     replayCarType: $('replayCarType').value,
@@ -1410,6 +1411,7 @@ function applyEditEffects(effects) {
   }
   $('autoZoom').checked = effects.autoZoom;
   $('onboardCuts').checked = effects.onboardCuts ?? true;
+  $('onboardWipe').checked = effects.onboardWipe ?? true;
   // Edits saved before sizes were measured count as chosen only if moved from 100%.
   const sizeChosen = effects.replayCarSizeChosen ?? effects.replayCarSize !== 100;
   driveReplayViewer.setCarSize(sizeChosen ? effects.replayCarSize : null);
@@ -2048,8 +2050,13 @@ function createDriveFrameRenderer(timeline = null, cutaway = null, previewRate =
 
     paintRecording(ctx, { time, crop, previewDue }, { source = v, copyPreview, introElapsed }) {
       // A cut from the car's cameras takes the place of the video, and the arrows over the video go with it.
-      const cut = Boolean(cutaway?.paint(ctx, time));
-      if (!cut) paintDriveFrame(ctx, time, { source, crop });
+      // In the corner the video is shown whole, so where the car is on the course can be seen from inside it.
+      const paintVideo = (target, whole = false) => paintDriveFrame(target, time, { source, crop: whole ? null : crop });
+      const cut = Boolean(cutaway?.paint(ctx, time, paintVideo));
+      if (!cut) {
+        paintVideo(ctx);
+        cutaway?.paintWipe?.(ctx, time);
+      }
       const previewPainted = copyPreview && previewDue;
       if (previewPainted) {
         // The recorded title and mode label stay off the live preview.
@@ -2088,12 +2095,15 @@ async function exportFrameByFrame(originalFile) {
     const paceFrame = createFramePacer(rate);
     const timeline = startLiveCameraTimeline(driveTrack?.replayCourse);
     // The cuts are decided here, so a later change would not reach this video.
-    $('onboardCuts').disabled = true;
-    if ($('onboardCuts').checked) {
-      cutaway = createReplayCutaway(driveTrack?.replayCourse, backgroundFrame,
-        { carScale: driveReplayViewer.carScaleFor(driveTrack?.replayCourse), smoke: replaySmokeSettings() });
-      // Draw each cut once now, because its first frame is slow enough to make the live preview stumble.
-      for (const { start } of cutaway?.cuts ?? []) cutaway.paint(ctx, start + replayCutLength / 2);
+    $('onboardCuts').disabled = $('onboardWipe').disabled = true;
+    if ($('onboardCuts').checked || $('onboardWipe').checked) {
+      cutaway = createReplayCutaway(driveTrack?.replayCourse, backgroundFrame, {
+        carScale: driveReplayViewer.carScaleFor(driveTrack?.replayCourse), smoke: replaySmokeSettings(),
+        cuts: $('onboardCuts').checked, wipe: $('onboardWipe').checked,
+      });
+      // Draw each view once now, because its first frame is slow enough to make the live preview stumble.
+      for (const { start } of cutaway?.cuts ?? []) cutaway.paint(ctx, start + replayCutLength / 2, () => {});
+      cutaway?.paintWipe(ctx, 1);
     }
     const renderer = createDriveFrameRenderer(timeline, cutaway, rate);
     let outputIndex = 0;
@@ -2255,7 +2265,7 @@ function openRealtimeRecorder(canvas, type, rate, openingFrame) {
 }
 
 async function exportInRealTime(originalFile) {
-  $('onboardCuts').disabled = true;
+  $('onboardCuts').disabled = $('onboardWipe').disabled = true;
   showWorkProgress('creatingVideo');
   const rate = Number($('rate').value);
   const interval = 1 / rate;

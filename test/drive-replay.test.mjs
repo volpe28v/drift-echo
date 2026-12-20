@@ -6,8 +6,8 @@ import { pageScripts, readPageScripts } from '../test-support/page-scripts.mjs';
 // Every script of the page but the one that runs the page itself. The texts are left out too, so that a label reads as
 // its name here.
 const source = readPageScripts(...pageScripts.filter(name => !['i18n.js', 'drift-dna.js'].includes(name)));
-const { summarizeDrive, driveSlides, paintDriveLine, createReplayCourse, replayPoseAt, replayImageArrows, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, replayLamps, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut, replayRoomAround, planReplayShots, replayBroadcastAt, replaySofaAt, createReplayWalker, replayChaserAt, aimedReplayCamera, replayGarageWalls, replayGarageStyles } = runInNewContext(
-  source + '\n({ summarizeDrive, driveSlides, paintDriveLine, createReplayCourse, replayPoseAt, replayImageArrows, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, replayLamps, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut, replayRoomAround, planReplayShots, replayBroadcastAt, replaySofaAt, createReplayWalker, replayChaserAt, aimedReplayCamera, replayGarageWalls, replayGarageStyles });',
+const { summarizeDrive, driveSlides, paintDriveLine, createReplayCourse, replayPoseAt, replayImageArrows, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, replayLamps, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut, replayWipeBox, chooseWipeCorner, mixReplayWipeBox, replayRoomAround, planReplayShots, replayBroadcastAt, replaySofaAt, createReplayWalker, replayChaserAt, aimedReplayCamera, replayGarageWalls, replayGarageStyles } = runInNewContext(
+  source + '\n({ summarizeDrive, driveSlides, paintDriveLine, createReplayCourse, replayPoseAt, replayImageArrows, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, replayLamps, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut, replayWipeBox, chooseWipeCorner, mixReplayWipeBox, replayRoomAround, planReplayShots, replayBroadcastAt, replaySofaAt, createReplayWalker, replayChaserAt, aimedReplayCamera, replayGarageWalls, replayGarageStyles });',
 );
 const car = { box: { x: 0, y: 0, w: 20, h: 10 }, shape: { length: 20, breadth: 10 }, heading: 0 };
 
@@ -786,6 +786,28 @@ test('one later cut faces back, where the smoke is thickest and the road behind 
   assert.equal(chooseRearCut(course, { W: 10, H: 10, scale: 1 }, cuts, puffs), null);
 });
 
+test('the view in the corner has the shape of the video and keeps to the corner the car visits least', () => {
+  for (const [width, height] of [[1920, 1080], [1080, 1920]]) {
+    for (const corner of ['bottom-right', 'bottom-left', 'top-left']) {
+      const box = replayWipeBox(width, height, corner);
+      assert.ok(Math.abs(box.w / box.h - width / height) < .01);
+      assert.ok(box.x > 0 && box.y > 0 && box.x + box.w < width && box.y + box.h < height);
+      assert.equal(box.x < width / 2, corner.endsWith('left'));
+      assert.equal(box.y < height / 2, corner.startsWith('top'));
+    }
+  }
+  const loop = (cx, cy) => createReplayCourse(sampleDrive(t => ({ x: cx + 25 * Math.cos(t * 2), y: cy + 25 * Math.sin(t * 2),
+    dx: -Math.sin(t * 2), dy: Math.cos(t * 2), drift: 20 }), 200), null, car, 250, 220, 7);
+  const picture = { W: 250, H: 220, scale: 1 };
+  assert.equal(chooseWipeCorner(loop(50, 50), picture), 'bottom-right');
+  assert.equal(chooseWipeCorner(loop(200, 170), picture), 'bottom-left');
+  assert.equal(chooseWipeCorner(loop(125, 170), picture), 'top-left');
+  // Half way through changing places, a picture is half way between the corner and the whole frame.
+  const corner = replayWipeBox(1920, 1080, 'bottom-right');
+  const half = mixReplayWipeBox(corner, { x: 0, y: 0, w: 1920, h: 1080 }, .5);
+  assert.deepEqual({ ...half }, { x: corner.x / 2, y: corner.y / 2, w: (corner.w + 1920) / 2, h: (corner.h + 1080) / 2 });
+});
+
 test('onboard cuts land on separate slides and stay clear of the start, the end, and lost tracking', () => {
   const run = (drift, skip = () => false) => createReplayCourse(
     sampleDrive(t => ({ ...lap(t, 13), drift: drift(t) }), 900).filter(sample => !skip(sample.t)), null, car, 250, 220, 30);
@@ -840,13 +862,16 @@ test('the onboard cut shows the measured drift angle inside the bars in either o
     }), null, car, 250, 220, 3);
     assert.ok(Math.abs(replayDriftAngleAt(course, 1.5) - 36) < 4);
   }
-  const draw = (width, height, angle) => {
+  const draw = (width, height, angle, amount) => {
     const bars = [], texts = [];
     paintFilmFrame({ canvas: { width, height }, save() {}, restore() {},
       fillRect(x, y, w, h) { bars.push({ x, y, w, h }); },
-      fillText(text, x, y) { texts.push({ text, x, y }); } }, angle);
+      fillText(text, x, y) { texts.push({ text, x, y }); } }, angle, amount);
     return { bars, texts };
   };
+  // The bars close in while the view from the car grows out of its corner.
+  assert.equal(draw(1920, 1080, 40, 0).bars.length, 0);
+  assert.equal(draw(1920, 1080, 40, .5).bars[0].h * 2, draw(1920, 1080, 40).bars[0].h);
   for (const [width, height] of [[1920, 1080], [1080, 1920]]) {
     const { bars, texts } = draw(width, height, 41.6);
     assert.deepEqual(bars.map(bar => [bar.x, bar.w]), [[0, width], [0, width]]);

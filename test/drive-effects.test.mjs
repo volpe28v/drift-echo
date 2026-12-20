@@ -478,17 +478,19 @@ test('an onboard cut replaces the source picture only while it lasts', () => {
   const source = {}, painted = [];
   const ctx = { canvas: { width, height }, save() {}, restore() {}, measureText: () => ({ width: 20 }), fillRect() {}, fillText() {},
     drawImage(image) { if (image === source) painted.push('source'); } };
-  const cutaway = { paint(_ctx, time) {
+  // During a cut the video is the cut's to place, and the view in the corner is asked for only outside one.
+  const cutaway = { paint(target, time, paintVideo) {
     if (time < 1 || time >= 2) return false;
     painted.push('onboard');
+    paintVideo(target, true);
     return true;
-  } };
+  }, paintWipe() { painted.push('corner'); } };
   // The arrows belong to the car in the video, so none are kept for a frame the cut takes.
   const arrows = [];
   const timeline = { record(_time, _crop, _track, shown) { arrows.push(shown); } };
   const renderer = app.createDriveFrameRenderer(timeline, cutaway);
   for (const time of [.5, 1.5, 2.5]) renderer.paintRecording(ctx, renderer.prepare(time), { source });
-  assert.deepEqual(painted, ['source', 'onboard', 'source']);
+  assert.deepEqual(painted, ['source', 'corner', 'onboard', 'source', 'source', 'corner']);
   assert.deepEqual(arrows, [true, false, true]);
   const kept = app.startLiveCameraTimeline();
   const track = { samples: [{ t: 0, x: 4, y: 5, heading: 1, travel: 1, frontValid: true, travelValid: true }], lastAnalyzedAt: 0,

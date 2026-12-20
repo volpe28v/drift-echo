@@ -62,6 +62,7 @@ const uiStrings = {
   smokeSensitivity: ["煙の出やすさ", "Smoke sensitivity"],
   autoZoom: ["自動拡大", "Auto zoom"],
   onboardCuts: ["車載カットを差し込む", "Insert onboard shots"],
+  onboardWipe: ["車載の映像を隅に映す", "Show the onboard view in a corner"],
   analysis: ["走行の分析", "Driving analysis"],
   drivePeak: ["最大ドリフト角", "Largest drift angle"],
   drivePeakValue: ["{0}°", "{0}°"],
