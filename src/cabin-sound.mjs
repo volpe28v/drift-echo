@@ -44,14 +44,22 @@ function limit(value) {
 }
 
 // Bring the motor close, as if riding in the car. Small electric motors whine at 1-2 kHz, while the
-// room's hum lies below and hiss above. Call process with consecutive blocks; it edits them in place.
+// room's hum lies below and hiss above. The 3D replay builds the same sound from these while it plays.
+export const cabinTone = {
+  bands: [
+    { type: 'low', frequency: 500, decibels: -6 },
+    { type: 'band', frequency: 1400, decibels: 7 },
+    { type: 'high', frequency: 6000, decibels: -8 },
+  ],
+  closeness: 1.4,
+  limit,
+};
+
+// Call process with consecutive blocks; it edits them in place.
 export function createCabinSound(sampleRate, channelCount, cuts) {
-  const channels = Array.from({ length: channelCount }, () => [
-    equalizer('low', sampleRate, 500, -6),
-    equalizer('band', sampleRate, 1400, 7),
-    equalizer('high', sampleRate, 6000, -8),
-  ]);
-  const closeness = 1.4;
+  const channels = Array.from({ length: channelCount }, () =>
+    cabinTone.bands.map(({ type, frequency, decibels }) => equalizer(type, sampleRate, frequency, decibels)));
+  const { closeness } = cabinTone;
   return {
     process(blocks, time) {
       for (const [index, block] of blocks.entries()) {

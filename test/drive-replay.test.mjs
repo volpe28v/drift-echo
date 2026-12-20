@@ -6,15 +6,15 @@ import { pageScripts, readPageScripts } from '../test-support/page-scripts.mjs';
 // Every script of the page but the one that runs the page itself. The texts are left out too, so that a label reads as
 // its name here.
 const source = readPageScripts(...pageScripts.filter(name => !['i18n.js', 'drift-dna.js'].includes(name)));
-const { summarizeDrive, driveSlides, paintDriveLine, createReplayCourse, replayPoseAt, replayImageArrows, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, replayLamps, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut, replayRoomAround, planReplayShots, replayBroadcastAt, replaySofaAt, createReplayWalker, replayChaserAt, aimedReplayCamera, replayGarageWalls, replayGarageStyles } = runInNewContext(
-  source + '\n({ summarizeDrive, driveSlides, paintDriveLine, createReplayCourse, replayPoseAt, replayImageArrows, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, replayLamps, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut, replayRoomAround, planReplayShots, replayBroadcastAt, replaySofaAt, createReplayWalker, replayChaserAt, aimedReplayCamera, replayGarageWalls, replayGarageStyles });',
+const { summarizeDrive, driveSlides, paintDriveLine, createReplayCourse, replayPoseAt, replayImageArrows, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, replayLamps, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut, replayWipeBox, chooseWipeCorner, mixReplayWipeBox, replayRoomAround, planReplayShots, replayBroadcastAt, replaySofaAt, createReplayWalker, replayChaserAt, aimedReplayCamera, replayGarageWalls, replayGarageStyles } = runInNewContext(
+  source + '\n({ summarizeDrive, driveSlides, paintDriveLine, createReplayCourse, replayPoseAt, replayImageArrows, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, replayLamps, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut, replayWipeBox, chooseWipeCorner, mixReplayWipeBox, replayRoomAround, planReplayShots, replayBroadcastAt, replaySofaAt, createReplayWalker, replayChaserAt, aimedReplayCamera, replayGarageWalls, replayGarageStyles });',
 );
 const car = { box: { x: 0, y: 0, w: 20, h: 10 }, shape: { length: 20, breadth: 10 }, heading: 0 };
 
 // Everything on the page that a replay viewer is given: the parts a test names, and a stand-in made on demand for each
-// of the rest, so that a control added to the viewer needs no change here.
+// of the rest, so that a control added to the viewer needs no change here. Nobody listens to the sound unless a test does.
 function replayViewerParts(make, given) {
-  return new Proxy({ ...given }, { get: (parts, name) => parts[name] ??= make(name) });
+  return new Proxy({ sound() {}, ...given }, { get: (parts, name) => parts[name] ??= make(name) });
 }
 const samples = [
   { t: 0, x: 10, y: 5, replayHeading: 170, trackingValid: true },
@@ -786,19 +786,47 @@ test('one later cut faces back, where the smoke is thickest and the road behind 
   assert.equal(chooseRearCut(course, { W: 10, H: 10, scale: 1 }, cuts, puffs), null);
 });
 
+test('the view in the corner has the shape of the video and keeps to the corner the car visits least', () => {
+  for (const [width, height] of [[1920, 1080], [1080, 1920]]) {
+    for (const corner of ['bottom-right', 'bottom-left', 'top-left']) {
+      const box = replayWipeBox(width, height, corner);
+      assert.ok(Math.abs(box.w / box.h - width / height) < .01);
+      assert.ok(box.x > 0 && box.y > 0 && box.x + box.w < width && box.y + box.h < height);
+      assert.equal(box.x < width / 2, corner.endsWith('left'));
+      assert.equal(box.y < height / 2, corner.startsWith('top'));
+    }
+  }
+  const loop = (cx, cy) => createReplayCourse(sampleDrive(t => ({ x: cx + 25 * Math.cos(t * 2), y: cy + 25 * Math.sin(t * 2),
+    dx: -Math.sin(t * 2), dy: Math.cos(t * 2), drift: 20 }), 200), null, car, 250, 220, 7);
+  const picture = { W: 250, H: 220, scale: 1 };
+  assert.equal(chooseWipeCorner(loop(50, 50), picture), 'bottom-right');
+  assert.equal(chooseWipeCorner(loop(200, 170), picture), 'bottom-left');
+  assert.equal(chooseWipeCorner(loop(125, 170), picture), 'top-left');
+  // Half way through changing places, a picture is half way between the corner and the whole frame.
+  const corner = replayWipeBox(1920, 1080, 'bottom-right');
+  const half = mixReplayWipeBox(corner, { x: 0, y: 0, w: 1920, h: 1080 }, .5);
+  assert.deepEqual({ ...half }, { x: corner.x / 2, y: corner.y / 2, w: (corner.w + 1920) / 2, h: (corner.h + 1080) / 2 });
+});
+
 test('onboard cuts land on separate slides and stay clear of the start, the end, and lost tracking', () => {
   const run = (drift, skip = () => false) => createReplayCourse(
     sampleDrive(t => ({ ...lap(t, 13), drift: drift(t) }), 900).filter(sample => !skip(sample.t)), null, car, 250, 220, 30);
   const slides = [6, 15, 24];
   const near = t => slides.some(slide => Math.abs(t - slide) < 1.2);
-  const cuts = planReplayCuts(run(t => near(t) ? 45 : 0));
+  // The slides here are short, so they are planned with cuts of two seconds.
+  const cuts = planReplayCuts(run(t => near(t) ? 45 : 0), null, 2);
   assert.equal(cuts.length, 3);
   for (const [i, cut] of cuts.entries()) {
     assert.ok(Math.abs((cut.start + cut.end) / 2 - slides[i]) < 1, `cut ${cut.start}`);
     assert.ok(cut.start >= 3 && cut.end <= 28);
     assert.ok(Math.abs(cut.end - cut.start - 2) < 1e-9);
   }
-  const lost = planReplayCuts(run(t => near(t) ? 45 : 0, t => t > 14.5 && t < 15.6));
+  // Left to itself a cut lasts long enough to see the video go to the corner, and a short drive holds fewer of them
+  // so the car's view never takes more than a quarter of it.
+  const usual = planReplayCuts(run(t => near(t) ? 45 : 0));
+  assert.equal(usual.length, 1);
+  assert.ok(Math.abs(usual[0].end - usual[0].start - 4) < 1e-9);
+  const lost = planReplayCuts(run(t => near(t) ? 45 : 0, t => t > 14.5 && t < 15.6), null, 2);
   assert.ok(lost.length > 0);
   assert.ok(lost.every(cut => cut.end < 14.6 || cut.start > 15.5));
   assert.equal(planReplayCuts(createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3)).length, 0);
@@ -810,7 +838,7 @@ test('onboard cuts visit different corners, drop repeats, and skip jumps and unf
     const shape = lap(t, seconds);
     if (jump) shape.x += 120 * Math.max(0, 1 - Math.abs(t - jump) / .2);
     return { ...shape, drift: slides.find(([at]) => Math.abs(t - at) < 1.2)?.[1] ?? 0 };
-  }, 900), null, car, 250, 220, 30), background).map(cut => (cut.start + cut.end) / 2);
+  }, 900), null, car, 250, 220, 30), background, 2).map(cut => (cut.start + cut.end) / 2);
   const closeTo = (centers, expected) => {
     assert.equal(centers.length, expected.length, `${centers}`);
     for (const [i, center] of centers.entries()) assert.ok(Math.abs(center - expected[i]) < 1, `${centers}`);
@@ -840,13 +868,16 @@ test('the onboard cut shows the measured drift angle inside the bars in either o
     }), null, car, 250, 220, 3);
     assert.ok(Math.abs(replayDriftAngleAt(course, 1.5) - 36) < 4);
   }
-  const draw = (width, height, angle) => {
+  const draw = (width, height, angle, amount) => {
     const bars = [], texts = [];
     paintFilmFrame({ canvas: { width, height }, save() {}, restore() {},
       fillRect(x, y, w, h) { bars.push({ x, y, w, h }); },
-      fillText(text, x, y) { texts.push({ text, x, y }); } }, angle);
+      fillText(text, x, y) { texts.push({ text, x, y }); } }, angle, amount);
     return { bars, texts };
   };
+  // The bars close in while the view from the car grows out of its corner.
+  assert.equal(draw(1920, 1080, 40, 0).bars.length, 0);
+  assert.equal(draw(1920, 1080, 40, .5).bars[0].h * 2, draw(1920, 1080, 40).bars[0].h);
   for (const [width, height] of [[1920, 1080], [1080, 1920]]) {
     const { bars, texts } = draw(width, height, 41.6);
     assert.deepEqual(bars.map(bar => [bar.x, bar.w]), [[0, width], [0, width]]);
@@ -1277,7 +1308,7 @@ test('the real colors are read once when asked for and can be turned off again',
   assert.equal(warnings.length, 1);
 });
 
-test('the viewer follows the completed video clock from both sets of controls', async () => {
+test('the viewer follows its clock from its own controls and from the clock itself', async () => {
   const course = createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3);
   let pendingFrame;
   const viewerFactory = runInNewContext(source + '\ncreateDriveReplayViewer', {
@@ -1395,8 +1426,9 @@ test('the viewer follows the completed video clock from both sets of controls', 
   await play.onclick();
   panel.open = false;
   panel.ontoggle();
+  // Putting the replay away stops its sound along with its picture.
   assert.equal(pendingFrame, undefined);
-  assert.equal(video.paused, false);
+  assert.equal(video.paused, true);
   viewer.setCarSize(70);
   viewer.setCourse(() => course);
   assert.equal(carSizeValue.textContent, '70%');
@@ -1554,11 +1586,26 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
   const controls = new Proxy({}, { get: (made, name) => made[name] ??= control() });
   const context = new Proxy({}, { get: () => () => {}, set: () => true });
   const canvas = { ...control(), width: 800, height: 450, getContext: () => context };
-  const viewer = viewerFactory(replayViewerParts(name => controls[name], { canvas,
-    video: { currentTime: 1, duration: 3, paused: true, ended: false }, driveStart: () => 0 }));
+  const heard = [];
+  const viewer = viewerFactory(replayViewerParts(name => controls[name], { canvas, sound: inside => heard.push(inside),
+    video: { currentTime: 1, duration: 3, paused: true, ended: false, pause() {} }, driveStart: () => 0 }));
   viewer.setCourse(() => createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3));
   controls.panel.open = true;
   controls.panel.ontoggle();
+  // The sound is that of the car's cabin on a camera that rides on the car, and the room's from anywhere else.
+  assert.equal(heard.at(-1), false);
+  controls.onboard.onclick();
+  assert.equal(heard.at(-1), true);
+  controls.rearSeat.onclick();
+  assert.equal(heard.at(-1), true);
+  controls.panel.open = false;
+  controls.panel.ontoggle();
+  assert.equal(heard.at(-1), false);
+  controls.panel.open = true;
+  controls.panel.ontoggle();
+  assert.equal(heard.at(-1), true);
+  controls.chase.onclick();
+  assert.equal(heard.at(-1), false);
   let now = 0;
   const run = count => {
     for (let i = 0; i < count && pendingFrame; i++) {
@@ -1648,10 +1695,26 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
   controls.sofaSpot.onclick();
   const drawn = eyes.length;
   assert.equal(viewer.duration, 3);
-  assert.equal(viewer.drawTo({}, 1), true);
-  assert.equal(viewer.drawTo({}, 99), true);
+  assert.deepEqual({ ...viewer.drawTo({}, 1) }, { inside: false });
+  assert.deepEqual({ ...viewer.drawTo({}, 99) }, { inside: false });
   assert.equal(eyes.length, drawn + 2);
   assert.deepEqual(eyes.slice(-2).map(([shown, , , , time]) => [shown, time]), [['placed', 1], ['placed', 3]]);
+  // The video tells where it rides in the car, so that its sound can follow. A broadcast does so only in its onboard cuts.
+  controls.onboard.onclick();
+  assert.deepEqual({ ...viewer.drawTo({}, 1) }, { inside: true });
+  controls.watchButton.onclick();
+  controls.broadcastSpot.onclick();
+  const rides = Array.from({ length: 90 }, (_, index) => {
+    const { inside } = viewer.drawTo({}, index / 30);
+    assert.equal(inside, eyes.at(-1)[0] !== 'placed');
+    return inside;
+  });
+  assert.ok(rides.includes(false));
+  viewer.setCourse(null);
+  assert.equal(viewer.drawTo({}, 1), null);
+  assert.equal(heard.at(-1), false);
+  viewer.setCourse(() => createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3));
+  controls.panel.ontoggle();
   controls.chase.onclick();
   assert.equal(controls.spots.hidden, true);
   assert.equal(controls.trackCar.hidden, true);

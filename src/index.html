@@ -125,6 +125,7 @@
 </div>
 <label class="zoomOption"><input id="autoZoom" type="checkbox" checked><span data-i18n="autoZoom">自動拡大</span></label>
 <label class="zoomOption"><input id="onboardCuts" type="checkbox" checked><span data-i18n="onboardCuts">車載カットを差し込む</span></label>
+<label class="zoomOption"><input id="onboardWipe" type="checkbox" checked><span data-i18n="onboardWipe">車載の映像を隅に映す</span></label>
 </div>
 </details>
 </div>
@@ -187,6 +188,7 @@
 <pre id="workTiming" class="workTiming" hidden></pre>
 <details id="driveReplay" class="driveReplay toolDetails" hidden>
   <summary data-i18n="replayTitle">3Dリプレイ</summary>
+  <audio id="replayClock" preload="auto"></audio>
   <div class="driveReplayBody">
     <div class="row driveReplayViews" role="group" aria-label="カメラ視点" data-i18n-aria-label="replayViews">
       <button id="replayChase" type="button" aria-pressed="true" data-i18n="replayChase">後方追従</button>
@@ -258,7 +260,7 @@
 </section>
 </div>
 <div class="localNote">
-  <span class="version">v0.2.0</span>
+  <span class="version">v0.2.1</span>
   <select id="uiLanguage" aria-label="表示言語" data-i18n-aria-label="language">
     <option value="ja" lang="en">Japanese</option>
     <option value="en" lang="en">English</option>
@@ -267,11 +269,12 @@
 <section class="releaseHistory" aria-labelledby="releaseHistoryTitle">
   <h2 id="releaseHistoryTitle" data-i18n="releases">更新履歴</h2>
   <ul role="list">
-    <li><strong>v0.2.0</strong> <span data-i18n="r020">ドリフト角の読み取りをなめらかにし、煙の出方が走りに合うようになりました。車載カメラの視点のカットを動画に差し込みます。タイトルは走ったラインを筆で描く演出になり、走行の分析に走行ラインと数字のまとめを加えました。</span></li>
+    <li><strong>v0.2.1</strong> <span data-i18n="r021">車載カメラの映像を、動画の隅にいつも映すようにしました。車載のカットに入るときは隅の映像が画面いっぱいに広がり、実写と入れ替わります。車載のカットは4秒に伸ばしました。</span></li>
   </ul>
   <details>
     <summary data-i18n="olderReleases">過去の更新履歴</summary>
     <ul role="list">
+        <li><strong>v0.2.0</strong> <span data-i18n="r020">ドリフト角の読み取りをなめらかにし、煙の出方が走りに合うようになりました。車載カメラの視点のカットを動画に差し込みます。タイトルは走ったラインを筆で描く演出になり、走行の分析に走行ラインと数字のまとめを加えました。</span></li>
         <li><strong>v0.1.0</strong> <span data-i18n="r010">試作リリース。日本語・英語の切り替えに対応し、白煙の量の上限を従来の1.5倍にしました。</span></li>
         <li><strong>v0.0.27</strong> <span data-i18n="r27">部屋が消えていく間に視点が真上へ移り、車体の残像で走ったコースを描く終了演出を追加しました。</span></li>
         <li><strong>v0.0.26</strong> <span data-i18n="r26">タップやドラッグでの車体指定、ドリフト角の事前補正、完成動画の走行分析を追加しました。描画中は動画の下で演出を切り替えられ、完成後は設定を調整して作り直せます。</span></li>
@@ -304,4 +307,4 @@
   </details>
 </section>
 </main>
-<script src="i18n.js"></script><script src="video-source.js"></script><script src="car-selection.js"></script><script src="car-tracking.js"></script><script src="car-sprite.js"></script><script src="perspective.js"></script><script src="auto-director.js"></script><script src="drift-analysis.js"></script><script src="car-rotation.js"></script><script src="camera-timeline.js"></script><script src="intro-card.js"></script><script src="edit-history.js"></script><script src="replay-floor.js"></script><script src="replay-car-model.js"></script><script src="replay-car-types.js"></script><script src="replay-livery.js"></script><script src="replay-car.js"></script><script src="replay-garage.js"></script><script src="replay-smoke.js"></script><script src="replay-watch.js"></script><script src="replay-course.js"></script><script src="replay-view.js"></script><script src="drive-summary.js"></script><script src="drive-replay.js"></script><script src="replay-fullscreen.js"></script><script src="replay-cuts.js"></script><script src="drift-dna.js"></script></body></html>
+<script src="i18n.js"></script><script src="video-source.js"></script><script src="car-selection.js"></script><script src="car-tracking.js"></script><script src="car-sprite.js"></script><script src="perspective.js"></script><script src="auto-director.js"></script><script src="drift-analysis.js"></script><script src="car-rotation.js"></script><script src="camera-timeline.js"></script><script src="intro-card.js"></script><script src="edit-history.js"></script><script src="replay-floor.js"></script><script src="replay-car-model.js"></script><script src="replay-car-types.js"></script><script src="replay-livery.js"></script><script src="replay-car.js"></script><script src="replay-garage.js"></script><script src="replay-smoke.js"></script><script src="replay-watch.js"></script><script src="replay-course.js"></script><script src="replay-view.js"></script><script src="drive-summary.js"></script><script src="drive-replay.js"></script><script src="replay-fullscreen.js"></script><script src="replay-cuts.js"></script><script src="replay-sound.js"></script><script src="drift-dna.js"></script></body></html>

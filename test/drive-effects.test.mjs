@@ -23,7 +23,7 @@ const driftAnalysisSource = readFileSync(new URL('../src/drift-analysis.js', imp
 const carRotationSource = readFileSync(new URL('../src/car-rotation.js', import.meta.url), 'utf8');
 const i18nSource = readFileSync(new URL('../src/i18n.js', import.meta.url), 'utf8');
 const replayFloorSource = readFileSync(new URL('../src/replay-floor.js', import.meta.url), 'utf8');
-const driveReplaySource = readPageScripts('replay-car-model.js', 'replay-car-types.js', 'replay-garage.js', 'replay-watch.js', 'replay-course.js', 'replay-view.js', 'drive-summary.js', 'drive-replay.js', 'replay-fullscreen.js');
+const driveReplaySource = readPageScripts('replay-car-model.js', 'replay-car-types.js', 'replay-garage.js', 'replay-watch.js', 'replay-course.js', 'replay-view.js', 'drive-summary.js', 'drive-replay.js', 'replay-fullscreen.js', 'replay-sound.js');
 const replayCutsSource = readFileSync(new URL('../src/replay-cuts.js', import.meta.url), 'utf8');
 const cameraTimelineSource = readFileSync(new URL('../src/camera-timeline.js', import.meta.url), 'utf8');
 const introCardSource = readFileSync(new URL('../src/intro-card.js', import.meta.url), 'utf8');
@@ -158,6 +158,12 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
   const outputVideo = element('outputVideo');
   Object.assign(outputVideo, {
     duration: 24, readyState: 1, currentTime: 0, videoWidth: width, videoHeight: height, paused: true,
+    pause() { this.paused = true; },
+    removeAttribute(name) { delete this[name]; },
+    load() { this.currentTime = 0; },
+  });
+  Object.assign(element('replayClock'), {
+    paused: true, currentTime: 0,
     pause() { this.paused = true; },
     removeAttribute(name) { delete this[name]; },
     load() { this.currentTime = 0; },
@@ -472,17 +478,19 @@ test('an onboard cut replaces the source picture only while it lasts', () => {
   const source = {}, painted = [];
   const ctx = { canvas: { width, height }, save() {}, restore() {}, measureText: () => ({ width: 20 }), fillRect() {}, fillText() {},
     drawImage(image) { if (image === source) painted.push('source'); } };
-  const cutaway = { paint(_ctx, time) {
+  // During a cut the video is the cut's to place, and the view in the corner is asked for only outside one.
+  const cutaway = { paint(target, time, paintVideo) {
     if (time < 1 || time >= 2) return false;
     painted.push('onboard');
+    paintVideo(target, true);
     return true;
-  } };
+  }, paintWipe() { painted.push('corner'); } };
   // The arrows belong to the car in the video, so none are kept for a frame the cut takes.
   const arrows = [];
   const timeline = { record(_time, _crop, _track, shown) { arrows.push(shown); } };
   const renderer = app.createDriveFrameRenderer(timeline, cutaway);
   for (const time of [.5, 1.5, 2.5]) renderer.paintRecording(ctx, renderer.prepare(time), { source });
-  assert.deepEqual(painted, ['source', 'onboard', 'source']);
+  assert.deepEqual(painted, ['source', 'corner', 'onboard', 'source', 'source', 'corner']);
   assert.deepEqual(arrows, [true, false, true]);
   const kept = app.startLiveCameraTimeline();
   const track = { samples: [{ t: 0, x: 4, y: 5, heading: 1, travel: 1, frontValid: true, travelValid: true }], lastAnalyzedAt: 0,
@@ -3149,9 +3157,19 @@ test('export controls recover after a failed repeat and a replacement clears the
   assert.equal(outputView.hidden, false);
   let focusOptions;
   analyze.focus = options => { focusOptions = options; };
+  // The 3D replay keeps its own time, with the sound of the original video. Only one of the two plays at a time.
+  const clock = app.element('replayClock');
   player.paused = false;
+  clock.paused = false;
+  clock.onplay();
+  assert.equal(player.paused, true);
+  player.paused = false;
+  player.onplay();
+  assert.equal(clock.paused, true);
+  clock.paused = false;
   adjust.onclick();
   assert.equal(player.paused, true);
+  assert.equal(clock.paused, true);
   assert.equal(focusOptions.preventScroll, true);
   assert.equal(app.scrollTargets.pop(), 'box');
   assert.equal(sourceView.hidden, false);
@@ -3236,6 +3254,7 @@ test('export controls recover after a failed repeat and a replacement clears the
   assert.equal(preview.hidden, true);
   assert.equal(app.videoUrls.size, 0);
   assert.equal(player.paused, true);
+  assert.equal(clock.src, undefined);
   assert.equal(app.element('outputPreviewStatus').textContent, '');
 
   await app.analyzeWith(async () => {
