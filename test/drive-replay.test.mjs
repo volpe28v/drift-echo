@@ -12,9 +12,9 @@ const { summarizeDrive, driveSlides, paintDriveLine, createReplayCourse, replayP
 const car = { box: { x: 0, y: 0, w: 20, h: 10 }, shape: { length: 20, breadth: 10 }, heading: 0 };
 
 // Everything on the page that a replay viewer is given: the parts a test names, and a stand-in made on demand for each
-// of the rest, so that a control added to the viewer needs no change here.
+// of the rest, so that a control added to the viewer needs no change here. Nobody listens to the sound unless a test does.
 function replayViewerParts(make, given) {
-  return new Proxy({ ...given }, { get: (parts, name) => parts[name] ??= make(name) });
+  return new Proxy({ sound() {}, ...given }, { get: (parts, name) => parts[name] ??= make(name) });
 }
 const samples = [
   { t: 0, x: 10, y: 5, replayHeading: 170, trackingValid: true },
@@ -1277,7 +1277,7 @@ test('the real colors are read once when asked for and can be turned off again',
   assert.equal(warnings.length, 1);
 });
 
-test('the viewer follows the completed video clock from both sets of controls', async () => {
+test('the viewer follows its clock from its own controls and from the clock itself', async () => {
   const course = createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3);
   let pendingFrame;
   const viewerFactory = runInNewContext(source + '\ncreateDriveReplayViewer', {
@@ -1395,8 +1395,9 @@ test('the viewer follows the completed video clock from both sets of controls', 
   await play.onclick();
   panel.open = false;
   panel.ontoggle();
+  // Putting the replay away stops its sound along with its picture.
   assert.equal(pendingFrame, undefined);
-  assert.equal(video.paused, false);
+  assert.equal(video.paused, true);
   viewer.setCarSize(70);
   viewer.setCourse(() => course);
   assert.equal(carSizeValue.textContent, '70%');
@@ -1554,11 +1555,26 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
   const controls = new Proxy({}, { get: (made, name) => made[name] ??= control() });
   const context = new Proxy({}, { get: () => () => {}, set: () => true });
   const canvas = { ...control(), width: 800, height: 450, getContext: () => context };
-  const viewer = viewerFactory(replayViewerParts(name => controls[name], { canvas,
-    video: { currentTime: 1, duration: 3, paused: true, ended: false }, driveStart: () => 0 }));
+  const heard = [];
+  const viewer = viewerFactory(replayViewerParts(name => controls[name], { canvas, sound: inside => heard.push(inside),
+    video: { currentTime: 1, duration: 3, paused: true, ended: false, pause() {} }, driveStart: () => 0 }));
   viewer.setCourse(() => createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3));
   controls.panel.open = true;
   controls.panel.ontoggle();
+  // The sound is that of the car's cabin on a camera that rides on the car, and the room's from anywhere else.
+  assert.equal(heard.at(-1), false);
+  controls.onboard.onclick();
+  assert.equal(heard.at(-1), true);
+  controls.rearSeat.onclick();
+  assert.equal(heard.at(-1), true);
+  controls.panel.open = false;
+  controls.panel.ontoggle();
+  assert.equal(heard.at(-1), false);
+  controls.panel.open = true;
+  controls.panel.ontoggle();
+  assert.equal(heard.at(-1), true);
+  controls.chase.onclick();
+  assert.equal(heard.at(-1), false);
   let now = 0;
   const run = count => {
     for (let i = 0; i < count && pendingFrame; i++) {
@@ -1648,10 +1664,26 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
   controls.sofaSpot.onclick();
   const drawn = eyes.length;
   assert.equal(viewer.duration, 3);
-  assert.equal(viewer.drawTo({}, 1), true);
-  assert.equal(viewer.drawTo({}, 99), true);
+  assert.deepEqual({ ...viewer.drawTo({}, 1) }, { inside: false });
+  assert.deepEqual({ ...viewer.drawTo({}, 99) }, { inside: false });
   assert.equal(eyes.length, drawn + 2);
   assert.deepEqual(eyes.slice(-2).map(([shown, , , , time]) => [shown, time]), [['placed', 1], ['placed', 3]]);
+  // The video tells where it rides in the car, so that its sound can follow. A broadcast does so only in its onboard cuts.
+  controls.onboard.onclick();
+  assert.deepEqual({ ...viewer.drawTo({}, 1) }, { inside: true });
+  controls.watchButton.onclick();
+  controls.broadcastSpot.onclick();
+  const rides = Array.from({ length: 90 }, (_, index) => {
+    const { inside } = viewer.drawTo({}, index / 30);
+    assert.equal(inside, eyes.at(-1)[0] !== 'placed');
+    return inside;
+  });
+  assert.ok(rides.includes(false));
+  viewer.setCourse(null);
+  assert.equal(viewer.drawTo({}, 1), null);
+  assert.equal(heard.at(-1), false);
+  viewer.setCourse(() => createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3));
+  controls.panel.ontoggle();
   controls.chase.onclick();
   assert.equal(controls.spots.hidden, true);
   assert.equal(controls.trackCar.hidden, true);

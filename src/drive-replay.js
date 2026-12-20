@@ -1,7 +1,7 @@
 function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, watchButton, spots, broadcastSpot, sofaSpot, walkSpot, trackCar,
   orbitHelp, seats, driverSeat, roadSeat, wheelSeat, rearSeat, tandemSeat,
   original, corrected, rotationComparison, play, seek, timeLabel, carSize, carSizeValue, carType, realColor, realColorStatus, carLights, backdropChoice,
-  status, video, driveStart, chaseCar, getOut }) {
+  status, video, driveStart, chaseCar, getOut, sound = null }) {
   const views = { chase, onboard, orbit: orbitButton, watch: watchButton };
   const spotButtons = { broadcast: broadcastSpot, sofa: sofaSpot, walk: walkSpot };
   const seatButtons = { onboard: driverSeat, road: roadSeat, wheel: wheelSeat, rear: rearSeat, tandem: tandemSeat };
@@ -141,7 +141,8 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, w
     if (!force && renderedAt === trackTime) return;
     renderedAt = trackTime;
     if (shown) shown.painted = true;
-    draw(context, visibleCourse, trackTime);
+    const inside = draw(context, visibleCourse, trackTime);
+    sound?.(inside);
     if (isWalking()) paintStick();
     const inDrive = time >= driveStart() && time <= driveStart() + course.duration;
     const message = inDrive && replayPoseAt(course, trackTime).gap ? 'replayMissingPosition' : '';
@@ -151,6 +152,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, w
     }
   }
 
+  // Draws the moment and tells whether it is seen from a camera on the car.
   function draw(target, shownCourse, trackTime) {
     const placed = view === 'watch' ? watchFrom(trackTime) : null;
     // A broadcast also cuts to a camera on the car, which is drawn as that seat.
@@ -159,6 +161,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, w
       orbit: placed?.view ? undefined : placed ?? orbit, look: placed?.view ? null : look,
       floor, backdrop, car, smoke, carScale: Number(carSize.value) / 100, lights: carLights.checked, chased: isChased(),
     });
+    return view === 'onboard' || Boolean(placed?.view);
   }
 
   // Dragging reports faster than the video moves on, so leave the drawing to the next picture while it plays.
@@ -360,7 +363,10 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, w
 
   panel.ontoggle = () => {
     if (!panel.open) {
+      // The replay's sound has nothing to show for it once the picture is put away.
+      video.pause();
       stopDrawing();
+      sound?.(false);
       pointer = undefined;
       return;
     }
@@ -528,13 +534,13 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, w
   };
 
   return {
-    // Draws a moment of the drive, as it is shown now, onto another canvas to make a video of it.
     get duration() { return course?.duration ?? 0; },
+    // Draws a moment of the drive, as it is shown now, onto another canvas to make a video of it.
+    // Null without a drive, or else whether the moment is seen from a camera on the car.
     drawTo(target, trackTime) {
-      if (!course) return false;
-      draw(target, headingMode === 'before' ? { ...course, points: course.before } : course,
-        Math.max(0, Math.min(course.duration, trackTime)));
-      return true;
+      if (!course) return null;
+      return { inside: draw(target, headingMode === 'before' ? { ...course, points: course.before } : course,
+        Math.max(0, Math.min(course.duration, trackTime))) };
     },
     // Called when the picture starts or stops filling the screen, or is turned on its side there.
     fit(shown) {
@@ -543,6 +549,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, chase, orbitButton, w
     },
     setCourse(load, sourceBackground, smokeEffect = null, loadLivery = null) {
       stopDrawing();
+      sound?.(false);
       floor?.dispose();
       car?.dispose();
       backdrop?.dispose?.();

@@ -20,6 +20,9 @@ let showingOutput = false;
 let preparedMp4 = null;
 const outputFilename = 'drift-afterimage.mp4';
 const outputVideo = $('outputVideo');
+// The 3D replay keeps its own time and plays the sound of the original video, apart from the finished video.
+const replayClock = $('replayClock');
+let replayClockUrl = null;
 // The 3D replay is not announced yet: it is shown only on a device that once opened the page with `?3d` at the end of
 // its address, and `?3d=off` hides it there again. The cuts from the car's cameras do not depend on it.
 const replayUnlocked = (() => {
@@ -48,8 +51,16 @@ const driveReplayViewer = createDriveReplayViewer({
   carSize: $('replayCarSize'), carSizeValue: $('replayCarSizeValue'),
   carType: $('replayCarType'), realColor: $('replayRealColor'), realColorStatus: $('replayRealColorStatus'),
   carLights: $('replayCarLights'), chaseCar: $('replayChaseCar'), getOut: $('replayGetOut'), backdropChoice: $('replayBackdrop'),
-  video: outputVideo, driveStart: () => outputDriveStart,
+  video: replayClock, driveStart: () => outputSourceStart,
+  sound: createReplaySound(replayClock, () => DriftAudio.cabinTone),
 });
+// Only one of the two plays at a time: the finished video, or the 3D replay with the sound of the original.
+replayClock.onloadedmetadata = replayClock.ontimeupdate = replayClock.onseeking = replayClock.onseeked =
+  replayClock.onended = replayClock.onpause = () => driveReplayViewer.sync();
+replayClock.onplay = () => {
+  outputVideo.pause();
+  driveReplayViewer.sync();
+};
 createReplayFullscreen({ stage: $('replayStage'), button: $('replayFull'), viewer: driveReplayViewer });
 const replayFilename = 'drift-echo-3d.mp4';
 let replayVideo = null, replayVideoSource = null, outputSourceStart = 0;
@@ -62,6 +73,7 @@ function forgetReplayVideo() {
 }
 
 // The view, the car and the garage as they are shown now, from the start of the drive to its end, with the video's sound.
+// The motor comes close wherever the view rides in the car.
 async function makeReplayVideo() {
   const make = $('replayMake'), status = $('replaySaveStatus');
   const original = activeEdit?.file ?? $('file').files[0], rate = 30, length = driveReplayViewer.duration;
@@ -70,6 +82,7 @@ async function makeReplayVideo() {
   replayVideoSource = original;
   make.disabled = true;
   outputVideo.pause();
+  replayClock.pause();
   const canvas = document.createElement('canvas');
   canvas.width = 1280;
   canvas.height = 720;
@@ -78,9 +91,12 @@ async function makeReplayVideo() {
     session = await DriftAudio.openCanvasExport(canvas, rate);
     if (!session) throw new Error('This browser cannot encode the video');
     const ctx = canvas.getContext('2d'), frames = Math.max(1, Math.ceil(length * rate - .000001));
+    const inside = [];
     let shownPercent = -1;
     for (let index = 0; index < frames; index++) {
-      if (replayVideoSource !== original || !driveReplayViewer.drawTo(ctx, index / rate)) throw new Error('The replay was closed');
+      const drawn = replayVideoSource === original && driveReplayViewer.drawTo(ctx, index / rate);
+      if (!drawn) throw new Error('The replay was closed');
+      inside.push(drawn.inside);
       await session.addFrame(index);
       const percent = Math.floor(index / frames * 100);
       if (percent !== shownPercent) {
@@ -91,7 +107,8 @@ async function makeReplayVideo() {
     }
     let video = await session.finish(), message = 'replayMade';
     try {
-      video = await DriftAudio.addOriginalAudio(video, original, 0, length, outputSourceStart) ?? video;
+      video = await DriftAudio.addOriginalAudio(
+        video, original, 0, length, outputSourceStart, replayCabinCuts(inside, rate)) ?? video;
     } catch (error) {
       console.warn('Sound could not be added to the 3D video:', error);
       message = 'replayMadeSilent';
@@ -1405,6 +1422,11 @@ function applyEditEffects(effects) {
 $('png').onclick=()=>{let c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;let z=c.getContext('2d');z.drawImage(v,0,0);paintAfterimages(z,v.currentTime);download(new Promise(r=>c.toBlob(r,'image/png')),'drift-afterimage.png')};
 function resetOutput() {
   driveReplayViewer.setCourse(null);
+  replayClock.pause();
+  replayClock.removeAttribute('src');
+  replayClock.load();
+  URL.revokeObjectURL(replayClockUrl);
+  replayClockUrl = null;
   forgetReplayVideo();
   outputSourceStart = 0;
   preparedMp4 = null;
@@ -1463,7 +1485,11 @@ function showOutputPreview() {
       }
       return readings.get(model);
     };
-    if (replayUnlocked) driveReplayViewer.setCourse(loadCourse, background, replaySmokeSettings(), loadLivery);
+    const original = file ?? $('file').files[0];
+    if (replayUnlocked && original) {
+      replayClock.src = replayClockUrl = URL.createObjectURL(original);
+      driveReplayViewer.setCourse(loadCourse, background, replaySmokeSettings(), loadLivery);
+    }
   }
   updateOutputDiagnostics = liveTimeline?.mountReplay($('outputDiagnostics'), paintOutputDirections, setOutputDirectionsVisible, loadCourse);
   syncOutputDiagnostics();
@@ -1511,20 +1537,13 @@ function setOutputDirectionsVisible(visible) {
   }
 }
 
-function syncOutputPlayback() {
-  syncOutputDiagnostics();
-  driveReplayViewer.sync();
-}
 outputVideo.onloadedmetadata = outputVideo.ontimeupdate =
-  outputVideo.onseeking = outputVideo.onseeked = outputVideo.onended = syncOutputPlayback;
+  outputVideo.onseeking = outputVideo.onseeked = outputVideo.onended = syncOutputDiagnostics;
 outputVideo.onplay = () => {
-  driveReplayViewer.sync();
+  replayClock.pause();
   queueOutputVectorFrame();
 };
-outputVideo.onpause = () => {
-  driveReplayViewer.sync();
-  cancelOutputVectorFrame();
-};
+outputVideo.onpause = cancelOutputVectorFrame;
 new ResizeObserver(syncOutputDiagnostics).observe(outputVideo);
 
 outputVideo.onerror = () => {
@@ -1539,7 +1558,7 @@ function showCompletedVideo() {
   if (!outputUrl) return;
   showingOutput = true;
   ready();
-  syncOutputPlayback();
+  syncOutputDiagnostics();
   $('outputPreview').focus({ preventScroll: true });
   scrollToPreview($('outputPreview'));
 }
@@ -1547,6 +1566,7 @@ function showCompletedVideo() {
 $('adjustOutput').onclick = () => {
   if (!outputUrl) return;
   outputVideo.pause();
+  replayClock.pause();
   showingOutput = false;
   state('adjustHelp');
   ready();

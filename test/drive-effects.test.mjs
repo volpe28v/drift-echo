@@ -23,7 +23,7 @@ const driftAnalysisSource = readFileSync(new URL('../src/drift-analysis.js', imp
 const carRotationSource = readFileSync(new URL('../src/car-rotation.js', import.meta.url), 'utf8');
 const i18nSource = readFileSync(new URL('../src/i18n.js', import.meta.url), 'utf8');
 const replayFloorSource = readFileSync(new URL('../src/replay-floor.js', import.meta.url), 'utf8');
-const driveReplaySource = readPageScripts('replay-car-model.js', 'replay-car-types.js', 'replay-garage.js', 'replay-watch.js', 'replay-course.js', 'replay-view.js', 'drive-summary.js', 'drive-replay.js', 'replay-fullscreen.js');
+const driveReplaySource = readPageScripts('replay-car-model.js', 'replay-car-types.js', 'replay-garage.js', 'replay-watch.js', 'replay-course.js', 'replay-view.js', 'drive-summary.js', 'drive-replay.js', 'replay-fullscreen.js', 'replay-sound.js');
 const replayCutsSource = readFileSync(new URL('../src/replay-cuts.js', import.meta.url), 'utf8');
 const cameraTimelineSource = readFileSync(new URL('../src/camera-timeline.js', import.meta.url), 'utf8');
 const introCardSource = readFileSync(new URL('../src/intro-card.js', import.meta.url), 'utf8');
@@ -158,6 +158,12 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
   const outputVideo = element('outputVideo');
   Object.assign(outputVideo, {
     duration: 24, readyState: 1, currentTime: 0, videoWidth: width, videoHeight: height, paused: true,
+    pause() { this.paused = true; },
+    removeAttribute(name) { delete this[name]; },
+    load() { this.currentTime = 0; },
+  });
+  Object.assign(element('replayClock'), {
+    paused: true, currentTime: 0,
     pause() { this.paused = true; },
     removeAttribute(name) { delete this[name]; },
     load() { this.currentTime = 0; },
@@ -3149,9 +3155,19 @@ test('export controls recover after a failed repeat and a replacement clears the
   assert.equal(outputView.hidden, false);
   let focusOptions;
   analyze.focus = options => { focusOptions = options; };
+  // The 3D replay keeps its own time, with the sound of the original video. Only one of the two plays at a time.
+  const clock = app.element('replayClock');
   player.paused = false;
+  clock.paused = false;
+  clock.onplay();
+  assert.equal(player.paused, true);
+  player.paused = false;
+  player.onplay();
+  assert.equal(clock.paused, true);
+  clock.paused = false;
   adjust.onclick();
   assert.equal(player.paused, true);
+  assert.equal(clock.paused, true);
   assert.equal(focusOptions.preventScroll, true);
   assert.equal(app.scrollTargets.pop(), 'box');
   assert.equal(sourceView.hidden, false);
@@ -3236,6 +3252,7 @@ test('export controls recover after a failed repeat and a replacement clears the
   assert.equal(preview.hidden, true);
   assert.equal(app.videoUrls.size, 0);
   assert.equal(player.paused, true);
+  assert.equal(clock.src, undefined);
   assert.equal(app.element('outputPreviewStatus').textContent, '');
 
   await app.analyzeWith(async () => {
