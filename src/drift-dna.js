@@ -2102,7 +2102,7 @@ async function exportFrameByFrame(originalFile) {
         cuts: $('onboardCuts').checked, wipe: $('onboardWipe').checked,
       });
       // Draw each view once now, because its first frame is slow enough to make the live preview stumble.
-      for (const { start } of cutaway?.cuts ?? []) cutaway.paint(ctx, start + replayCutLength / 2, () => {});
+      for (const { start, end } of cutaway?.cuts ?? []) cutaway.paint(ctx, (start + end) / 2, () => {});
       cutaway?.paintWipe(ctx, 1);
     }
     const renderer = createDriveFrameRenderer(timeline, cutaway, rate);

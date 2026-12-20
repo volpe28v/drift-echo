@@ -9997,7 +9997,7 @@ function createReplayFullscreen({ stage, button, viewer, page = window, sheet = 
   return { enter, leave, get open() { return open; } };
 }
 
-const replayCutLength = 2;
+const replayCutLength = 4;
 
 // How much of two cuts drives over the same ground facing the same way, from 0 to 1.
 function replayCutOverlap(a, b) {
@@ -10032,9 +10032,9 @@ function replayFloorInView(course, pose, yaw, background) {
 
 // Pick the moments worth riding along: deep, fast slides, each from a different part of the course.
 // A drive with one good corner gets fewer cuts instead of repeats or dull stretches.
-function planReplayCuts(course, background = null) {
-  const step = .1, spacing = 5, slowest = .45;
-  const first = course.points[0].t, last = course.points.at(-1).t - 2 - replayCutLength;
+function planReplayCuts(course, background = null, length = replayCutLength) {
+  const step = .1, spacing = length + 3, slowest = .45;
+  const first = course.points[0].t, last = course.points.at(-1).t - 2 - length;
   const speeds = [];
   for (let t = first; t <= course.points.at(-1).t; t += step) {
     const { speed, lost } = replayMotionAt(course, t);
@@ -10045,25 +10045,25 @@ function planReplayCuts(course, background = null) {
   const candidates = [];
   for (let start = first + 3; start <= last; start += step) {
     let score = 0, usable = true;
-    for (let t = start; t <= start + replayCutLength && usable; t += step) {
+    for (let t = start; t <= start + length && usable; t += step) {
       const { pose, speed, direction, lost } = replayMotionAt(course, t);
       usable = !lost && !(speed > fastest) && (!background || replayFloorInView(course, pose, pose.gaze ?? pose.heading, background) >= .55);
       if (speed < slowest) continue;
       const drift = Math.abs(driftAngleDelta(toDegrees(pose.heading), toDegrees(direction)));
       score += Math.min(drift, 60) * Math.min(speed, 8) * step;
     }
-    if (usable && score > 0) candidates.push({ start, end: start + replayCutLength, score });
+    if (usable && score > 0) candidates.push({ start, end: start + length, score });
   }
   // Keep only the height of each slide, so avoiding a corner never means showing a slide's dull edge.
   const peaks = candidates.filter((cut, i) => candidates.every((other, j) =>
     Math.abs(other.start - cut.start) > 1 || (j < i ? other.score < cut.score : other.score <= cut.score)))
     .sort((a, b) => b.score - a.score).filter((cut, _, [top]) => cut.score >= top.score / 4).slice(0, 100);
   for (const cut of peaks) {
-    cut.path = Array.from({ length: 11 }, (_, i) => replayPoseAt(course, cut.start + replayCutLength * i / 10));
+    cut.path = Array.from({ length: 11 }, (_, i) => replayPoseAt(course, cut.start + length * i / 10));
   }
   const apart = peaks.map(a => peaks.map(b =>
     Math.abs(a.start - b.start) >= spacing && replayCutOverlap(a, b) <= .5));
-  const limit = Math.min(3, Math.max(1, Math.floor(course.duration / 8)));
+  const limit = Math.min(3, Math.max(1, Math.floor(course.duration / (4 * length))));
   let cuts = [], best = 0;
   function choose(from, chosen, score) {
     if (score > best) [cuts, best] = [chosen, score];
@@ -12471,7 +12471,7 @@ async function exportFrameByFrame(originalFile) {
         cuts: $('onboardCuts').checked, wipe: $('onboardWipe').checked,
       });
       // Draw each view once now, because its first frame is slow enough to make the live preview stumble.
-      for (const { start } of cutaway?.cuts ?? []) cutaway.paint(ctx, start + replayCutLength / 2, () => {});
+      for (const { start, end } of cutaway?.cuts ?? []) cutaway.paint(ctx, (start + end) / 2, () => {});
       cutaway?.paintWipe(ctx, 1);
     }
     const renderer = createDriveFrameRenderer(timeline, cutaway, rate);

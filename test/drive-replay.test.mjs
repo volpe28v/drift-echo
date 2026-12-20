@@ -813,14 +813,20 @@ test('onboard cuts land on separate slides and stay clear of the start, the end,
     sampleDrive(t => ({ ...lap(t, 13), drift: drift(t) }), 900).filter(sample => !skip(sample.t)), null, car, 250, 220, 30);
   const slides = [6, 15, 24];
   const near = t => slides.some(slide => Math.abs(t - slide) < 1.2);
-  const cuts = planReplayCuts(run(t => near(t) ? 45 : 0));
+  // The slides here are short, so they are planned with cuts of two seconds.
+  const cuts = planReplayCuts(run(t => near(t) ? 45 : 0), null, 2);
   assert.equal(cuts.length, 3);
   for (const [i, cut] of cuts.entries()) {
     assert.ok(Math.abs((cut.start + cut.end) / 2 - slides[i]) < 1, `cut ${cut.start}`);
     assert.ok(cut.start >= 3 && cut.end <= 28);
     assert.ok(Math.abs(cut.end - cut.start - 2) < 1e-9);
   }
-  const lost = planReplayCuts(run(t => near(t) ? 45 : 0, t => t > 14.5 && t < 15.6));
+  // Left to itself a cut lasts long enough to see the video go to the corner, and a short drive holds fewer of them
+  // so the car's view never takes more than a quarter of it.
+  const usual = planReplayCuts(run(t => near(t) ? 45 : 0));
+  assert.equal(usual.length, 1);
+  assert.ok(Math.abs(usual[0].end - usual[0].start - 4) < 1e-9);
+  const lost = planReplayCuts(run(t => near(t) ? 45 : 0, t => t > 14.5 && t < 15.6), null, 2);
   assert.ok(lost.length > 0);
   assert.ok(lost.every(cut => cut.end < 14.6 || cut.start > 15.5));
   assert.equal(planReplayCuts(createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3)).length, 0);
@@ -832,7 +838,7 @@ test('onboard cuts visit different corners, drop repeats, and skip jumps and unf
     const shape = lap(t, seconds);
     if (jump) shape.x += 120 * Math.max(0, 1 - Math.abs(t - jump) / .2);
     return { ...shape, drift: slides.find(([at]) => Math.abs(t - at) < 1.2)?.[1] ?? 0 };
-  }, 900), null, car, 250, 220, 30), background).map(cut => (cut.start + cut.end) / 2);
+  }, 900), null, car, 250, 220, 30), background, 2).map(cut => (cut.start + cut.end) / 2);
   const closeTo = (centers, expected) => {
     assert.equal(centers.length, expected.length, `${centers}`);
     for (const [i, center] of centers.entries()) assert.ok(Math.abs(center - expected[i]) < 1, `${centers}`);
