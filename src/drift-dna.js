@@ -2916,7 +2916,7 @@ function mountGarage(){
   }
   if (new URLSearchParams(location.search).has('fps')) {
     const meter=node('output',stage,'');
-    meter.style.cssText='position:absolute;bottom:10px;left:12px;pointer-events:none;color:#fff;background:#111c;padding:5px 9px;border-radius:8px;font:12px monospace';
+    meter.style.cssText='position:absolute;bottom:10px;left:45%;pointer-events:none;color:#fff;background:#111c;padding:5px 9px;border-radius:8px;font:12px monospace';
     const recent=[];
     const log=document.createElement('pre');
     log.style.cssText='font:12px/1.6 monospace;color:#ffe1a3;white-space:pre-wrap';
@@ -2968,6 +2968,12 @@ function mountGarage(){
   const back=button(stage,'gFloat gBack','garageExit',()=>active?show(null):panel.garageAction('back'));
   button(stage,'gFloat gMap','garageMap',()=>show('map'));
   button(stage,'gFloat gTime','garageTime',()=>show('time'));
+  const focusCar=button(stage,'gFloat gFocusCar','garageFocusCar',()=>{
+    panel.garageAction('focusCar');
+    $('replayCanvas').focus({preventScroll:true});
+  });
+  focusCar.hidden=true;
+  panel.showCarReturn=visible=>{focusCar.hidden=!visible};
   const seat=button(stage,'gFloat gSeat','garageSeat',()=>panel.garageAction('next'));
   const tip=node('div',stage,'gTip','garageHelp');
   panel.openBench=()=>show('bench');

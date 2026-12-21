@@ -542,6 +542,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     seats.hidden = view !== 'onboard';
     spots.hidden = view !== 'watch';
     trackCar.hidden = !isWalking();
+    showTracking();
     stick = undefined;
     keys.clear();
     orbitHelp.hidden = !turnable;
@@ -568,7 +569,9 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   }
 
   function showTracking() {
-    trackCar.setAttribute('aria-pressed', String(walk?.walker.tracking ?? true));
+    const tracking = walk?.walker.tracking ?? true;
+    trackCar.setAttribute('aria-pressed', String(tracking));
+    panel.showCarReturn?.(isWalking() && !tracking);
   }
 
   function selectHeading(mode) {
@@ -668,6 +671,10 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
 
   panel.garageAction = name => {
     if(!course) return;
+    if(name==='focusCar') {
+      if (isWalking() && walk && !walk.walker.tracking) trackCar.onclick();
+      return;
+    }
     if(name==='next') return selectSeat(({onboard:'road',road:'wheel',wheel:'rear',rear:'onboard'})[seat]||'onboard');
     if(name==='back') return isWalking()?panel.exitGarage():walkAgain();
     if(name==='ride'||name==='tandem') return climbIn(name==='ride'?'onboard':'tandem');
@@ -850,7 +857,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     if (usesStick() && !stick) {
       const { x, y, width, height } = touchAt(event);
       // One thumb walks from the lower left while the other looks around.
-      if (x < width * .42 && y > height * .4) {
+      if (x < width * (isWalking() ? .47 : .42) && y > height * (isWalking() ? .33 : .4)) {
         // Pushing off is how to get up from the sofa.
         if (isOnSofa()) walkAgain();
         stick = { start:touchAt(event), id: event.pointerId, x: event.clientX, y: event.clientY, dx: 0, dy: 0 };

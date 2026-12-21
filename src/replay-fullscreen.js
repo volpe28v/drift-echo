@@ -6,8 +6,8 @@ function createReplayFullscreen({ stage, button, viewer, page = window, sheet = 
   let scrollX, scrollY;
 
   function guardGesture(event) {
-    // Allow one-finger scrolling and native inputs inside the settings tray.
-    if (event.touches.length === 1 && event.target.closest?.('.garageTray')) return;
+    // Keep tray scrolling and slight finger movement on buttons native.
+    if (event.touches.length === 1 && event.target.closest?.('.garageTray, .gFloat')) return;
     if (event.cancelable) event.preventDefault();
   }
 

@@ -79,7 +79,7 @@ test('garage locks gestures except tray scrolling and restores the page on exit'
   for (const [tray, fingers, expected] of [[false, 1, true], [true, 1, false], [true, 2, true]]) {
     let blocked = false;
     listeners.touchmove({ touches: Array(fingers), cancelable: true,
-      target: { closest: selector => tray && selector === '.garageTray' },
+      target: { closest: selector => tray && selector.includes('.garageTray') },
       preventDefault() { blocked = true; } });
     assert.equal(blocked, expected);
   }

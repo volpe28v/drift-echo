@@ -89,6 +89,7 @@ const uiStrings = {
   replayTitle: ["ガレージに入る", "Enter garage"],
   garageBench: ["ピットマット", "Pit mat"],
   garageRide: ["車に乗る", "Get in"],
+  garageFocusCar: ["車を見る", "Follow car"],
   garageMap: ["移動", "Places"],
   garageTime: ["時間", "Time"],
   garageSave: ["撮影", "Record"],

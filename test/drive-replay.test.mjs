@@ -1634,6 +1634,8 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
 
   canvas.onpointerdown({ pointerId: 1, button: 0, clientX: 40, clientY: 180 });
   canvas.onpointermove({ pointerId: 1, clientX: 80, clientY: 180 });
+  let canReturn;
+  controls.panel.showCarReturn = visible => { canReturn = visible; };
   // The other thumb looks around at the same time, which stops the automatic tracking.
   assert.equal(controls.trackCar['aria-pressed'], 'true');
   canvas.onpointerdown({ pointerId: 2, button: 0, clientX: 300, clientY: 80 });
@@ -1649,6 +1651,14 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
   canvas.onpointerup({ pointerId: 2 });
   run(5);
   assert.equal(pendingFrame, undefined);
+
+  assert.equal(canReturn, true);
+  const position = place();
+  controls.panel.garageAction('focusCar');
+  assert.equal(canReturn, false);
+  assert.equal(controls.trackCar['aria-pressed'], 'true');
+  assert.equal(place()[0], position[0]);
+  assert.equal(place()[2], position[2]);
 
   // The sofa is watched with the same eyes, so a drag turns the head the same way.
   controls.sofaSpot.onclick();
