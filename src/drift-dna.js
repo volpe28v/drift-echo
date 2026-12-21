@@ -2899,6 +2899,7 @@ connectLanguageControl($('uiLanguage'));
 
 // Keep the original controls and their handlers as the single source of settings.
 function mountGarage(){
+  const clock=()=>panel.demoClock ?? replayClock;
   const panel=$('driveReplay'), stage=$('replayStage'), summary=panel.querySelector('summary');
   function node(tag,parent,cls,key){
     const el=document.createElement(tag);
@@ -2914,6 +2915,18 @@ function mountGarage(){
   if (new URLSearchParams(location.search).has('fps')) {
     const meter=node('output',stage,'');
     meter.style.cssText='position:absolute;bottom:10px;left:12px;pointer-events:none;color:#fff;background:#111c;padding:5px 9px;border-radius:8px;font:12px monospace';
+    const recent=[];
+    const log=document.createElement('pre');
+    log.style.cssText='font:12px/1.6 monospace;color:#ffe1a3;white-space:pre-wrap';
+    panel.reportGap=(ms,mode,time,width)=>{
+      if(document.hidden) return;
+      recent.unshift(Math.round(ms)+' ms · '+mode+' · '+time.toFixed(1)+'s · '+width+'px');
+      recent.length=Math.min(5,recent.length);
+    };
+    panel.showLog=parent=>{
+      log.textContent=recent.length?'100 ms+  /  最近の停止（新しい順）\n'+recent.join('\n'):'100 ms+  /  記録なし';
+      parent.append(log);
+    };
     panel.reportFrames=(fps,w,h,peak)=>meter.textContent=fps.toFixed(1)+' fps · '+w+'×'+h+' · MAX '+Math.round(peak)+' ms';
   }
   const tray=node('section',stage,'garageTray'), pages={};
@@ -2922,6 +2935,7 @@ function mountGarage(){
   let active;
   function show(name){
     active=name;
+    if(name==='map') panel.showLog?.(pages.map);
     tray.hidden=!name;
     for(const id in pages) pages[id].hidden=name!==id;
     tray.scrollTop=0;
@@ -2944,10 +2958,10 @@ function mountGarage(){
   node('strong',pages.time,'','garageTime');
   pages.time.append(panel.querySelector('.driveReplayTransport'));
   for(const rate of [.25,.5,1,2]){
-    const b=button(pages.time,'',null,()=>{replayClock.playbackRate=rate;updateRate()});
+    const b=button(pages.time,'',null,()=>{clock().playbackRate=rate;updateRate()});
     b.textContent=rate+'×';b.dataset.rate=rate;
   }
-  function updateRate(){for(const b of pages.time.querySelectorAll('[data-rate]')) b.setAttribute('aria-pressed',Number(b.dataset.rate)===replayClock.playbackRate)}
+  function updateRate(){for(const b of pages.time.querySelectorAll('[data-rate]')) b.setAttribute('aria-pressed',Number(b.dataset.rate)===clock().playbackRate)}
   updateRate();
   const back=button(stage,'gFloat gBack','garageExit',()=>active?show(null):panel.garageAction('back'));
   button(stage,'gFloat gMap','garageMap',()=>show('map'));
@@ -2960,7 +2974,7 @@ function mountGarage(){
     setUiText(back,view==='onboard'?'replayGetOut':view==='watch'&&spot==='walk'?'garageExit':'replayStepBack');
     stage.dataset.mode=view==='watch'?spot:view;
   };
-  panel.exitGarage=()=>{garageScreen.leave();panel.open=false;replayClock.pause()};
+  panel.exitGarage=()=>{garageScreen.leave();panel.open=false;clock().pause()};
   let timer;
   function enter(){
     panel.entering=true;
@@ -2973,7 +2987,7 @@ function mountGarage(){
     panel.garageAction('walk');
     $('replayCanvas').focus({preventScroll:true});
     tip.hidden=false;clearTimeout(timer);timer=setTimeout(()=>tip.hidden=true,4600);
-    if(replayClock.paused) $('replayPlay').click();
+    if(clock().paused) $('replayPlay').click();
   }
   summary.onclick=e=>{e.preventDefault();if(panel.open)panel.exitGarage();else enter()};
   new MutationObserver(()=>{if(panel.open&&!garageScreen.open)panel.open=false}).observe(stage,{attributes:true,attributeFilter:['class']});

@@ -2,6 +2,8 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   orbitHelp, seats, driverSeat, roadSeat, wheelSeat, rearSeat, tandemSeat,
   original, corrected, rotationComparison, play, seek, timeLabel, carSize, carSizeValue, carType, realColor, realColorStatus, carLights, backdropChoice,
   status, video, driveStart, chaseCar, getOut, sound = null }) {
+  const sourceVideo = video;
+  let demo = false, demoLast;
   const views = { drone: droneButton, onboard, orbit: orbitButton, watch: watchButton };
   const spotButtons = { broadcast: broadcastSpot, sofa: sofaSpot, walk: walkSpot };
   const seatButtons = { onboard: driverSeat, road: roadSeat, wheel: wheelSeat, rear: rearSeat, tandem: tandemSeat };
@@ -92,6 +94,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       frames=late=slow=good=longest=peak=0;
     }
     const gap = now-lastDraw;
+    if (gap >= 100) panel.reportGap?.(gap, view==='watch'?spot:view, video.currentTime, canvas.width);
     if (gap > 55) late++;
     longest = Math.max(longest, gap);
     if (gap >= peak || now > peakUntil) {
@@ -107,6 +110,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     // One late frame must not trigger a resize of every WebGL canvas.
     slow = fps < 25 ? slow+1 : 0;
     good = fps >= 29 && longest < 65 ? good+1 : 0;
+    if (demo) { frames=1; started=now; late=longest=0; return; }
     const old=level;
     if ((slow >= 2 || (fps < 18 && late >= 3)) && level>0) {
       level--;
@@ -125,7 +129,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   function fitCanvas(redraw = true) {
     const visible = canvas.clientWidth;
     if (!visible) return;
-    const width = Math.min(limits[level], Math.max(480, Math.ceil(visible * Math.min(2, devicePixelRatio || 1) / 16) * 16));
+    const width = Math.min(demo ? (coarse ? 800 : 960) : limits[level], Math.max(480, Math.ceil(visible * Math.min(2, devicePixelRatio || 1) / 16) * 16));
     // Filling the screen, the picture takes the shape of the screen.
     const shape = stage.full && canvas.clientHeight ? Math.max(.3, Math.min(1, canvas.clientHeight / visible)) : 9 / 16;
     const height = Math.round(width * shape);
@@ -385,7 +389,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     renderedAt = trackTime;
     if (shown) shown.painted = true;
     const inside = draw(context, visibleCourse, trackTime);
-    sound?.(inside);
+    if (!demo) sound?.(inside);
     if (usesStick() && stick) paintStick();
     if(context.measureText) paintPrompts();
     const inDrive = time >= driveStart() && time <= driveStart() + course.duration;
@@ -457,6 +461,13 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     }
     frame = undefined;
     paintedAt = now;
+    // The demo has no soundtrack. Skip lost wall time rather than jumping ahead
+    // in the loop when the browser resumes after a long frame.
+    if (demo && isPlaying()) {
+      const dt = Math.max(0, Math.min(67, now - (demoLast ?? now)));
+      demoLast = now;
+      video.currentTime = (video.currentTime + dt * video.playbackRate / 1000) % video.duration;
+    }
     relaxLook(now);
     if (isWalking()) stepWalk(now);
     else if (isFlying()) flyDrone(now);
@@ -469,6 +480,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     seek.disabled = !knownDuration;
     if (knownDuration && Number(seek.max) !== video.duration) seek.max = String(video.duration);
     const playing = isPlaying();
+    if (!playing) demoLast = undefined;
     if (playing) watchVideoFrames();
     const label = playing ? 'replayPause' : 'replayPlay';
     if (label !== playLabel) {
@@ -568,7 +580,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   // Where a garage cannot be drawn, the colors of the video surround the course instead.
   function buildBackdrop() {
     backdrop?.dispose?.();
-    backdrop = floor && (createReplayGarage(course, backdropChoice.value) ?? createReplayBackdrop(background));
+    backdrop = floor && (createReplayGarage(course, backdropChoice.value, !demo) ?? createReplayBackdrop(background));
   }
   function showBackdrop() {
     if (!floor) return;
@@ -587,7 +599,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   function showCarType() {
     if (!car) return;
     car.dispose();
-    car = createReplayCar(carModel());
+    car = createReplayCar(carModel(), !demo);
     // The colors were fitted to the outline of the previous shape.
     livery = undefined;
     realColor.disabled = !car;
@@ -655,7 +667,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       floor = createReplayFloor(course, background);
       buildBackdrop();
     }
-    if (available && !car) car = createReplayCar(carModel());
+    if (available && !car) car = createReplayCar(carModel(), !demo);
     if (available && smokeSettings && !smoke) smoke = createReplaySmoke(course, smokeSettings);
     if (available) setUiText(corrected, 'replayAfterReference');
     canvas.hidden = !available;
@@ -716,6 +728,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   };
   seek.oninput = () => {
     if (!course || !Number.isFinite(video.duration)) return;
+    demoLast = undefined;
     video.currentTime = Number(seek.value);
     sync();
   };
@@ -852,6 +865,10 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     },
     setCourse(load, sourceBackground, smokeEffect = null, loadLivery = null) {
       stopDrawing();
+      demo = Boolean(panel.demoClock);
+      video = panel.demoClock ?? sourceVideo;
+      demoLast = undefined;
+      started = 0;
       sound?.(false);
       floor?.dispose();
       car?.dispose();

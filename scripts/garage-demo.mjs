@@ -19,22 +19,21 @@ function demo(){
      g.lineWidth=width;g.strokeStyle=color;g.stroke();
    }
    const course=createReplayCourse(samples,null,{box:{x:280,y:190,w:40,h:20},shape:{length:40,breadth:20},heading:0},600,400,12);
-   const wav=new Uint8Array(44+12*8000);wav.fill(128,44);
-   const header=new DataView(wav.buffer);
-   wav.set(new TextEncoder().encode('RIFF    WAVEfmt '));wav.set(new TextEncoder().encode('data'),36);
-   for(const [k,v] of [[4,wav.length-8],[16,16],[20,65537],[24,8000],[28,8000],[32,524289],[40,wav.length-44]])header.setUint32(k,v,true);
-   const src=URL.createObjectURL(new Blob([wav],{type:'audio/wav'}));
-   const old=[replayClock.getAttribute('src'),outputSourceStart];
+   const oldStart=outputSourceStart;
    document.body.append(panel);
-   replayClock.src=src;replayClock.loop=true;outputSourceStart=0;
+   outputVideo.pause();
+   replayClock.pause();
+   panel.demoClock={duration:12, currentTime:0, playbackRate:1, paused:true,
+     play(){this.paused=false}, pause(){this.paused=true}};
+   outputSourceStart=0;
    driveReplayViewer.setCourse(()=>course,{W:600,H:400,scale:1,p:g.getImageData(0,0,600,400).data});
    const hidden=[...panel.querySelectorAll('[data-place=save]')];
    hidden.push($('replayRealColor').closest('label'));hidden.forEach(e=>e.hidden=true);
    panel.addEventListener('toggle',function restore(){
      if(panel.open)return;
      panel.removeEventListener('toggle',restore);
-     replayClock.pause();replayClock.loop=false;replayClock.removeAttribute('src');replayClock.load();URL.revokeObjectURL(src);
-     outputSourceStart=old[1];if(old[0])replayClock.src=old[0];
+     panel.demoClock=null;
+     outputSourceStart=oldStart;
      hidden.forEach(e=>e.hidden=false);
      driveReplayViewer.setCourse(null);parent.insertBefore(panel,next);
    });

@@ -295,9 +295,9 @@ function replayLamps(vertices, scale) {
   return { head: middle(4, 1) ?? [.45, .12, .15], tail: middle(5, -1) ?? [-.49, .17, .14] };
 }
 
-function createReplayCar(model) {
+function createReplayCar(model, antialias = true) {
   const canvas = document.createElement('canvas');
-  const gl = canvas.getContext('webgl', { alpha: true, antialias: true, depth: true });
+  const gl = canvas.getContext('webgl', { alpha: true, antialias, depth: true });
   if (!gl || gl.isContextLost()) return null;
   const release = () => gl.getExtension('WEBGL_lose_context')?.loseContext();
   const car = createReplayCarProgram(gl, replayCarVertexShader, replayCarFragmentShader);

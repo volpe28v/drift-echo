@@ -133,10 +133,10 @@ function replayGarageWalls(walls, wide) {
 }
 
 // A home garage seen from a palm-sized car: the mat lies on its floor and everything around it is life size.
-function createReplayGarage(course, kind) {
+function createReplayGarage(course, kind, antialias = true) {
   if (!Object.hasOwn(replayGarageStyles, kind)) return null;
   const canvas = document.createElement('canvas'),
-    gl = canvas.getContext('webgl', { alpha: true, antialias: true });
+    gl = canvas.getContext('webgl', { alpha: true, antialias });
   if (!gl || gl.isContextLost()) return null;
   const style = replayGarageStyles[kind];
   // Furniture is drawn at 4.4 units per meter, then scaled so that a 1/28 car (about 16 cm) is one unit long.
