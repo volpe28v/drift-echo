@@ -535,7 +535,8 @@ function paintCockpit(ctx, carPoint, focal, scale, course, time) {
     ctx.fillText('DRIFT  /  ECHO',0,10);
   });
   // Turn the rim and its centre stripe with the estimated front axle angle.
-  const steer = steering*2.4;
+  // Visual steering ratio only. Full countersteer (42°) turns the rim 231°.
+  const steer = steering * 5.5;
   function wheel(x,y,depth=0) {
     const u=x*Math.cos(steer)+y*Math.sin(steer), v=y*Math.cos(steer)-x*Math.sin(steer);
     return [.078+v*.25+depth,.21+v,axis+u];
