@@ -127,15 +127,16 @@ function aimedReplayCamera(pose, eyeX, eyeHeight, eyeZ, yaw, pitch, tilt, focal)
 }
 
 // The floor averages the views at each of the `exposures`, in seconds around `time`, like an open shutter.
-// `chased` adds the second car that follows the first.
+// `chased` adds the second car that follows the first. Otherwise it stands where it is `parked`.
+// `flown` leaves the garage's drone out of the picture, because the view is the drone's.
 function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, car = null, smoke = null, look = null, backdrop = null,
-  exposures = [0], lights = false, chased = false } = {}) {
+  exposures = [0], lights = false, chased = false, parked = null, flown = false } = {}) {
   const { width, height } = ctx.canvas;
   const near = .12, reach = 34;
   const cameraAt = moment => replayCameraAt(course, moment, view, orbit, carScale, look, width, height);
   const { camera, pose, eyeX, eyeHeight, eyeZ, yaw, tilt, tiltCos, tiltSin, pitch, focal, rider } = cameraAt(time);
   // The car that chases: the one the view rides in, or a second car to watch from outside.
-  const chaser = rider ?? (chased ? replayChaserAt(course, time, carScale) : null);
+  const chaser = rider ?? (chased ? replayChaserAt(course, time, carScale) : parked ? { ...parked, at: course.points[0].t, still: true } : null);
 
   function drawPath(vertices, closed) {
     ctx.beginPath();
@@ -225,16 +226,16 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
   }
   const hidden = view === 'road' || view === 'rear';
   if (lights) car?.paintBeams(ctx, carPoint, { focal, near, reach, hidden });
-  garage?.paintRoom(ctx);
+  garage?.paintRoom(ctx, flown);
 
   const breadthScale = Math.max(.92, Math.min(1.1, course.breadth / .43));
   function paintChaser() {
     const cos = Math.cos(chaser.heading), sin = Math.sin(chaser.heading);
     return car?.paint(ctx, ([along, y, across]) => camera(chaser.x + (cos * along - sin * across * breadthScale) * carScale, y * carScale,
       chaser.z + (sin * along + cos * across * breadthScale) * carScale), {
-      focal, near, reach, heading: chaser.heading, paint: replayChaserPaint, steer: replaySteerAt(course, chaser.at),
+      focal, near, reach, heading: chaser.heading, paint: replayChaserPaint, steer: chaser.still ? 0 : replaySteerAt(course, chaser.at),
       distance: (chaser.distance ?? 0) / carScale, open: Boolean(rider), hidden: false, roll: chaser.roll ?? 0, pitch: chaser.pitch ?? 0,
-      smoke: [], light: garage ? garage.lightAt(chaser.x, chaser.z) : [1, 1, 1], lit: lights && !rider,
+      smoke: [], light: garage ? garage.lightAt(chaser.x, chaser.z) : [1, 1, 1], lit: lights && !rider && !chaser.still,
     });
   }
   // Each car is laid over the picture whole, so the farther one goes first. The car the view rides in is always nearest.

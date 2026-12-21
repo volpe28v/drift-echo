@@ -41,7 +41,7 @@ const replayUnlocked = (() => {
   }
 })();
 const driveReplayViewer = createDriveReplayViewer({
-  panel: $('driveReplay'), canvas: $('replayCanvas'), onboard: $('replayOnboard'), chase: $('replayChase'),
+  panel: $('driveReplay'), canvas: $('replayCanvas'), onboard: $('replayOnboard'), drone: $('replayDrone'),
   watchButton: $('replayWatch'), spots: $('replaySpots'), broadcastSpot: $('replayBroadcast'), sofaSpot: $('replaySofa'), walkSpot: $('replayWalk'),
   trackCar: $('replayTrackCar'),
   orbitButton: $('replayOrbit'), orbitHelp: $('replayOrbitHelp'),
@@ -61,7 +61,7 @@ replayClock.onplay = () => {
   outputVideo.pause();
   driveReplayViewer.sync();
 };
-createReplayFullscreen({ stage: $('replayStage'), button: $('replayFull'), viewer: driveReplayViewer });
+const garageScreen = createReplayFullscreen({ stage: $('replayStage'), button: $('replayFull'), viewer: driveReplayViewer });
 const replayFilename = 'drift-echo-3d.mp4';
 let replayVideo = null, replayVideoSource = null, outputSourceStart = 0;
 
@@ -2896,4 +2896,84 @@ $('analyze').onclick = async () => {
   }
 };
 connectLanguageControl($('uiLanguage'));
+
+// Keep the original controls and their handlers as the single source of settings.
+function mountGarage(){
+  const panel=$('driveReplay'), stage=$('replayStage'), summary=panel.querySelector('summary');
+  function node(tag,parent,cls,key){
+    const el=document.createElement(tag);
+    el.className=cls;
+    if(key) el.dataset.i18n=key, setUiText(el,key);
+    parent.append(el);
+    return el;
+  }
+  function button(parent,cls,key,run){
+    const b=node('button',parent,cls,key);
+    b.type='button'; b.onclick=run; return b;
+  }
+  const tray=node('section',stage,'garageTray'), pages={};
+  const close=button(tray,'garageClose',null,()=>show(null));
+  close.textContent='×';close.setAttribute('aria-label','Close');
+  let active;
+  function show(name){
+    active=name;
+    tray.hidden=!name;
+    for(const id in pages) pages[id].hidden=name!==id;
+    tray.scrollTop=0;
+    if(!name) $('replayCanvas').focus({preventScroll:true});
+  }
+  for(const id of ['map','bench','save','time']) pages[id]=node('div',tray,'gPage '+id);
+  const map=pages.map;
+  node('strong',map,'','garageMap');
+  const grid=node('div',map,'garageGrid');
+  for(const [name,key] of Object.entries({walk:'replayWalk',sofa:'replaySofa',monitor:'replayPlaceMonitor',drone:'replayDrone',ride:'garageRide',tandem:'replayTandemSeat',orbit:'replayOrbit',bench:'garageBench',save:'garageSave'})){
+    const b=button(grid,'',key,()=>{show(null);if(pages[name])show(name);else panel.garageAction(name)});
+    b.dataset.place=name;
+  }
+  node('p',map,'','garageHelp');
+  map.append($('replayTrackCar'));
+  node('strong',pages.bench,'','garageBench');
+  pages.bench.append(...panel.querySelectorAll('.driveReplaySize,.replayCarLook'));
+  node('strong',pages.save,'','garageSave');
+  pages.save.append(panel.querySelector('.replaySaving'),$('replaySaveStatus'));
+  node('strong',pages.time,'','garageTime');
+  pages.time.append(panel.querySelector('.driveReplayTransport'));
+  for(const rate of [.25,.5,1,2]){
+    const b=button(pages.time,'',null,()=>{replayClock.playbackRate=rate;updateRate()});
+    b.textContent=rate+'×';b.dataset.rate=rate;
+  }
+  function updateRate(){for(const b of pages.time.querySelectorAll('[data-rate]')) b.setAttribute('aria-pressed',Number(b.dataset.rate)===replayClock.playbackRate)}
+  updateRate();
+  const back=button(stage,'gFloat gBack','garageExit',()=>active?show(null):panel.garageAction('back'));
+  button(stage,'gFloat gMap','garageMap',()=>show('map'));
+  button(stage,'gFloat gTime','garageTime',()=>show('time'));
+  const seat=button(stage,'gFloat gSeat','garageSeat',()=>panel.garageAction('next'));
+  const tip=node('div',stage,'gTip','garageHelp');
+  panel.openBench=()=>show('bench');
+  panel.updateGarage=(view,spot)=>{
+    seat.hidden=view!=='onboard';
+    setUiText(back,view==='watch'&&spot==='walk'?'garageExit':'replayStepBack');
+    stage.dataset.mode=view==='watch'?spot:view;
+  };
+  panel.exitGarage=()=>{garageScreen.leave();panel.open=false;replayClock.pause()};
+  let timer;
+  function enter(){
+    panel.open=true;panel.ontoggle();
+    if($('replayCanvas').hidden) return;
+    show(null);
+    updateRate();
+    garageScreen.enter();
+    panel.garageAction('walk');
+    $('replayCanvas').focus({preventScroll:true});
+    tip.hidden=false;clearTimeout(timer);timer=setTimeout(()=>tip.hidden=true,4600);
+    if(replayClock.paused) $('replayPlay').click();
+  }
+  summary.onclick=e=>{e.preventDefault();if(panel.open)panel.exitGarage();else enter()};
+  new MutationObserver(()=>{if(panel.open&&!garageScreen.open)panel.open=false}).observe(stage,{attributes:true,attributeFilter:['class']});
+  stage.addEventListener('pointerdown',e=>{tip.hidden=true;if(active&&!tray.contains(e.target)){show(null);e.stopPropagation()}},true);
+  panel.addEventListener('toggle',()=>{if(!panel.open&&garageScreen.open)garageScreen.leave()});
+  return enter;
+}
+const enterGarage=typeof MutationObserver==="function" ? mountGarage() : null;
+// GARAGE_DEMO
 })();

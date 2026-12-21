@@ -1337,7 +1337,7 @@ test('the viewer follows its clock from its own controls and from the clock itse
     async play() { this.paused = false; }, pause() { this.paused = true; } };
   const watchButton = control(), spots = control(), broadcastSpot = control(), sofaSpot = control(), walkSpot = control(), trackCar = control();
   const seats = control(), driverSeat = control(), roadSeat = control(), wheelSeat = control(), rearSeat = control(), tandemSeat = control();
-  const viewer = viewerFactory({ panel, canvas, onboard, chase, orbitButton, watchButton, spots, broadcastSpot, sofaSpot, walkSpot, trackCar, orbitHelp, seats, driverSeat, roadSeat, wheelSeat, rearSeat, tandemSeat,
+  const viewer = viewerFactory({ panel, canvas, onboard, drone: chase, orbitButton, watchButton, spots, broadcastSpot, sofaSpot, walkSpot, trackCar, orbitHelp, seats, driverSeat, roadSeat, wheelSeat, rearSeat, tandemSeat,
     original: control(), corrected: control(), rotationComparison: control(), play, seek, timeLabel: control(), carSize, carSizeValue,
     carType: control(), realColor: control(), realColorStatus: control(), carLights: control(), backdropChoice: control(),
     status: control(), video, driveStart: () => .9 });
@@ -1578,7 +1578,7 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
   const viewerFactory = runInNewContext(source + `
     createReplayFloor = createReplayCar = () => null;
     drawDriveReplay = (...args) => eyes.push([args[3], args[4].orbit?.eye?.slice(), args[4].orbit?.yaw, args[4].look?.yaw, args[2]]);
-    createDriveReplayViewer`, { eyes, bindUiText() {}, formatTimelineTime: String,
+    createDriveReplayViewer`, { eyes, performance, bindUiText() {}, formatTimelineTime: String,
     requestAnimationFrame(callback) { pendingFrame = callback; return 1; }, cancelAnimationFrame() { pendingFrame = undefined; },
     setUiText(element, key) { element.textContent = key; } });
   const control = () => ({ dataset: {}, classList: { toggle() {} }, setPointerCapture() {}, removeAttribute() {},
@@ -1604,7 +1604,7 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
   controls.panel.open = true;
   controls.panel.ontoggle();
   assert.equal(heard.at(-1), true);
-  controls.chase.onclick();
+  controls.drone.onclick();
   assert.equal(heard.at(-1), false);
   let now = 0;
   const run = count => {
@@ -1676,8 +1676,8 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
   // Shown on its side on an upright phone, the picture's right is the screen's bottom.
   viewer.fit({ full: true, turned: true });
   const sideways = eyes.at(-1)[2];
-  canvas.onpointerdown({ pointerId: 6, button: 0, clientX: 300, clientY: 80 });
-  canvas.onpointermove({ pointerId: 6, clientX: 300, clientY: 100 });
+  canvas.onpointerdown({ pointerId: 6, button: 0, clientX: 80, clientY: 180 });
+  canvas.onpointermove({ pointerId: 6, clientX: 80, clientY: 200 });
   assert.ok(eyes.at(-1)[2] > sideways);
   canvas.onpointerup({ pointerId: 6 });
   // The walking thumb sits at the picture's lower left, which is then the screen's upper left.
@@ -1715,7 +1715,7 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
   assert.equal(heard.at(-1), false);
   viewer.setCourse(() => createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3));
   controls.panel.ontoggle();
-  controls.chase.onclick();
+  controls.drone.onclick();
   assert.equal(controls.spots.hidden, true);
   assert.equal(controls.trackCar.hidden, true);
 });

@@ -613,3 +613,32 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
   .setting .value { grid-area: 1 / 2; }
 }
 .workTiming{margin:8px 0;padding:8px;font:12px/1.5 ui-monospace,monospace;white-space:pre-wrap;word-break:break-word;color:#e8e4da;background:#fff1;border-radius:6px}
+
+#driveReplay summary{background:#1b2528;color:#fff;padding:16px;border-radius:12px}
+#driveReplay summary:before{content:'01   /   GARAGE     ';color:#ffc96e;font:700 12px monospace;letter-spacing:2px;margin-right:12px}
+#driveReplay :is(.driveReplayViews,#replayOrbitHelp,#replayFull),#driveReplay [hidden]{display:none!important}
+#replayStage .gFloat,#replayStage .gTip,#replayStage .garageTray{position:absolute;color:#faf8ef;background:#12181be0;border:1px solid #ffffff38;backdrop-filter:blur(10px);border-radius:24px;box-shadow:0 4px 14px #0002}
+#replayStage .gFloat{padding:0 18px;font-weight:600}
+.gBack,.gMap,.gSeat{top:max(12px,env(safe-area-inset-top))}
+.gBack{left:max(14px,env(safe-area-inset-left))}
+.gMap,.gTime{right:max(14px,env(safe-area-inset-right))}
+.gTime{bottom:max(14px,env(safe-area-inset-bottom))}
+.gSeat{left:50%;transform:translateX(-50%)}
+#replayStage .gTip{top:14px;left:50%;transform:translateX(-50%);padding:10px 15px;font-size:13px;pointer-events:none;text-align:center}
+#replayStage .garageTray{right:max(12px,env(safe-area-inset-right));top:12px;max-height:calc(100% - 24px);overflow:auto;width:min(390px,80%);padding:18px;z-index:4;--ink:white;--muted:#ddd;--sheet:#303639}
+#replayStage .garageTray:has(.time:not([hidden])){top:auto;bottom:12px}
+#replayStage .garageTray button,#replayStage .garageTray select{background:#ffffff16;color:white;border:1px solid #ffffff33;border-radius:12px;padding:6px 12px}
+#replayStage .garageTray select option{color:#222}
+#replayStage .garageTray button:is(:hover,[aria-pressed=true]){background:#ffca76;color:#181916}
+.garageClose{float:right;width:44px;font-size:22px!important}
+.gPage strong{display:block;line-height:44px;color:#ffca76}
+.garageGrid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:12px 0}
+#replayStage .garageTray .driveReplayTransport{position:static;grid-template-columns:auto 1fr auto;margin:10px 0}
+#replayStage .garageTray input{accent-color:#ffca76}
+#replayStage .garageTray p{color:#eee;font-size:13px}
+
+#replayStage:not(.replayFull) :is(.gTip,.gFloat,.garageTray){display:none}
+#replayStage .garageTray .replayCarType {color:#eee}
+#replayStage .garageTray .driveReplaySize {grid-template-columns:auto 1fr 6em}
+#replayStage .garageTray .zoomOption {color:#f5f3ed}
+#replayStage .garageTray .gPage.time button[data-rate]{margin:2px}
