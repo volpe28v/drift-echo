@@ -52,7 +52,9 @@ const driveReplayViewer = createDriveReplayViewer({
   carType: $('replayCarType'), realColor: $('replayRealColor'), realColorStatus: $('replayRealColorStatus'),
   carLights: $('replayCarLights'), chaseCar: $('replayChaseCar'), getOut: $('replayGetOut'), backdropChoice: $('replayBackdrop'),
   video: replayClock, driveStart: () => outputSourceStart,
-  sound: createReplaySound(replayClock, () => DriftAudio.cabinTone),
+  // Keep native audio for the entire live replay. Switching back to the outside
+  // mix cannot detach a MediaElementSource from this element. Export mixes separately.
+  sound: null,
 });
 // Only one of the two plays at a time: the finished video, or the 3D replay with the sound of the original.
 replayClock.onloadedmetadata = replayClock.ontimeupdate = replayClock.onseeking = replayClock.onseeked =
