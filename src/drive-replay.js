@@ -43,6 +43,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       .sort((a,b)=>Math.hypot(a.x-x,a.y-y)-Math.hypot(b.x-x,b.y-y))[0];
     if(hit){
       if(hit.seat) return climbIn(hit.seat);
+      if(hit.name==='bench') return usePlace('bench');
       const item=roomNow()[hit.name];
       if(item) goTo(item.x,item.z,hit.name);
       return;
@@ -51,6 +52,14 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     const down=(y-canvas.height/2)/focal;
     const vertical=Math.sin(pitch)+down*Math.cos(pitch);
     if(vertical<=.01) return;
+    const mat=roomNow().bench;
+    if(mat){
+      const d=(eyeHeight-mat.surface)/vertical;
+      const forward=d*(Math.cos(pitch)-down*Math.sin(pitch)), side=d*(x-canvas.width/2)/focal;
+      const px=eyeX+forward*Math.cos(yaw)-side*Math.sin(yaw);
+      const pz=eyeZ+forward*Math.sin(yaw)+side*Math.cos(yaw);
+      if(Math.abs(px-mat.x)<=mat.radiusX && Math.abs(pz-mat.z)<=mat.radiusZ) return usePlace('bench');
+    }
     const depth=eyeHeight/vertical, ahead=depth*(Math.cos(pitch)-down*Math.sin(pitch)), side=depth*(x-canvas.width/2)/focal;
     goTo(eyeX+ahead*Math.cos(yaw)-side*Math.sin(yaw),eyeZ+ahead*Math.sin(yaw)+side*Math.cos(yaw));
   }
@@ -178,7 +187,15 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     if (view !== 'watch') return null;
     if (spot === 'broadcast') return { label: 'replayStepBack', run: walkAgain };
     if (spot === 'sofa') return { label: 'replayStandUp', run: walkAgain };
-    const near = walk && replayPlacesNear(roomNow(), walk.walker.x, walk.walker.z, 1.7)[0];
+    const room=roomNow(), mat=room.bench, person=walk?.walker;
+    if (person && mat) {
+      const dx=mat.x-person.x, dz=mat.z-person.z;
+      const edge=Math.hypot(Math.max(0,Math.abs(dx)-mat.radiusX),Math.max(0,Math.abs(dz)-mat.radiusZ));
+      const facing=dx*Math.cos(person.yaw)+dz*Math.sin(person.yaw);
+      if(edge===0 || (edge<.65 && facing>.7*Math.hypot(dx,dz)))
+        return {label:placeLabels.bench, run:()=>usePlace('bench')};
+    }
+    const near = person && replayPlacesNear(room, person.x, person.z, 1.7)[0];
     return near ? { label: placeLabels[near.name], run: () => usePlace(near.name) } : null;
   }
 
@@ -294,7 +311,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
           const key = name==='bench'?'garageBench':name==='drone'?'replayDrone':placeNames[name];
           const tag=label(say(key),at.x,at.y,13*points,false);
           const center=project(x,y*.55,z);
-          if(center) targets.push({...center,name,w:Math.max(24*points,at.size*.46),h:Math.max(24*points,at.size*y*.4)});
+          if(center && name!=='bench') targets.push({...center,name,w:Math.max(24*points,at.size*.46),h:Math.max(24*points,at.size*y*.4)});
           targets.push({...at,name,w:Math.max(tag.width/2,24*points),h:26*points});
         }
       }

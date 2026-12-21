@@ -510,6 +510,22 @@ function createReplayGarage(course, kind, antialias = true) {
         c.fillStyle = g;
         c.fillRect(0, 0, w, h);
       });
+      put('setupMat', 1500, 1520, 528, 350, (w,h) => {
+        c.fillStyle='#111215';
+        c.fillRect(0,0,w,h);
+        c.strokeStyle='#64656a';
+        c.setLineDash([4,3]);
+        c.lineWidth=1.5;
+        c.strokeRect(7,7,w-14,h-14);
+        c.translate(w/2,h/2);
+        c.transform(1,0,-.24,1,0,0);
+        c.fillStyle='#f4f4ef';
+        c.font='900 114px sans-serif';
+        c.fillText('DRIFT',-36,-48,375);
+        c.fillText('ECHO',30,42,380);
+        c.font='bold 16px sans-serif';
+        c.fillText('1:28   /   GARAGE',50,110);
+      });
       put('pit', 1120, 660, 900, 200, (w, h) => {
         c.fillStyle = '#2a2e33';
         c.fillRect(0, 0, w, h);
@@ -900,7 +916,7 @@ function createReplayGarage(course, kind, antialias = true) {
     const [aheadX, , aheadZ] = turn([0, 0, 1]),
       facing = Math.atan2(aheadZ, aheadX);
     // On the mat's side of the pit, so that nothing stands in the way of the first look at the car.
-    const benchX = x - .85, benchDepth = 5.35;
+    const benchX = x - .75, benchDepth = 5.39;
     const droneAt = [x + .08, 6.95], monitorScale = K * .5;
     const [standX, standZ] = floorAt(x + 1.6, 7.35),
       [rugX, rugZ] = floorAt(x + 1.6, 4.9),
@@ -909,12 +925,16 @@ function createReplayGarage(course, kind, antialias = true) {
       [screenX, screenZ] = floorAt(x + 4.1, 5.45),
       [viewerX, viewerZ] = floorAt(x + 3.12, 5.73);
     const [bx,bz] = floorAt(benchX, benchDepth);
-    // The red workbench, with a dark counter and two drawer pulls.
-    box(benchX,.85,benchDepth,2.6,1.7,1.2,'#ab3826');
-    box(benchX,1.8,benchDepth,2.85,.15,1.35,'#302f2d');
-    for (const y of [.6,1.25]) box(benchX,y,benchDepth+.63,1.8,.08,.08,'#dbd5bd');
+    // Flush with the floor, just above the rug. The same corners define the touch area.
+    const mw=1.12, md=.74, matY=.034;
+    const corners=[[benchX-mw,benchDepth+md],[benchX+mw,benchDepth+md],
+      [benchX+mw,benchDepth-md],[benchX-mw,benchDepth-md]];
+    const uv=art.setupMat;
+    quad('art',...corners.map(([a,b])=>[a,matY,b]),[0,1,0],[uv[0],uv[3],uv[2],uv[1]]);
+    const world=corners.map(([a,b])=>floorAt(a,b));
     places = {
-      bench: { x:bx, z:bz, at:[bx,2*K,bz] },
+      bench: { x:bx, z:bz, at:[bx,.42*K,bz], surface:matY*K,
+        radiusX:Math.abs(world[0][0]-bx), radiusZ:Math.abs(world[0][1]-bz) },
       stand: [standX, standZ],
       park: { x: parkX, z: parkZ, heading: facing },
       monitor: { x: viewerX, z: viewerZ, at: [screenX, 2.1 * monitorScale, screenZ] },

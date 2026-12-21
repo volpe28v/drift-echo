@@ -87,7 +87,7 @@ const uiStrings = {
   videoReady: ["完成動画", "Finished video"],
   save: ["動画を保存", "Save video"],
   replayTitle: ["ガレージに入る", "Enter garage"],
-  garageBench: ["作業台", "Workbench"],
+  garageBench: ["ピットマット", "Pit mat"],
   garageRide: ["車に乗る", "Get in"],
   garageMap: ["移動", "Places"],
   garageTime: ["時間", "Time"],
