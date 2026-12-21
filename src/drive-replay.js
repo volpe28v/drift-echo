@@ -668,7 +668,15 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       buildBackdrop();
     }
     if (available && !car) car = createReplayCar(carModel(), !demo);
-    if (available && smokeSettings && !smoke) smoke = createReplaySmoke(course, smokeSettings);
+    if (available && smokeSettings && !smoke) {
+      smoke = createReplaySmoke(course, smokeSettings);
+      if (demo) {
+        // Keep both rear tires, emit at 15 Hz, and carry the last clouds through the loop.
+        smoke = smoke.filter((p,i)=>i%4<2);
+        const tail = smoke.filter(p=>p.t+p.life>course.duration);
+        smoke = tail.map(p=>({...p,t:p.t-course.duration})).concat(smoke);
+      }
+    }
     if (available) setUiText(corrected, 'replayAfterReference');
     canvas.hidden = !available;
     play.disabled = !available;
