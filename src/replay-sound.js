@@ -63,8 +63,9 @@ function createReplaySound(video, tone) {
     wake();
   }
 
+  let held = false;
   function update() {
-    if (!outside) return;
+    if (!outside || held) return;
     const next = wanted ? 1 : 0;
     if (next === level) return;
     level = next;
@@ -76,9 +77,31 @@ function createReplaySound(video, tone) {
     }
   }
 
-  return inside => {
+  const route = inside => {
     wanted = Boolean(inside);
     if (wanted && !audio) start();
     update();
   };
+  // Guard both signal paths during an explicit rewind. Do not create a new
+  // AudioContext for listeners still using the original native audio.
+  route.hold = () => {
+    if (!outside) return null;
+    held = true;
+    for (const node of [outside,cabin]) {
+      node.gain.cancelScheduledValues(audio.currentTime);
+      node.gain.setValueAtTime(0,audio.currentTime);
+    }
+    return () => {
+      held = false;
+      level = wanted ? 1 : 0;
+      const now = audio.currentTime;
+      for (const [node,value] of [[outside,1-level],[cabin,level]]) {
+        node.gain.cancelScheduledValues(now);
+        node.gain.setValueAtTime(0,now);
+        node.gain.setValueAtTime(0,now+.012);
+        node.gain.linearRampToValueAtTime(value,now+.030);
+      }
+    };
+  };
+  return route;
 }

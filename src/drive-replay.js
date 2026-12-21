@@ -2,6 +2,12 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   orbitHelp, seats, driverSeat, roadSeat, wheelSeat, rearSeat, tandemSeat,
   original, corrected, rotationComparison, play, seek, timeLabel, carSize, carSizeValue, carType, realColor, realColorStatus, carLights, backdropChoice,
   status, video, driveStart, chaseCar, getOut, sound = null }) {
+  let starting;
+  function cancelStart() {
+    const previous = starting;
+    starting = undefined;
+    previous?.cancel();
+  }
   const sourceVideo = video;
   let demo = false, demoLast;
   const views = { drone: droneButton, onboard, orbit: orbitButton, watch: watchButton };
@@ -480,6 +486,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   }
 
   function sync() {
+    if (starting) return;
     if (!panel.open || !course || !context) return;
     const knownDuration = Number.isFinite(video.duration) && video.duration > 0;
     seek.disabled = !knownDuration;
@@ -656,6 +663,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   };
   panel.ontoggle = () => {
     if (!panel.open) {
+      cancelStart();
       // The replay's sound has nothing to show for it once the picture is put away.
       video.pause();
       stopDrawing();
@@ -724,21 +732,64 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   for (const [name, button] of Object.entries(headingModes)) button.onclick = () => selectHeading(name);
   play.onclick = async () => {
     if (!course || !context) return;
+    if (starting) {
+      video.pause();
+      cancelStart();
+      sync();
+      return;
+    }
     if (status.dataset.message === 'replayPlayFailed') paint(true);
     if (!video.paused && !video.ended) {
       video.pause();
-    } else {
-      const activeCourse = course;
-      try {
-        await video.play();
-      } catch {
-        if (course === activeCourse) {
-          status.dataset.message = 'replayPlayFailed';
-          setUiText(status, 'replayPlayFailed');
+      sync();
+      return;
+    }
+    const media = video;
+    const rewind = !demo && (media.ended || (media.duration > 0 && media.currentTime >= media.duration));
+    let release, done, timer;
+    const request = starting = {
+      cancel() {
+        if (timer !== undefined) clearTimeout(timer);
+        if (done) media.removeEventListener?.('seeked', done);
+        done?.();
+        release?.();
+      },
+    };
+    try {
+      stopDrawing();
+      if (!demo) release = sound?.hold?.();
+      if (rewind) {
+
+        if (!release) {
+          const muted = media.muted;
+          media.muted = true;
+          release = () => { media.muted = muted; };
         }
+        media.currentTime = 0;
+      }
+      // Keep play() in the original tap for iOS, but wait for both playback
+      // and seek completion before opening the audio path and drawing.
+      const ready = media.play();
+      if (media.seeking && media.addEventListener) {
+        const sought = new Promise((resolve,reject) => {
+          done = resolve;
+          media.addEventListener('seeked', done, {once:true});
+          timer = setTimeout(() => media.seeking ? reject(new Error('Replay seek timed out')) : resolve(), 5000);
+        });
+        await Promise.all([ready,sought]);
+      } else await ready;
+    } catch {
+      if (starting === request && panel.open) {
+        media.pause();
+        status.dataset.message = 'replayPlayFailed';
+        setUiText(status, 'replayPlayFailed');
+      }
+    } finally {
+      if (starting === request) {
+        cancelStart();
+        sync();
       }
     }
-    sync();
   };
   seek.oninput = () => {
     if (!course || !Number.isFinite(video.duration)) return;
@@ -878,6 +929,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       fitCanvas();
     },
     setCourse(load, sourceBackground, smokeEffect = null, loadLivery = null) {
+      cancelStart();
       stopDrawing();
       demo = Boolean(panel.demoClock);
       video = panel.demoClock ?? sourceVideo;

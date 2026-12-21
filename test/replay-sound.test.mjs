@@ -118,3 +118,20 @@ test('without sound to work with, the replay plays as before', () => {
   sound(true);
   sound(false);
 });
+
+test('rewind silences both garage paths and fades in the selected seat', () => {
+  const { made, video, createReplaySound } = fakeSound();
+  const sound = createReplaySound(video, () => cabinTone);
+  assert.equal(sound.hold(), null);
+  sound(true);
+  const [outside,cabin] = made.filter(n => n.kind === 'gain');
+  const resets = [];
+  for (const node of [outside,cabin]) node.gain.setValueAtTime = value => resets.push(value);
+  const resume = sound.hold();
+  assert.deepEqual(resets,[0,0]);
+  sound(false);
+  assert.equal(cabin.gain.ramps.length,1);
+  resume();
+  assert.equal(outside.gain.ramps.at(-1)[0],1);
+  assert.equal(cabin.gain.ramps.at(-1)[0],0);
+});
