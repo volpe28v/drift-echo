@@ -1720,6 +1720,14 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
     return inside;
   });
   assert.ok(rides.includes(false));
+  controls.panel.updateGarage = () => {};
+  controls.panel.garageAction('ride');
+  for (const expected of ['cockpit', 'onboard', 'road', 'wheel', 'rear', 'cockpit']) {
+    assert.equal(viewer.drawTo({}, 1).inside, true);
+    assert.equal(eyes.at(-1)[0], expected);
+    controls.panel.garageAction('next');
+  }
+  controls.watchButton.onclick();
   viewer.setCourse(null);
   assert.equal(viewer.drawTo({}, 1), null);
   assert.equal(heard.at(-1), false);

@@ -2979,6 +2979,7 @@ function mountGarage(){
   panel.openBench=()=>show('bench');
   panel.updateGarage=(view,spot)=>{
     seat.hidden=view!=='onboard';
+    if(view==='onboard') tip.hidden=true;
     setUiText(back,view==='onboard'?'replayGetOut':view==='watch'&&spot==='walk'?'garageExit':'replayStepBack');
     stage.dataset.mode=view==='watch'?spot:view;
   };

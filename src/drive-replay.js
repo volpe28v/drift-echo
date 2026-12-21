@@ -431,7 +431,9 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     const placed = view === 'watch' ? watchFrom(trackTime) : isFlying() ? replayDroneAt(shownCourse, trackTime, roomNow(), drone) : null;
     standing = placed && !placed.view ? placed : null;
     // A broadcast also cuts to a camera on the car, which is drawn as that seat.
-    const shownView = placed ? placed.view ?? 'placed' : view === 'onboard' ? seat : view;
+    const seatView = seat === 'bonnet' ? 'onboard' :
+      seat === 'onboard' && panel.updateGarage ? 'cockpit' : seat;
+    const shownView = placed ? placed.view ?? 'placed' : view === 'onboard' ? seatView : view;
     drawDriveReplay(target, shownCourse, trackTime, shownView, {
       orbit: placed?.view ? undefined : placed ?? orbit, look: placed?.view ? null : look,
       floor, backdrop, car, smoke, carScale: Number(carSize.value) / 100, lights: carLights.checked, chased: isChased(),
@@ -675,7 +677,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       if (isWalking() && walk && !walk.walker.tracking) trackCar.onclick();
       return;
     }
-    if(name==='next') return selectSeat(({onboard:'road',road:'wheel',wheel:'rear',rear:'onboard'})[seat]||'onboard');
+    if(name==='next') return selectSeat(({onboard:'bonnet',bonnet:'road',road:'wheel',wheel:'rear',rear:'onboard'})[seat]||'onboard');
     if(name==='back') return isWalking()?panel.exitGarage():walkAgain();
     if(name==='ride'||name==='tandem') return climbIn(name==='ride'?'onboard':'tandem');
     if(name==='orbit') return setView('orbit');

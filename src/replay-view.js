@@ -2,12 +2,13 @@
 const replayChaserPaint = '#3d4a57';
 
 // How far each view leans into a bend, relative to how far the body rolls out of it.
-const replayViewLean = { onboard: 1, road: 1, rear: -1, chase: .2 };
+const replayViewLean = { cockpit: 1, onboard: 1, road: 1, rear: -1, chase: .2 };
 
 // Cameras fixed to the car: their place in car lengths, the downward pitch, and the lens.
 // The driver cannot look further back than `reach`, where the opened cabin would show.
 // The road view leaves the car out, and the wheel view looks along its right side instead of into the bend.
 const replayMounts = {
+  cockpit: { along: -.045, up: .32, across: .086, pitch: .19, lens: .405, reach: 100 * replayRadians },
   onboard: { along: .09, up: .34, across: 0, pitch: .15, lens: .61, reach: 95 * replayRadians },
   road: { along: .30, up: .20, across: 0, pitch: .18, lens: .61 },
   wheel: { along: -.78, up: .20, across: .40, pitch: .12, lens: .61, turn: -.24 },
@@ -111,7 +112,7 @@ function replayCameraAt(course, time, view, orbit, carScale, look, width, height
   const tilt = -(pose.roll ?? 0) * (replayViewLean[view] ?? 0);
   const pitch = free ? orbit.pitch : mount ? mount.pitch + (look ? look.pitch : 0) : .33;
   // A portrait video keeps a similar lens instead of shrinking the road into a strip.
-  const frameWidth = driver ? Math.min(width, height * 1.95) : width;
+  const frameWidth = driver || view === 'cockpit' ? Math.min(width, height * 1.95) : width;
   const focal = mount ? mount.lens * Math.max(frameWidth, height * 1.1) : width * .77;
   return aimedReplayCamera(pose, eyeX, eyeHeight, eyeZ, yaw, pitch, tilt, focal);
 }
@@ -250,14 +251,18 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
   }
   // Each car is laid over the picture whole, so the farther one goes first. The car the view rides in is always nearest.
   const chaserBeyond = chaser && !rider && camera(chaser.x, 0, chaser.z)[2] > camera(pose.x, 0, pose.z)[2];
+  function interior() {
+    if (view === 'cockpit') paintCockpit(ctx, carPoint, focal, carScale, course, time);
+  }
   if (chaserBeyond) paintChaser();
   if (car?.paint(ctx, ([along, y, across]) => carPoint([along, y, across * breadthScale]), {
     focal, near, reach, heading: pose.heading, paint: course.paint[4], steer: replaySteerAt(course, time),
-    distance: (pose.distance ?? 0) / carScale, open: view === 'onboard', hidden, roll: pose.roll ?? 0, pitch: pose.pitch ?? 0,
+    distance: (pose.distance ?? 0) / carScale, open: view === 'onboard' || view === 'cockpit', hidden, roll: pose.roll ?? 0, pitch: pose.pitch ?? 0,
     smoke: smoke ? replaySmokeAt(smoke, time, camera, carScale) : [],
     light: garage ? garage.lightAt(pose.x, pose.z) : [1, 1, 1], lit: lights,
   })) {
     if (chaser && !chaserBeyond) paintChaser();
+    interior();
     return;
   }
 
@@ -293,7 +298,7 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
   }
   addBody(-.5, .5, .095, .265, halfWidth, -.46, .46, halfWidth * .95,
     course.paint);
-  if (view !== 'onboard') {
+  if (view !== 'onboard' && view !== 'cockpit') {
     addBody(-.27, .24, .265, .401, halfWidth * .84, -.17, .10, halfWidth * .66,
       ['#293d3e', '#304746', '#384b4c', '#516c69', course.paint[4]]);
     for (const side of [-1, 1]) {
@@ -306,4 +311,101 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
     ctx.fillStyle = face.color;
     if (drawPath(face.vertices, true)) ctx.fill();
   }
+  interior();
+}
+
+// Interior coordinates share the car's forward, up and right axes. Clip each
+// face before projection so the window frame passes the eye on a side glance.
+function paintCockpit(ctx, carPoint, focal, scale, course, time) {
+  const cx = ctx.canvas.width / 2, cy = ctx.canvas.height / 2, near = .012 * scale;
+  const screen = ([x,y,z]) => [cx + focal*x/z, cy - focal*y/z];
+  function face(color, points) {
+    const vertices = points.map(carPoint);
+    let last = vertices.at(-1);
+    ctx.beginPath();
+    for (const p of vertices) {
+      if ((last[2] < near) !== (p[2] < near)) {
+        const k = (near-last[2])/(p[2]-last[2]);
+        ctx.lineTo(...screen([last[0]+k*(p[0]-last[0]), last[1]+k*(p[1]-last[1]), near]));
+      }
+      if (p[2] >= near) ctx.lineTo(...screen(p));
+      last = p;
+    }
+    ctx.closePath();
+    ctx.fillStyle = color;
+    ctx.fill();
+  }
+  ctx.save();
+  const black = '#101318', trim = '#30363d', amber = '#ffc25d';
+  const band = (color, x,y,u,v,w=.215) => face(color,[[x,y,-w],[x,y,w],[u,v,w],[u,v,-w]]);
+  band(black,-.3,.402,.059,.402);
+  band(trim,.059,.402,.065,.396);
+  for (const sign of [-1,1]) {
+    const side = (color, points) => face(color,points.map(([x,y,z])=>[x,y,z*sign]));
+    side(black,[[-.3,.41,.15],[.065,.41,.15],[.065,.385,.19],[-.3,.385,.19]]);
+    side(black,[[.052,.41,.17],[.073,.41,.158],[.23,.212,.196],[.181,.212,.211]]);
+    side(trim,[[.055,.405,.17],[.067,.405,.163],[.222,.216,.19],[.193,.216,.2]]);
+    side('#171b20',[[-.32,.226,.196],[.24,.226,.196],[.24,0,.196],[-.32,0,.196]]);
+    side('#464c52',[[-.32,.229,.211],[.24,.229,.211],[.24,.217,.19],[-.32,.217,.19]]);
+    side(black,[[-.32,.402,.16],[-.14,.402,.16],[-.14,.21,.2],[-.32,.21,.2]]);
+  }
+  band('#383e45',.224,.21,.121,.229);
+  band('#24282e',.121,.229,.109,.228);
+  band(black,.109,.228,.109,.025);
+  band('#aa6136',.108,.216,.108,.214);
+  for (const z of [-.149,-.047,-.004,.171]) {
+    for(let i=0;i<5;i++) {
+      const y=.206-i*.004;
+      face(trim,[[.108,y,z-.018],[.108,y,z+.018],[.108,y-.002,z+.018],[.108,y-.002,z-.018]]);
+    }
+  }
+  const axis = replayMounts.cockpit.across;
+  const panel = (color,x,y,w,h) => face(color,[[x,y,axis-w],[x,y,axis+w],[x,y-h,axis+w],[x,y-h,axis-w]]);
+  panel('#505860',.106,.251,.059,.057);
+  panel('#090f14',.105,.249,.057,.055);
+  const before = replayPoseAt(course,time-.05), after = replayPoseAt(course,time+.05);
+  const speed = before.gap || after.gap ? 0 : Math.hypot(after.x-before.x,after.z-before.z)/(.1*scale);
+  // The footage has no physical scale. Report lengths per second, not km/h.
+  const origin = carPoint([.104,.219,axis]), right = carPoint([.104,.219,axis+.018]), down = carPoint([.104,.201,axis]);
+  if (Math.min(origin[2],right[2],down[2]) > .055*scale) {
+    const [x,y]=screen(origin), [a,b]=screen(right), [c,d]=screen(down);
+    ctx.save();
+    ctx.transform((a-x)/18,(b-y)/18,(c-x)/18,(d-y)/18,x,y);
+    ctx.textAlign='center';
+    ctx.fillStyle='#f5f9ff';
+    ctx.font='bold 20px monospace';
+    ctx.fillText(speed.toFixed(1),-10,4);
+    ctx.font='bold 7px monospace';
+    ctx.fillStyle=amber;
+    ctx.fillText('CAR',23,-4);
+    ctx.fillText('LEN/S',23,4);
+    for(let i=0;i<23;i++) {
+      ctx.fillStyle=i>=speed*2 ? '#28333b' : i>17 ? '#ff6041' : amber;
+      ctx.fillRect(-45+i*4,-20,3,5);
+    }
+    ctx.restore();
+  }
+  // Turn the rim and its centre stripe with the estimated front axle angle.
+  const steer = replaySteerAt(course,time)*2.4;
+  function wheel(x,y) {
+    const u=x*Math.cos(steer)+y*Math.sin(steer), v=y*Math.cos(steer)-x*Math.sin(steer);
+    return [.071+v*.28,.209+v,axis+u];
+  }
+  function rim(color,r1,r2,start=-Math.PI,end=Math.PI,n=56) {
+    const arc=(r,i)=>wheel(r*Math.sin(i),r*Math.cos(i));
+    const points=[];
+    for(let i=0;i<=n;i++) points.push(arc(r1,start+(end-start)*i/n));
+    for(let i=n;i>=0;i--) points.push(arc(r2,start+(end-start)*i/n));
+    face(color,points);
+  }
+  for (const angle of [1.45,-1.45,Math.PI]) {
+    face('#485058',[[.011,-.72],[.071,-.105],[.071,.105],[.011,.72]].map(([r,t])=>wheel(r*Math.sin(angle+t),r*Math.cos(angle+t))));
+  }
+  rim('#090a0e',.079,.064);
+  rim('#34383e',.077,.067);
+  rim('#555960',.076,.074);
+  rim(amber,.079,.064,-.049,.049,4);
+  rim(black,.019,0,-Math.PI,Math.PI,24);
+  rim('#70757b',.016,.015,-Math.PI,Math.PI,24);
+  ctx.restore();
 }
