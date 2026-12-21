@@ -67,10 +67,8 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   // In the car and on the sofa the head swings back once let go. On foot it stays where it was turned.
   const isSeated = () => view === 'onboard' || (view === 'watch' && spot === 'sofa');
   const isPlaying = () => !video.paused && !video.ended;
-  // Compensate output delay in the preview only. The slider still seeks the original clock.
   function visualTime(time) {
-    const advance = demo ? 0 : (panel.audioAdvanceMs ?? 0) * (video.playbackRate || 1) / 1000;
-    return Math.max(0, Math.min(course.duration, time - driveStart() - advance));
+    return Math.max(0, Math.min(course.duration, time - driveStart()));
   }
   const driveTime = () => visualTime(shownTime());
 
@@ -651,7 +649,6 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     setUiText(realColorStatus, livery.image === undefined ? 'replayReadingColor' : livery.image ? '' : 'replayNoColor');
   }
 
-  panel.refreshSync = () => { renderedAt = undefined; if (!isPlaying()) paint(true); };
   panel.garageAction = name => {
     if(!course) return;
     if(name==='next') return selectSeat(({onboard:'road',road:'wheel',wheel:'rear',rear:'onboard'})[seat]||'onboard');

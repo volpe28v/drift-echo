@@ -2938,7 +2938,6 @@ function mountGarage(){
   function show(name){
     active=name;
     if(name==='map') panel.showLog?.(pages.map);
-    if(name==='time') { syncBox.hidden=!!panel.demoClock; adjust(panel.audioAdvanceMs); }
     tray.hidden=!name;
     for(const id in pages) pages[id].hidden=name!==id;
     tray.scrollTop=0;
@@ -2966,29 +2965,6 @@ function mountGarage(){
   }
   function updateRate(){for(const b of pages.time.querySelectorAll('[data-rate]')) b.setAttribute('aria-pressed',Number(b.dataset.rate)===clock().playbackRate)}
   updateRate();
-  const syncBox=node('div',pages.time,'garageSync');
-  syncBox.style.cssText='margin-top:10px;border-top:1px solid #ffffff45;padding-top:8px';
-  const syncText=node('div',syncBox,'');
-  const slider=node('input',syncBox,'');
-  slider.type='range'; slider.min=-300; slider.max=300; slider.step=10;
-  slider.style.cssText='display:block;width:100%;height:30px;margin:0';
-  slider.setAttribute('aria-label','音声タイミング / Audio timing');
-  const adjust=ms=>{
-    slider.value=String(ms);
-    const value=panel.audioAdvanceMs=Number(slider.value);
-    const en=uiLanguage==='en';
-    syncText.textContent=(en?'Audio timing · ':'音声タイミング　')+
-      (value===0?'0 ms':Math.abs(value)+' ms '+(value>0?(en?'earlier':'早める'):(en?'later':'遅らせる')));
-    panel.refreshSync();
-  };
-  slider.oninput=()=>adjust(slider.value);
-  const options=[[-10,'−10 ms'],[0,'0 ms'],[10,'＋10 ms']];
-  for(const [step,text] of options){
-    const b=button(syncBox,'',null,()=>adjust(step?panel.audioAdvanceMs+step:0));
-    b.textContent=text;
-  }
-  const initial=Number(new URLSearchParams(location.search).get('advance'));
-  adjust(Number.isFinite(initial)?initial:0);
   const back=button(stage,'gFloat gBack','garageExit',()=>active?show(null):panel.garageAction('back'));
   button(stage,'gFloat gMap','garageMap',()=>show('map'));
   button(stage,'gFloat gTime','garageTime',()=>show('time'));
