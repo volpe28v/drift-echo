@@ -1198,10 +1198,10 @@ function captureSprite(frame, position, time, capture) {
 $('csv').onclick = () => {
   if (!driveTrack) return;
   const header = 'time_s,x_px,y_px,heading_deg,travel_deg,drift_deg,speed_px_s,scale_speed_kmh,quality';
-  const pxPerMm = driveTrack.shape.length / Number($('carLen').value);
+  const lengthMm = Number($('carLen').value);
   const rows = driveTrack.samples.map(row => [
     row.t, row.x, row.y, row.heading * 180 / Math.PI, row.travel * 180 / Math.PI,
-    row.drift, row.speed, row.speed / pxPerMm * 28 * .0036, row.quality,
+    row.drift, row.speed, replayScaleKmh(row.speed / driveTrack.shape.length, lengthMm), row.quality,
   ].map(value => value === null ? '' : Number(value).toFixed(3)).join(','));
   download(new Blob([[header, ...rows].join('\n')], { type: 'text/csv' }), 'drift-dna.csv');
 };
@@ -1472,7 +1472,10 @@ function showOutputPreview() {
     const { videoWidth, videoHeight, duration } = v;
     let course = driveTrack.replayCourse;
     loadCourse = () => {
-      if (course === undefined) course = createReplayCourse(samples, projection, car, videoWidth, videoHeight, duration);
+      if (course === undefined) {
+        course = createReplayCourse(samples, projection, car, videoWidth, videoHeight, duration);
+        if (course) course.lengthMm = Number($('carLen').value);
+      }
       return course;
     };
     const file = activeEdit?.file, background = cachedBackground?.frame, tilt = Number($('groundAngle').value);

@@ -439,14 +439,15 @@ function paintCockpit(ctx, carPoint, focal, scale, course, time) {
   gauge(-.052,'DRIFT',slip,90);
   gauge(-.012,'STEER',Math.abs(steering)/replayRadians,42);
 
-  // Speed is in car lengths per second. LEDs show slip, not simulated RPM.
+  // Use the measured length, independent of the cosmetic car size slider.
+  const kmh = replayScaleKmh(speed * scale / (course.carScale || 1), course.lengthMm);
   instrument(.104,.226,axis,()=>{
     ctx.fillStyle='#f5f9ff';
     ctx.font='italic bold 21px monospace';
-    ctx.fillText(speed.toFixed(1),-13,3);
+    ctx.fillText(kmh.toFixed(0),-13,3);
     ctx.font='bold 6px monospace';
     ctx.fillStyle='#a8b6c3';
-    ctx.fillText('LEN/S',19,3);
+    ctx.fillText('km/h',19,3);
     ctx.fillStyle=amber;
     ctx.fillText(Math.round(slip)+'°',19,-5);
     for(let i=0;i<19;i++) {

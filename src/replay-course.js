@@ -962,6 +962,11 @@ function replayImageArrows(course, time) {
     front: direction(pose.heading), travel: pose.stopped ? null : direction(pose.travel) };
 }
 
+// Scale speed for a 1:28 RC car. Convert millimetres per second to km/h.
+function replayScaleKmh(lengthsPerSecond, lengthMm = 155) {
+  return lengthsPerSecond * lengthMm * 28 * .0036;
+}
+
 function replaySteerAt(course, time) {
   const window = .1;
   const before = replayPoseAt(course, time - window), pose = replayPoseAt(course, time), after = replayPoseAt(course, time + window);

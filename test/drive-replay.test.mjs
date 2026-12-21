@@ -1895,3 +1895,10 @@ test('the arrows over the video point the way the car of the 3D course points an
   assert.equal(replayImageArrows(course, 9), null);
   assert.equal(replayImageArrows(course, undefined), null);
 });
+
+test('cockpit and CSV use 1:28 scale speed in km/h', () => {
+  const kmh = runInNewContext(source + '\nreplayScaleKmh');
+  assert.equal(kmh(0), 0);
+  assert.equal(Math.round(kmh(3)), 47);
+  assert.equal(Math.round(kmh(3, 150)), 45);
+});
