@@ -8,7 +8,7 @@ const replayViewLean = { cockpit: 1, onboard: 1, road: 1, rear: -1, chase: .2 };
 // The driver cannot look further back than `reach`, where the opened cabin would show.
 // The road view leaves the car out, and the wheel view looks along its right side instead of into the bend.
 const replayMounts = {
-  cockpit: { along: -.045, up: .32, across: .086, pitch: .19, lens: .405, reach: 100 * replayRadians },
+  cockpit: { along: -.045, up: .32, across: .086, pitch: .207, lens: .39, reach: 100 * replayRadians },
   onboard: { along: .09, up: .34, across: 0, pitch: .15, lens: .61, reach: 95 * replayRadians },
   road: { along: .30, up: .20, across: 0, pitch: .18, lens: .61 },
   wheel: { along: -.78, up: .20, across: .40, pitch: .12, lens: .61, turn: -.24 },
@@ -344,15 +344,30 @@ function paintCockpit(ctx, carPoint, focal, scale, course, time) {
     const side = (color, points) => face(color,points.map(([x,y,z])=>[x,y,z*sign]));
     side(black,[[-.3,.41,.15],[.065,.41,.15],[.065,.385,.19],[-.3,.385,.19]]);
     side(black,[[.052,.41,.17],[.073,.41,.158],[.23,.212,.196],[.181,.212,.211]]);
-    side(trim,[[.055,.405,.17],[.067,.405,.163],[.222,.216,.19],[.193,.216,.2]]);
+    // A-pillar cage tube with enamel, a padded sleeve and two retaining bands.
+    function tube(color, start, end, left, right) {
+      const edge = (t,u) => [.054+.15*t+.025*u,.405-.194*t,.176+.03*t-.014*u];
+      side(color,[edge(start,left),edge(start,right),edge(end,right),edge(end,left)]);
+    }
+    tube('#3a1118',0,1,0,1);
+    tube('#b21f25',0,1,.1,.94);
+    tube('#f74632',0,1,.37,.82);
+    tube('#ff9570',0,1,.63,.72);
+    tube('#111419',.21,.56,-.08,1.06);
+    tube('#282c32',.21,.56,.2,.88);
+    for (const t of [.23,.52]) tube('#07090b',t,t+.023,-.1,1.08);
     side('#171b20',[[-.32,.226,.196],[.24,.226,.196],[.24,0,.196],[-.32,0,.196]]);
     side('#464c52',[[-.32,.229,.211],[.24,.229,.211],[.24,.217,.19],[-.32,.217,.19]]);
+    side('#961e19',[[-.29,.106,.183],[.17,.204,.183],[.17,.185,.183],[-.29,.087,.183]]);
+    side('#f54b32',[[-.29,.104,.182],[.17,.202,.182],[.17,.198,.182],[-.29,.1,.182]]);
     side(black,[[-.32,.402,.16],[-.14,.402,.16],[-.14,.21,.2],[-.32,.21,.2]]);
   }
-  band('#383e45',.224,.21,.121,.229);
+  band('#252830',.224,.21,.121,.229);
   band('#24282e',.121,.229,.109,.228);
   band(black,.109,.228,.109,.025);
-  band('#aa6136',.108,.216,.108,.214);
+  band('#6e7277',.122,.2295,.121,.229);
+  band('#d43928',.108,.216,.108,.215);
+  band('#551e1b',.108,.215,.108,.213);
   for (const z of [-.149,-.047,-.004,.171]) {
     for(let i=0;i<5;i++) {
       const y=.206-i*.004;
@@ -361,35 +376,93 @@ function paintCockpit(ctx, carPoint, focal, scale, course, time) {
   }
   const axis = replayMounts.cockpit.across;
   const panel = (color,x,y,w,h) => face(color,[[x,y,axis-w],[x,y,axis+w],[x,y-h,axis+w],[x,y-h,axis-w]]);
-  panel('#505860',.106,.251,.059,.057);
-  panel('#090f14',.105,.249,.057,.055);
+  panel('#090a0c',.107,.261,.064,.065);
+  panel('#51575d',.106,.258,.061,.06);
+  panel('#17191f',.1055,.257,.06,.058);
+  panel('#090f14',.105,.254,.057,.055);
   const before = replayPoseAt(course,time-.05), after = replayPoseAt(course,time+.05);
   const speed = before.gap || after.gap ? 0 : Math.hypot(after.x-before.x,after.z-before.z)/(.1*scale);
-  // The footage has no physical scale. Report lengths per second, not km/h.
-  const origin = carPoint([.104,.219,axis]), right = carPoint([.104,.219,axis+.018]), down = carPoint([.104,.201,axis]);
-  if (Math.min(origin[2],right[2],down[2]) > .055*scale) {
-    const [x,y]=screen(origin), [a,b]=screen(right), [c,d]=screen(down);
+  const steering = replaySteerAt(course,time);
+  const direction = Math.atan2(after.z-before.z,after.x-before.x);
+  const slip = speed < .1 ? 0 : Math.abs(mixReplayAngle(direction,replayPoseAt(course,time).heading,1)-direction)/replayRadians;
+
+  // Instrument markings use a local tangent plane. Cull pods outside the window.
+  function instrument(x,y,z,draw) {
+    const o=carPoint([x,y,z]), r=carPoint([x,y,z+.012]), d=carPoint([x,y-.012,z]);
+    if (Math.min(o[2],r[2],d[2]) < .045*scale) return;
+    const [u,v]=screen(o), [a,b]=screen(r), [c,e]=screen(d);
+    if (u < -cx || u > 3*cx || v < -cy || v > 3*cy) return;
     ctx.save();
-    ctx.transform((a-x)/18,(b-y)/18,(c-x)/18,(d-y)/18,x,y);
+    ctx.transform((a-u)/12,(b-v)/12,(c-u)/12,(e-v)/12,u,v);
     ctx.textAlign='center';
-    ctx.fillStyle='#f5f9ff';
-    ctx.font='bold 20px monospace';
-    ctx.fillText(speed.toFixed(1),-10,4);
-    ctx.font='bold 7px monospace';
-    ctx.fillStyle=amber;
-    ctx.fillText('CAR',23,-4);
-    ctx.fillText('LEN/S',23,4);
-    for(let i=0;i<23;i++) {
-      ctx.fillStyle=i>=speed*2 ? '#28333b' : i>17 ? '#ff6041' : amber;
-      ctx.fillRect(-45+i*4,-20,3,5);
-    }
+    draw();
     ctx.restore();
   }
+  function disc(radius,color) {
+    ctx.beginPath();
+    ctx.arc(0,0,radius,0,Math.PI*2);
+    ctx.fillStyle=color;
+    ctx.fill();
+  }
+  function gauge(z,label,value,max) {
+    instrument(.136,.242,z,()=>{
+      ctx.fillStyle='#111216';
+      ctx.fillRect(-17,8,34,12);
+      disc(18,'#101115');
+      disc(16.5,'#676b73');
+      disc(15.7,'#242830');
+      disc(14.2,'#080a0d');
+      ctx.save();
+      ctx.rotate(-2.27);
+      for(let i=0;i<=20;i++){
+        ctx.fillStyle=i>=16?'#ff4732':'#f7eddf';
+        ctx.fillRect(-.35,-13.5,.7,i%5?1.5:3);
+        ctx.rotate(4.54/20);
+      }
+      ctx.restore();
+      ctx.fillStyle='#ffdfbd';
+      ctx.font='bold 4px monospace';
+      ctx.fillText(label,0,9);
+      ctx.save();
+      ctx.rotate(4.54*(Math.min(1,value/max)-.5));
+      ctx.fillStyle='#ff3925';
+      ctx.fillRect(-.65,-12,1.3,16);
+      ctx.restore();
+      disc(2.3,'#646870');
+      disc(1.6,'#13151a');
+      ctx.fillStyle='#ffffff12';
+      ctx.beginPath();
+      ctx.arc(0,0,14,3.28,5.97);
+      ctx.fill();
+    });
+  }
+  gauge(-.052,'DRIFT',slip,90);
+  gauge(-.012,'STEER',Math.abs(steering)/replayRadians,42);
+
+  // Speed is in car lengths per second. LEDs show slip, not simulated RPM.
+  instrument(.104,.226,axis,()=>{
+    ctx.fillStyle='#f5f9ff';
+    ctx.font='italic bold 21px monospace';
+    ctx.fillText(speed.toFixed(1),-13,3);
+    ctx.font='bold 6px monospace';
+    ctx.fillStyle='#a8b6c3';
+    ctx.fillText('LEN/S',19,3);
+    ctx.fillStyle=amber;
+    ctx.fillText(Math.round(slip)+'°',19,-5);
+    for(let i=0;i<19;i++) {
+      const color=i<9?'#46ffd1':i<14?amber:'#ff3c24';
+      ctx.fillStyle=i*4>=slip ? '#242d35' : color;
+      ctx.fillRect(-37+i*4,-19,3,4);
+    }
+    ctx.fillStyle='#ff4732';
+    ctx.font='italic bold 5px sans-serif';
+    ctx.fillText('DRIFT  /  ECHO',0,10);
+  });
   // Turn the rim and its centre stripe with the estimated front axle angle.
-  const steer = replaySteerAt(course,time)*2.4;
-  function wheel(x,y) {
+  const steer = steering*2.4;
+  function wheel(x,y,depth=0) {
     const u=x*Math.cos(steer)+y*Math.sin(steer), v=y*Math.cos(steer)-x*Math.sin(steer);
-    return [.071+v*.28,.209+v,axis+u];
+    return [.078+v*.25+depth,.21+v,axis+u];
   }
   function rim(color,r1,r2,start=-Math.PI,end=Math.PI,n=56) {
     const arc=(r,i)=>wheel(r*Math.sin(i),r*Math.cos(i));
@@ -398,14 +471,43 @@ function paintCockpit(ctx, carPoint, focal, scale, course, time) {
     for(let i=n;i>=0;i--) points.push(arc(r2,start+(end-start)*i/n));
     face(color,points);
   }
-  for (const angle of [1.45,-1.45,Math.PI]) {
-    face('#485058',[[.011,-.72],[.071,-.105],[.071,.105],[.011,.72]].map(([r,t])=>wheel(r*Math.sin(angle+t),r*Math.cos(angle+t))));
+  // Dished, drilled three-spoke wheel. Positive depth goes toward the dash.
+  function hardware(angle,r,size,color,depth) {
+    face(color,Array.from({length:10},(_,i)=>{
+      const t=i*Math.PI/5;
+      return wheel(r*Math.sin(angle)+size*Math.sin(t),r*Math.cos(angle)+size*Math.cos(t),depth);
+    }));
   }
-  rim('#090a0e',.079,.064);
-  rim('#34383e',.077,.067);
-  rim('#555960',.076,.074);
-  rim(amber,.079,.064,-.049,.049,4);
-  rim(black,.019,0,-Math.PI,Math.PI,24);
-  rim('#70757b',.016,.015,-Math.PI,Math.PI,24);
+  for (const angle of [1.54,-1.54,Math.PI]) {
+    const spoke=(r,t)=>wheel(r*Math.sin(angle+t),r*Math.cos(angle+t),(.068-r)*.26);
+    face('#101115',[spoke(.014,-.78),spoke(.073,-.15),spoke(.073,.15),spoke(.014,.78)]);
+    face('#4b5056',[spoke(.014,-.68),spoke(.07,-.117),spoke(.07,.117),spoke(.014,.68)]);
+    face('#7b8187',[spoke(.014,-.68),spoke(.07,-.117),spoke(.07,-.103),spoke(.014,-.6)]);
+    for(const r of [.031,.046,.059]) hardware(angle,r,.0045,'#111318',(.068-r)*.26);
+  }
+  rim('#08090b',.08,.062);
+  rim('#202126',.0785,.064);
+  rim('#35363a',.077,.069);
+  rim('#434347',.075,.072);
+  rim('#141519',.066,.064);
+  for (let i=0;i<36;i++) {
+    const a=i*Math.PI/18;
+    rim('#925048',.067,.065,a,a+.061,2);
+  }
+  rim('#191a1c',.08,.062,-.086,.086,5);
+  rim(amber,.08,.062,-.058,.058,5);
+  rim('#ffe595',.076,.071,-.058,.058,5);
+  hardware(0,0,.023,'#0e0f13',.013);
+  hardware(0,0,.021,'#31353a',.012);
+  hardware(0,0,.014,'#ba271e',.011);
+  hardware(0,0,.012,'#111216',.01);
+  for (const x of [-.006,-.001,.004]) {
+    face('#f5d6ab',[[x-.002,-.003],[x+.001,-.003],[x+.004,.003],[x+.001,.003]].map(([u,v])=>wheel(u,v,.009)));
+  }
+  for(let i=0;i<6;i++){
+    const a=i*Math.PI/3;
+    hardware(a,.017,.0021,'#ababab',.011);
+    hardware(a,.017,.0013,'#16191e',.01);
+  }
   ctx.restore();
 }
