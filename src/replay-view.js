@@ -105,11 +105,14 @@ function replayCameraAt(course, time, view, orbit, carScale, look, width, height
   const glance = mixReplayAngle(follow, ahead, 1) - follow + (mount && look ? look.yaw : 0);
   const reachable = mount?.reach ?? Infinity;
   const yaw = free ? orbit.yaw : follow + Math.max(-reachable, Math.min(reachable, glance));
-  const eyeHeight = free ? .17 + 3.35 * Math.sin(orbit.pitch) : mount ? mount.up * carScale : 1.16;
+  // Preserve the bonnet framing on wide phones without affecting the chase or cutaway cameras.
+  const driver = view === 'onboard' && look;
+  const eyeHeight = free ? .17 + 3.35 * Math.sin(orbit.pitch) : mount ? (driver ? .325 : mount.up) * carScale : 1.16;
   const tilt = -(pose.roll ?? 0) * (replayViewLean[view] ?? 0);
   const pitch = free ? orbit.pitch : mount ? mount.pitch + (look ? look.pitch : 0) : .33;
   // A portrait video keeps a similar lens instead of shrinking the road into a strip.
-  const focal = mount ? mount.lens * Math.max(width, height * 1.1) : width * .77;
+  const frameWidth = driver ? Math.min(width, height * 1.95) : width;
+  const focal = mount ? mount.lens * Math.max(frameWidth, height * 1.1) : width * .77;
   return aimedReplayCamera(pose, eyeX, eyeHeight, eyeZ, yaw, pitch, tilt, focal);
 }
 

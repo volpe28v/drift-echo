@@ -2952,7 +2952,7 @@ function mountGarage(){
   panel.openBench=()=>show('bench');
   panel.updateGarage=(view,spot)=>{
     seat.hidden=view!=='onboard';
-    setUiText(back,view==='watch'&&spot==='walk'?'garageExit':'replayStepBack');
+    setUiText(back,view==='onboard'?'replayGetOut':view==='watch'&&spot==='walk'?'garageExit':'replayStepBack');
     stage.dataset.mode=view==='watch'?spot:view;
   };
   panel.exitGarage=()=>{garageScreen.leave();panel.open=false;replayClock.pause()};
