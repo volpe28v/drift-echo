@@ -53,7 +53,7 @@ function createReplaySound(video, tone) {
     if (!Context) return;
     // Sound that passes through here would fall silent with an iPhone's mute switch, unlike a video's own.
     if (navigator.audioSession) navigator.audioSession.type = 'playback';
-    audio = new Context();
+    audio = new Context({ latencyHint: 'interactive' });
     audio.onstatechange = connect;
     // A browser lets the sound start only from a tap or a key.
     video.addEventListener('play', wake);

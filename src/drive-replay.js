@@ -61,7 +61,12 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   // In the car and on the sofa the head swings back once let go. On foot it stays where it was turned.
   const isSeated = () => view === 'onboard' || (view === 'watch' && spot === 'sofa');
   const isPlaying = () => !video.paused && !video.ended;
-  const driveTime = () => Math.max(0, Math.min(course.duration, shownTime() - driveStart()));
+  // Compensate output delay in the preview only. The slider still seeks the original clock.
+  function visualTime(time) {
+    const advance = demo ? 0 : (panel.audioAdvanceMs ?? 0) * (video.playbackRate || 1) / 1000;
+    return Math.max(0, Math.min(course.duration, time - driveStart() - advance));
+  }
+  const driveTime = () => visualTime(shownTime());
 
   // A busy phone shows the video late while its clock runs on. Follow the picture, so that both stay together,
   // and fall back to the clock when no pictures are reported, as when the video is scrolled out of sight.
@@ -382,7 +387,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     const label = formatTimelineTime(time);
     if (timeLabel.textContent !== label) timeLabel.textContent = label;
 
-    const trackTime = Math.max(0, Math.min(course.duration, time - driveStart()));
+    const trackTime = visualTime(time);
     const visibleCourse = headingMode === 'before' ? { ...course, points: course.before } : course;
     if (!force && renderedAt === trackTime) return;
     if (stage.full && (isPlaying() || stick || keys.size || destination || returning || pointer?.moved)) sample(performance.now());
@@ -501,7 +506,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   function setView(next) {
     destination=null; panel.updateGarage?.(next,spot);
     if (next === 'orbit' && !orbit && course) {
-      const pose = replayPoseAt(course, video.currentTime - driveStart());
+      const pose = replayPoseAt(course, driveTime());
       orbit = { yaw: pose.heading - .7, pitch: .47 };
     }
     if (next === 'drone' && !drone && course) {
@@ -639,6 +644,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     setUiText(realColorStatus, livery.image === undefined ? 'replayReadingColor' : livery.image ? '' : 'replayNoColor');
   }
 
+  panel.refreshSync = () => { renderedAt = undefined; if (!isPlaying()) paint(true); };
   panel.garageAction = name => {
     if(!course) return;
     if(name==='next') return selectSeat(({onboard:'road',road:'wheel',wheel:'rear',rear:'onboard'})[seat]||'onboard');
