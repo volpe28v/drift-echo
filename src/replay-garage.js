@@ -864,13 +864,15 @@ function createReplayGarage(course, kind, antialias = true) {
     frame('sunset', x + 1.4, 6.4, 2.6, 3.5);
     frame('photo', x + 4.6, 6.9, 2.6, 1.9);
     frame('plan', x + 4.4, 5, 2, 1.4);
+    // Keep the display cars beside the interactive pit, clear of the walking lane.
+    const displayX = x - 5.6;
     // The pit: spare 1/28 cars, batteries, and a drink, all at true size.
     quad(
       'art',
-      [x - 3.6, .03, 7.1],
-      [x + 3.6, .03, 7.1],
-      [x + 3.6, .03, 5.5],
-      [x - 3.6, .03, 5.5],
+      [displayX - 3.6, .03, 7.1],
+      [displayX + 3.6, .03, 7.1],
+      [displayX + 3.6, .03, 5.5],
+      [displayX - 3.6, .03, 5.5],
       [0, 1, 0],
       [art.pit[0], art.pit[3], art.pit[2], art.pit[1]],
     );
@@ -880,16 +882,16 @@ function createReplayGarage(course, kind, antialias = true) {
       ['corvette', '#2d4a4a'],
       ['yaris', '#a32a1f'],
     ].forEach(([type, color], i) => {
-      shadow(x - 2.6 + i * .85, 6.25, .6, 1, .7);
-      addCar(type, x - 2.6 + i * .85, .035, 6.25, 1 / K, color, Math.PI / 2, true);
+      shadow(displayX - 2.6 + i * .85, 6.25, .6, 1, .7);
+      addCar(type, displayX - 2.6 + i * .85, .035, 6.25, 1 / K, color, Math.PI / 2, true);
     });
-    soft(x + 1.15, .3, 6.2, .62, .42, .36, .1, '#17191b', { gloss: .4 });
-    tube([x + 1.15, .1, 6.2], [x + 1.15, -.0, 6.2], .28, '#17191b');
-    torus([x + 1.5, .42, 6.2], .17, .05, '#2a2d30', { gloss: .3, axis: 0 });
-    tube([x + 1, .5, 6.2], [x + .8, 1.1, 6.1], .015, '#b9b9b4', { gloss: .8 });
-    for (let i = 0; i < 3; i++) box(x + 1.95 + i * .2, .12, 6.1, .14, .17, .34, ['#3c6ea0', '#3c6ea0', '#b9772f'][i], { gloss: .3 });
-    tube([x + 2.75, .03, 6.5], [x + 2.75, .53, 6.5], .145, style.accent, { gloss: .9, seg: 22 });
-    tube([x + 2.75, .53, 6.5], [x + 2.75, .55, 6.5], .125, '#c9cac8', { gloss: 1, seg: 22 });
+    soft(displayX + 1.15, .3, 6.2, .62, .42, .36, .1, '#17191b', { gloss: .4 });
+    tube([displayX + 1.15, .1, 6.2], [displayX + 1.15, -.0, 6.2], .28, '#17191b');
+    torus([displayX + 1.5, .42, 6.2], .17, .05, '#2a2d30', { gloss: .3, axis: 0 });
+    tube([displayX + 1, .5, 6.2], [displayX + .8, 1.1, 6.1], .015, '#b9b9b4', { gloss: .8 });
+    for (let i = 0; i < 3; i++) box(displayX + 1.95 + i * .2, .12, 6.1, .14, .17, .34, ['#3c6ea0', '#3c6ea0', '#b9772f'][i], { gloss: .3 });
+    tube([displayX + 2.75, .03, 6.5], [displayX + 2.75, .53, 6.5], .145, style.accent, { gloss: .9, seg: 22 });
+    tube([displayX + 2.75, .53, 6.5], [displayX + 2.75, .55, 6.5], .125, '#c9cac8', { gloss: 1, seg: 22 });
     // Things a visitor the size of the cars can walk up to and use. They stand between the sofa and the mat.
     const floorAt = (a, b) => {
       const [px, , pz] = turn([a, 0, b]);
@@ -898,29 +900,30 @@ function createReplayGarage(course, kind, antialias = true) {
     const [aheadX, , aheadZ] = turn([0, 0, 1]),
       facing = Math.atan2(aheadZ, aheadX);
     // On the mat's side of the pit, so that nothing stands in the way of the first look at the car.
-    const [standX, standZ] = floorAt(x + 1.6, 7.6),
+    const benchX = x - .85, benchDepth = 5.35;
+    const droneAt = [x + .08, 6.95], monitorScale = K * .5;
+    const [standX, standZ] = floorAt(x + 1.6, 7.35),
       [rugX, rugZ] = floorAt(x + 1.6, 4.9),
-      [parkX, parkZ] = floorAt(x + 4.6, 6.3),
-      [droneX, droneZ] = floorAt(x - 5.3, 6.4),
-      [screenX, screenZ] = floorAt(x + 7.4, 5.4),
-      [viewerX, viewerZ] = floorAt(x + 6.5, 4.6);
-    const [bx,bz] = floorAt(x - 8, 5);
+      [parkX, parkZ] = floorAt(x + 3.12, 6.9),
+      [droneX, droneZ] = floorAt(...droneAt),
+      [screenX, screenZ] = floorAt(x + 4.1, 5.45),
+      [viewerX, viewerZ] = floorAt(x + 3.12, 5.73);
+    const [bx,bz] = floorAt(benchX, benchDepth);
     // The red workbench, with a dark counter and two drawer pulls.
-    box(x-8,.85,5,2.6,1.7,1.2,'#ab3826');
-    box(x-8,1.8,5,2.85,.15,1.35,'#302f2d');
-    for (const y of [.6,1.25]) box(x-8,y,5.63,1.8,.08,.08,'#dbd5bd');
+    box(benchX,.85,benchDepth,2.6,1.7,1.2,'#ab3826');
+    box(benchX,1.8,benchDepth,2.85,.15,1.35,'#302f2d');
+    for (const y of [.6,1.25]) box(benchX,y,benchDepth+.63,1.8,.08,.08,'#dbd5bd');
     places = {
       bench: { x:bx, z:bz, at:[bx,2*K,bz] },
       stand: [standX, standZ],
       park: { x: parkX, z: parkZ, heading: facing },
-      monitor: { x: viewerX, z: viewerZ, at: [screenX, 2.1 * K, screenZ] },
+      monitor: { x: viewerX, z: viewerZ, at: [screenX, 2.1 * monitorScale, screenZ] },
       drone: { x: droneX, z: droneZ, at: [droneX, .7 * K, droneZ] },
       sofa: { x: rugX, z: rugZ, at: [rugX, 1.6 * K, rugZ] },
     };
     // A small quadcopter, parked beside the pit. Its part of the room is left out while it flies.
     {
-      const d = x - 5.3,
-        e = 6.4;
+      const [d,e] = droneAt;
       shadow(d, e, 1.1, 1.1, .6);
       droneRange = [groups.plain.length];
       soft(d, .3, e, .46, .16, .34, .07, '#d9d4c4', { gloss: .35 });
@@ -935,11 +938,11 @@ function createReplayGarage(course, kind, antialias = true) {
         }
       droneRange.push(groups.plain.length);
     }
-    // A monitor on a low stand, turned to the sofa.
+    // A monitor on a low stand, turned toward the aisle beside the sofa.
     {
       const sofa = place,
-        tilted = Math.atan2(sofa.s, sofa.c) + .5;
-      at(screenX, screenZ, tilted, K);
+        tilted = Math.atan2(sofa.s, sofa.c) - 2.18;
+      at(screenX, screenZ, tilted, monitorScale);
       shadow(0, 0, 3.4, 1.2, .7);
       box(0, .06, 0, 1.7, .12, .8, '#17191b', { gloss: .3 });
       box(0, .55, .08, .2, .9, .12, '#17191b', { gloss: .3 });
