@@ -84,23 +84,42 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   // The preview has a separate pixel budget. drawTo uses the export canvas unchanged.
   const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
   const limits = coarse ? [672,800,960] : [800,960,1120,1280];
-  let level = limits.length-1, started = 0, frames = 0, good = 0, lastDraw = 0;
+  let level = limits.length-1, started = 0, frames = 0, lastDraw = 0;
+  let late = 0, slow = 0, good = 0, nextUpgrade = 0, longest = 0, peak = 0, peakUntil = 0;
   function sample(now) {
-    if (!stage.full) return;
-    if (!started || now-lastDraw > 1500) { started=now; frames=good=0; }
+    if (!started || now-lastDraw > 5000) {
+      started=lastDraw=now;
+      frames=late=slow=good=longest=peak=0;
+    }
+    const gap = now-lastDraw;
+    if (gap > 55) late++;
+    longest = Math.max(longest, gap);
+    if (gap >= peak || now > peakUntil) {
+      peak = gap;
+      peakUntil = now + 8000;
+    }
     lastDraw=now;
     frames++;
     const elapsed=now-started;
     if (elapsed < 1100) return;
     const fps=(frames-1)*1000/elapsed;
-    panel.reportFrames?.(fps, canvas.width, canvas.height);
+    panel.reportFrames?.(fps, canvas.width, canvas.height, peak);
+    // One late frame must not trigger a resize of every WebGL canvas.
+    slow = fps < 25 ? slow+1 : 0;
+    good = fps >= 29 && longest < 65 ? good+1 : 0;
     const old=level;
-    if (fps < 25 && level>0) { level--; good=0; }
-    else if (fps >= 29 && level<limits.length-1) {
-      if (++good>=6) { level++; good=0; }
-    } else good=0;
-    frames=1; started=now;
-    if (old!==level) fitCanvas(false);
+    if ((slow >= 2 || (fps < 18 && late >= 3)) && level>0) {
+      level--;
+      nextUpgrade = now+20000;
+    } else if (good >= 10 && now >= nextUpgrade && level<limits.length-1 &&
+        !pointer && !stick && !destination && !keys.size) {
+      level++;
+    }
+    frames=1; started=now; late=longest=0;
+    if (old!==level) {
+      slow=good=0;
+      fitCanvas(false);
+    }
   }
   // Draw no more pixels than the page can show. Beyond two per point the difference is lost in the motion.
   function fitCanvas(redraw = true) {
@@ -456,7 +475,8 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       setUiText(play, label);
       playLabel = label;
     }
-    paint();
+    // Audio timeupdate and pointer events can coincide with an already queued frame.
+    if (!stage.full || !playing || frame === undefined || video.seeking) paint();
     const moving = playing || returning || (isWalking() && (destination || walkingPush().some(Boolean))) || isDroneMoving();
     if (moving && frame === undefined) frame = requestAnimationFrame(tick);
     if (!moving) {

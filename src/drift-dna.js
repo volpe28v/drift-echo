@@ -2914,7 +2914,7 @@ function mountGarage(){
   if (new URLSearchParams(location.search).has('fps')) {
     const meter=node('output',stage,'');
     meter.style.cssText='position:absolute;bottom:10px;left:12px;pointer-events:none;color:#fff;background:#111c;padding:5px 9px;border-radius:8px;font:12px monospace';
-    panel.reportFrames=(fps,w,h)=>meter.textContent=fps.toFixed(1)+' fps · '+w+'×'+h;
+    panel.reportFrames=(fps,w,h,peak)=>meter.textContent=fps.toFixed(1)+' fps · '+w+'×'+h+' · MAX '+Math.round(peak)+' ms';
   }
   const tray=node('section',stage,'garageTray'), pages={};
   const close=button(tray,'garageClose',null,()=>show(null));
