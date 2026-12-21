@@ -8,7 +8,7 @@ const replayViewLean = { cockpit: 1, onboard: 1, road: 1, rear: -1, chase: .2 };
 // The driver cannot look further back than `reach`, where the opened cabin would show.
 // The road view leaves the car out, and the wheel view looks along its right side instead of into the bend.
 const replayMounts = {
-  cockpit: { along: -.045, up: .32, across: .086, pitch: .207, lens: .39, reach: 100 * replayRadians },
+  cockpit: { along: -.18, up: .329, across: -.023, pitch: .214, lens: .42, reach: 100 * replayRadians },
   onboard: { along: .09, up: .34, across: 0, pitch: .15, lens: .61, reach: 95 * replayRadians },
   road: { along: .30, up: .20, across: 0, pitch: .18, lens: .61 },
   wheel: { along: -.78, up: .20, across: .40, pitch: .12, lens: .61, turn: -.24 },
@@ -103,7 +103,7 @@ function replayCameraAt(course, time, view, orbit, carScale, look, width, height
   const eyeZ = free ? pose.z - Math.sin(orbit.yaw) * orbitDistance : pose.z + Math.sin(follow) * offset + Math.cos(follow) * aside;
   const ahead = mount?.back ? replayTrailAt(course, time)
     : mount && mount.turn === undefined ? pose.gaze ?? follow : follow + (mount?.turn ?? 0);
-  const glance = mixReplayAngle(follow, ahead, 1) - follow + (mount && look ? look.yaw : 0);
+  const glance = (mixReplayAngle(follow, ahead, 1) - follow) * (view === "cockpit" ? .35 : 1) + (mount && look ? look.yaw : 0);
   const reachable = mount?.reach ?? Infinity;
   const yaw = free ? orbit.yaw : follow + Math.max(-reachable, Math.min(reachable, glance));
   // Preserve the bonnet framing on wide phones without affecting the chase or cutaway cameras.
@@ -338,43 +338,73 @@ function paintCockpit(ctx, carPoint, focal, scale, course, time) {
   ctx.save();
   const black = '#101318', trim = '#30363d', amber = '#ffc25d';
   const band = (color, x,y,u,v,w=.215) => face(color,[[x,y,-w],[x,y,w],[u,v,w],[u,v,-w]]);
-  band(black,-.3,.402,.059,.402);
-  band(trim,.059,.402,.065,.396);
+  // Metal and fabric in car coordinates. Widths taper with perspective.
+  function bar(from,to,radius,colors,endRadius=radius) {
+    const a=carPoint(from), b=carPoint(to);
+    if (Math.max(a[2],b[2])<=near) return;
+    for (const [v,w] of [[a,b],[b,a]]) {
+      if (v[2]>=near) continue;
+      const t=(near-v[2])/(w[2]-v[2]);
+      v[0]+=(w[0]-v[0])*t;
+      v[1]+=(w[1]-v[1])*t;
+      v[2]=near;
+    }
+    const [x,y]=screen(a), [u,v]=screen(b);
+    const len=Math.hypot(u-x,v-y)||1, nx=(v-y)/len, ny=(x-u)/len;
+    const r=radius*focal*scale/a[2], s=endRadius*focal*scale/b[2];
+    const grad=ctx.createLinearGradient(u-nx*s,v-ny*s,u+nx*s,v+ny*s);
+    colors.forEach((color,i)=>grad.addColorStop(i/(colors.length-1),color));
+    ctx.fillStyle=grad;
+    ctx.beginPath();
+    ctx.moveTo(x-nx*r,y-ny*r);
+    ctx.lineTo(u-nx*s,v-ny*s);
+    ctx.lineTo(u+nx*s,v+ny*s);
+    ctx.lineTo(x+nx*r,y+ny*r);
+    ctx.fill();
+  }
+  const ivory=['#464749','#999b99','#dfded7','#f7f7ee','#a8aaa8'];
+  const chrome=['#11161b','#858b93','#f8ffff','#454c52','#0e1118','#999ea3'];
+  const rubber=['#06080a','#21242a','#32353a','#111317','#07080c'];
+  const red=['#450e14','#bd241e','#ff5037','#810e12'];
+  const shade=ctx.createLinearGradient(0,0,0,cy*2);
+  shade.addColorStop(0,'#07152575');
+  shade.addColorStop(.4,'#bfdafa0a');
+  shade.addColorStop(1,'#00020b66');
+  ctx.fillStyle=shade;
+  ctx.fillRect(0,0,cx*2,cy*2);
+  band(black,-.45,.402,.059,.402,.32);
+  band('#152236c9',.057,.404,.096,.377);
+  band('#e9562699',.096,.377,.102,.372);
+  bar([.043,.399,-.186],[.043,.399,.186],.012,ivory);
   for (const sign of [-1,1]) {
-    const side = (color, points) => face(color,points.map(([x,y,z])=>[x,y,z*sign]));
-    side(black,[[-.3,.41,.15],[.065,.41,.15],[.065,.385,.19],[-.3,.385,.19]]);
-    side(black,[[.052,.41,.17],[.073,.41,.158],[.23,.212,.196],[.181,.212,.211]]);
-    // A-pillar cage tube with enamel, a padded sleeve and two retaining bands.
-    function tube(color, start, end, left, right) {
-      const edge = (t,u) => [.054+.15*t+.025*u,.405-.194*t,.176+.03*t-.014*u];
-      side(color,[edge(start,left),edge(start,right),edge(end,right),edge(end,left)]);
-    }
-    tube('#3a1118',0,1,0,1);
-    tube('#b21f25',0,1,.1,.94);
-    tube('#f74632',0,1,.37,.82);
-    tube('#ff9570',0,1,.63,.72);
-    tube('#111419',.21,.56,-.08,1.06);
-    tube('#282c32',.21,.56,.2,.88);
-    for (const t of [.23,.52]) tube('#07090b',t,t+.023,-.1,1.08);
-    side('#171b20',[[-.32,.226,.196],[.24,.226,.196],[.24,0,.196],[-.32,0,.196]]);
-    side('#464c52',[[-.32,.229,.211],[.24,.229,.211],[.24,.217,.19],[-.32,.217,.19]]);
-    side('#961e19',[[-.29,.106,.183],[.17,.204,.183],[.17,.185,.183],[-.29,.087,.183]]);
-    side('#f54b32',[[-.29,.104,.182],[.17,.202,.182],[.17,.198,.182],[-.29,.1,.182]]);
-    side(black,[[-.32,.402,.16],[-.14,.402,.16],[-.14,.21,.2],[-.32,.21,.2]]);
+    const side=(color,points)=>face(color,points.map(([x,y,z])=>[x,y,z*sign]));
+    side('#111419',[[-.3,.41,.15],[.065,.41,.15],[.065,.385,.19],[-.3,.385,.19]]);
+    side('#191d23',[[-.32,.226,.196],[.24,.226,.196],[.24,0,.196],[-.32,0,.196]]);
+    side('#535861',[[-.32,.229,.211],[.24,.229,.211],[.24,.217,.19],[-.32,.217,.19]]);
+    side('#07090d',[[-.32,.402,.16],[-.251,.402,.16],[-.251,.21,.2],[-.32,.21,.2]]);
+    side('#111319',[[.052,.41,.17],[.073,.41,.158],[.23,.212,.196],[.181,.212,.211]]);
+    const rail=(a,b,r,finish)=>bar([...a.slice(0,2),a[2]*sign],[...b.slice(0,2),b[2]*sign],r,finish);
+    rail([-.25,.22,.193],[.2,.22,.193],.005,rubber);
+    rail([-.26,.1,.174],[.14,.198,.174],.012,ivory);
+    rail([.052,.404,.169],[.192,.204,.193],.012,ivory);
+    rail([.046,.398,.177],[.066,.236,.187],.009,ivory);
+    rail([.066,.236,.187],[.129,.162,.183],.009,ivory);
+    rail([.05,.36,.18],[.053,.343,.181],.01,rubber);
   }
-  band('#252830',.224,.21,.121,.229);
-  band('#24282e',.121,.229,.109,.228);
-  band(black,.109,.228,.109,.025);
-  band('#6e7277',.122,.2295,.121,.229);
-  band('#d43928',.108,.216,.108,.215);
-  band('#551e1b',.108,.215,.108,.213);
-  for (const z of [-.149,-.047,-.004,.171]) {
-    for(let i=0;i<5;i++) {
-      const y=.206-i*.004;
-      face(trim,[[.108,y,z-.018],[.108,y,z+.018],[.108,y-.002,z+.018],[.108,y-.002,z-.018]]);
-    }
+  // Flocked dash, brushed fascia and exposed footwells.
+  band('#07090c',.107,.228,.107,.01);
+  band('#181a21',.22,.217,.121,.241);
+  band('#666a70',.121,.241,.107,.238);
+  band('#373b42',.107,.238,.101,.226);
+  band('#21242a',.101,.226,.101,.192);
+  band('#08090b',.101,.192,.109,.18);
+  band('#45484b',.101,.197,.101,.196);
+  bar([.106,.151,-.21],[.106,.151,.21],.009,ivory);
+  for(const side of [-1,1]) {
+    const z=.086+side*.044;
+    bar([-.12,.064,z],[.028,.112,z],.041,rubber,.034);
   }
-  const axis = replayMounts.cockpit.across;
+  const axis = .086;
   const panel = (color,x,y,w,h) => face(color,[[x,y,axis-w],[x,y,axis+w],[x,y-h,axis+w],[x,y-h,axis-w]]);
   panel('#090a0c',.107,.261,.064,.065);
   panel('#51575d',.106,.258,.061,.06);
@@ -404,8 +434,53 @@ function paintCockpit(ctx, carPoint, focal, scale, course, time) {
     ctx.fillStyle=color;
     ctx.fill();
   }
+  instrument(.099,.218,-.133,()=>{
+    ctx.transform(1,0,-.19,1,0,0);
+    ctx.font='900 italic 16px sans-serif';
+    ctx.fillStyle='#1faabf';
+    ctx.fillText('DRIFT ECHO',-1,2);
+    ctx.fillStyle='#f7f5ec';
+    ctx.fillText('DRIFT ECHO',0,0);
+    ctx.font='bold 5px monospace';
+    ctx.fillText('D R I F T   •   W O R K S',0,9);
+  });
+  // Bare transmission tunnel, electrical cut-off and illuminated switches.
+  face('#61656a',[[.1,.11,-.078],[.1,.11,.012],[-.13,.1,.012],[-.13,.1,-.078]]);
+  for(const z of [-.072,.008]) bar([-.1,.103,z],[.1,.113,z],.003,chrome);
+  instrument(.093,.155,-.037,()=>{
+    ctx.fillStyle='#343940';ctx.fillRect(-42,-27,84,54);
+    ctx.fillStyle='#0c1016';ctx.fillRect(-40,-25,80,50);
+    for(let i=0;i<10;i++){
+      ctx.save();
+      ctx.translate(-29+(i%5)*14,Math.floor(i/5)*14);
+      disc(5.6,'#343841');
+      disc(4.3,['#4bdeef','#ff6043','#56c294','#ffd56c','#5a97e1'][i%5]);
+      disc(3,'#101420');
+      ctx.restore();
+    }
+    ctx.translate(-26,-14);
+    disc(8,'#a8a6a2');disc(6,'#9f1713');disc(4,'#ff4835');
+    ctx.fillStyle='#dcd7cc';ctx.font='bold 6px monospace';ctx.fillText('IGNITION',30,2);
+  });
+  for(let i=0;i<4;i++) {
+    const wire=i%2?'#a33526':'#49535e';
+    const mid=[.058,.121+i*.004,-.10-i*.006];
+    bar([.09,.19,-.09+i*.006],mid,.0013,[wire,'#181516']);
+    bar(mid,[-.02,.11,-.045-i*.006],.0013,[wire,'#181516']);
+  }
+  bar([.066,.071,-.16],[-.055,.071,-.16],.033,red);
+  for (const x of [.035,-.021]) bar([x,.071,-.16],[x-.009,.071,-.16],.034,chrome);
+  bar([-.018,.109,-.04],[.004,.19,-.04],.004,chrome);
+  instrument(.004,.19,-.04,()=>{
+    const g=ctx.createRadialGradient(-4,-7,1,0,0,13);
+    g.addColorStop(0,'#fffce5');g.addColorStop(.35,'#ddbe7b');g.addColorStop(.75,'#3a2b18');g.addColorStop(1,'#958267');
+    disc(12,g);
+  });
+  bar([.016,.109,-.009],[.045,.239,-.009],.0038,chrome);
+  bar([.036,.198,-.009],[.046,.243,-.009],.005,rubber);
+  bar([.045,.239,-.009],[.046,.244,-.009],.005,chrome);
   function gauge(z,label,value,max) {
-    instrument(.136,.242,z,()=>{
+    instrument(.098,.221,z,()=>{
       ctx.fillStyle='#111216';
       ctx.fillRect(-17,8,34,12);
       disc(18,'#101115');
@@ -436,8 +511,8 @@ function paintCockpit(ctx, carPoint, focal, scale, course, time) {
       ctx.fill();
     });
   }
-  gauge(-.052,'DRIFT',slip,90);
-  gauge(-.012,'STEER',Math.abs(steering)/replayRadians,42);
+  gauge(-.061,'DRIFT',slip,90);
+  gauge(-.021,'STEER',Math.abs(steering)/replayRadians,42);
 
   // Use the measured length, independent of the cosmetic car size slider.
   const kmh = replayScaleKmh(speed * scale / (course.carScale || 1), course.lengthMm);
@@ -510,5 +585,75 @@ function paintCockpit(ctx, carPoint, focal, scale, course, time) {
     hardware(a,.017,.0021,'#ababab',.011);
     hardware(a,.017,.0013,'#16191e',.01);
   }
+  // Each hand follows the rim until the driver lets it slide through the
+  // gloves at large lock. Keep the elbows behind the wheel on the seat side.
+  function grip(side) {
+    const angle=side*1.59+.92*Math.tanh(steer/.92);
+    const position=(r,offset,depth)=>[
+      .078+r*Math.cos(angle+offset)*.25-depth,
+      .21+r*Math.cos(angle+offset),axis+r*Math.sin(angle+offset)
+    ];
+    const palm=position(.072,0,.012);
+    const wrist=position(.081,.25*side,.03);
+    const elbow=[-.084,.074,axis+side*.092];
+    const sleeve=t=>elbow.map((v,i)=>v+(wrist[i]-v)*t);
+    bar(elbow,wrist,.03,rubber,.016);
+    const stripe=t=>{
+      const p=sleeve(t);
+      p[0]-=.015;p[2]+=side*(.021-.009*t);
+      return p;
+    };
+    bar(stripe(0),stripe(.76),.011,red,.008);
+    bar(sleeve(.71),sleeve(.75),.021,ivory,.02);
+    bar(sleeve(.75),sleeve(1.04),.02,rubber,.016);
+    for(const t of [.79,.85,.91]) bar(sleeve(t),sleeve(t+.025),.019,rubber,.018);
+    const blue=['#071529','#0b427c','#147bc4','#0b3976','#061425'];
+    bar(sleeve(.96),palm,.016,blue,.015);
+    // The knuckles lie tangent to the rim, with a folded thumb inside it.
+    const a=carPoint(palm), b=carPoint(position(.072,side*.15,.012)), c=carPoint(position(.083,0,.012));
+    if(Math.min(a[2],b[2],c[2])<.045*scale)return;
+    const [x,y]=screen(a),[u,v]=screen(b),[h,k]=screen(c);
+    ctx.save();
+    ctx.transform((h-x)/11,(k-y)/11,(u-x)/10.8,(v-y)/10.8,x,y);
+    function leather(path,fill) {
+      ctx.beginPath();
+      path();
+      ctx.closePath();
+      ctx.fillStyle=fill;
+      ctx.fill();
+      ctx.strokeStyle='#081220';
+      ctx.lineWidth=.75;
+      ctx.stroke();
+    }
+    const fabric=ctx.createLinearGradient(-15,0,16,0);
+    fabric.addColorStop(0,'#061932');fabric.addColorStop(.36,'#075395');
+    fabric.addColorStop(.72,'#2586c2');fabric.addColorStop(1,'#071d38');
+    leather(()=>{
+      ctx.moveTo(-10,23);ctx.lineTo(-13,-9);
+      ctx.quadraticCurveTo(-9,-22,7,-18);
+      ctx.quadraticCurveTo(19,-15,16,7);
+      ctx.lineTo(15,23);
+    },fabric);
+    for(let i=0;i<4;i++) {
+      const f=-19+i*7;
+      leather(()=>{
+        ctx.moveTo(6,f+2);ctx.quadraticCurveTo(18,f-3,17,f+4);
+        ctx.lineTo(16,f+8);ctx.lineTo(6,f+7);
+      },i===3?'#b5b9b6':'#eeeadd');
+    }
+    leather(()=>{
+      ctx.moveTo(-9,14);ctx.quadraticCurveTo(-17,6,-18,-8);
+      ctx.quadraticCurveTo(-17,-17,-12,-12);ctx.lineTo(-3,3);
+    },'#e2e3de');
+    leather(()=>{
+      ctx.moveTo(-7,-11);ctx.lineTo(5,-15);ctx.lineTo(10,7);
+      ctx.lineTo(4,17);ctx.lineTo(-6,11);
+    },'#111826');
+    ctx.fillStyle='#f4f4e9';
+    for(let i=0;i<3;i++)ctx.fillRect(-3,i*3-6,8-i,1.7);
+    ctx.restore();
+  }
+  grip(-1);
+  grip(1);
   ctx.restore();
 }
