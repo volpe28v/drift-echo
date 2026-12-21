@@ -12,11 +12,12 @@ function setUp({ phone, native }) {
   };
   const listeners = {}, fits = [], calls = [];
   const listen = (type, listener) => { listeners[type] = listener; };
-  const stage = { classList: names() }, button = {}, root = { classList: names() };
+  const stage = { classList: names(), addEventListener: listen,
+    removeEventListener(type, fn) { if (listeners[type] === fn) delete listeners[type]; } }, button = {}, root = { classList: names(), style: { setProperty() {}, removeProperty() {} } };
   const sheet = { documentElement: root, fullscreenElement: null, addEventListener: listen,
     exitFullscreen() { calls.push('exit'); sheet.fullscreenElement = null; return Promise.resolve(); } };
   if (native) stage.requestFullscreen = async () => { calls.push('full'); sheet.fullscreenElement = stage; };
-  const page = { innerWidth: 375, innerHeight: 812, addEventListener: listen,
+  const page = { scrollX: 0, scrollY: 320, scrollTo(pos) { this.restored = pos.top; }, innerWidth: 375, innerHeight: 812, addEventListener: listen,
     matchMedia: () => ({ matches: phone }),
     screen: native ? { orientation: { lock: async way => { calls.push(way); }, unlock: () => calls.push('unlock') } } : {} };
   const create = runInNewContext(source + '\ncreateReplayFullscreen', { setUiText(element, key) { element.text = key; } });
@@ -69,4 +70,20 @@ test('a browser that can go full screen does, asks for the wide way, and closes 
   await button.onclick();
   assert.deepEqual(calls.slice(-2), ['unlock', 'exit']);
   assert.equal(stage.classList.held.size, 0);
+});
+
+test('garage locks gestures except tray scrolling and restores the page on exit', async () => {
+  const { full, page, listeners } = setUp({ phone: true, native: false });
+  await full.enter();
+  page.scrollY = 0;
+  for (const [tray, fingers, expected] of [[false, 1, true], [true, 1, false], [true, 2, true]]) {
+    let blocked = false;
+    listeners.touchmove({ touches: Array(fingers), cancelable: true,
+      target: { closest: selector => tray && selector === '.garageTray' },
+      preventDefault() { blocked = true; } });
+    assert.equal(blocked, expected);
+  }
+  full.leave();
+  assert.equal(listeners.touchmove, undefined);
+  assert.equal(page.restored, 320);
 });

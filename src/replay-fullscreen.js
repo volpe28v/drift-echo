@@ -3,6 +3,13 @@
 function createReplayFullscreen({ stage, button, viewer, page = window, sheet = document }) {
   const { screen } = page;
   let open = false;
+  let scrollX, scrollY;
+
+  function guardGesture(event) {
+    // Allow one-finger scrolling and native inputs inside the settings tray.
+    if (event.touches.length === 1 && event.target.closest?.('.garageTray')) return;
+    if (event.cancelable) event.preventDefault();
+  }
 
   function arrange() {
     if (!open) return;
@@ -14,13 +21,23 @@ function createReplayFullscreen({ stage, button, viewer, page = window, sheet = 
   }
 
   function show(full) {
+    if (open === full) return;
+    if (full) {
+      scrollX = page.scrollX;
+      scrollY = page.scrollY;
+      sheet.documentElement.style.setProperty('--garage-page-top', `${-scrollY}px`);
+      stage.addEventListener('touchmove', guardGesture, { passive: false, capture: true });
+    }
     open = full;
     stage.classList.toggle('replayFull', full);
     sheet.documentElement.classList.toggle('replayFullOpen', full);
     setUiText(button, full ? 'replayFullExit' : 'replayFull');
     if (full) return arrange();
+    stage.removeEventListener('touchmove', guardGesture, true);
+    sheet.documentElement.style.removeProperty('--garage-page-top');
     stage.classList.remove('replayTurned');
     viewer.fit({ full: false, turned: false });
+    page.scrollTo({ left: scrollX, top: scrollY, behavior: 'instant' });
   }
 
   async function enter() {
