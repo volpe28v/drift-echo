@@ -1358,6 +1358,27 @@ function createReplayGarage(course, kind) {
     }
     return bytes;
   }
+  // Contiguous triangle batches retain the original ordering of transparent surfaces.
+  function batches(data) {
+    const result = [], step = 384 * 3 * values;
+    for (let first = 0; first < data.length; first += step) {
+      const end = Math.min(data.length, first + step);
+      let l = Infinity, r = -Infinity, b = Infinity, t = -Infinity, f = Infinity, a = -Infinity;
+      for (let i = first; i < end; i += values) {
+        const x = data[i], y = data[i+1], z = data[i+2];
+        l = Math.min(l,x); r = Math.max(r,x); b = Math.min(b,y); t = Math.max(t,y);
+        f = Math.min(f,z); a = Math.max(a,z);
+      }
+      result.push({start:first/values, end:end/values, x:(l+r)/2, y:(b+t)/2, z:(f+a)/2,
+        radius: Math.hypot(r-l,t-b,a-f)/2 + .002});
+    }
+    return result;
+  }
+  let cameraAt, slopeX, slopeY, radiusX, radiusY;
+  function visible(batch) {
+    const [x,y,z] = cameraAt(batch.x,batch.y,batch.z), r = batch.radius;
+    return z+r >= 0 && Math.abs(x) <= slopeX*z + radiusX*r && Math.abs(y) <= slopeY*z + radiusY*r;
+  }
   const aniso = gl.getExtension('EXT_texture_filter_anisotropic'),
     parts = {};
   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
@@ -1378,7 +1399,7 @@ function createReplayGarage(course, kind) {
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
       if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 8);
     }
-    parts[name] = { buffer, texture, count: data.length / values };
+    parts[name] = { buffer, texture, count: data.length / values, batches: data.length > 2304 * values ? batches(data) : null };
     picture.width = picture.height = 0;
   }
   const attributes = [
@@ -1403,6 +1424,22 @@ function createReplayGarage(course, kind) {
     gl.bindBuffer(gl.ARRAY_BUFFER, part.buffer);
     for (const [location, size, type, normalized, offset] of attributes)
       gl.vertexAttribPointer(location, size, type, normalized, stride, offset);
+    if (part.batches) {
+      const cut = skip ? skip[0]/values : Infinity, resume = skip ? skip[1]/values : Infinity;
+      let start = 0, end = 0;
+      function flush() {
+        if (end <= start) return;
+        if (start < cut) gl.drawArrays(gl.TRIANGLES, start, Math.min(end,cut)-start);
+        if (end > resume) gl.drawArrays(gl.TRIANGLES, Math.max(start,resume), end-Math.max(start,resume));
+      }
+      for (const batch of part.batches) {
+        if (!visible(batch)) continue;
+        if (end !== batch.start) { flush(); start = batch.start; }
+        end = batch.end;
+      }
+      flush();
+      return;
+    }
     if (!skip) return gl.drawArrays(gl.TRIANGLES, 0, part.count);
     const [from, to] = skip.map(place => place / values);
     gl.drawArrays(gl.TRIANGLES, 0, from);
@@ -1420,6 +1457,9 @@ function createReplayGarage(course, kind) {
         canvas.width = width;
         canvas.height = height;
       }
+      cameraAt = camera;
+      slopeX = width/(2*focal); slopeY = height/(2*focal);
+      radiusX = Math.hypot(1,slopeX); radiusY = Math.hypot(1,slopeY);
       const origin = camera(0, 0, 0),
         axes = [camera(1, 0, 0), camera(0, 1, 0), camera(0, 0, 1)].flatMap(axis => [...axis.map((value, i) => value - origin[i]), 0]),
         far = 160;

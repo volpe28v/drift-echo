@@ -2911,6 +2911,11 @@ function mountGarage(){
     const b=node('button',parent,cls,key);
     b.type='button'; b.onclick=run; return b;
   }
+  if (new URLSearchParams(location.search).has('fps')) {
+    const meter=node('output',stage,'');
+    meter.style.cssText='position:absolute;bottom:10px;left:12px;pointer-events:none;color:#fff;background:#111c;padding:5px 9px;border-radius:8px;font:12px monospace';
+    panel.reportFrames=(fps,w,h)=>meter.textContent=fps.toFixed(1)+' fps · '+w+'×'+h;
+  }
   const tray=node('section',stage,'garageTray'), pages={};
   const close=button(tray,'garageClose',null,()=>show(null));
   close.textContent='×';close.setAttribute('aria-label','Close');
@@ -2958,11 +2963,13 @@ function mountGarage(){
   panel.exitGarage=()=>{garageScreen.leave();panel.open=false;replayClock.pause()};
   let timer;
   function enter(){
+    panel.entering=true;
     panel.open=true;panel.ontoggle();
-    if($('replayCanvas').hidden) return;
+    if($('replayCanvas').hidden) {panel.entering=false;return;}
     show(null);
     updateRate();
     garageScreen.enter();
+    panel.entering=false;
     panel.garageAction('walk');
     $('replayCanvas').focus({preventScroll:true});
     tip.hidden=false;clearTimeout(timer);timer=setTimeout(()=>tip.hidden=true,4600);

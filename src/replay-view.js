@@ -233,6 +233,13 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
 
   const breadthScale = Math.max(.92, Math.min(1.1, course.breadth / .43));
   function paintChaser() {
+    // The parked car has no smoke or beams. Skip its entire canvas when it is outside the lens.
+    if (chaser.still) {
+      const [x,y,z] = camera(chaser.x, .2 * carScale, chaser.z);
+      const sx = width/(2*focal), sy = height/(2*focal), r = 1.2 * carScale;
+      if (z+r < near || Math.abs(x) > z*sx+r*Math.hypot(1,sx) ||
+          Math.abs(y) > z*sy+r*Math.hypot(1,sy)) return;
+    }
     const cos = Math.cos(chaser.heading), sin = Math.sin(chaser.heading);
     return car?.paint(ctx, ([along, y, across]) => camera(chaser.x + (cos * along - sin * across * breadthScale) * carScale, y * carScale,
       chaser.z + (sin * along + cos * across * breadthScale) * carScale), {

@@ -81,18 +81,40 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     return isPlaying() && (now - paintedAt < 28 || (isShownFresh(performance.now()) && shown.painted));
   }
 
+  // The preview has a separate pixel budget. drawTo uses the export canvas unchanged.
+  const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
+  const limits = coarse ? [672,800,960] : [800,960,1120,1280];
+  let level = limits.length-1, started = 0, frames = 0, good = 0, lastDraw = 0;
+  function sample(now) {
+    if (!stage.full) return;
+    if (!started || now-lastDraw > 1500) { started=now; frames=good=0; }
+    lastDraw=now;
+    frames++;
+    const elapsed=now-started;
+    if (elapsed < 1100) return;
+    const fps=(frames-1)*1000/elapsed;
+    panel.reportFrames?.(fps, canvas.width, canvas.height);
+    const old=level;
+    if (fps < 25 && level>0) { level--; good=0; }
+    else if (fps >= 29 && level<limits.length-1) {
+      if (++good>=6) { level++; good=0; }
+    } else good=0;
+    frames=1; started=now;
+    if (old!==level) fitCanvas(false);
+  }
   // Draw no more pixels than the page can show. Beyond two per point the difference is lost in the motion.
-  function fitCanvas() {
+  function fitCanvas(redraw = true) {
     const visible = canvas.clientWidth;
     if (!visible) return;
-    const width = Math.min(1280, Math.max(480, Math.ceil(visible * Math.min(2, devicePixelRatio || 1) / 16) * 16));
+    const width = Math.min(limits[level], Math.max(480, Math.ceil(visible * Math.min(2, devicePixelRatio || 1) / 16) * 16));
     // Filling the screen, the picture takes the shape of the screen.
     const shape = stage.full && canvas.clientHeight ? Math.max(.3, Math.min(1, canvas.clientHeight / visible)) : 9 / 16;
     const height = Math.round(width * shape);
     if (canvas.width === width && canvas.height === height) return;
     canvas.width = width;
     canvas.height = height;
-    paint(true);
+    renderedAt = undefined;
+    if (redraw) paint(true);
   }
 
   // Where a touch lies on the picture, and how far it moved along it, also while the picture is shown on its side.
@@ -331,7 +353,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   }
 
   function paint(force = false) {
-    if (!panel.open || !course || !context) return;
+    if (!panel.open || !course || !context || panel.entering) return;
     const time = shownTime();
     seek.value = String(time);
     const label = formatTimelineTime(time);
@@ -340,6 +362,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     const trackTime = Math.max(0, Math.min(course.duration, time - driveStart()));
     const visibleCourse = headingMode === 'before' ? { ...course, points: course.before } : course;
     if (!force && renderedAt === trackTime) return;
+    if (stage.full && (isPlaying() || stick || keys.size || destination || returning || pointer?.moved)) sample(performance.now());
     renderedAt = trackTime;
     if (shown) shown.painted = true;
     const inside = draw(context, visibleCourse, trackTime);
@@ -371,7 +394,10 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   // Dragging reports faster than the video moves on, so leave the drawing to the next picture while it plays.
   function refresh() {
     if (isPlaying()) renderedAt = undefined;
-    else paint(true);
+    else if (stage.full && pointer && panel.updateGarage) {
+      renderedAt = undefined;
+      if (frame === undefined) frame = requestAnimationFrame(tick);
+    } else paint(true);
   }
 
   function stopDrawing() {
@@ -405,7 +431,8 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   }
 
   function tick(now) {
-    if (isWaitingForVideo(now)) {
+    const input = (pointer?.moved && renderedAt === undefined) || stick || keys.size || destination || returning || isDroneMoving();
+    if ((!input || now-paintedAt < 14) && isWaitingForVideo(now)) {
       frame = requestAnimationFrame(tick);
       return;
     }
@@ -433,6 +460,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     const moving = playing || returning || (isWalking() && (destination || walkingPush().some(Boolean))) || isDroneMoving();
     if (moving && frame === undefined) frame = requestAnimationFrame(tick);
     if (!moving) {
+      started=0;
       stopDrawing();
       steppedAt = undefined;
     }
@@ -502,7 +530,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       drone.yaw += dx;
       drone.pitch = Math.max(.15, Math.min(1.45, drone.pitch + dy));
       refresh();
-      sync();
+      if (frame === undefined) sync();
       return;
     }
     if (isSeated()) {
@@ -593,11 +621,12 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       // The replay's sound has nothing to show for it once the picture is put away.
       video.pause();
       stopDrawing();
+      started=0;
       sound?.(false);
       pointer = undefined;
       return;
     }
-    if (!loadCourse) return;
+    if (!loadCourse || (panel.updateGarage && stage.full && course && !panel.entering)) return;
     if (course === undefined) course = loadCourse();
     context ??= canvas.getContext('2d');
     const available = Boolean(course && context);
@@ -729,7 +758,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       const dx = alongX / 34, dy = alongY / 34, size = Math.max(1, Math.hypot(dx, dy));
       stick.dx = dx / size;
       stick.dy = dy / size;
-      sync();
+      if (frame === undefined) sync();
       return;
     }
     if (pointer?.id !== event.pointerId) return;
