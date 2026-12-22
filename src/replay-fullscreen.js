@@ -7,7 +7,7 @@ function createReplayFullscreen({ stage, button, viewer, page = window, sheet = 
 
   function guardGesture(event) {
     // Keep tray scrolling and slight finger movement on buttons native.
-    if (event.touches.length === 1 && event.target.closest?.('.garageTray, .gFloat, .garageSetup')) return;
+    if (event.touches.length === 1 && event.target.closest?.('.garageTray, .gFloat, .garageSetup, .shiftEditor')) return;
     if (event.cancelable) event.preventDefault();
   }
 

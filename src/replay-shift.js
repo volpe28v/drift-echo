@@ -63,3 +63,33 @@ function replayShiftCamera(course, time, width, height, shift, size) {
   };
   return { ...view, camera };
 }
+
+// Only cut away while fully in 3D. The approach and return always use the
+// original calibrated camera. Divide the middle third into three equal shots.
+function replayShiftShot(course, time) {
+  const start = Math.max(0, course.points[0].t);
+  const span = Math.min(course.duration, course.points.at(-1).t) - start;
+  const progress = (time - start) / span;
+  if (!(progress >= .33 && progress <= .67)) return -1;
+  return Math.min(2, Math.floor((progress - .33) * 3 / .34));
+}
+
+function replayShiftShotTime(course, index) {
+  const start = Math.max(0, course.points[0].t);
+  const span = Math.min(course.duration, course.points.at(-1).t) - start;
+  return start + span * (.33 + (index + .5) * .34 / 3);
+}
+
+// At a dissolve the filmed and synthetic cars share one smoke pass. Drawing
+// after the blend keeps the same clouds alive even on a completely real frame.
+function paintShiftSmoke(ctx, course, car, puffs, time, scale) {
+  const { width, height } = ctx.canvas;
+  const camera = replaySourceCamera(course, width, height);
+  const visible = replaySmokeAt(puffs, time, camera, scale);
+  if (!visible.length) return;
+  const pose = replayPoseAt(course, time);
+  car.paint(ctx, ([x,y,z]) => camera(pose.x + x*scale, y*scale, pose.z + z*scale), {
+    hidden: true, heading: pose.heading, smoke: visible, light: [1,1,1], lit: false,
+    focal: groundFocalLength(width, height), near: .12, reach: 34,
+  });
+}

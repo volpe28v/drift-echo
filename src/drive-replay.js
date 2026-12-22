@@ -8,7 +8,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     starting = undefined;
     previous?.cancel();
   }
-  let bodyPaint, shiftBackdrop;
+  let bodyPaint, shiftBackdrop, shiftSmoke;
   const views = { drone: droneButton, onboard, orbit: orbitButton, watch: watchButton };
   const spotButtons = { broadcast: broadcastSpot, sofa: sofaSpot, walk: walkSpot };
   const seatButtons = { onboard: driverSeat, road: roadSeat, wheel: wheelSeat, rear: rearSeat, tandem: tandemSeat };
@@ -924,24 +924,56 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
 
   return {
     get duration() { return course?.duration ?? 0; },
-    drawShiftTo(target, time, original) {
+    shiftTime(index) { return replayShiftShotTime(course, index); },
+    shiftShot(time) { return replayShiftShot(course, time); },
+    drawShiftTo(target, time, original, options = {}) {
       if (!course || !original) return null;
-      const shift = replayShiftAt(course, time);
       const { width, height } = target.canvas;
-      if (shift.mix && !replayPoseAt(course, time).gap) {
-        drawDriveReplay(target, bodyPaint ? { ...course, paint: bodyPaint } : course, time, 'shift', {
-          shift, floor, car, smoke: shift.lift ? smoke : null, carScale: Number(carSize.value)/100,
-          backdrop: background?.p ? (shiftBackdrop ??= createReplayBackdrop(background)) : null,
-          lights: false, flown: true,
-        });
-      } else shift.mix = 0;
+      const shift = replayShiftAt(course, time);
+      const pose = replayPoseAt(course, time);
+      const scale = options.scale ?? Number(carSize.value) / 100;
+      const puffs = options.compare || options.smoke === false ? null :
+        (shiftSmoke ??= smoke && !smokeSettings?.dust ? smoke : createReplaySmoke(course, {
+          amount: smokeSettings?.amount || 1, startAngle: smokeSettings?.startAngle ?? 14, dust: false,
+        }));
+      if (options.compare) Object.assign(shift, { mix: .5, lift: 0, orbit: 0 });
+      if (pose.gap) shift.mix = 0;
+      if (shift.mix) {
+        const shot = options.cameras?.[replayShiftShot(course, time)];
+        let placed;
+        if (!options.compare && shot === 'monitor') {
+          placed = replayBroadcastAt(course, shots ??= planReplayShots(course), time, roomNow());
+        } else if (!options.compare && (shot === 'drone' || shot === 'chase')) {
+          placed = replayDroneAt(course, time, roomNow(), {
+            yaw: -.85, pitch: 1.06, distance: 5.4, chase: shot === 'chase' ? 1 : 0,
+          });
+        }
+        drawDriveReplay(target, bodyPaint ? { ...course, paint: bodyPaint } : course, time,
+          placed ? placed.view ?? 'placed' : 'shift', {
+            shift: placed ? null : shift, orbit: placed, floor, car, carScale: scale,
+            smoke: shift.mix === 1 ? puffs : null, lights: false, flown: true,
+            backdrop: placed ? backdrop : background?.p ? (shiftBackdrop ??= createReplayBackdrop(background)) : null,
+          });
+      }
       if (shift.mix < 1) {
         target.save();
         target.globalAlpha = 1 - shift.mix;
         target.drawImage(original, 0, 0, width, height);
         target.restore();
+        if (car && puffs) paintShiftSmoke(target, course, car, puffs, time, scale);
       }
-      return { inside: false };
+      // Crop the already-composited image so both outlines magnify identically.
+      if (options.compare && !pose.gap) {
+        const camera = replaySourceCamera(course, width, height);
+        const [x,y,z] = camera(pose.x, 0, pose.z);
+        const focal = groundFocalLength(width, height);
+        const zoom = Math.min(3, Math.max(1, .52 * Math.min(width,height) * z / focal));
+        const w = width/zoom, h = height/zoom;
+        const left = Math.max(0, Math.min(width-w, (width-w)/2 + x*focal/z));
+        const top = Math.max(0, Math.min(height-h, (height-h)/2 - y*focal/z));
+        if (zoom > 1) target.drawImage(target.canvas, left, top, w, h, 0, 0, width, height);
+      }
+      return { inside: false, gap: pose.gap };
     },
     // Export the current view without altering the garage camera.
     drawTo(target, trackTime) {
@@ -967,7 +999,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       readLivery = loadLivery;
       livery = undefined;
       setUiText(realColorStatus, '');
-      shiftBackdrop = undefined;
+      shiftBackdrop = shiftSmoke = undefined;
       background = sourceBackground;
       loadCourse = load;
       course = orbit = renderedAt = shots = walk = drone = standing = prompt = undefined;

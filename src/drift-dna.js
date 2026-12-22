@@ -110,7 +110,7 @@ async function makeReplayVideo(shift = false) {
         if (done || !source) throw new Error('Missing source frame');
       }
       const drawn = replayVideoSource === original && (shift
-        ? driveReplayViewer.drawShiftTo(ctx, index / rate, source)
+        ? driveReplayViewer.drawShiftTo(ctx, index / rate, source, shift)
         : driveReplayViewer.drawTo(ctx, index / rate));
       if (!drawn) throw new Error('The replay was closed');
       inside.push(drawn.inside);
@@ -147,7 +147,7 @@ async function makeReplayVideo(shift = false) {
   }
 }
 $('replayMake').onclick = () => makeReplayVideo();
-$('replayShift').onclick = () => makeReplayVideo(true);
+
 $('replaySave').onclick = async () => {
   if (!replayVideo) return;
   const file = new File([replayVideo], replayFilename, { type: 'video/mp4' }), data = { files: [file] };
@@ -1449,6 +1449,7 @@ function applyEditEffects(effects) {
 }
 $('png').onclick=()=>{let c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;let z=c.getContext('2d');z.drawImage(v,0,0);paintAfterimages(z,v.currentTime);download(new Promise(r=>c.toBlob(r,'image/png')),'drift-afterimage.png')};
 function resetOutput() {
+  $('driveReplay').dismissShift?.();
   driveReplayViewer.setCourse(null);
   replayClock.pause();
   replayClock.removeAttribute('src');
@@ -3150,6 +3151,23 @@ function mountGarage(){
   };
   node('strong',pages.save,'','garageSave');
   pages.save.append(panel.querySelector('.replaySaving'),$('replaySaveStatus'));
+  const editor = createShiftEditor({
+    stage, node, button, viewer: driveReplayViewer, sizeInput: $('replayCarSize'),
+    close(resume) {
+      if (!panel.open) return;
+      show('save');
+      $('replayShift').focus({ preventScroll:true });
+      if (resume) replayClock.play().catch(() => {});
+    },
+    exportMovie: settings => makeReplayVideo(settings),
+  });
+  $('replayShift').onclick = () => {
+    const playing = !replayClock.paused;
+    replayClock.pause();
+    show(null);
+    editor.open(replayClockUrl, outputSourceStart, playing);
+  };
+  panel.dismissShift = editor.dismiss;
   node('strong',pages.time,'','garageTime');
   pages.time.append(panel.querySelector('.driveReplayTransport'));
   for(const rate of [.25,.5,1,2]){
@@ -3199,7 +3217,7 @@ function mountGarage(){
   summary.onclick=e=>{e.preventDefault();if(panel.open)panel.exitGarage();else enter()};
   new MutationObserver(()=>{if(panel.open&&!garageScreen.open)panel.open=false}).observe(stage,{attributes:true,attributeFilter:['class']});
   stage.addEventListener('pointerdown',e=>{tip.hidden=true;if(active&&!tray.contains(e.target)){show(null);e.stopPropagation()}},true);
-  panel.addEventListener('toggle',()=>{if(!panel.open){cancelSetup();if(garageScreen.open)garageScreen.leave()}});
+  panel.addEventListener('toggle',()=>{if(!panel.open){editor.dismiss();cancelSetup();if(garageScreen.open)garageScreen.leave()}});
 }
 if(typeof MutationObserver==="function") mountGarage();
 })();

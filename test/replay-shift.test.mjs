@@ -43,3 +43,29 @@ test('resizing the export does not move the filmed center or corners', () => {
     }
   }
 });
+
+const editor = runInNewContext(readPageScripts('perspective.js','replay-course.js','replay-shift.js','replay-smoke.js') +
+  '\n({replayShiftShot,replayShiftShotTime,replayShiftAt,paintShiftSmoke})');
+
+test('each camera shortcut selects its own shot and never overrides a dissolve', () => {
+  for (const i of [0,1,2]) {
+    const t=editor.replayShiftShotTime(course,i);
+    assert.equal(editor.replayShiftShot(course,t),i);
+  }
+  for(let i=0;i<=300;i++) {
+    const at=i/30, index=editor.replayShiftShot(course,at);
+    if(index>=0) assert.equal(editor.replayShiftAt(course,at).mix,1);
+    if(editor.replayShiftAt(course,at).lift<1) assert.equal(index,-1);
+  }
+});
+
+test('filmed footage draws a smoke-only pass at the source camera and skips expired clouds', () => {
+  const draws=[];
+  const car={paint(ctx,project,params){draws.push(params)}};
+  const puffs=[{x:0,z:0,t:.9,offsetX:0,offsetZ:0,vx:0,vz:0,life:1,size:.1,growth:.3,rise:.2,alpha:.8}];
+  for (const t of [0,1,2]) editor.paintShiftSmoke({canvas:{width:640,height:360}},course,car,puffs,t,1);
+  assert.equal(draws.length,1);
+  assert.equal(draws[0].hidden,true);
+  assert.equal(draws[0].smoke.length,1);
+  assert.equal(draws[0].smoke[0].x,0);
+});
