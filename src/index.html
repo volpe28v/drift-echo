@@ -186,8 +186,54 @@
   </div></div>
 </div>
 <pre id="workTiming" class="workTiming" hidden></pre>
+</div>
+<div class="controlSheet">
+  <h2 id="outputHeading" data-i18n="videoReady">完成動画</h2>
+  <div id="outputPreviewStatus" class="status" role="status"></div>
+<div class="row saveActions">
+  <button id="webm" type="button" class="primary" disabled data-i18n="save">動画を保存</button>
 <details id="driveReplay" class="driveReplay toolDetails" hidden>
-  <summary data-i18n="replayTitle">3Dリプレイ</summary>
+  <summary class="garageEntry">
+    <svg class="garageDoor" aria-hidden="true" viewBox="0 0 150 84" preserveAspectRatio="xMidYMid slice">
+      <defs>
+        <linearGradient id="bayWall" x2="0" y2="1">
+          <stop stop-color="#13171b"/><stop offset=".64" stop-color="#ffa94d"/><stop offset="1" stop-color="#372626"/>
+        </linearGradient>
+        <linearGradient id="bayFloor" x2="0" y2="1">
+          <stop stop-color="#b76435"/><stop offset="1" stop-color="#101419"/>
+        </linearGradient>
+        <linearGradient id="bayFade">
+          <stop stop-color="#101419" stop-opacity="0"/><stop offset="1" stop-color="#101419"/>
+        </linearGradient>
+        <pattern id="slats" width="6" height="6" patternUnits="userSpaceOnUse">
+          <path fill="#2c3238" d="M0 0h6v6H0z"/><path stroke="#13171b" d="M0 5H6"/>
+        </pattern>
+      </defs>
+      <path fill="url(#bayWall)" d="M10 0h123v64H10z"/>
+      <path fill="url(#bayFloor)" d="M10 61h123l24 23H-12z"/>
+      <path stroke="#ffda8b" stroke-width="2" d="M17 33v26m107-26v26M39 29h63"/>
+      <path fill="#0b0e12" d="M0 0h14v63L0 70zm129 0h21v71l-21-8z"/>
+      <path stroke="#f6b454" d="M29 62 5 84m106-22 25 22"/>
+      <ellipse fill="#160e11" cx="70" cy="64" rx="48" ry="4"/>
+      <path fill="#101319" stroke="#fdb65a" d="M29 62v-12l4-5 10-2 8-9q18-4 38 0l9 9 10 2 4 5v12Z"/>
+      <path fill="#5b4434" d="m49 43 6-8q16-2 31 0l7 8z"/>
+      <path stroke="#0a0e12" stroke-width="3" d="M33 40h74m-62 0v6m51-6v6"/>
+      <path fill="#040609" d="M32 54h77v11H32z"/>
+      <path stroke="#d52c19" stroke-width="6" d="M35 51h21m28 0h21"/>
+      <path stroke="#ffac83" stroke-width="2" d="M35 50h21m28 0h21"/>
+      <path fill="#ff4121" opacity=".35" d="M37 66h17l-5 16H18zm50 0h16l20 16H92z"/>
+      <path fill="#8e9497" d="M63 54h14v5H63z"/>
+      <g class="garageShutter">
+        <path fill="url(#slats)" d="M13 -16h117v40H13z"/>
+        <path stroke="#121519" stroke-width="3" d="M13 24h117"/>
+      </g>
+      <path fill="url(#bayFade)" d="M119 0h31v84h-31z"/>
+    </svg>
+    <span class="garageLabel"><small>3D REPLAY</small><span data-i18n="replayTitle">ガレージへ</span></span>
+    <svg class="garageArrow" aria-hidden="true" viewBox="0 0 28 24">
+      <path stroke="currentColor" fill="none" stroke-width="2" d="M1 12h24M16 3l9 9-9 9"/>
+    </svg>
+  </summary>
   <audio id="replayClock" preload="auto"></audio>
   <div class="driveReplayBody">
     <div class="row driveReplayViews" role="group" aria-label="カメラ視点" data-i18n-aria-label="replayViews">
@@ -245,12 +291,6 @@
     <p id="replayStatus" class="status" role="status"></p>
   </div>
 </details>
-</div>
-<div class="controlSheet">
-  <h2 id="outputHeading" data-i18n="videoReady">完成動画</h2>
-  <div id="outputPreviewStatus" class="status" role="status"></div>
-<div class="row saveActions">
-  <button id="webm" type="button" class="primary" disabled data-i18n="save">動画を保存</button>
   <button id="adjustOutput" type="button" hidden data-i18n="readjust">設定を調整して作り直す</button>
   <span hidden><button id="csv" disabled>CSV</button><button id="png" disabled>PNG</button></span>
 </div>
