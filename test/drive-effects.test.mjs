@@ -31,7 +31,7 @@ const editHistorySource = readFileSync(new URL('../src/edit-history.js', import.
 const appSource = readFileSync(new URL('../src/drift-dna.js', import.meta.url), 'utf8');
 
 function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSource, mockEditHistory, onCanvasDraw,
-  navigator = {}, localStorage, address = '?3d' } = {}) {
+  navigator = {}, localStorage, address = '?3d', clock = { performance, setTimeout } } = {}) {
   const video = {
     videoWidth: width, videoHeight: height, duration: 20, currentTime: 0, ended: false,
     addEventListener() {}, pause() {},
@@ -191,7 +191,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
       constructor(data, width, height) { Object.assign(this, { data, width, height }); }
     },
     devicePixelRatio: 1, console: { ...console, warn, error: warn },
-    MediaRecorder: Recorder, Blob, File, navigator, performance, setTimeout, clearTimeout, AbortController, mockVideoSource, mockEditHistory,
+    MediaRecorder: Recorder, Blob, File, navigator, ...clock, clearTimeout, AbortController, mockVideoSource, mockEditHistory,
     URL: {
       createObjectURL(blob) {
         const url = `blob:video-${nextVideoUrl++}`;
@@ -2985,6 +2985,26 @@ test('drawing catches up with the video after a slow frame without rushing', asy
   // The last frame is back on the clock of the video, and no frame was hurried past.
   assert.ok(Math.abs(starts.at(-1) - 11 * 50) < 25, `last frame at ${starts.at(-1)}`);
   for (let i = 1; i < starts.length; i++) assert.ok(starts[i] - starts[i - 1] >= 25);
+});
+
+test('direct 3D preview runs at 1x and never races to recover a slow frame', async () => {
+  let now = 0;
+  const clock = {
+    performance: { now: () => now },
+    setTimeout(callback, delay) { now += delay; callback(); },
+  };
+  const pace = createApp({ clock }).createFramePacer(30, { catchUp: false });
+  await pace();
+  for (let frame = 1; frame <= 120; frame++) {
+    now += 5; // Fast render and encode.
+    await pace();
+    assert.ok(Math.abs(now - frame * 1000 / 30) < .001);
+  }
+  now += 150;
+  await pace();
+  const late = now;
+  await pace();
+  assert.ok(Math.abs(now - late - 1000 / 30) < .001);
 });
 
 test('the live preview can follow every drawn frame', () => {

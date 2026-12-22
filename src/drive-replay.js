@@ -935,7 +935,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       if (!car || !course.duration) return false;
       // The direct effect has its own defaults. Leave garage paint and size untouched.
       const model = carModel();
-      const scale = fitShiftScale(course, selection, model);
+      const scale = fitShiftScale(course, selection, model) * .95;
       car.setLivery(await readLivery(model));
       return { scale, cameras: ['monitor', 'monitor', 'monitor'] };
     },

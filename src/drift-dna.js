@@ -101,6 +101,8 @@ async function makeReplayVideo(shift = false, previewCanvas = null) {
     if (!session) throw new Error('This browser cannot encode the video');
     const ctx = canvas.getContext('2d'), frames = Math.max(1, Math.ceil(length * rate - .000001));
     if (shift) iterator = session.frames(frames);
+    // Only the main editor displays the encoder canvas. Keep garage exports unpaced.
+    const pacePreview = previewCanvas && createFramePacer(rate, { catchUp: false });
     const inside = [];
     let shownPercent = -1;
     for (let index = 0; index < frames; index++) {
@@ -109,6 +111,7 @@ async function makeReplayVideo(shift = false, previewCanvas = null) {
         source = value?.canvas ?? source;
         if (done || !source) throw new Error('Missing source frame');
       }
+      if (pacePreview) await pacePreview();
       const drawn = replayVideoSource === original && (shift
         ? driveReplayViewer.drawShiftTo(ctx, index / rate, source, shift)
         : driveReplayViewer.drawTo(ctx, index / rate));
@@ -2051,13 +2054,13 @@ async function completeVideoExport(originalFile, driveStart, sourceStart = 0, cu
 }
 
 // Draw at the speed of the video so that effects can be switched at the right moment.
-function createFramePacer(rate) {
+function createFramePacer(rate, { catchUp = true } = {}) {
   const interval = 1000 / rate;
   let due, startedAt = -Infinity;
   return async () => {
     const now = performance.now();
-    // Make up for slow frames a little at a time, and let go of a long pause instead of rushing through it.
-    if (due === undefined || now - due > 500) due = now;
+    // A late 3D frame starts a new interval, so slow shots never cause a burst afterwards.
+    if (due === undefined || now - due > (catchUp ? 500 : 0)) due = now;
     const next = Math.max(due, startedAt + interval * .6);
     if (next > now) await new Promise(resolve => setTimeout(resolve, next - now));
     startedAt = performance.now();
