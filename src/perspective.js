@@ -61,6 +61,10 @@ function createGroundProjection(corners, ratio, eye = null) {
       point.y = (inv[3] * x + inv[4] * y + inv[5]) * groundHeight / w;
       return point;
     },
+    imagePlane(x, y) {
+      const u = x / groundWidth, v = y / groundHeight;
+      return [j*u + k*v + l, n*u + o*v + p, g*u + h*v + 1];
+    },
     toImage(x, y) {
       const u = x / groundWidth, v = y / groundHeight;
       const w = g * u + h * v + 1;

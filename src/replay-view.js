@@ -134,10 +134,10 @@ function aimedReplayCamera(pose, eyeX, eyeHeight, eyeZ, yaw, pitch, tilt, focal)
 // `chased` adds the second car that follows the first. Otherwise it stands where it is `parked`.
 // `flown` leaves the garage's drone out of the picture, because the view is the drone's.
 function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, car = null, smoke = null, look = null, backdrop = null,
-  exposures = [0], lights = false, chased = false, parked = null, flown = false } = {}) {
+  shift = null, exposures = [0], lights = false, chased = false, parked = null, flown = false } = {}) {
   const { width, height } = ctx.canvas;
   const near = .12, reach = 34;
-  const cameraAt = moment => replayCameraAt(course, moment, view, orbit, carScale, look, width, height);
+  const cameraAt = moment => shift ? replayShiftCamera(course, moment, width, height, shift, carScale) : replayCameraAt(course, moment, view, orbit, carScale, look, width, height);
   const { camera, pose, eyeX, eyeHeight, eyeZ, yaw, tilt, tiltCos, tiltSin, pitch, focal, rider } = cameraAt(time);
   // The car that chases: the one the view rides in, or a second car to watch from outside.
   const chaser = rider ?? (chased ? replayChaserAt(course, time, carScale) : parked ? { ...parked, at: course.points[0].t, still: true } : null);

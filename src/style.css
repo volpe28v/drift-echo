@@ -517,7 +517,9 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 .replayStage.replayFull canvas, .replayStage.replayFull .gFloat { touch-action: none; }
 .replayStage.replayFull .garageTray { overscroll-behavior: contain; }
 .replaySaving { margin-top: 12px; gap: 8px; }
-.replaySaving button { flex: 1 1 auto; }
+.replaySaving { flex-direction: column; align-items: stretch; }
+#replayStage .garageTray #replayShift { border-color: #ffca7699; color: #ffda9c; background: #ffca7614; }
+#replayStage .garageTray .replaySaving button:disabled { opacity: .48; }
 .replayStage.replayFull {
   position: fixed;
   inset: 0;

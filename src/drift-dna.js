@@ -72,33 +72,46 @@ let replayVideo = null, replayVideoSource = null, outputSourceStart = 0;
 function forgetReplayVideo() {
   replayVideo = replayVideoSource = null;
   $('replaySave').hidden = true;
-  $('replayMake').disabled = false;
+  $('replayMake').disabled = $('replayShift').disabled = false;
   setUiText($('replaySaveStatus'), '');
 }
 
 // The view, the car and the garage as they are shown now, from the start of the drive to its end, with the video's sound.
 // The motor comes close wherever the view rides in the car.
-async function makeReplayVideo() {
+async function makeReplayVideo(shift = false) {
   const make = $('replayMake'), status = $('replaySaveStatus');
   const original = activeEdit?.file ?? $('file').files[0], rate = 30, length = driveReplayViewer.duration;
   if (make.disabled || !original || !length) return;
   forgetReplayVideo();
   replayVideoSource = original;
-  make.disabled = true;
+  make.disabled = $('replayShift').disabled = true;
   outputVideo.pause();
   replayClock.pause();
   const canvas = document.createElement('canvas');
-  canvas.width = 1280;
-  canvas.height = 720;
-  let session;
+  const ratio = shift && v.videoWidth && v.videoHeight ? v.videoWidth / v.videoHeight : 16 / 9;
+  const longEdge = Math.max(ratio, 1/ratio);
+  const shortSide = Math.min(720, 2 * Math.round(640 / longEdge));
+  const longSide = Math.min(1280, 2 * Math.round(shortSide * longEdge / 2));
+  canvas.width = ratio >= 1 ? longSide : shortSide;
+  canvas.height = ratio >= 1 ? shortSide : longSide;
+  let session, iterator, source;
   try {
-    session = await DriftAudio.openCanvasExport(canvas, rate);
+    session = shift ? await DriftAudio.openFrameExport(original, canvas, rate, 8000000)
+      : await DriftAudio.openCanvasExport(canvas, rate);
     if (!session) throw new Error('This browser cannot encode the video');
     const ctx = canvas.getContext('2d'), frames = Math.max(1, Math.ceil(length * rate - .000001));
+    if (shift) iterator = session.frames(frames);
     const inside = [];
     let shownPercent = -1;
     for (let index = 0; index < frames; index++) {
-      const drawn = replayVideoSource === original && driveReplayViewer.drawTo(ctx, index / rate);
+      if (iterator) {
+        const { value, done } = await iterator.next();
+        source = value?.canvas ?? source;
+        if (done || !source) throw new Error('Missing source frame');
+      }
+      const drawn = replayVideoSource === original && (shift
+        ? driveReplayViewer.drawShiftTo(ctx, index / rate, source)
+        : driveReplayViewer.drawTo(ctx, index / rate));
       if (!drawn) throw new Error('The replay was closed');
       inside.push(drawn.inside);
       await session.addFrame(index);
@@ -112,7 +125,7 @@ async function makeReplayVideo() {
     let video = await session.finish(), message = 'replayMade';
     try {
       video = await DriftAudio.addOriginalAudio(
-        video, original, 0, length, outputSourceStart, replayCabinCuts(inside, rate)) ?? video;
+        video, original, 0, length, shift ? session.sourceStart : outputSourceStart, replayCabinCuts(inside, rate)) ?? video;
     } catch (error) {
       console.warn('Sound could not be added to the 3D video:', error);
       message = 'replayMadeSilent';
@@ -122,16 +135,19 @@ async function makeReplayVideo() {
     $('replaySave').hidden = false;
     setUiText(status, message);
   } catch (error) {
-    await session?.close().catch(() => {});
     if (replayVideoSource !== original) return;
     console.warn('The 3D video could not be made:', error);
-    setUiText(status, 'replayMakeFailed');
+    setUiText(status, shift ? 'replayShiftFailed' : 'replayMakeFailed');
   } finally {
+    await iterator?.return().catch(() => {});
+    await session?.close().catch(() => {});
+    if (source) releaseCanvas(source);
     releaseCanvas(canvas);
-    if (replayVideoSource === original) make.disabled = false;
+    if (replayVideoSource === original) make.disabled = $('replayShift').disabled = false;
   }
 }
-$('replayMake').onclick = makeReplayVideo;
+$('replayMake').onclick = () => makeReplayVideo();
+$('replayShift').onclick = () => makeReplayVideo(true);
 $('replaySave').onclick = async () => {
   if (!replayVideo) return;
   const file = new File([replayVideo], replayFilename, { type: 'video/mp4' }), data = { files: [file] };

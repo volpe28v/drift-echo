@@ -8,7 +8,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     starting = undefined;
     previous?.cancel();
   }
-  let bodyPaint;
+  let bodyPaint, shiftBackdrop;
   const views = { drone: droneButton, onboard, orbit: orbitButton, watch: watchButton };
   const spotButtons = { broadcast: broadcastSpot, sofa: sofaSpot, walk: walkSpot };
   const seatButtons = { onboard: driverSeat, road: roadSeat, wheel: wheelSeat, rear: rearSeat, tandem: tandemSeat };
@@ -924,8 +924,26 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
 
   return {
     get duration() { return course?.duration ?? 0; },
-    // Draws a moment of the drive, as it is shown now, onto another canvas to make a video of it.
-    // Null without a drive, or else whether the moment is seen from a camera on the car.
+    drawShiftTo(target, time, original) {
+      if (!course || !original) return null;
+      const shift = replayShiftAt(course, time);
+      const { width, height } = target.canvas;
+      if (shift.mix && !replayPoseAt(course, time).gap) {
+        drawDriveReplay(target, bodyPaint ? { ...course, paint: bodyPaint } : course, time, 'shift', {
+          shift, floor, car, smoke: shift.lift ? smoke : null, carScale: Number(carSize.value)/100,
+          backdrop: background?.p ? (shiftBackdrop ??= createReplayBackdrop(background)) : null,
+          lights: false, flown: true,
+        });
+      } else shift.mix = 0;
+      if (shift.mix < 1) {
+        target.save();
+        target.globalAlpha = 1 - shift.mix;
+        target.drawImage(original, 0, 0, width, height);
+        target.restore();
+      }
+      return { inside: false };
+    },
+    // Export the current view without altering the garage camera.
     drawTo(target, trackTime) {
       if (!course) return null;
       return { inside: draw(target, headingMode === 'before' ? { ...course, points: course.before } : course,
@@ -949,6 +967,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       readLivery = loadLivery;
       livery = undefined;
       setUiText(realColorStatus, '');
+      shiftBackdrop = undefined;
       background = sourceBackground;
       loadCourse = load;
       course = orbit = renderedAt = shots = walk = drone = standing = prompt = undefined;

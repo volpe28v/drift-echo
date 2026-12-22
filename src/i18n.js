@@ -142,6 +142,8 @@ const uiStrings = {
   replayPlay: ["再生", "Play"],
   replayPause: ["一時停止", "Pause"],
   replayFull: ["全画面", "Full screen"],
+  replayShift: ["実写 → 3D → 実写で動画を作る", "Make a video · Original → 3D → Original"],
+  replayShiftFailed: ["実写との合成ができませんでした。MP4またはMOVの元動画と対応ブラウザが必要です。", "Could not combine the footage. Use an MP4 or MOV source and a supported browser."],
   replayMake: ["この視点で動画を作る", "Make a video of this view"],
   replayMaking: ["3D動画を作成中 {0}%", "Making the 3D video {0}%"],
   replayMade: ["3D動画ができました。", "The 3D video is ready."],

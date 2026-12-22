@@ -163,9 +163,8 @@ export async function openCanvasExport(canvas, rate) {
   };
 }
 
-export async function openFrameExport(original, canvas, rate) {
+export async function openFrameExport(original, canvas, rate, bitrate = 16000000) {
   const { width, height } = canvas;
-  const bitrate = 16000000;
   const latencyMode = 'quality';
   if (!await canEncodeVideo('avc', { width, height, bitrate, frameRate: rate, latencyMode })) return null;
   const input = new Input({ source: new BlobSource(original), formats: [MP4, QTFF] });
