@@ -23,7 +23,7 @@ const driftAnalysisSource = readFileSync(new URL('../src/drift-analysis.js', imp
 const carRotationSource = readFileSync(new URL('../src/car-rotation.js', import.meta.url), 'utf8');
 const i18nSource = readFileSync(new URL('../src/i18n.js', import.meta.url), 'utf8');
 const replayFloorSource = readFileSync(new URL('../src/replay-floor.js', import.meta.url), 'utf8');
-const driveReplaySource = readPageScripts('replay-car-model.js', 'replay-car-types.js', 'replay-garage.js', 'replay-watch.js', 'replay-course.js', 'replay-view.js', 'drive-summary.js', 'drive-replay.js', 'replay-fullscreen.js', 'replay-sound.js');
+const driveReplaySource = readPageScripts('replay-car-model.js', 'replay-car-types.js', 'replay-garage.js', 'replay-watch.js', 'replay-course.js', 'replay-view.js', 'drive-summary.js', 'shift-editor.js', 'replay-shift.js', 'drive-replay.js', 'replay-fullscreen.js', 'replay-sound.js', 'garage-screen.js');
 const replayCutsSource = readFileSync(new URL('../src/replay-cuts.js', import.meta.url), 'utf8');
 const cameraTimelineSource = readFileSync(new URL('../src/camera-timeline.js', import.meta.url), 'utf8');
 const introCardSource = readFileSync(new URL('../src/intro-card.js', import.meta.url), 'utf8');
@@ -39,7 +39,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
   const values = {
     visualMode: 'auto', smokeColor: 'white', smokeAmount: '3', smokeSensitivity: '3', trailLen: '6',
     trailDensity: '0', chaseCount: '2', chaseDist: '4', strobeTime: '5',
-    strobeLen: '8', carLen: '155', rate: '30', groundAngle: '0',
+    strobeLen: '8', carLen: '155', rate: '30', groundAngle: '0', shiftSize: '100',
   };
   const limits = { chaseCount: '8', chaseDist: '8', trailLen: '8', strobeTime: '30' };
   const elements = {};
@@ -140,7 +140,24 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
     canvas.getContext = () => context;
     return canvas;
   }
+  // What the garage builds for itself: enough of an element to be filled, labelled and put in place.
+  const nodeParts = () => ({
+    hidden: false, className: '', dataset: {}, children: [], options: [], elements: [],
+    style: { setProperty(name, value) { this[name] = value; } },
+    classList: { add() {}, remove() {}, toggle() {} },
+    get childElementCount() { return this.children.length; },
+    append(...added) { this.children.push(...added); },
+    after() {}, addEventListener() {}, focus() {}, contains: () => false,
+    setAttribute(name, value) { (this.attributes ??= {})[name] = value; },
+    getAttribute(name) { return this.attributes?.[name] ?? null; },
+    querySelector: () => createNode(), querySelectorAll: () => [], cloneNode: () => createNode(),
+  });
+  function createNode() {
+    return Object.defineProperties(createCanvas(), Object.getOwnPropertyDescriptors(nodeParts()));
+  }
   const element = id => elements[id] ??= {
+    children: [], options: [], elements: [], append() {}, addEventListener() {}, contains: () => false,
+    querySelector: () => createNode(), querySelectorAll: () => [], cloneNode: () => createNode(),
     ...(id === 'video' ? video : id === 'overlay' ? createCanvas() :
       id === 'outputVectors' ? createCanvas() : id === 'cameraTimeline' ? timelineSection : id === 'outputDiagnostics' ? outputDiagnostics : {}),
     checked: id === 'autoZoom' ? autoZoom : id !== 'replayRealColor', value: values[id], max: limits[id],
@@ -182,7 +199,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
       },
       createElement(tag) {
         if (tag === 'a') return { click() { downloads.push({ href: this.href, filename: this.download }); } };
-        return createCanvas();
+        return createNode();
       },
     },
     window: { localStorage, location: { search: address }, innerHeight: height * 2, addEventListener(type, listener) { windowEvents.set(type, listener); } },
@@ -248,7 +265,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
         }
       },
       updateCameraWork, zoomCropAt, createDriveFrameRenderer, createFramePacer, drawFollowers, drawStrobe,
-      startLiveCameraTimeline, resetCameraTimeline, replayUnlocked,
+      startLiveCameraTimeline, resetCameraTimeline, replayUnlocked, shiftEffectSettings,
       appendIntro, appendEndCard,
       setCardWordmark(mark) { cardWordmark = mark; },
       setIntro(card) { introOverlay = { card, duration: 1000 }; },
@@ -3360,12 +3377,47 @@ test('the 3D replay is shown only on a device that opened the page with ?3d, unt
   assert.equal(createApp({ address: '?3d' }).replayUnlocked, true);
 });
 
-test('3D export is a selectable effect without the garage URL flag', () => {
-  const app = createApp({ address: '' });
+test('the 3D effect is offered only where the 3D replay has been opted into', () => {
+  const app = createApp({ address: '?3d' });
+  assert.equal(app.element('shiftTab').hidden, false);
   app.element('shiftTab').onclick();
   assert.equal(app.element('visualMode').value, 'shift');
   assert.equal(app.element('analyzeLabel').textContent, '動画を作る');
   app.element('autoTab').onclick();
   assert.equal(app.element('visualMode').value, 'auto');
   assert.notEqual(app.element('analyzeLabel').textContent, '動画を作る');
+
+  // Without the opt-in there is no tab, and neither the tab nor an edit saved with the effect selects it.
+  const plain = createApp({ address: '' });
+  assert.equal(plain.element('shiftTab').hidden, true);
+  plain.element('shiftTab').onclick();
+  assert.equal(plain.element('visualMode').value, 'auto');
+  plain.applyEditEffects({ ...plain.readEditEffects(), mode: 'shift' });
+  assert.equal(plain.element('visualMode').value, 'auto');
+});
+
+test('the 3D effect sizes the car as a share of the automatic fit, and keeps the share with the edit', () => {
+  const app = createApp({ address: '?3d' });
+  const size = app.element('shiftSize'), shown = app.element('shiftSizeVal');
+  const fitted = { scale: .8, cameras: ['monitor', 'monitor', 'monitor'] };
+  assert.deepEqual({ ...app.shiftEffectSettings(fitted) }, { ...fitted, smoke: true });
+  size.value = '125';
+  size.oninput({ target: size });
+  assert.equal(shown.textContent, '自動の 125%');
+  assert.equal(app.shiftEffectSettings(fitted).scale, 1);
+  assert.deepEqual(Array.from(app.shiftEffectSettings(fitted).cameras), fitted.cameras);
+
+  const saved = app.readEditEffects();
+  assert.equal(saved.sliders.shiftSize, '125');
+  size.value = '100';
+  size.oninput({ target: size });
+  assert.equal(shown.textContent, '自動');
+  app.applyEditEffects(saved);
+  assert.equal(size.value, '125');
+  assert.equal(shown.textContent, '自動の 125%');
+  // An edit saved before the slider existed opens with the automatic size.
+  const { shiftSize, ...sliders } = saved.sliders;
+  app.applyEditEffects({ ...saved, sliders });
+  assert.equal(size.value, '100');
+  assert.equal(shown.textContent, '自動');
 });

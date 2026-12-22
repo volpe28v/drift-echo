@@ -1,6 +1,7 @@
 // The replay fills the screen. A phone held upright shows it on its side, so turning the phone gives the wide picture
 // even where the browser can neither go full screen nor turn the page itself, as on an iPhone.
-function createReplayFullscreen({ stage, button, viewer, page = window, sheet = document }) {
+// `onLeave` is told when the picture stops filling the screen, however that came about.
+function createReplayFullscreen({ stage, button, viewer, page = window, sheet = document, onLeave = null }) {
   const { screen } = page;
   let open = false;
   let scrollX, scrollY;
@@ -57,6 +58,7 @@ function createReplayFullscreen({ stage, button, viewer, page = window, sheet = 
     show(false);
     screen?.orientation?.unlock?.();
     if (sheet.fullscreenElement === stage) sheet.exitFullscreen?.().catch?.(() => {});
+    onLeave?.();
   }
 
   button.onclick = () => open ? leave() : enter();

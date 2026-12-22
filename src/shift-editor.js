@@ -24,7 +24,7 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
   const play = button(transport, '', 'replayPlay', toggle);
   const seek = node('input', transport, '');
   seek.type = 'range'; seek.min = 0; seek.step = .01;
-  seek.setAttribute('aria-label', uiText('garageTime'));
+  bindUiText(seek, () => seek.setAttribute('aria-label', uiText('garageTime')));
   const clock = node('output', transport, '');
   const sizeLine = node('div', controls, 'shiftRow');
   const compare = button(sizeLine, '', 'shiftCompare', () => {
@@ -36,7 +36,7 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
   const percent = node('output', sizeLine, '');
   const size = node('input', controls, 'shiftSize');
   size.type = 'range'; size.min = 50; size.max = 150; size.step = 1;
-  size.setAttribute('aria-label', uiText('replayCarSize'));
+  bindUiText(size, () => size.setAttribute('aria-label', uiText('replayCarSize')));
   const row = node('div', controls, 'shiftRow');
   const smoke = button(row, '', 'shiftSmoke', () => { smoky = !smoky; refresh(); });
   button(row, '', 'shiftReset', () => { size.value = sizeInput.value; refresh(); });
@@ -45,7 +45,7 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
     const line = node('div', controls, 'shiftShot');
     button(line, '', key, () => inspect(i));
     const menu = node('select', line, '');
-    menu.setAttribute('aria-label', uiText(key));
+    bindUiText(menu, () => menu.setAttribute('aria-label', uiText(key)));
     const outside = { orbit:'shiftOrbit', monitor:'shiftMonitor', drone:'replayDrone', chase:'shiftChase' };
     for (const [title, cameras] of [['shiftOutside', outside], ['replayOnboard', replayShiftSeats]]) {
       const group = node('optgroup', menu, '');
@@ -64,8 +64,8 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
 
   function refresh() {
     if (root.hidden) return;
-    compare.setAttribute('aria-pressed', comparing);
-    smoke.setAttribute('aria-pressed', smoky);
+    compare.setAttribute('aria-pressed', String(Boolean(comparing)));
+    smoke.setAttribute('aria-pressed', String(Boolean(smoky)));
     percent.textContent = size.value + '%';
     const at = time();
     seek.value = at;

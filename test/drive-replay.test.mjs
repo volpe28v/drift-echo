@@ -43,6 +43,13 @@ function headingAgreement(a, b) {
   return Math.cos(a - b);
 }
 
+// A drawing surface that takes every call, and measures text as a real one does.
+// `own` are the calls a test watches.
+function blankSurface(own = {}) {
+  return new Proxy(own, { get: (surface, name) => surface[name] ?? (name === 'measureText' ? text => ({ width: 6 * text.length }) : () => {}),
+    set: () => true });
+}
+
 test('the turn between two angles is the short way round, however many turns apart they are', () => {
   const delta = runInNewContext(source + '\ndriftAngleDelta', {});
   for (const [angle, reference, turn] of [[10, 350, 20], [350, 10, -20], [190, 0, -170], [-1000, 0, 80], [0, 1000, 80],
@@ -1041,10 +1048,10 @@ test('the viewer surrounds the floor with colors from the current video', () => 
     createReplayCar = () => null;
     drawDriveReplay = (...args) => drawn.push(args[4].backdrop);
     createDriveReplayViewer`, { drawn, setUiText() {}, bindUiText() {}, formatTimelineTime: String, cancelAnimationFrame() {} });
-  const control = () => ({ dataset: {}, classList: { toggle() {} }, setAttribute() {}, removeAttribute() {} });
+  const control = () => ({ dataset: {}, classList: { toggle() {} }, setAttribute() {}, removeAttribute() {}, getBoundingClientRect: () => ({ left: 0, top: 0, right: 400, width: 400, height: 225 }) });
   const panel = control();
   const viewer = viewerFactory(replayViewerParts(control, { panel,
-    canvas: { ...control(), width: 800, height: 450, getContext: () => ({}) },
+    canvas: { ...control(), width: 800, height: 450, getContext: () => blankSurface() },
     video: { currentTime: 1, duration: 3, paused: true, ended: false }, driveStart: () => 0 }));
   const course = createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3);
   for (const [video, backdrop] of [['first', 'blurred first'], ['second', 'blurred second'], [null, null]]) {
@@ -1114,10 +1121,10 @@ test('switching the background keeps one garage at a time and falls back to the 
     createReplayCar = () => null;
     drawDriveReplay = (...args) => drawn.push(args[4].backdrop);
     createDriveReplayViewer`, { drawn, alive, unsupported: new Set(['wood']), setUiText() {}, bindUiText() {}, formatTimelineTime: String, cancelAnimationFrame() {} });
-  const control = () => ({ dataset: {}, classList: { toggle() {} }, setAttribute() {}, removeAttribute() {} });
+  const control = () => ({ dataset: {}, classList: { toggle() {} }, setAttribute() {}, removeAttribute() {}, getBoundingClientRect: () => ({ left: 0, top: 0, right: 400, width: 400, height: 225 }) });
   const panel = control(), backdropChoice = control();
   const viewer = viewerFactory(replayViewerParts(control, { panel, backdropChoice,
-    canvas: { ...control(), width: 800, height: 450, getContext: () => ({}) },
+    canvas: { ...control(), width: 800, height: 450, getContext: () => blankSurface() },
     video: { currentTime: 1, duration: 3, paused: true, ended: false }, driveStart: () => 0 }));
   const course = createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3);
   viewer.setBackdrop(undefined);
@@ -1250,9 +1257,9 @@ test('the real colors are read once when asked for and can be turned off again',
     drawDriveReplay = () => {};
     createDriveReplayViewer`, { shown, disposed, console: { warn: (...args) => warnings.push(args) }, bindUiText() {}, formatTimelineTime: String,
     cancelAnimationFrame() {}, setUiText(element, key) { element.textContent = key; } });
-  const control = () => ({ dataset: {}, classList: { toggle() {} }, setAttribute() {}, removeAttribute() {} });
+  const control = () => ({ dataset: {}, classList: { toggle() {} }, setAttribute() {}, removeAttribute() {}, getBoundingClientRect: () => ({ left: 0, top: 0, right: 400, width: 400, height: 225 }) });
   const controls = new Proxy({}, { get: (made, name) => made[name] ??= control() });
-  const viewer = viewerFactory(replayViewerParts(name => controls[name], { canvas: { ...control(), width: 800, height: 450, getContext: () => ({}) },
+  const viewer = viewerFactory(replayViewerParts(name => controls[name], { canvas: { ...control(), width: 800, height: 450, getContext: () => blankSurface() },
     video: { currentTime: 1, duration: 3, paused: true, ended: false }, driveStart: () => 0 }));
   const course = createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3);
   const open = read => {
@@ -1324,13 +1331,14 @@ test('the viewer follows its clock from its own controls and from the clock itse
   const control = () => ({
     dataset: {}, classList: { toggle() {} }, setPointerCapture() {},
     setAttribute(name, value) { this[name] = value; }, removeAttribute(name) { delete this[name]; },
+    getBoundingClientRect: () => ({ left: 0, top: 0, right: 400, width: 400, height: 225 }),
   });
   const panel = control(), onboard = control(), chase = control(), play = control(), seek = control();
   const carSize = control(), carSizeValue = control();
   const orbitButton = control(), orbitHelp = { id: 'replayOrbitHelp' };
   const canvas = { ...control(), width: 800, height: 450 };
   let marks = [];
-  canvas.getContext = () => ({ canvas, beginPath() {}, closePath() {}, fill() {}, stroke() {},
+  canvas.getContext = () => blankSurface({ canvas,
     fillRect(x, y) { if (x === 0 && y === 0) marks = []; },
     moveTo(x, y) { marks.push(x, y); }, lineTo(x, y) { marks.push(x, y); } });
   const video = { currentTime: .2, duration: 4.1, paused: true, ended: false,
@@ -1584,7 +1592,7 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
   const control = () => ({ dataset: {}, classList: { toggle() {} }, setPointerCapture() {}, removeAttribute() {},
     setAttribute(name, value) { this[name] = value; }, getBoundingClientRect: () => ({ left: 0, top: 0, right: 400, width: 400, height: 225 }) });
   const controls = new Proxy({}, { get: (made, name) => made[name] ??= control() });
-  const context = new Proxy({}, { get: () => () => {}, set: () => true });
+  const context = blankSurface();
   const canvas = { ...control(), width: 800, height: 450, getContext: () => context };
   const heard = [];
   const viewer = viewerFactory(replayViewerParts(name => controls[name], { canvas, sound: inside => heard.push(inside),
@@ -1635,7 +1643,9 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
   canvas.onpointerdown({ pointerId: 1, button: 0, clientX: 40, clientY: 180 });
   canvas.onpointermove({ pointerId: 1, clientX: 80, clientY: 180 });
   let canReturn;
-  controls.panel.showCarReturn = visible => { canReturn = visible; };
+  const garage = { entering: () => false, choosing: () => false, leave() {}, openBench() {}, viewChanged() {}, liveryChanged() {},
+    trackingChanged(lost) { canReturn = lost; } };
+  viewer.attach(garage);
   // The other thumb looks around at the same time, which stops the automatic tracking.
   assert.equal(controls.trackCar['aria-pressed'], 'true');
   canvas.onpointerdown({ pointerId: 2, button: 0, clientX: 300, clientY: 80 });
@@ -1654,7 +1664,7 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
 
   assert.equal(canReturn, true);
   const position = place();
-  controls.panel.garageAction('focusCar');
+  viewer.act('focusCar');
   assert.equal(canReturn, false);
   assert.equal(controls.trackCar['aria-pressed'], 'true');
   assert.equal(place()[0], position[0]);
@@ -1688,6 +1698,8 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
   const sideways = eyes.at(-1)[2];
   canvas.onpointerdown({ pointerId: 6, button: 0, clientX: 80, clientY: 180 });
   canvas.onpointermove({ pointerId: 6, clientX: 80, clientY: 200 });
+  // Filling the screen in the garage, a drag is drawn with the next frame and not once for each move of the finger.
+  run(1);
   assert.ok(eyes.at(-1)[2] > sideways);
   canvas.onpointerup({ pointerId: 6 });
   // The walking thumb sits at the picture's lower left, which is then the screen's upper left.
@@ -1734,13 +1746,21 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
     return inside;
   });
   assert.ok(rides.includes(false));
-  controls.panel.updateGarage = () => {};
-  controls.panel.garageAction('ride');
+  controls.watchButton.onclick();
+  controls.walkSpot.onclick();
+  const carAt = replayPoseAt(createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3), 1);
+  const fromCar = () => Math.hypot(place()[0] - carAt.x, place()[2] - carAt.z);
+  const away = fromCar();
+  viewer.act('ride');
   for (const expected of ['cockpit', 'onboard', 'road', 'wheel', 'rear', 'cockpit']) {
     assert.equal(viewer.drawTo({}, 1).inside, true);
     assert.equal(eyes.at(-1)[0], expected);
-    controls.panel.garageAction('next');
+    viewer.act('next');
   }
+  // Getting out puts the walker down beside the car, wherever they stood before getting in.
+  viewer.act('back');
+  assert.equal(eyes.at(-1)[0], 'placed');
+  assert.ok(away > 3 && fromCar() < 1.5, `stood ${fromCar()} from the car, after ${away}`);
   controls.watchButton.onclick();
   viewer.setCourse(null);
   assert.equal(viewer.drawTo({}, 1), null);
@@ -1761,12 +1781,12 @@ test('the replay draws each shown picture of the video once and stays with it wh
     createDriveReplayViewer`, { drawn, performance: { now: () => now }, bindUiText() {}, formatTimelineTime: String,
     requestAnimationFrame(callback) { pendingFrame = callback; return 1; }, cancelAnimationFrame() { pendingFrame = undefined; },
     setUiText(element, key) { element.textContent = key; } });
-  const control = () => ({ dataset: {}, classList: { toggle() {} }, setAttribute() {}, removeAttribute() {} });
+  const control = () => ({ dataset: {}, classList: { toggle() {} }, setAttribute() {}, removeAttribute() {}, getBoundingClientRect: () => ({ left: 0, top: 0, right: 400, width: 400, height: 225 }) });
   const controls = new Proxy({}, { get: (made, name) => made[name] ??= control() });
   const video = { currentTime: 0, duration: 3, paused: true, ended: false,
     requestVideoFrameCallback(callback) { pendingPicture = callback; return 1; }, cancelVideoFrameCallback() { pendingPicture = undefined; } };
   const viewer = viewerFactory(replayViewerParts(name => controls[name], { video, driveStart: () => 0,
-    canvas: { ...control(), width: 1280, height: 720, getContext: () => ({}) } }));
+    canvas: { ...control(), width: 1280, height: 720, getContext: () => blankSurface() } }));
   viewer.setCourse(() => createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3));
   controls.panel.open = true;
   controls.panel.ontoggle();

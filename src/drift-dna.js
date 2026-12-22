@@ -65,7 +65,13 @@ replayClock.onplay = () => {
   outputVideo.pause();
   driveReplayViewer.sync();
 };
-const garageScreen = createReplayFullscreen({ stage: $('replayStage'), button: $('replayFull'), viewer: driveReplayViewer });
+const garageScreen = createReplayFullscreen({ stage: $('replayStage'), button: $('replayFull'), viewer: driveReplayViewer,
+  onLeave: () => garage.left() });
+const garage = createGarageScreen({
+  find: $, viewer: driveReplayViewer, clock: replayClock, fullscreen: garageScreen,
+  save: choice => saveReplayChoice(choice), makeMovie: settings => makeReplayVideo(settings), isExporting: () => isExporting(),
+  source: () => ({ url: replayClockUrl, start: outputSourceStart }), pauseOutput: () => outputVideo.pause(),
+});
 const replayFilename = 'drift-echo-3d.mp4';
 let replayVideo = null, replayVideoSource = null, outputSourceStart = 0;
 
@@ -675,7 +681,7 @@ $('file').onchange = async event => {
   pendingCarSelection = selectionPointerRelease = null;
   resetOutput();
   driveReplayViewer.setCarSize(null);
-  $('driveReplay').restorePaint?.(null);
+  garage.restorePaint(null);
   driveReplayViewer.setCarType('sedan');
   driveReplayViewer.setRealColor(false);
   driveReplayViewer.setBackdrop('loft');
@@ -814,8 +820,8 @@ function ready() {
   $('file').disabled = isExporting();
   $('analyze').disabled = !selectable || !selectedCar;
   $('analyze').hidden = !canSelectCar() || !selectedCar;
-  $('shiftTab').disabled = $('shiftCars').disabled = isExporting();
-  $('driveReplay').syncCarTabs?.();
+  $('shiftTab').disabled = $('shiftCars').disabled = $('shiftSize').disabled = isExporting();
+  garage.syncCarTabs();
   setUiText($('analyzeLabel'), $('visualMode').value === 'shift' ? 'shiftMake' : outputUrl ? 'remake' : 'create');
   $('uiLanguage').disabled = isExporting();
   if (!isExporting()) $('onboardCuts').disabled = $('onboardWipe').disabled = false;
@@ -1366,10 +1372,14 @@ smokeSensitivity.oninput = () => {
 };
 
 const visualModes = ['auto', 'trail', 'strobe', 'chase', 'shift'];
+// The 3D effect is part of the 3D replay, which is not announced yet: without the opt-in its tab is not shown,
+// and an edit that was saved with it opens as smoke.
+$('shiftTab').hidden = !replayUnlocked;
 function selectVisualMode(mode) {
+  if (mode === 'shift' && !replayUnlocked) mode = 'auto';
   if (isExporting() && (mode === 'shift' || $('visualMode').value === 'shift')) return;
   $('visualMode').value = mode;
-  if (mode === 'shift') $('driveReplay').syncCarTabs?.();
+  if (mode === 'shift') garage.syncCarTabs();
   for (const key of visualModes) {
     const selected = key === mode;
     const tab = $(key + 'Tab');
@@ -1415,8 +1425,15 @@ $('strobeTime').oninput = event => {
 };
 selectVisualMode($('visualMode').value);
 
+// The 3D effect fits the car to the video by itself. Where the fit looks off, the size is set as a share of it.
+$('shiftSize').oninput = event => {
+  const share = Number(event.target.value);
+  if (share === 100) setUiText($('shiftSizeVal'), 'shiftSizeAuto');
+  else setUiText($('shiftSizeVal'), 'shiftSizeBy', share);
+};
+
 const editEffectSliders = ['trailLen', 'trailDensity', 'strobeLen', 'strobeTime', 'chaseCount', 'chaseDist',
-  'smokeAmount', 'smokeSensitivity'];
+  'smokeAmount', 'smokeSensitivity', 'shiftSize'];
 
 function readEditEffects() {
   return {
@@ -1428,7 +1445,7 @@ function readEditEffects() {
     replayCarSize: Number($('replayCarSize').value),
     replayCarSizeChosen: driveReplayViewer.isCarSizeChosen(),
     replayCarType: $('replayCarType').value,
-    replayPaintId: $('driveReplay').paintId ?? null,
+    replayPaintId: garage.paintId,
     replayRealColor: $('replayRealColor').checked,
     replayCarLights: $('replayCarLights').checked,
     replayBackdrop: $('replayBackdrop').value,
@@ -1443,7 +1460,8 @@ function applyEditEffects(effects) {
   updateSmokeAmount();
   for (const id of editEffectSliders) {
     const input = $(id);
-    input.value = effects.sliders[id];
+    // An edit saved before a slider existed leaves it where it starts.
+    input.value = effects.sliders[id] ?? defaultEditEffects.sliders[id];
     input.oninput({ target: input });
   }
   $('autoZoom').checked = effects.autoZoom;
@@ -1455,7 +1473,7 @@ function applyEditEffects(effects) {
   // Old edits also stored the default sedan. Only non-default settings prove a choice.
   const legacyPaint = effects.replayRealColor ? 'original' :
     effects.replayCarType && effects.replayCarType !== 'sedan' ? 'auto' : null;
-  $('driveReplay').restorePaint?.(effects.replayPaintId ?? legacyPaint);
+  garage.restorePaint(effects.replayPaintId ?? legacyPaint);
   driveReplayViewer.setCarType(effects.replayCarType);
   driveReplayViewer.setRealColor(effects.replayRealColor ?? false);
   driveReplayViewer.setLights(effects.replayCarLights ?? true);
@@ -1464,7 +1482,7 @@ function applyEditEffects(effects) {
 }
 $('png').onclick=()=>{let c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;let z=c.getContext('2d');z.drawImage(v,0,0);paintAfterimages(z,v.currentTime);download(new Promise(r=>c.toBlob(r,'image/png')),'drift-afterimage.png')};
 function resetOutput() {
-  $('driveReplay').dismissShift?.();
+  garage.dismissShift();
   driveReplayViewer.setCourse(null);
   replayClock.pause();
   replayClock.removeAttribute('src');
@@ -1970,8 +1988,7 @@ $('replayCarSize').onchange = () =>
   saveReplayChoice({ replayCarSize: Number($('replayCarSize').value), replayCarSizeChosen: true });
 $('replayCarType').onchange = event => {
   driveReplayViewer.showCarType();
-  if ($('driveReplay').rememberCar) return $('driveReplay').rememberCar();
-  return saveReplayChoice({ replayCarType: event.target.value });
+  return garage.rememberCar();
 };
 $('replayBackdrop').onchange = event => {
   driveReplayViewer.showBackdrop();
@@ -1981,11 +1998,7 @@ $('replayCarLights').onchange = event => {
   driveReplayViewer.showLights();
   return saveReplayChoice({ replayCarLights: event.target.checked });
 };
-$('replayRealColor').onchange = event => {
-  if ($('driveReplay').changeOriginal) return $('driveReplay').changeOriginal(event.target.checked);
-  driveReplayViewer.showLivery();
-  return saveReplayChoice({ replayRealColor: event.target.checked });
-};
+$('replayRealColor').onchange = event => garage.changeOriginal(event.target.checked);
 
 function createAnalyzedDriveReplay(frames, analysisOnly = false) {
   const track = createDriveTrack();
@@ -2881,6 +2894,11 @@ async function holdPreparationPreview() {
   }
 }
 
+// What the direct 3D effect is made with: the automatic fit, with the car at the slider's share of the fitted size.
+function shiftEffectSettings(fitted) {
+  return { ...fitted, scale: fitted.scale * Number($('shiftSize').value) / 100, smoke: true };
+}
+
 // Direct creation uses automatic settings. Custom cuts stay in the garage.
 async function makeShiftEffect(file) {
   v.pause();
@@ -2903,7 +2921,7 @@ async function makeShiftEffect(file) {
     showWorkProgress('replayReadingColor');
     const defaults = await driveReplayViewer.prepareShift(selectedCar);
     if (!defaults) throw new Error('3D renderer unavailable');
-    preparedMp4 = await makeReplayVideo({ ...defaults, smoke: true }, $('shiftRender'));
+    preparedMp4 = await makeReplayVideo(shiftEffectSettings(defaults), $('shiftRender'));
     const message = await completeVideoExport(file, 0, outputSourceStart);
     setUiText($('progress'), message);
   } finally {
@@ -3000,340 +3018,4 @@ $('analyze').onclick = async () => {
   }
 };
 connectLanguageControl($('uiLanguage'));
-
-// Keep the original controls and their handlers as the single source of settings.
-// Small side profiles from the actual models, drawn once without a WebGL context.
-function drawCarTab(canvas, model) {
-  canvas.width = 200;
-  canvas.height = 88;
-  const ctx = canvas.getContext('2d');
-  const colors = ['#dddfe3','#252a32','#374655','#98a5aa','#fff6be','#f14536','#171a20','#a2a8ae'];
-  const faces = readLiveryMesh(model);
-  const depth = face => face.corners.reduce((z, p) => z + p[2], 0);
-  faces.sort((a,b) => depth(a) - depth(b));
-  for (const { corners, kind } of faces) {
-    ctx.fillStyle = ctx.strokeStyle = colors[kind] ?? colors[0];
-    ctx.beginPath();
-    for (const [x,y,z] of corners) ctx.lineTo(100 - 186*x, 73 - 186*y + 20*z);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-  }
-  for (const x of [model.axles.front, model.axles.rear]) {
-    for (const [radius,color] of [[1,'#131519'],[.64,'#b1b9bf'],[.38,'#3f4850']]) {
-      ctx.beginPath();
-      ctx.arc(100 - 186*x, 73 - 186*model.wheelRadius + 20*model.track,
-        186*model.wheelRadius*radius, 0, Math.PI*2);
-      ctx.fillStyle = color;
-      ctx.fill();
-    }
-  }
-}
-
-function mountGarage(){
-  const panel=$('driveReplay'), stage=$('replayStage'), summary=panel.querySelector('summary');
-  function node(tag,parent,cls,key){
-    const el=document.createElement(tag);
-    el.className=cls;
-    if(key) el.dataset.i18n=key, setUiText(el,key);
-    parent.append(el);
-    return el;
-  }
-  function button(parent,cls,key,run){
-    const b=node('button',parent,cls,key);
-    b.type='button'; b.onclick=run; return b;
-  }
-  if (new URLSearchParams(location.search).has('fps')) {
-    const meter=node('output',stage,'');
-    meter.style.cssText='position:absolute;bottom:10px;left:45%;pointer-events:none;color:#fff;background:#111c;padding:5px 9px;border-radius:8px;font:12px monospace';
-    const recent=[];
-    const log=document.createElement('pre');
-    log.style.cssText='font:12px/1.6 monospace;color:#ffe1a3;white-space:pre-wrap';
-    panel.reportGap=(ms,mode,time,width)=>{
-      if(document.hidden) return;
-      recent.unshift(Math.round(ms)+' ms · '+mode+' · '+time.toFixed(1)+'s · '+width+'px');
-      recent.length=Math.min(5,recent.length);
-    };
-    panel.showLog=parent=>{
-      log.textContent=recent.length?'100 ms+  /  最近の停止（新しい順）\n'+recent.join('\n'):'100 ms+  /  記録なし';
-      parent.append(log);
-    };
-    panel.reportFrames=(fps,w,h,peak)=>meter.textContent=fps.toFixed(1)+' fps · '+w+'×'+h+' · MAX '+Math.round(peak)+' ms';
-  }
-  const tray=node('section',stage,'garageTray'), pages={};
-  const close=button(tray,'garageClose',null,()=>show(null));
-  close.textContent='×';close.setAttribute('aria-label','Close');
-  let active;
-  function show(name){
-    active=name;
-    if(name==='map') panel.showLog?.(pages.map);
-    if(name==='bench') mark(benchColors,panel.paintId ?? 'auto');
-    tray.hidden=!name;
-    for(const id in pages) pages[id].hidden=name!==id;
-    tray.scrollTop=0;
-    if(!name) $('replayCanvas').focus({preventScroll:true});
-  }
-  for(const id of ['map','bench','save','time']) pages[id]=node('div',tray,'gPage '+id);
-  const map=pages.map;
-  node('strong',map,'','garageMap');
-  const grid=node('div',map,'garageGrid');
-  for(const [name,key] of Object.entries({walk:'replayWalk',sofa:'replaySofa',monitor:'replayPlaceMonitor',drone:'replayDrone',ride:'garageRide',tandem:'replayTandemSeat',orbit:'replayOrbit',bench:'garageBench',save:'garageSave'})){
-    const b=button(grid,'',key,()=>{show(null);if(pages[name])show(name);else panel.garageAction(name)});
-    b.dataset.place=name;
-  }
-  node('p',map,'','garageHelp');
-  map.append($('replayTrackCar'));
-  node('strong',pages.bench,'','garageBench');
-  pages.bench.append(...panel.querySelectorAll('.driveReplaySize,.replayCarLook'));
-  const type=$('replayCarType'), real=$('replayRealColor');
-  const paints={
-    auto:null, white:[237,237,230], black:[45,49,56], red:[222,38,43],
-    orange:[255,123,25], blue:[36,104,225], purple:[138,65,199]
-  };
-  const palette=id=>Array.isArray(paints[id]) ? [.84,.96,.70,.90,1.08].map(shade=>
-    'rgb('+paints[id].map(v=>Math.min(255,Math.round(v*shade))).join(', ')+')') : null;
-  function rememberCar(){
-    const values={replayCarType:type.value,replayPaintId:panel.paintId,replayRealColor:real.checked};
-    return saveReplayChoice(values);
-  }
-  function choosePaint(id){
-    panel.paintId=id;
-    driveReplayViewer.setPaint(palette(id));
-    driveReplayViewer.setRealColor(id==='original');
-  }
-  function swatches(parent,select){
-    const row=node('div',parent,'garageSwatches');
-    for(const [name,rgb] of Object.entries(paints)){
-      const b=button(row,'',null,()=>select(name));
-      b.dataset.paint=name;
-      b.style.setProperty('--body-color',rgb?'rgb('+rgb.join(',')+')':'conic-gradient(#ffb542,#e54652,#8567df,#4cbada,#49ca96,#ffb542)');
-      bindUiText(b,()=>{b.title=uiText('paint_'+name);b.setAttribute('aria-label',b.title)});
-    }
-    return row;
-  }
-  function mark(row,id){
-    for(const b of row.children) b.setAttribute('aria-pressed',String(b.dataset.paint===id));
-  }
-  const benchColors=swatches(pages.bench,id=>{
-    choosePaint(id);
-    mark(benchColors,id);
-    rememberCar();
-  });
-  pages.bench.querySelector('.replayCarLook').after(benchColors);
-  panel.rememberCar=rememberCar;
-  panel.restorePaint=id=>{
-    panel.paintId=Object.hasOwn(paints,id)||id==='original'?id:null;
-    driveReplayViewer.setPaint(palette(panel.paintId));
-  };
-
-  const setup=node('section',stage,'garageSetup');
-  setup.hidden=true;
-  setup.setAttribute('role','dialog');
-  setup.setAttribute('aria-modal','true');
-  setup.setAttribute('aria-labelledby','garageChooseTitle');
-  const display=node('div',setup,'carDisplay');
-  button(display,'setupExit','garageExit',()=>panel.exitGarage());
-  const preview=node('canvas',display,'carPreview');
-  preview.width=760;preview.height=420;
-  const form=node('div',setup,'carForm');
-  node('small',form,'').textContent='DRIFT ECHO   /   GARAGE';
-  node('h2',form,'','garageChoose').id='garageChooseTitle';
-  const model=type.cloneNode(true);
-  model.id='garageModel';
-  model.disabled=false;
-  bindUiText(model,()=>model.setAttribute('aria-label',uiText('replayCarType')));
-  form.append(model);
-  const pager=node('div',display,'carPager');
-  pager.setAttribute('aria-hidden','true');
-  const dots=Array.from(model.options,()=>node('span',pager,''));
-  // Native fullscreen can suppress the CSS rotation even on an upright phone.
-  const rotatedDisplay=()=>getComputedStyle(stage).transform!=='none';
-  let swipe;
-  display.onpointerdown=e=>{
-    if(model.disabled || e.button!==0 || e.target.closest('button')) return;
-    if(!e.isPrimary){swipe=null;return}
-    swipe={id:e.pointerId,x:e.clientX,y:e.clientY,turned:rotatedDisplay()};
-    display.setPointerCapture(e.pointerId);
-  };
-  display.onpointercancel=display.onlostpointercapture=e=>{
-    if(swipe?.id===e.pointerId) swipe=null;
-  };
-  display.onpointerup=e=>{
-    if(swipe?.id!==e.pointerId) return;
-    const {x,y,turned}=swipe;
-    swipe=null;
-    if(setup.hidden || turned!==rotatedDisplay()) return;
-    const dx=turned?e.clientY-y:e.clientX-x;
-    const dy=turned?x-e.clientX:e.clientY-y;
-    if(Math.abs(dx)<32 || Math.abs(dx)<1.35*Math.abs(dy)) return;
-    const count=model.options.length;
-    model.selectedIndex=(model.selectedIndex+(dx<0?1:-1)+count)%count;
-    refreshCar();
-  };
-  const colorName=node('div',form,'paintName');
-  let draft, prior;
-  const colors=swatches(form,id=>{draft=id;refreshCar()});
-  const cutout=button(form,'useCutout','replayRealColor',()=>{
-    draft=draft==='original'?'auto':'original';
-    refreshCar();
-  });
-  const notice=node('div',display,'cutoutNotice');
-  notice.setAttribute('role','status');
-  panel.liveryState=state=>{
-    if(setup.hidden || draft!=='original') return;
-    start.disabled=state!=='ready';
-    notice.hidden=state==='ready';
-    setUiText(notice,state==='loading'?'replayReadingColor':state==='failed'?'replayNoColor':'');
-    driveReplayViewer.previewCar(preview,null);
-  };
-  function refreshCar(){
-    dots.forEach((dot,index)=>dot.classList.toggle('current',index===model.selectedIndex));
-    const original=draft==='original';
-    start.disabled=original;
-    notice.hidden=true;
-    cutout.setAttribute('aria-pressed',String(original));
-    if(!original && real.checked) driveReplayViewer.setRealColor(false);
-    driveReplayViewer.setCarType(model.value);
-    mark(colors,draft);
-    setUiText(colorName,'paint_'+draft);
-    if(original) driveReplayViewer.setRealColor(true);
-    else driveReplayViewer.previewCar(preview,palette(draft));
-  }
-  model.onchange=refreshCar;
-  const start=button(form,'startDrive','garageStart',()=>{
-    if(setup.hidden) return;
-    choosePaint(draft);
-    rememberCar();
-    closeSetup();
-    startDrive();
-  });
-  function closeSetup(){
-    swipe=null;
-    panel.choosingCar=false;
-    setup.hidden=true;
-    for(const child of stage.children) if(child!==setup) child.inert=false;
-    stage.classList.remove('choosingCar');
-    prior=null;
-  }
-  function cancelSetup(){
-    if(!prior) return;
-    draft='auto';
-    driveReplayViewer.setRealColor(false);
-    driveReplayViewer.setCarType(prior);
-    closeSetup();
-  }
-  function pickCar(){
-    replayClock.pause();
-    pager.hidden=model.disabled=type.disabled;
-    cutout.hidden=real.disabled;
-    tip.hidden=true;
-    prior=model.value=type.value;
-    draft='auto';
-    panel.choosingCar=true;
-    setup.hidden=false;
-    stage.classList.add('choosingCar');
-    for(const child of stage.children) if(child!==setup) child.inert=true;
-    refreshCar();
-    model.focus({preventScroll:true});
-  }
-  panel.changeOriginal=enabled=>{
-    choosePaint(enabled?'original':'auto');
-    mark(benchColors,panel.paintId);
-    return rememberCar();
-  };
-  node('strong',pages.save,'','garageSave');
-  pages.save.append(panel.querySelector('.replaySaving'),$('replaySaveStatus'));
-  // The radio group and the garage share a single model choice.
-  const cars = $('shiftCars');
-  panel.syncCarTabs = () => {
-    if ($('visualMode').value !== 'shift') return;
-    if (!cars.childElementCount) {
-      for (const option of type.options) {
-        const label = node('label', cars, '');
-        const input = node('input', label, '');
-        input.type = 'radio';
-        input.name = 'shiftCar';
-        input.value = option.value;
-        input.onchange = () => {
-          if (!input.checked || isExporting()) return;
-          driveReplayViewer.setCarType(input.value);
-        };
-        const icon = node('canvas', label, '');
-        icon.setAttribute('aria-hidden', 'true');
-        drawCarTab(icon, replayCarTypes[option.value]);
-        node('span', label, '', 'carTab_' + option.value);
-      }
-    }
-    for (const input of cars.elements) input.checked = input.value === type.value;
-  };
-
-  const editor = createShiftEditor({
-    stage, node, button, viewer: driveReplayViewer, sizeInput: $('replayCarSize'),
-    close(resume) {
-      if (!panel.open) return;
-      show('save');
-      $('replayShift').focus({ preventScroll:true });
-      if (resume) replayClock.play().catch(() => {});
-    },
-    exportMovie: settings => makeReplayVideo(settings),
-  });
-  $('replayShift').onclick = () => {
-    const playing = !replayClock.paused;
-    replayClock.pause();
-    show(null);
-    editor.open(replayClockUrl, outputSourceStart, playing);
-  };
-  panel.dismissShift = editor.dismiss;
-  node('strong',pages.time,'','garageTime');
-  pages.time.append(panel.querySelector('.driveReplayTransport'));
-  for(const rate of [.25,.5,1,2]){
-    const b=button(pages.time,'',null,()=>{replayClock.playbackRate=rate;updateRate()});
-    b.textContent=rate+'×';b.dataset.rate=rate;
-  }
-  function updateRate(){for(const b of pages.time.querySelectorAll('[data-rate]')) b.setAttribute('aria-pressed',Number(b.dataset.rate)===replayClock.playbackRate)}
-  updateRate();
-  const back=button(stage,'gFloat gBack','garageExit',()=>active?show(null):panel.garageAction('back'));
-  button(stage,'gFloat gMap','garageMap',()=>show('map'));
-  button(stage,'gFloat gTime','garageTime',()=>show('time'));
-  const focusCar=button(stage,'gFloat gFocusCar','garageFocusCar',()=>{
-    panel.garageAction('focusCar');
-    $('replayCanvas').focus({preventScroll:true});
-  });
-  focusCar.hidden=true;
-  panel.showCarReturn=visible=>{focusCar.hidden=!visible};
-  const seat=button(stage,'gFloat gSeat','garageSeat',()=>panel.garageAction('next'));
-  const tip=node('div',stage,'gTip','garageHelp');
-  panel.openBench=()=>show('bench');
-  panel.updateGarage=(view,spot)=>{
-    seat.hidden=view!=='onboard';
-    if(view==='onboard') tip.hidden=true;
-    setUiText(back,view==='onboard'?'replayGetOut':view==='watch'&&spot==='walk'?'garageExit':'replayStepBack');
-    stage.dataset.mode=view==='watch'?spot:view;
-  };
-  panel.exitGarage=()=>{cancelSetup();garageScreen.leave();panel.open=false;replayClock.pause()};
-  let timer;
-  function enter(){
-    outputVideo.pause();
-    panel.entering=true;
-    panel.open=true;panel.ontoggle();
-    if($('replayCanvas').hidden) {panel.entering=false;return;}
-    show(null);
-    updateRate();
-    garageScreen.enter();
-    panel.entering=false;
-    if(!panel.paintId) return pickCar();
-    startDrive();
-  }
-  function startDrive(){
-    panel.garageAction('walk');
-    $('replayCanvas').focus({preventScroll:true});
-    tip.hidden=false;clearTimeout(timer);timer=setTimeout(()=>tip.hidden=true,4600);
-    if(replayClock.paused) $('replayPlay').click();
-  }
-  summary.onclick=e=>{e.preventDefault();if(panel.open)panel.exitGarage();else enter()};
-  new MutationObserver(()=>{if(panel.open&&!garageScreen.open)panel.open=false}).observe(stage,{attributes:true,attributeFilter:['class']});
-  stage.addEventListener('pointerdown',e=>{tip.hidden=true;if(active&&!tray.contains(e.target)){show(null);e.stopPropagation()}},true);
-  panel.addEventListener('toggle',()=>{if(!panel.open){editor.dismiss();cancelSetup();if(garageScreen.open)garageScreen.leave()}});
-}
-if(typeof MutationObserver==="function") mountGarage();
 })();

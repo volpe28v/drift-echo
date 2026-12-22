@@ -1,0 +1,430 @@
+// The garage: the 3D replay as a screen of its own, with the things to choose laid over the picture.
+// The settings keep their original controls and handlers, which are only moved into the garage's trays.
+
+// Paints a car can be given. `auto` takes the color read from the video, and `original` wears the video's own picture.
+const garagePaints = {
+  auto: null, white: [237, 237, 230], black: [45, 49, 56], red: [222, 38, 43],
+  orange: [255, 123, 25], blue: [36, 104, 225], purple: [138, 65, 199],
+};
+
+// The five shades a body is painted in, from one color.
+function garagePalette(id) {
+  const rgb = garagePaints[id];
+  if (!Array.isArray(rgb)) return null;
+  return [.84, .96, .70, .90, 1.08].map(shade => `rgb(${rgb.map(value => Math.min(255, Math.round(value * shade))).join(', ')})`);
+}
+
+// A paint that an edit stored, or null for one that is not known here.
+function knownGaragePaint(id) {
+  return Object.hasOwn(garagePaints, id) || id === 'original' ? id : null;
+}
+
+// Which way a swipe over the car goes: 1 for the next car, -1 for the one before, 0 for anything else.
+// On a picture shown on its side the finger runs down the screen to go along the picture.
+function garageSwipe(from, to, turned) {
+  const dx = turned ? to.y - from.y : to.x - from.x;
+  const dy = turned ? from.x - to.x : to.y - from.y;
+  if (Math.abs(dx) < 32 || Math.abs(dx) < 1.35 * Math.abs(dy)) return 0;
+  return dx < 0 ? 1 : -1;
+}
+
+// Small side profiles from the actual models, drawn once without a WebGL context.
+function drawCarTab(canvas, model) {
+  canvas.width = 200;
+  canvas.height = 88;
+  const ctx = canvas.getContext('2d');
+  const colors = ['#dddfe3', '#252a32', '#374655', '#98a5aa', '#fff6be', '#f14536', '#171a20', '#a2a8ae'];
+  const faces = readLiveryMesh(model);
+  const depth = face => face.corners.reduce((z, point) => z + point[2], 0);
+  faces.sort((a, b) => depth(a) - depth(b));
+  for (const { corners, kind } of faces) {
+    ctx.fillStyle = ctx.strokeStyle = colors[kind] ?? colors[0];
+    ctx.beginPath();
+    for (const [x, y, z] of corners) ctx.lineTo(100 - 186 * x, 73 - 186 * y + 20 * z);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+  for (const x of [model.axles.front, model.axles.rear]) {
+    for (const [radius, color] of [[1, '#131519'], [.64, '#b1b9bf'], [.38, '#3f4850']]) {
+      ctx.beginPath();
+      ctx.arc(100 - 186 * x, 73 - 186 * model.wheelRadius + 20 * model.track, 186 * model.wheelRadius * radius, 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      ctx.fill();
+    }
+  }
+}
+
+// `find` looks up the page's controls by id. `fullscreen` fills the window with the stage, and `clock` is the media
+// the drive plays on. `save` keeps choices with the edit, `makeMovie` exports one, and `source` tells the address of
+// the original video and where the drive starts in it.
+function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, isExporting, source, pauseOutput, sheet = document }) {
+  const panel = find('driveReplay'), stage = find('replayStage'), canvas = find('replayCanvas');
+  const type = find('replayCarType'), real = find('replayRealColor');
+
+  function node(tag, parent, name, key) {
+    const element = sheet.createElement(tag);
+    element.className = name;
+    if (key) {
+      element.dataset.i18n = key;
+      setUiText(element, key);
+    }
+    parent.append(element);
+    return element;
+  }
+  function button(parent, name, key, run) {
+    const made = node('button', parent, name, key);
+    made.type = 'button';
+    made.onclick = run;
+    return made;
+  }
+
+  // What is laid over the picture: one tray at a time.
+  const tray = node('section', stage, 'garageTray'), pages = {};
+  const close = button(tray, 'garageClose', null, () => show(null));
+  close.textContent = '×';
+  bindUiText(close, () => close.setAttribute('aria-label', uiText('garageClose')));
+  let active, paintId = null, entering = false, choosing = false;
+
+  function show(name) {
+    active = name;
+    if (name === 'bench') mark(benchColors, paintId ?? 'auto');
+    tray.hidden = !name;
+    for (const id in pages) pages[id].hidden = name !== id;
+    tray.scrollTop = 0;
+    if (!name) canvas.focus({ preventScroll: true });
+  }
+  for (const id of ['map', 'bench', 'save', 'time']) pages[id] = node('div', tray, `gPage ${id}`);
+
+  // The map: every place in the garage, for whoever would rather not walk there.
+  const map = pages.map;
+  node('strong', map, '', 'garageMap');
+  const grid = node('div', map, 'garageGrid');
+  const places = { walk: 'replayWalk', sofa: 'replaySofa', monitor: 'replayPlaceMonitor', drone: 'replayDrone', ride: 'garageRide',
+    tandem: 'replayTandemSeat', orbit: 'replayOrbit', bench: 'garageBench', save: 'garageSave' };
+  for (const [name, key] of Object.entries(places)) {
+    button(grid, '', key, () => {
+      show(null);
+      if (pages[name]) show(name);
+      else viewer.act(name);
+    }).dataset.place = name;
+  }
+  node('p', map, '', 'garageHelp');
+  map.append(find('replayTrackCar'));
+
+  // The bench: the car's size, shape and paint.
+  node('strong', pages.bench, '', 'garageBench');
+  pages.bench.append(...panel.querySelectorAll('.driveReplaySize,.replayCarLook'));
+  function rememberCar() {
+    return save({ replayCarType: type.value, replayPaintId: paintId, replayRealColor: real.checked });
+  }
+  function choosePaint(id) {
+    paintId = id;
+    viewer.setPaint(garagePalette(id));
+    viewer.setRealColor(id === 'original');
+  }
+  function swatches(parent, select) {
+    const row = node('div', parent, 'garageSwatches');
+    for (const [name, rgb] of Object.entries(garagePaints)) {
+      const swatch = button(row, '', null, () => select(name));
+      swatch.dataset.paint = name;
+      swatch.style.setProperty('--body-color', rgb ? `rgb(${rgb.join(',')})` : 'conic-gradient(#ffb542,#e54652,#8567df,#4cbada,#49ca96,#ffb542)');
+      bindUiText(swatch, () => {
+        swatch.title = uiText(`paint_${name}`);
+        swatch.setAttribute('aria-label', swatch.title);
+      });
+    }
+    return row;
+  }
+  function mark(row, id) {
+    for (const swatch of row.children) swatch.setAttribute('aria-pressed', String(swatch.dataset.paint === id));
+  }
+  const benchColors = swatches(pages.bench, id => {
+    choosePaint(id);
+    mark(benchColors, id);
+    rememberCar();
+  });
+  pages.bench.querySelector('.replayCarLook').after(benchColors);
+
+  // Before the first drive, the car is chosen on a screen of its own.
+  const setup = node('section', stage, 'garageSetup');
+  setup.hidden = true;
+  setup.setAttribute('role', 'dialog');
+  setup.setAttribute('aria-modal', 'true');
+  setup.setAttribute('aria-labelledby', 'garageChooseTitle');
+  const display = node('div', setup, 'carDisplay');
+  button(display, 'setupExit', 'garageExit', leave);
+  const preview = node('canvas', display, 'carPreview');
+  preview.width = 760;
+  preview.height = 420;
+  const form = node('div', setup, 'carForm');
+  node('small', form, '').textContent = 'DRIFT ECHO   /   GARAGE';
+  node('h2', form, '', 'garageChoose').id = 'garageChooseTitle';
+  const model = type.cloneNode(true);
+  model.id = 'garageModel';
+  model.disabled = false;
+  bindUiText(model, () => model.setAttribute('aria-label', uiText('replayCarType')));
+  form.append(model);
+  const pager = node('div', display, 'carPager');
+  pager.setAttribute('aria-hidden', 'true');
+  const dots = Array.from(model.options, () => node('span', pager, ''));
+  // Native fullscreen can suppress the CSS rotation even on an upright phone.
+  const rotatedDisplay = () => getComputedStyle(stage).transform !== 'none';
+  let swipe;
+  display.onpointerdown = event => {
+    if (model.disabled || event.button !== 0 || event.target.closest('button')) return;
+    if (!event.isPrimary) {
+      swipe = null;
+      return;
+    }
+    swipe = { id: event.pointerId, x: event.clientX, y: event.clientY, turned: rotatedDisplay() };
+    display.setPointerCapture(event.pointerId);
+  };
+  display.onpointercancel = display.onlostpointercapture = event => {
+    if (swipe?.id === event.pointerId) swipe = null;
+  };
+  display.onpointerup = event => {
+    if (swipe?.id !== event.pointerId) return;
+    const from = swipe;
+    swipe = null;
+    if (setup.hidden || from.turned !== rotatedDisplay()) return;
+    const step = garageSwipe(from, { x: event.clientX, y: event.clientY }, from.turned);
+    if (!step) return;
+    const count = model.options.length;
+    model.selectedIndex = (model.selectedIndex + step + count) % count;
+    refreshCar();
+  };
+  const colorName = node('div', form, 'paintName');
+  let draft, prior;
+  const colors = swatches(form, id => {
+    draft = id;
+    refreshCar();
+  });
+  const cutout = button(form, 'useCutout', 'replayRealColor', () => {
+    draft = draft === 'original' ? 'auto' : 'original';
+    refreshCar();
+  });
+  const notice = node('div', display, 'cutoutNotice');
+  notice.setAttribute('role', 'status');
+  function refreshCar() {
+    dots.forEach((dot, index) => dot.classList.toggle('current', index === model.selectedIndex));
+    const original = draft === 'original';
+    start.disabled = original;
+    notice.hidden = true;
+    cutout.setAttribute('aria-pressed', String(original));
+    if (!original && real.checked) viewer.setRealColor(false);
+    viewer.setCarType(model.value);
+    mark(colors, draft);
+    setUiText(colorName, `paint_${draft}`);
+    if (original) viewer.setRealColor(true);
+    else viewer.previewCar(preview, garagePalette(draft));
+  }
+  model.onchange = refreshCar;
+  const start = button(form, 'startDrive', 'garageStart', () => {
+    if (setup.hidden) return;
+    choosePaint(draft);
+    rememberCar();
+    closeSetup();
+    startDrive();
+  });
+  function closeSetup() {
+    swipe = null;
+    choosing = false;
+    setup.hidden = true;
+    for (const child of stage.children) if (child !== setup) child.inert = false;
+    stage.classList.remove('choosingCar');
+    prior = null;
+  }
+  function cancelSetup() {
+    if (!prior) return;
+    draft = 'auto';
+    viewer.setRealColor(false);
+    viewer.setCarType(prior);
+    closeSetup();
+  }
+  function pickCar() {
+    clock.pause();
+    pager.hidden = model.disabled = type.disabled;
+    cutout.hidden = real.disabled;
+    tip.hidden = true;
+    prior = model.value = type.value;
+    draft = 'auto';
+    choosing = true;
+    setup.hidden = false;
+    stage.classList.add('choosingCar');
+    for (const child of stage.children) if (child !== setup) child.inert = true;
+    refreshCar();
+    model.focus({ preventScroll: true });
+  }
+
+  // Saving: a movie of the view, or of the footage turning into 3D and back.
+  node('strong', pages.save, '', 'garageSave');
+  pages.save.append(panel.querySelector('.replaySaving'), find('replaySaveStatus'));
+  const editor = createShiftEditor({
+    stage, node, button, viewer, sizeInput: find('replayCarSize'),
+    close(resume) {
+      if (!panel.open) return;
+      show('save');
+      find('replayShift').focus({ preventScroll: true });
+      if (resume) clock.play().catch(() => {});
+    },
+    exportMovie: settings => makeMovie(settings),
+  });
+  find('replayShift').onclick = () => {
+    const playing = !clock.paused, { url, start: driveStart } = source();
+    clock.pause();
+    show(null);
+    editor.open(url, driveStart, playing);
+  };
+
+  // The effect's own tabs and the garage share a single choice of car.
+  const cars = find('shiftCars');
+  function syncCarTabs() {
+    if (find('visualMode').value !== 'shift') return;
+    if (!cars.childElementCount) {
+      for (const option of type.options) {
+        const label = node('label', cars, '');
+        const input = node('input', label, '');
+        input.type = 'radio';
+        input.name = 'shiftCar';
+        input.value = option.value;
+        input.onchange = () => {
+          if (!input.checked || isExporting()) return;
+          viewer.setCarType(input.value);
+        };
+        const icon = node('canvas', label, '');
+        icon.setAttribute('aria-hidden', 'true');
+        drawCarTab(icon, replayCarTypes[option.value]);
+        node('span', label, '', `carTab_${option.value}`);
+      }
+    }
+    for (const input of cars.elements) input.checked = input.value === type.value;
+  }
+
+  // Time: where the drive is, and how fast it runs.
+  node('strong', pages.time, '', 'garageTime');
+  pages.time.append(panel.querySelector('.driveReplayTransport'));
+  for (const rate of [.25, .5, 1, 2]) {
+    const speed = button(pages.time, '', null, () => {
+      clock.playbackRate = rate;
+      updateRate();
+    });
+    speed.textContent = `${rate}×`;
+    speed.dataset.rate = rate;
+  }
+  function updateRate() {
+    for (const speed of pages.time.querySelectorAll('[data-rate]')) {
+      speed.setAttribute('aria-pressed', Number(speed.dataset.rate) === clock.playbackRate);
+    }
+  }
+  updateRate();
+
+  // The few buttons that float over the picture.
+  const back = button(stage, 'gFloat gBack', 'garageExit', () => active ? show(null) : viewer.act('back'));
+  button(stage, 'gFloat gMap', 'garageMap', () => show('map'));
+  button(stage, 'gFloat gTime', 'garageTime', () => show('time'));
+  const focusCar = button(stage, 'gFloat gFocusCar', 'garageFocusCar', () => {
+    viewer.act('focusCar');
+    canvas.focus({ preventScroll: true });
+  });
+  focusCar.hidden = true;
+  const seat = button(stage, 'gFloat gSeat', 'garageSeat', () => viewer.act('next'));
+  const tip = node('div', stage, 'gTip', 'garageHelp');
+
+  let timer;
+  function enter() {
+    pauseOutput();
+    entering = true;
+    panel.open = true;
+    panel.ontoggle();
+    if (canvas.hidden) {
+      entering = false;
+      return;
+    }
+    show(null);
+    updateRate();
+    fullscreen.enter();
+    entering = false;
+    if (!paintId) return pickCar();
+    startDrive();
+  }
+  function startDrive() {
+    viewer.act('walk');
+    canvas.focus({ preventScroll: true });
+    tip.hidden = false;
+    clearTimeout(timer);
+    timer = setTimeout(() => { tip.hidden = true; }, 4600);
+    if (clock.paused) find('replayPlay').click();
+  }
+  function leave() {
+    cancelSetup();
+    fullscreen.leave();
+    panel.open = false;
+    clock.pause();
+  }
+
+  // What the replay tells the garage as it goes.
+  viewer.attach({
+    entering: () => entering,
+    choosing: () => choosing,
+    leave,
+    openBench: () => show('bench'),
+    viewChanged(view, spot) {
+      seat.hidden = view !== 'onboard';
+      if (view === 'onboard') tip.hidden = true;
+      setUiText(back, view === 'onboard' ? 'replayGetOut' : view === 'watch' && spot === 'walk' ? 'garageExit' : 'replayStepBack');
+      stage.dataset.mode = view === 'watch' ? spot : view;
+    },
+    trackingChanged(lost) {
+      focusCar.hidden = !lost;
+    },
+    liveryChanged(state) {
+      if (setup.hidden || draft !== 'original') return;
+      start.disabled = state !== 'ready';
+      notice.hidden = state === 'ready';
+      setUiText(notice, state === 'loading' ? 'replayReadingColor' : state === 'failed' ? 'replayNoColor' : '');
+      viewer.previewCar(preview, null);
+    },
+  });
+
+  panel.querySelector('summary').onclick = event => {
+    event.preventDefault();
+    if (panel.open) leave();
+    else enter();
+  };
+  stage.addEventListener('pointerdown', event => {
+    tip.hidden = true;
+    if (active && !tray.contains(event.target)) {
+      show(null);
+      event.stopPropagation();
+    }
+  }, true);
+  panel.addEventListener('toggle', () => {
+    if (panel.open) return;
+    editor.dismiss();
+    cancelSetup();
+    if (fullscreen.open) fullscreen.leave();
+  });
+
+  return {
+    get paintId() { return paintId; },
+    rememberCar,
+    syncCarTabs,
+    dismissShift: editor.dismiss,
+    // The paint an edit was saved with, or none for an edit that never chose one.
+    restorePaint(id) {
+      paintId = knownGaragePaint(id);
+      viewer.setPaint(garagePalette(paintId));
+    },
+    // The checkbox for the video's own picture, which is one of the paints here.
+    changeOriginal(enabled) {
+      choosePaint(enabled ? 'original' : 'auto');
+      mark(benchColors, paintId);
+      return rememberCar();
+    },
+    // The window stopped being filled by anything but the garage's own way out: put the replay away with it.
+    left() {
+      if (panel.open) panel.open = false;
+    },
+  };
+}
