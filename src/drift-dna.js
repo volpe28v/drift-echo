@@ -810,8 +810,10 @@ function ready() {
   $('file').disabled = isExporting();
   $('analyze').disabled = !selectable || !selectedCar;
   $('analyze').hidden = !canSelectCar() || !selectedCar;
-  $('shiftTab').disabled = isExporting();
-  setUiText($('analyzeLabel'), $('visualMode').value === 'shift' ? 'shiftPreview' : outputUrl ? 'remake' : 'create');
+  $('shiftTab').disabled = $('shiftCars').disabled = isExporting();
+  $('shiftAdjust').disabled = $('analyze').disabled;
+  $('driveReplay').syncCarTabs?.();
+  setUiText($('analyzeLabel'), $('visualMode').value === 'shift' ? 'shiftMake' : outputUrl ? 'remake' : 'create');
   $('uiLanguage').disabled = isExporting();
   if (!isExporting()) $('onboardCuts').disabled = $('onboardWipe').disabled = false;
   $('groundAnglePrompt').hidden = $('analyze').disabled || groundAngleSet;
@@ -1341,7 +1343,7 @@ function showActiveEffect() {
   const mode = $('visualMode').value;
   const effect = mode === 'auto' ? (smokeColor.value === 'dust' ? 'dust' : 'whiteSmoke') : mode;
   setUiText($('activeEffect'), effect);
-  setUiText($('analyzeLabel'), mode === 'shift' ? 'shiftPreview' : outputUrl ? 'remake' : 'create');
+  setUiText($('analyzeLabel'), mode === 'shift' ? 'shiftMake' : outputUrl ? 'remake' : 'create');
   bindUiText($('analyzeEffect'), () => { $('analyzeEffect').textContent = mode === 'shift' ? uiText(effect) : uiText('createWith', uiText(effect)); });
 }
 smokeColor.onchange = () => {
@@ -1365,6 +1367,7 @@ const visualModes = ['auto', 'trail', 'strobe', 'chase', 'shift'];
 function selectVisualMode(mode) {
   if (isExporting() && (mode === 'shift' || $('visualMode').value === 'shift')) return;
   $('visualMode').value = mode;
+  if (mode === 'shift') $('driveReplay').syncCarTabs?.();
   for (const key of visualModes) {
     const selected = key === mode;
     const tab = $(key + 'Tab');
@@ -2881,7 +2884,7 @@ async function holdPreparationPreview() {
 
 // The direct effect reuses the same analysis and movie editor as the garage.
 // Hold neither a decoder nor an encoder open while the user edits the cuts.
-async function makeShiftEffect(file) {
+async function makeShiftEffect(file, preview) {
   v.pause();
   const rate = 30;
   const session = await DriftAudio.openFrameExport(file, null, rate);
@@ -2897,13 +2900,24 @@ async function makeShiftEffect(file) {
   if (!driveTrack.replayCourse || driveTrack.samples.length < 2) {
     throw Object.assign(new Error('No replay course'), {shiftReason:'replayUnavailable'});
   }
-  const url = URL.createObjectURL(file);
   try {
     configureReplay(true);
     showWorkProgress('replayReadingColor');
     const defaults = await driveReplayViewer.prepareShift(selectedCar);
     if (!defaults) throw new Error('3D renderer unavailable');
-    const settings = await $('driveReplay').editShift(url, outputSourceStart, defaults);
+    const initial = directShiftSettings ?? defaults;
+    let settings = {
+      smoke: true, ...initial, compare: false, autoScale: defaults.scale,
+      scale: initial.scale === initial.autoScale ? defaults.scale : initial.scale,
+    };
+    if (preview) {
+      const url = URL.createObjectURL(file);
+      try {
+        settings = await $('driveReplay').editShift(url, outputSourceStart, settings);
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    }
     if (!settings) {
       setUiText($('progress'), '');
       return;
@@ -2912,13 +2926,14 @@ async function makeShiftEffect(file) {
     const message = await completeVideoExport(file, 0, outputSourceStart);
     setUiText($('progress'), message);
   } finally {
-    URL.revokeObjectURL(url);
     driveReplayViewer.setCourse(null);
     forgetReplayVideo();
   }
 }
 
-$('analyze').onclick = async () => {
+$('analyze').onclick = () => createMovie(false);
+$('shiftAdjust').onclick = () => createMovie(true);
+async function createMovie(preview) {
   if (!canSelectCar() || selectionGesture || $('analyze').disabled) return;
   const fileInput = $('file');
   const originalFile = activeEdit?.file ?? fileInput.files[0];
@@ -2957,7 +2972,7 @@ $('analyze').onclick = async () => {
     }
     workTiming.add('earlier', began);
     if ($('visualMode').value === 'shift') {
-      await makeShiftEffect(originalFile);
+      await makeShiftEffect(originalFile, preview);
     } else {
       await loadCardWordmark();
       await analyzeAndExport(originalFile);
@@ -3006,6 +3021,34 @@ $('analyze').onclick = async () => {
 connectLanguageControl($('uiLanguage'));
 
 // Keep the original controls and their handlers as the single source of settings.
+// Small side profiles from the actual models, drawn once without a WebGL context.
+function drawCarTab(canvas, model) {
+  canvas.width = 200;
+  canvas.height = 88;
+  const ctx = canvas.getContext('2d');
+  const colors = ['#dddfe3','#252a32','#374655','#98a5aa','#fff6be','#f14536','#171a20','#a2a8ae'];
+  const faces = readLiveryMesh(model);
+  const depth = face => face.corners.reduce((z, p) => z + p[2], 0);
+  faces.sort((a,b) => depth(a) - depth(b));
+  for (const { corners, kind } of faces) {
+    ctx.fillStyle = ctx.strokeStyle = colors[kind] ?? colors[0];
+    ctx.beginPath();
+    for (const [x,y,z] of corners) ctx.lineTo(100 - 186*x, 73 - 186*y + 20*z);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+  for (const x of [model.axles.front, model.axles.rear]) {
+    for (const [radius,color] of [[1,'#131519'],[.64,'#b1b9bf'],[.38,'#3f4850']]) {
+      ctx.beginPath();
+      ctx.arc(100 - 186*x, 73 - 186*model.wheelRadius + 20*model.track,
+        186*model.wheelRadius*radius, 0, Math.PI*2);
+      ctx.fillStyle = color;
+      ctx.fill();
+    }
+  }
+}
+
 function mountGarage(){
   const panel=$('driveReplay'), stage=$('replayStage'), summary=panel.querySelector('summary');
   function node(tag,parent,cls,key){
@@ -3219,30 +3262,50 @@ function mountGarage(){
   };
   node('strong',pages.save,'','garageSave');
   pages.save.append(panel.querySelector('.replaySaving'),$('replaySaveStatus'));
-  // The source screen hides the entire output panel. Use a modal here so
-  // the preview works without opening or unlocking the garage.
-  const dialog = node('dialog', document.body, '');
-  dialog.id = 'shiftDialog';
-  dialog.setAttribute('aria-label', uiText('shiftPreview'));
+  // The radio group and the garage share a single model choice.
+  const cars = $('shiftCars');
+  panel.syncCarTabs = () => {
+    if ($('visualMode').value !== 'shift') return;
+    if (!cars.childElementCount) {
+      for (const option of type.options) {
+        const label = node('label', cars, '');
+        const input = node('input', label, '');
+        input.type = 'radio';
+        input.name = 'shiftCar';
+        input.value = option.value;
+        input.onchange = () => {
+          if (!input.checked || isExporting()) return;
+          driveReplayViewer.setCarType(input.value);
+          if (directShiftSettings) directShiftSettings.scale = directShiftSettings.autoScale;
+        };
+        const icon = node('canvas', label, '');
+        icon.setAttribute('aria-hidden', 'true');
+        drawCarTab(icon, replayCarTypes[option.value]);
+        node('span', label, '', 'carTab_' + option.value);
+      }
+    }
+    for (const input of cars.elements) input.checked = input.value === type.value;
+  };
+
+  const inline = $('shiftInline');
   let finishDirect;
   const directEditor = createShiftEditor({
-    stage: dialog, node, button, viewer: driveReplayViewer, sizeInput: $('replayCarSize'),
-    close(_, settings) { directShiftSettings = settings; dialog.close(); },
-    exportMovie(settings) { finishDirect?.(settings); },
+    stage: inline, node, button, viewer: driveReplayViewer, sizeInput: $('replayCarSize'),
+    close(_, settings, restore) {
+      directShiftSettings = settings;
+      inline.hidden = true;
+      if (restore) finishDirect(null);
+    },
+    exportMovie(settings) { finishDirect(settings); },
   });
-  dialog.oncancel = event => { event.preventDefault(); directEditor.dismiss(); };
-  dialog.onclose = () => { finishDirect?.(null); finishDirect = null; };
-  panel.editShift = (url, start, defaults) => new Promise((resolve, reject) => {
+  panel.editShift = (url, start, settings) => new Promise((resolve, reject) => {
     finishDirect = resolve;
+    inline.hidden = false;
     try {
-      dialog.showModal();
-      const initial = directShiftSettings ?? defaults;
-      directEditor.open(url, start, false, {
-        ...initial, autoScale: defaults.scale,
-        scale: initial.scale === initial.autoScale ? defaults.scale : initial.scale,
-      });
+      directEditor.open(url, start, false, settings);
+      scrollToPreview(inline, 'instant');
     } catch (error) {
-      dialog.close();
+      inline.hidden = true;
       reject(error);
     }
   });

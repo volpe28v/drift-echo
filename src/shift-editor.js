@@ -124,7 +124,7 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
     video.removeAttribute('src');
     video.load();
     canvas.width = canvas.height = 0;
-    close(restore && resume, options());
+    close(restore && resume, options(), restore);
   }
   return {
     dismiss: () => leave(false),
