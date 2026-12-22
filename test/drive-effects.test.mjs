@@ -1639,8 +1639,9 @@ test('the visible tilt slider enables correction and zero restores the original 
 });
 
 test('the floor can be tilted any way, and the pad reads a drag as a tilt', () => {
-  const { groundGuideForTilt, createGroundProjection, tiltFromPad, padFromTilt, tiltArrow } = runInContext(
-    perspectiveSource + tiltPadSource + '\n({ groundGuideForTilt, createGroundProjection, tiltFromPad, padFromTilt, tiltArrow })', createContext({}));
+  const { groundGuideForTilt, createGroundProjection, tiltFromPad, padFromTilt, tiltDirectionText } = runInContext(
+    i18nSource + perspectiveSource + tiltPadSource + '\n({ groundGuideForTilt, createGroundProjection, tiltFromPad, padFromTilt, tiltDirectionText })',
+    createContext({ document: { documentElement: { lang: 'ja' }, addEventListener() {}, querySelectorAll: () => [] }, window: { location: { search: '' } } }));
   const W = 640, H = 360;
   const edge = (corners, from, to) => Math.hypot(corners[to].x - corners[from].x, corners[to].y - corners[from].y);
   // Straight away, the far edge at the top is the short one, as it was before the floor could be turned.
@@ -1683,13 +1684,15 @@ test('the floor can be tilted any way, and the pad reads a drag as a tilt', () =
   assert.deepEqual({ ...tiltFromPad(-.001, .4) }, { degrees: 30, direction: 180 });
   assert.deepEqual({ ...tiltFromPad(.4, -.4) }, { degrees: 42, direction: 45 });
   // A thumb that is nearly straight is taken as straight, and one past the rim as on it.
-  assert.equal(tiltFromPad(.05, -.8).direction, 0);
+  assert.equal(tiltFromPad(.03, -.8).direction, 0);
+  // A little to one side is kept, since a slight turn is what a floor mostly needs.
+  assert.equal(tiltFromPad(.07, -.8).direction, 5);
   assert.equal(tiltFromPad(.3, -.8).direction, 21);
   assert.deepEqual({ ...tiltFromPad(3, 0) }, { degrees: 75, direction: 90 });
   for (const [degrees, direction] of [[30, 45], [60, -120], [12, 180]]) {
     assert.deepEqual({ ...tiltFromPad(...padFromTilt(degrees, direction)) }, { degrees, direction });
   }
-  assert.deepEqual([0, 45, 90, 180, -90, -45, 170].map(tiltArrow), ['↑', '↗', '→', '↓', '←', '↖', '↓']);
+  assert.deepEqual([0, 45, 90, 180, -90, -45, 12, -170].map(tiltDirectionText), ['↑', '↗', '→', '↓', '←', '↖', '右12°', '左170°']);
 });
 
 test('dragging the pad tilts the floor that way, and the slider keeps the way it was turned', () => {
@@ -1737,6 +1740,7 @@ test('dragging the pad tilts the floor that way, and the slider keeps the way it
   assert.equal(kept, 1);
   assert.equal(slider.value, '21');
   assert.equal(app.groundTilt().direction, 14);
+  assert.equal(shown.textContent, '21° 右14°');
 });
 
 test('the selected car rectangle previews tilt changes without rereading video pixels', () => {

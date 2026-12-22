@@ -1377,6 +1377,8 @@ const uiStrings = {
   noTilt: ["0度（補正なし）", "0° (no correction)"],
   tiltHint: ["斜めから撮った動画は、緑の枠が車体に沿うように調整できます。丸の中をドラッグすると、傾ける向きも変えられます。", "For angled footage, adjust the tilt until the green box fits the car. Drag inside the circle to tilt it any way."],
   tiltPad: ["傾ける向き", "Tilt direction"],
+  tiltRight: ["右{0}°", "right {0}°"],
+  tiltLeft: ["左{0}°", "left {0}°"],
   recentEdit: ["前回の編集が見つかりました", "Previous edit found"],
   restoreEdit: ["前回の設定を使う", "Use previous settings"],
   freshEdit: ["最初から設定", "Start fresh"],
@@ -3360,7 +3362,7 @@ function tiltFromPad(x, y) {
   let direction = Math.round(Math.atan2(x, -y) * 180 / Math.PI);
   // Straight up, down or sideways is what is mostly wanted, and is hard to hit with a thumb.
   const square = Math.round(direction / 90) * 90;
-  if (Math.abs(direction - square) <= 6) direction = square;
+  if (Math.abs(direction - square) <= 3) direction = square;
   if (direction <= -180) direction += 360;
   return { degrees, direction };
 }
@@ -3370,9 +3372,11 @@ function padFromTilt(degrees, direction) {
   return [reach * Math.sin(turn), -reach * Math.cos(turn)];
 }
 
-// An arrow for the way the floor falls away, to show beside the angle.
-function tiltArrow(direction) {
-  return ['↑', '↗', '→', '↘', '↓', '↙', '←', '↖'][(Math.round(direction / 45) % 8 + 8) % 8];
+// The way the floor falls away, to show beside the angle: an arrow where one says it exactly, and otherwise how far
+// it is turned to the right or the left of straight up.
+function tiltDirectionText(direction) {
+  if (direction % 45 === 0) return ['↑', '↗', '→', '↘', '↓', '↙', '←', '↖'][(direction / 45 % 8 + 8) % 8];
+  return uiText(direction > 0 ? 'tiltRight' : 'tiltLeft', Math.abs(direction));
 }
 
 // `change` is told the tilt the pad was moved to. The pad shows only what it is given with `show`.
@@ -13381,7 +13385,7 @@ function showGroundAngle(angle, estimated = false) {
   groundAngleEstimated = estimated;
   bindUiText($('groundAngleValue'), () => {
     $('groundAngleValue').textContent = estimated ? uiText('autoDegrees', angle)
-      : groundDirection ? `${angle}° ${tiltArrow(groundDirection)}` : `${angle}°`;
+      : groundDirection ? `${angle}° ${tiltDirectionText(groundDirection)}` : `${angle}°`;
   });
   tiltPad.show(angle, groundDirection);
   bindUiText($('groundAngle'), () => {

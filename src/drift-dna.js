@@ -848,7 +848,7 @@ function showGroundAngle(angle, estimated = false) {
   groundAngleEstimated = estimated;
   bindUiText($('groundAngleValue'), () => {
     $('groundAngleValue').textContent = estimated ? uiText('autoDegrees', angle)
-      : groundDirection ? `${angle}° ${tiltArrow(groundDirection)}` : `${angle}°`;
+      : groundDirection ? `${angle}° ${tiltDirectionText(groundDirection)}` : `${angle}°`;
   });
   tiltPad.show(angle, groundDirection);
   bindUiText($('groundAngle'), () => {

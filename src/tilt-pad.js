@@ -11,7 +11,7 @@ function tiltFromPad(x, y) {
   let direction = Math.round(Math.atan2(x, -y) * 180 / Math.PI);
   // Straight up, down or sideways is what is mostly wanted, and is hard to hit with a thumb.
   const square = Math.round(direction / 90) * 90;
-  if (Math.abs(direction - square) <= 6) direction = square;
+  if (Math.abs(direction - square) <= 3) direction = square;
   if (direction <= -180) direction += 360;
   return { degrees, direction };
 }
@@ -21,9 +21,11 @@ function padFromTilt(degrees, direction) {
   return [reach * Math.sin(turn), -reach * Math.cos(turn)];
 }
 
-// An arrow for the way the floor falls away, to show beside the angle.
-function tiltArrow(direction) {
-  return ['↑', '↗', '→', '↘', '↓', '↙', '←', '↖'][(Math.round(direction / 45) % 8 + 8) % 8];
+// The way the floor falls away, to show beside the angle: an arrow where one says it exactly, and otherwise how far
+// it is turned to the right or the left of straight up.
+function tiltDirectionText(direction) {
+  if (direction % 45 === 0) return ['↑', '↗', '→', '↘', '↓', '↙', '←', '↖'][(direction / 45 % 8 + 8) % 8];
+  return uiText(direction > 0 ? 'tiltRight' : 'tiltLeft', Math.abs(direction));
 }
 
 // `change` is told the tilt the pad was moved to. The pad shows only what it is given with `show`.
