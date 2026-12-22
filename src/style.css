@@ -604,7 +604,7 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 }
 .workTiming{margin:8px 0;padding:8px;font:12px/1.5 ui-monospace,monospace;white-space:pre-wrap;word-break:break-word;color:#e8e4da;background:#fff1;border-radius:6px}
 
-#driveReplay { margin: 0; padding: 0; border: 0; }
+#driveReplay { margin: 8px 0 0; padding: 0; border: 0; }
 #driveReplay .garageEntry {
   display: grid;
   grid-template-columns: minmax(0, 164px) auto 24px;
