@@ -101,3 +101,45 @@ function paintShiftSmoke(ctx, course, car, puffs, time, scale) {
     focal: groundFocalLength(width, height), near: .12, reach: 34,
   });
 }
+
+// Fit the model in the original lens at the selected frame. Measure along
+// the cutout's long axis so a diagonal car doesn't grow with its bounding box.
+function fitShiftScale(course, selection, model) {
+  const seen = selection.detectedRectangle;
+  const fallback = course.carScale ?? 1;
+  if (!seen?.usable || !(seen.length > 0)) return fallback;
+  const pose = replayPoseAt(course, selection.time);
+  if (pose.gap) return fallback;
+  const { sourceWidth: w, sourceHeight: h } = course;
+  const camera = replaySourceCamera(course, w, h), focal = groundFocalLength(w, h);
+  const cos = Math.cos(pose.heading), sin = Math.sin(pose.heading);
+  const ax = Math.cos(seen.heading), ay = Math.sin(seen.heading);
+  const breadth = Math.max(.92, Math.min(1.1, course.breadth / .43));
+  // The initial cutout can include floor markings. Bound its extent by
+  // the projected corners of the fitted 3D box when available.
+  const box = selection.groundRectangle;
+  let length = seen.length;
+  if (box?.usable && box.frame?.length) {
+    const ends = box.frame.map(p => p.x*ax + p.y*ay);
+    length = Math.min(length, Math.max(...ends) - Math.min(...ends));
+  }
+  const mesh = readLiveryMesh(model);
+  let scale = 1;
+  // A second pass accounts for the changing depth of the nearest surfaces.
+  for (let pass = 0; pass < 2; pass++) {
+    let min = Infinity, max = -Infinity;
+    for (const face of mesh) {
+      for (const [along, up, across] of face.corners) {
+        const [x,y,z] = camera(pose.x + scale * (along*cos - across*breadth*sin),
+          scale*up, pose.z + scale * (along*sin + across*breadth*cos));
+        if (!(z > 0)) return fallback;
+        const pixel = focal * (x*ax - y*ay) / z;
+        min = Math.min(min, pixel);
+        max = Math.max(max, pixel);
+      }
+    }
+    scale *= length / (max - min);
+    if (!(scale >= .5 && scale <= 1.5)) return fallback;
+  }
+  return Math.round(scale * 100) / 100;
+}

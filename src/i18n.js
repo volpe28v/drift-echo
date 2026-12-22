@@ -144,7 +144,7 @@ const uiStrings = {
   replayFull: ["全画面", "Full screen"],
   shift: ["実写 → 3D → 実写", "Original → 3D → Original"],
   shiftPreview: ["3Dプレビューを開く", "Open 3D preview"],
-  shiftHint: ["走行を解析した後、車体サイズ・白煙・カメラをプレビューで調整できます。", "After tracking, preview the drive and adjust car size, smoke and camera cuts."],
+  shiftHint: ["動画から車の色とサイズを読み取り、モニター視点で再現します。プレビューで調整できます。", "Match car color and size from the video and use monitor cameras. Fine-tune in preview."],
   replayShift: ["実写 → 3D → 実写をプレビュー", "Preview · Original → 3D → Original"],
   shiftBack: ["戻る", "Back"],
   shiftMake: ["動画を作る", "Export"],

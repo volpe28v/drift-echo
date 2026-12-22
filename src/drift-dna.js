@@ -899,11 +899,11 @@ $('restoreEdit').onclick = async () => {
     setGroundAngle(tilt.degrees, tilt.estimated);
     groundAngleSet = tilt.confirmed;
     reusePreviousBackground(edit);
-    applyEditEffects(effects);
     workspacePhase = 'ready';
     confirmCar(selection.box, selection.heading, selection.shape.length, selection.shape,
       sprite, selection.cropOrigin, selection.mask);
     selectedCar.time = selection.time;
+    applyEditEffects(effects);
     updateSourceTime();
     state('settingsRestored');
     $('analyze').focus({ preventScroll: true });
@@ -981,6 +981,7 @@ function captureSelectionImage(frame, car) {
 function confirmCar(box, heading, length, shape, sprite, cropOrigin, mask, frame) {
   releaseSelectedCar(selectedCar);
   cachedDriveAnalysis = null;
+  directShiftSettings = null;
   selectedCar = {
     box: { ...box }, heading, sprite, mask, cropOrigin, time: v.currentTime,
     detectedRectangle: fitCarRectangle(sprite, mask, length), groundWorkspace: {},
@@ -1435,7 +1436,7 @@ function readEditEffects() {
 const defaultEditEffects = readEditEffects();
 
 function applyEditEffects(effects) {
-  directShiftSettings = effects.shift ?? null;
+  directShiftSettings = effects.shift?.autoScale ? effects.shift : null;
   smokeColor.value = effects.smokeColor;
   updateSmokeAmount();
   for (const id of editEffectSliders) {
@@ -2899,8 +2900,10 @@ async function makeShiftEffect(file) {
   const url = URL.createObjectURL(file);
   try {
     configureReplay(true);
-    if (!await driveReplayViewer.prepareShift()) throw new Error('3D renderer unavailable');
-    const settings = await $('driveReplay').editShift(url, outputSourceStart);
+    showWorkProgress('replayReadingColor');
+    const defaults = await driveReplayViewer.prepareShift(selectedCar);
+    if (!defaults) throw new Error('3D renderer unavailable');
+    const settings = await $('driveReplay').editShift(url, outputSourceStart, defaults);
     if (!settings) {
       setUiText($('progress'), '');
       return;
@@ -3229,11 +3232,15 @@ function mountGarage(){
   });
   dialog.oncancel = event => { event.preventDefault(); directEditor.dismiss(); };
   dialog.onclose = () => { finishDirect?.(null); finishDirect = null; };
-  panel.editShift = (url, start) => new Promise((resolve, reject) => {
+  panel.editShift = (url, start, defaults) => new Promise((resolve, reject) => {
     finishDirect = resolve;
     try {
       dialog.showModal();
-      directEditor.open(url, start, false, directShiftSettings);
+      const initial = directShiftSettings ?? defaults;
+      directEditor.open(url, start, false, {
+        ...initial, autoScale: defaults.scale,
+        scale: initial.scale === initial.autoScale ? defaults.scale : initial.scale,
+      });
     } catch (error) {
       dialog.close();
       reject(error);

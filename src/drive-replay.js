@@ -928,13 +928,16 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
 
   return {
     get duration() { return course?.duration ?? 0; },
-    async prepareShift() {
+    async prepareShift(selection) {
       course = loadCourse();
       if (!course) return false;
       prepareModels();
-      if (!sizeChosen) setCarSize(null);
-      await applyLivery();
-      return Boolean(car);
+      if (!car || !course.duration) return false;
+      // The direct effect has its own defaults. Leave garage paint and size untouched.
+      const model = carModel();
+      const scale = fitShiftScale(course, selection, model);
+      car.setLivery(await readLivery(model));
+      return { scale, cameras: ['monitor', 'monitor', 'monitor'] };
     },
     shiftTime(index) { return replayShiftShotTime(course, index); },
     shiftShot(time) { return replayShiftShot(course, time); },

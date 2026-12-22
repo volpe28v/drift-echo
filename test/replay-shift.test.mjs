@@ -69,3 +69,17 @@ test('filmed footage draws a smoke-only pass at the source camera and skips expi
   assert.equal(draws[0].smoke.length,1);
   assert.equal(draws[0].smoke[0].x,0);
 });
+
+test('direct size matches the selected silhouette and falls back when unreliable', () => {
+  const fit = runInNewContext(readPageScripts('perspective.js','replay-course.js','replay-shift.js') +
+    '\nfitShiftScale', { readLiveryMesh: () => [{ corners: [[-.5,0,0],[.5,0,0]] }] });
+  const drive = { ...course, sourceWidth:640, sourceHeight:360, breadth:.43, carScale:.75 };
+  const selection = { time:1, detectedRectangle:{ usable:true, length:72, heading:0 } };
+  assert.equal(fit(drive, selection), .9);
+  selection.detectedRectangle.length = 200;
+  assert.equal(fit(drive, selection), .75);
+  selection.groundRectangle = {usable:true, frame:[{x:20,y:30},{x:100,y:30}]};
+  assert.equal(fit(drive, selection), 1);
+  selection.detectedRectangle = null;
+  assert.equal(fit(drive, selection), .75);
+});
