@@ -1492,7 +1492,15 @@ function showOutputPreview() {
       if (!replayLiveries.has(drive)) replayLiveries.set(drive, new Map());
       const readings = replayLiveries.get(drive);
       if (!readings.has(model)) {
-        const reading = readReplayLivery({ file, samples, course: drive, projection, tilt, background, model, signal });
+        const reading = readReplayLivery({ file, samples, course: drive, projection, tilt, background, model, signal })
+          .catch(error => {
+            if (signal?.aborted) throw error;
+            return null;
+          })
+          .then(image => {
+            signal?.throwIfAborted();
+            return image ?? replayCutoutLivery(car);
+          });
         readings.set(model, reading);
         reading.catch(() => readings.delete(model));
       }
@@ -3035,14 +3043,33 @@ function mountGarage(){
   const colorName=node('div',form,'paintName');
   let draft, prior;
   const colors=swatches(form,id=>{draft=id;refreshCar()});
+  const cutout=button(form,'useCutout','replayRealColor',()=>{
+    draft=draft==='original'?'auto':'original';
+    refreshCar();
+  });
+  const notice=node('div',display,'cutoutNotice');
+  notice.setAttribute('role','status');
+  panel.liveryState=state=>{
+    if(setup.hidden || draft!=='original') return;
+    start.disabled=state!=='ready';
+    notice.hidden=state==='ready';
+    setUiText(notice,state==='loading'?'replayReadingColor':state==='failed'?'replayNoColor':'');
+    driveReplayViewer.previewCar(preview,null);
+  };
   function refreshCar(){
+    const original=draft==='original';
+    start.disabled=original;
+    notice.hidden=true;
+    cutout.setAttribute('aria-pressed',String(original));
+    if(!original && real.checked) driveReplayViewer.setRealColor(false);
     driveReplayViewer.setCarType(model.value);
     mark(colors,draft);
     setUiText(colorName,'paint_'+draft);
-    driveReplayViewer.previewCar(preview,palette(draft));
+    if(original) driveReplayViewer.setRealColor(true);
+    else driveReplayViewer.previewCar(preview,palette(draft));
   }
   model.onchange=refreshCar;
-  button(form,'startDrive','garageStart',()=>{
+  const start=button(form,'startDrive','garageStart',()=>{
     if(setup.hidden) return;
     choosePaint(draft);
     rememberCar();
@@ -3058,12 +3085,15 @@ function mountGarage(){
   }
   function cancelSetup(){
     if(!prior) return;
+    draft='auto';
+    driveReplayViewer.setRealColor(false);
     driveReplayViewer.setCarType(prior);
     closeSetup();
   }
   function pickCar(){
     clock().pause();
     model.disabled=type.disabled;
+    cutout.hidden=Boolean(panel.demoClock)||real.disabled;
     tip.hidden=true;
     prior=model.value=type.value;
     draft='auto';

@@ -1902,3 +1902,27 @@ test('cockpit and CSV use 1:28 scale speed in km/h', () => {
   assert.equal(Math.round(kmh(3)), 47);
   assert.equal(Math.round(kmh(3, 150)), 45);
 });
+
+test('a masked cutout supplies the roof and side strip when video fitting fails', () => {
+  const data = new Uint8ClampedArray(256*128*4);
+  let rotation, drawn;
+  const ctx = { translate(){}, scale(){}, rotate(angle){rotation=angle;},
+    drawImage(canvas){drawn=canvas;}, getImageData:()=>({data}) };
+  const cutout = runInNewContext(source+'\nreplayCutoutLivery', {
+    document:{createElement:()=>({getContext:()=>ctx})},
+  });
+  const sprite = {canvas:{width:40,height:20},w:80,h:40};
+  const input = {sprite, introSprite:{...sprite,canvas:{width:80,height:40}}, heading:.7,shape:{length:80,breadth:40}};
+  assert.equal(cutout(input),null);
+  for(let i=0;i<256*128;i++) data.set(i%256<128?[0,0,245,235]:[220,0,0,235],4*i);
+  data.set([0,255,0,0],0);
+  const result=cutout(input);
+  assert.equal(drawn,input.introSprite.canvas);
+  assert.equal(rotation,-.7);
+  assert.equal(result.height,160);
+  for(const row of [0,64,159]){
+    const offset=row*256*4;
+    assert.deepEqual([...result.pixels.slice(offset,offset+4)],[0,0,245,255]);
+    assert.equal(result.pixels[offset+255*4],220);
+  }
+});

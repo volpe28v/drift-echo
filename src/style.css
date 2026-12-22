@@ -693,3 +693,13 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 }
 .garageSwatches button { -webkit-tap-highlight-color:transparent; }
 #replayStage .garageSetup .carForm { padding-left:clamp(14px,2.5vw,36px); }
+#replayStage .useCutout {
+  display:flex; align-items:center; justify-content:center; gap:9px; margin-bottom:12px;
+  border-radius:10px; border:1px solid #ffffff45; background:#ffffff09; color:white; font-weight:600;
+}
+.useCutout::before { content:""; width:16px; height:16px; border:1px solid currentColor; border-radius:5px; }
+#replayStage .useCutout[aria-pressed=true] { border-color:#ffc274; color:#ffc274; background:#ffc27412; }
+.useCutout[aria-pressed=true]::before { content:"✓"; line-height:16px; }
+.cutoutNotice { position:absolute; bottom:12px; max-width:92%; padding:8px 14px; border-radius:10px; background:#0d1115ed; color:white; font-size:13px; }
+#replayStage .startDrive:disabled { opacity:.48; }
+.carForm:has(.useCutout:not([hidden])) .garageSwatches {margin-bottom:5px}

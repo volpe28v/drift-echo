@@ -660,6 +660,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     if (!livery) {
       const reading = livery = { image: undefined };
       setUiText(realColorStatus, 'replayReadingColor');
+      panel.liveryState?.('loading');
       try {
         reading.image = await readLivery?.(carModel()) ?? null;
       } catch (error) {
@@ -669,6 +670,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       if (livery === reading && car === painted) applyLivery();
       return;
     }
+    panel.liveryState?.(livery.image === undefined ? 'loading' : livery.image ? 'ready' : 'failed');
     setUiText(realColorStatus, livery.image === undefined ? 'replayReadingColor' : livery.image ? '' : 'replayNoColor');
   }
 

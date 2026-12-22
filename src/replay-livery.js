@@ -554,3 +554,45 @@ async function readReplayLivery({ file, samples, course, projection, tilt, backg
     canvas.width = canvas.height = 0;
   }
 }
+
+// If the video cannot be matched to this mesh, orient the selected cutout
+// nose-right and extend its masked edges, never the surrounding track.
+function replayCutoutLivery({ sprite, introSprite, heading, shape }) {
+  if (introSprite?.canvas?.width) sprite = introSprite;
+  if (!sprite?.canvas?.width || !sprite.canvas.height || !Number.isFinite(heading) ||
+      !(shape?.length > 0 && shape.breadth > 0)) return null;
+  const { width, height: top } = liveryTop;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = top;
+  const ctx = canvas.getContext('2d');
+  ctx.translate(width/2,top/2);
+  ctx.scale(width/(shape.length*liveryReach.along),top/shape.breadth);
+  ctx.rotate(-heading);
+  ctx.drawImage(sprite.canvas,-sprite.w/2,-sprite.h/2,sprite.w,sprite.h);
+  const rgba = ctx.getImageData(0,0,width,top).data;
+  const colors = new Uint8ClampedArray(width*top*3), weights = new Uint8Array(width*top);
+  let count = 0;
+  for (let i=0; i<weights.length; i++) {
+    if (rgba[i*4+3] < 128) continue;
+    weights[i] = 1;
+    count++;
+    for (let c=0; c<3; c++) colors[i*3+c] = rgba[i*4+c];
+  }
+  if (count < width*top*.12) return null;
+  fillLiveryGaps(colors,weights,width,top);
+  const height = top+liverySide.height;
+  const pixels = new Uint8Array(width*height*4).fill(255);
+  for (let i=0; i<weights.length; i++) {
+    for (let c=0; c<3; c++) pixels[i*4+c] = colors[i*3+c];
+  }
+  // The side strip is shared by both doors. Sample the outer body panels.
+  for (let y=0; y<liverySide.height; y++) {
+    const edge = Math.round((1-y/liverySide.height)*top*.17);
+    for (let x=0; x<width; x++) for (let c=0; c<3; c++) {
+      pixels[((top+y)*width+x)*4+c] = (colors[(edge*width+x)*3+c] +
+        colors[((top-1-edge)*width+x)*3+c])/2;
+    }
+  }
+  return { width, height, pixels };
+}
