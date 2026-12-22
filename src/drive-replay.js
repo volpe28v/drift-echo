@@ -676,6 +676,17 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     walkAgain();
     if(name!=='walk') usePlace(name);
   };
+  function prepareModels() {
+    if (floor === undefined) {
+      floor = createReplayFloor(course, background);
+      buildBackdrop();
+    }
+    if (!car) car = createReplayCar(carModel());
+    if (smokeSettings && !smoke) {
+      smoke = createReplaySmoke(course, smokeSettings);
+    }
+  }
+
   panel.ontoggle = () => {
     if (!panel.open) {
       cancelStart();
@@ -692,14 +703,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     context ??= canvas.getContext('2d');
     const available = Boolean(course && context);
     rotationComparison.hidden = true;
-    if (available && floor === undefined) {
-      floor = createReplayFloor(course, background);
-      buildBackdrop();
-    }
-    if (available && !car) car = createReplayCar(carModel());
-    if (available && smokeSettings && !smoke) {
-      smoke = createReplaySmoke(course, smokeSettings);
-    }
+    if (available) prepareModels();
     if (available) setUiText(corrected, 'replayAfterReference');
     canvas.hidden = !available;
     play.disabled = !available;
@@ -924,6 +928,14 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
 
   return {
     get duration() { return course?.duration ?? 0; },
+    async prepareShift() {
+      course = loadCourse();
+      if (!course) return false;
+      prepareModels();
+      if (!sizeChosen) setCarSize(null);
+      await applyLivery();
+      return Boolean(car);
+    },
     shiftTime(index) { return replayShiftShotTime(course, index); },
     shiftShot(time) { return replayShiftShot(course, time); },
     drawShiftTo(target, time, original, options = {}) {

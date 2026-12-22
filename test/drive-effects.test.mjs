@@ -3339,3 +3339,13 @@ test('the 3D replay is shown only on a device that opened the page with ?3d, unt
   assert.equal(createApp({ localStorage: broken, address: '' }).replayUnlocked, false);
   assert.equal(createApp({ address: '?3d' }).replayUnlocked, true);
 });
+
+test('3D preview is a selectable effect without the garage URL flag', () => {
+  const app = createApp({ address: '' });
+  app.element('shiftTab').onclick();
+  assert.equal(app.element('visualMode').value, 'shift');
+  assert.equal(app.element('analyzeLabel').textContent, '3Dプレビューを開く');
+  app.element('autoTab').onclick();
+  assert.equal(app.element('visualMode').value, 'auto');
+  assert.notEqual(app.element('analyzeLabel').textContent, '3Dプレビューを開く');
+});

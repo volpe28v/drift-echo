@@ -124,17 +124,17 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
     video.removeAttribute('src');
     video.load();
     canvas.width = canvas.height = 0;
-    close(restore && resume);
+    close(restore && resume, options());
   }
   return {
     dismiss: () => leave(false),
-    open(url, start, playing) {
+    open(url, start, playing, initial) {
       if (!url || !viewer.duration) return;
       if (url !== source) {
         source = url;
-        size.value = sizeInput.value;
-        smoky = true;
-        menus.forEach(menu => menu.value = 'orbit');
+        size.value = initial ? Math.round(initial.scale * 100) : sizeInput.value;
+        smoky = initial?.smoke ?? true;
+        menus.forEach((menu, i) => menu.value = initial?.cameras[i] ?? 'orbit');
       }
       offset = start;
       resume = playing;

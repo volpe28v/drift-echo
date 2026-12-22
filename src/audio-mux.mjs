@@ -164,9 +164,10 @@ export async function openCanvasExport(canvas, rate) {
 }
 
 export async function openFrameExport(original, canvas, rate, bitrate = 16000000) {
-  const { width, height } = canvas;
+  // A null canvas is an analysis-only pass. No output, encoder or video is created.
+  const { width, height } = canvas ?? {};
   const latencyMode = 'quality';
-  if (!await canEncodeVideo('avc', { width, height, bitrate, frameRate: rate, latencyMode })) return null;
+  if (canvas && !await canEncodeVideo('avc', { width, height, bitrate, frameRate: rate, latencyMode })) return null;
   const input = new Input({ source: new BlobSource(original), formats: [MP4, QTFF] });
   let output;
   try {
@@ -178,11 +179,14 @@ export async function openFrameExport(original, canvas, rate, bitrate = 16000000
     const audio = await input.getPrimaryAudioTrack();
     const sourceStart = Math.max(0, await input.getFirstTimestamp(audio ? [track, audio] : [track]));
     const firstVideoTime = Math.max(sourceStart, await track.getFirstTimestamp());
-    const target = new BufferTarget();
-    output = new Output({ target, format: new Mp4OutputFormat() });
-    const source = new CanvasSource(canvas, { codec: 'avc', bitrate, latencyMode });
-    output.addVideoTrack(source, { frameRate: rate });
-    await output.start();
+    let target, source;
+    if (canvas) {
+      target = new BufferTarget();
+      output = new Output({ target, format: new Mp4OutputFormat() });
+      source = new CanvasSource(canvas, { codec: 'avc', bitrate, latencyMode });
+      output.addVideoTrack(source, { frameRate: rate });
+      await output.start();
+    }
     return {
       sourceStart,
       // Yields each frame as a canvas of the asked size, as the small picture the tracking reads, or as both.
@@ -247,7 +251,7 @@ export async function openFrameExport(original, canvas, rate, bitrate = 16000000
       },
       async close() {
         input.dispose();
-        if (output.state === 'started' || output.state === 'finalizing') await output.cancel();
+        if (output?.state === 'started' || output?.state === 'finalizing') await output.cancel();
       },
     };
   } catch (error) {

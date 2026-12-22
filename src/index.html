@@ -104,8 +104,13 @@
   <button id="trailTab" class="modeTab" type="button" role="tab" aria-controls="trailSettings" aria-selected="false" tabindex="-1" data-i18n="trail">残像</button>
   <button id="strobeTab" class="modeTab" type="button" role="tab" aria-controls="strobeSettings" aria-selected="false" tabindex="-1" data-i18n="strobe">ストロボ</button>
   <button id="chaseTab" class="modeTab" type="button" role="tab" aria-controls="chaseSettings" aria-selected="false" tabindex="-1" data-i18n="chase">追走</button>
+  <button id="shiftTab" class="modeTab" type="button" role="tab" aria-controls="shiftSettings" aria-selected="false" tabindex="-1">3D</button>
 </div>
-<select id="visualMode" hidden><option value="auto" selected data-i18n="smoke">煙</option><option value="trail" data-i18n="trail">残像</option><option value="strobe" data-i18n="strobe">ストロボ</option><option value="chase" data-i18n="chase">追走</option></select>
+<div id="shiftSettings" class="modeSettings hidden" role="tabpanel" aria-labelledby="shiftTab">
+  <strong data-i18n="shift">実写 → 3D → 実写</strong>
+  <p data-i18n="shiftHint">走行を解析した後、車体サイズ・白煙・カメラをプレビューで調整できます。</p>
+</div>
+<select id="visualMode" hidden><option value="auto" selected data-i18n="smoke">煙</option><option value="trail" data-i18n="trail">残像</option><option value="strobe" data-i18n="strobe">ストロボ</option><option value="chase" data-i18n="chase">追走</option><option value="shift" data-i18n="shift">実写 → 3D → 実写</option></select>
 <div id="trailSettings" class="modeSettings hidden" role="tabpanel" aria-labelledby="trailTab">
   <div class="setting"><label for="trailLen" data-i18n="trailLength">残像の長さ</label><input id="trailLen" type="range" min="1" max="8" value="6" step="1"><span id="trailLenVal" class="value" data-i18n="trailDefault">車体 6 台分</span></div>
   <div class="setting"><label for="trailDensity" data-i18n="trailDensity">残像の密度</label><input id="trailDensity" type="range" min="0" max="5" value="0" step="1"><span id="trailDensityVal" class="value" data-i18n="veryFaint">極薄</span></div>

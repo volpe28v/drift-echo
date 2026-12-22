@@ -212,7 +212,7 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 
 .modeTabs {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: 1fr 1fr 1.45fr 1fr .86fr;
   gap: 3px;
   max-width: 420px;
   padding: 3px;
@@ -722,7 +722,7 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
   #replayStage:fullscreen .garageSetup { grid-template-columns:1fr; grid-template-rows:minmax(0,1fr) minmax(300px,45%); }
 }
 
-#replayStage .shiftEditor:not([hidden]) {
+:is(#replayStage,#shiftDialog) .shiftEditor:not([hidden]) {
   position:absolute; inset:0; z-index:10; display:grid;
   grid-template-columns:minmax(0,1fr) clamp(210px,30%,300px);
   grid-template-rows:minmax(0,1fr) auto; background:#090c10; color:#f8f8fa;
@@ -730,21 +730,35 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
   font-size:13px; font-variant-numeric:tabular-nums;
 }
 .shiftScreen { position:relative; min-height:0; overflow:hidden; background:black; }
-#replayStage .shiftScreen canvas { display:block; width:100%; height:100%; object-fit:contain; }
+:is(#replayStage,#shiftDialog) .shiftScreen canvas { display:block; width:100%; height:100%; object-fit:contain; }
 .shiftNote { position:absolute; left:50%; bottom:8px; transform:translateX(-50%); background:#101417de; padding:5px 10px; border-radius:8px; white-space:nowrap; }
 .shiftControls { grid-area:1/2/3/3; padding:10px 12px; background:#191e23; overflow:auto; overscroll-behavior:contain; }
 .shiftControls strong { color:#ffcb7c; display:block; margin:12px 0 4px; }
 .shiftRow,.shiftTransport,.shiftShot { display:flex; align-items:center; gap:8px; justify-content:space-between; }
 .shiftTransport { padding:8px 12px; }
 .shiftRow:first-child { padding-bottom:9px; border-bottom:1px solid #ffffff26; margin-bottom:9px; }
-#replayStage .shiftEditor :is(button,select) {
+:is(#replayStage,#shiftDialog) .shiftEditor :is(button,select) {
   min-height:35px; min-width:0; padding:5px 10px; font-size:13px; font-weight:600;
   color:white; background:#30363e; border:1px solid #ffffff21; border-radius:9px; white-space:nowrap;
 }
-#replayStage .shiftEditor :is(.shiftExport,button[aria-pressed=true]) { color:#211b13; background:#ffca76; }
-#replayStage .shiftEditor input { width:100%; min-width:0; margin:0; height:34px; accent-color:#ffca76; touch-action:none; }
+:is(#replayStage,#shiftDialog) .shiftEditor :is(.shiftExport,button[aria-pressed=true]) { color:#211b13; background:#ffca76; }
+:is(#replayStage,#shiftDialog) .shiftEditor input { width:100%; min-width:0; margin:0; height:34px; accent-color:#ffca76; touch-action:none; }
 .shiftTransport button,.shiftTransport output { flex:none; }
 .shiftShot { margin:5px 0; }
 .shiftShot select { flex:1; }
-#replayStage .shiftShot.current button { border-color:#ffca76; color:#ffca76; }
-#replayStage .shiftControls option { color:white; background:#30363e; }
+:is(#replayStage,#shiftDialog) .shiftShot.current button { border-color:#ffca76; color:#ffca76; }
+:is(#replayStage,#shiftDialog) .shiftControls option { color:white; background:#30363e; }
+
+#shiftSettings { padding:12px; border-radius:8px; background:#222932; color:white; }
+#shiftSettings strong { color:#ffcf82; }
+#shiftSettings p { margin:6px 0 0; font-size:14px; line-height:1.55; color:#f3f3f3; }
+#shiftSettings:not(.hidden) ~ .zoomOption {display:none}
+#shiftDialog {
+  position:fixed; inset:0; margin:0; padding:0; border:0; width:100dvw; height:100dvh;
+  max-width:none; max-height:none; background:#090c10; overscroll-behavior:contain;
+}
+#shiftDialog::backdrop {background:black}
+html:has(#shiftDialog[open]) {overflow:hidden}
+@media (orientation:portrait) and (pointer:coarse) {
+  #shiftDialog {width:100dvh; height:100dvw; transform-origin:top left; transform:translateX(100dvw) rotate(90deg)}
+}
