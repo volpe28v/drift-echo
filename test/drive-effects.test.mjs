@@ -3159,6 +3159,8 @@ test('export controls recover after a failed repeat and a replacement clears the
   analyze.focus = options => { focusOptions = options; };
   // The 3D replay keeps its own time, with the sound of the original video. Only one of the two plays at a time.
   const clock = app.element('replayClock');
+  assert.equal(clock.loop, true);
+  assert.notEqual(player.loop, true);
   player.paused = false;
   clock.paused = false;
   clock.onplay();

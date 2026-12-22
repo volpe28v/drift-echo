@@ -33,6 +33,7 @@ const { outputFiles } = await build({
 const audioMux = outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
 
 const standalone = html
+  .replace('<html lang="ja">', previewOnly ? '<html lang="ja" data-garage-preview>' : '<html lang="ja">')
   .replace('<link rel="stylesheet" href="style.css">', `<style>\n${css}</style>`)
   .replace(`src="${coverFilename}"`, `src="data:image/jpeg;base64,${cover.toString('base64')}"`)
   .replace(scriptBlock, () => `<script>\n${audioMux}\n${appScripts.join('\n')}</script>`);
