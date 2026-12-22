@@ -3506,13 +3506,25 @@ test('the 3D effect is offered only where the 3D replay has been opted into', ()
 test('the 3D effect sizes the car as a share of the automatic fit, and keeps the share with the edit', () => {
   const app = createApp({ address: '?3d' });
   const size = app.element('shiftSize'), shown = app.element('shiftSizeVal');
-  const fitted = { scale: .8, cameras: ['monitor', 'monitor', 'monitor'] };
-  assert.deepEqual({ ...app.shiftEffectSettings(fitted) }, { ...fitted, smoke: true });
+  const fitted = { scale: .8, surroundings: 'video' }, camera = app.element('shiftCamera');
+  // It is one take unless the cuts of the monitor are chosen.
+  camera.value = 'tour';
+  assert.deepEqual(JSON.parse(JSON.stringify(app.shiftEffectSettings(fitted))), { ...fitted, smoke: true, tour: true, cameras: [] });
+  camera.value = 'cuts';
+  assert.deepEqual(JSON.parse(JSON.stringify(app.shiftEffectSettings(fitted))),
+    { ...fitted, smoke: true, tour: false, cameras: ['monitor', 'monitor', 'monitor'] });
+  const chosen = app.readEditEffects();
+  camera.value = 'tour';
+  app.applyEditEffects(chosen);
+  assert.equal(camera.value, 'cuts');
+  // An edit saved before there was a choice was made with the cuts, and opens that way.
+  camera.value = 'tour';
+  app.applyEditEffects({ ...chosen, shiftCamera: undefined });
+  assert.equal(camera.value, 'cuts');
   size.value = '125';
   size.oninput({ target: size });
   assert.equal(shown.textContent, '自動の 125%');
   assert.equal(app.shiftEffectSettings(fitted).scale, 1);
-  assert.deepEqual(Array.from(app.shiftEffectSettings(fitted).cameras), fitted.cameras);
 
   const saved = app.readEditEffects();
   assert.equal(saved.sliders.shiftSize, '125');

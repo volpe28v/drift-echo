@@ -93,13 +93,16 @@ async function makeReplayVideo(shift = false, previewCanvas = null) {
   make.disabled = $('replayShift').disabled = true;
   outputVideo.pause();
   replayClock.pause();
-  const canvas = previewCanvas ?? document.createElement('canvas');
+  const canvas = document.createElement('canvas');
   const ratio = shift && v.videoWidth && v.videoHeight ? v.videoWidth / v.videoHeight : 16 / 9;
   const longEdge = Math.max(ratio, 1/ratio);
   const shortSide = Math.min(720, 2 * Math.round(640 / longEdge));
   const longSide = Math.min(1280, 2 * Math.round(shortSide * longEdge / 2));
   canvas.width = ratio >= 1 ? longSide : shortSide;
   canvas.height = ratio >= 1 ? shortSide : longSide;
+  // While it is made, the page shows the drive alone. The cards belong to the finished video.
+  if (previewCanvas) Object.assign(previewCanvas, { width: canvas.width, height: canvas.height });
+  const shown = previewCanvas?.getContext('2d');
   let session, iterator, source, intro;
   try {
     await loadCardWordmark();
@@ -117,10 +120,7 @@ async function makeReplayVideo(shift = false, previewCanvas = null) {
       }
     };
     intro = createOutputIntro(canvas);
-    if (previewCanvas) {
-      keepOutputPoster(intro, canvas);
-      previewCanvas.hidden = false;
-    }
+    if (previewCanvas) keepOutputPoster(intro, canvas);
     await appendIntro(canvas, intro, animate);
     const driveStart = written / rate;
     if (shift) iterator = session.frames(frames);
@@ -139,6 +139,10 @@ async function makeReplayVideo(shift = false, previewCanvas = null) {
         ? driveReplayViewer.drawShiftTo(ctx, index / rate, source, shift)
         : driveReplayViewer.drawTo(ctx, index / rate));
       if (!drawn) throw new Error('The replay was closed');
+      if (shown) {
+        shown.drawImage(canvas, 0, 0);
+        previewCanvas.hidden = false;
+      }
       // The opening card lifts off the first second of the drive.
       const lifted = index / rate / introFade;
       if (lifted < 1) {
@@ -184,7 +188,7 @@ async function makeReplayVideo(shift = false, previewCanvas = null) {
     await session?.close().catch(() => {});
     if (source) releaseCanvas(source);
     releaseCanvas(intro?.card);
-    if (!previewCanvas) releaseCanvas(canvas);
+    releaseCanvas(canvas);
     if (replayVideoSource === original) make.disabled = $('replayShift').disabled = false;
   }
 }
@@ -859,7 +863,7 @@ function ready() {
   $('file').disabled = isExporting();
   $('analyze').disabled = !selectable || !selectedCar;
   $('analyze').hidden = !canSelectCar() || !selectedCar;
-  $('shiftTab').disabled = $('shiftCars').disabled = $('shiftSize').disabled = isExporting();
+  $('shiftTab').disabled = $('shiftCars').disabled = $('shiftSize').disabled = $('shiftCamera').disabled = isExporting();
   garage.syncCarTabs();
   setUiText($('analyzeLabel'), $('visualMode').value === 'shift' ? 'shiftMake' : outputUrl ? 'remake' : 'create');
   $('uiLanguage').disabled = isExporting();
@@ -1492,6 +1496,7 @@ function readEditEffects() {
     replayRealColor: $('replayRealColor').checked,
     replayCarLights: $('replayCarLights').checked,
     replayBackdrop: $('replayBackdrop').value,
+    shiftCamera: $('shiftCamera').value,
     sliders: Object.fromEntries(editEffectSliders.map(id => [id, $(id).value])),
   };
 }
@@ -1507,6 +1512,8 @@ function applyEditEffects(effects) {
     input.value = effects.sliders[id] ?? defaultEditEffects.sliders[id];
     input.oninput({ target: input });
   }
+  // An edit saved before there was a choice was made with the cuts.
+  $('shiftCamera').value = effects.shiftCamera ?? 'cuts';
   $('autoZoom').checked = effects.autoZoom;
   $('onboardCuts').checked = effects.onboardCuts ?? true;
   $('onboardWipe').checked = effects.onboardWipe ?? true;
@@ -2972,7 +2979,9 @@ async function holdPreparationPreview() {
 
 // What the direct 3D effect is made with: the automatic fit, with the car at the slider's share of the fitted size.
 function shiftEffectSettings(fitted) {
-  return { ...fitted, scale: fitted.scale * Number($('shiftSize').value) / 100, smoke: true };
+  const cuts = $('shiftCamera').value === 'cuts';
+  return { ...fitted, scale: fitted.scale * Number($('shiftSize').value) / 100, smoke: true,
+    tour: !cuts, cameras: cuts ? ['monitor', 'monitor', 'monitor'] : [] };
 }
 
 // Direct creation uses automatic settings. Custom cuts stay in the garage.

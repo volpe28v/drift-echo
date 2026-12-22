@@ -758,6 +758,7 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 #shiftSettings p { margin:6px 0 0; font-size:14px; line-height:1.55; color:#f3f3f3; }
 #shiftSettings .setting { color:white; }
 #shiftSettings .setting .value { color:#ffcf82; }
+#shiftSettings .setting select { grid-column: 2 / -1; min-height:40px; padding:0 10px; border-radius:8px; border:1px solid #4a5563; background:#161b22; color:white; font:inherit; }
 #shiftSettings:not(.hidden) ~ .zoomOption {display:none}
 #shiftCars { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:3px; padding:0; border:0; margin:8px 0; min-width:0; }
 #shiftCars label { position:relative; cursor:pointer; min-width:0; border-radius:6px; background:#343e49; padding:5px 0; text-align:center; font:600 clamp(10px,2.8vw,14px)/1.4 system-ui,sans-serif; }

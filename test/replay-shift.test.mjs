@@ -4,7 +4,7 @@ import { runInNewContext } from 'node:vm';
 import { readPageScripts } from '../test-support/page-scripts.mjs';
 
 const api = runInNewContext(readPageScripts('perspective.js','replay-course.js','replay-view.js','replay-shift.js') +
-  '\n({groundGuideForTilt,createGroundProjection,replaySourceCamera,replayShiftAt,replayShiftCamera})');
+  '\n({groundGuideForTilt,createGroundProjection,replaySourceCamera,replayShiftAt,replayShiftCamera,planShiftTour,replayTourAt})');
 const course = { origin:{x:320,y:180}, carLength:80, points:[{t:1,x:1,z:0,heading:0},{t:9,x:0,z:1,heading:0}], duration:10 };
 
 test('the filmed floor returns to the original pixels with and without perspective correction', () => {
@@ -141,4 +141,47 @@ test('the 3D car stays laid over the footage while it plays, and is never export
   assert.equal(made.video.currentTime, 4);
   made.shiftMake.onclick();
   assert.equal(exported.at(-1).compare, false);
+});
+
+test('the tour is one take: it drops in low behind the car at its deepest slide and climbs high at another time', () => {
+  // Two laps of a circle in 40 seconds, sliding the most at 22 seconds.
+  const points = Array.from({ length: 401 }, (_, i) => {
+    const t = i / 10, turn = t * Math.PI / 10;
+    return { t, x: 3 * Math.cos(turn), z: 3 * Math.sin(turn), heading: turn + Math.PI / 2 };
+  });
+  const lap = { ...course, points, duration: 40 };
+  const slides = points.map(({ t }) => t === 22 ? 60 : t === 4 ? 80 : 20);
+  const plan = api.planShiftTour(lap, slides);
+  // The deeper slide at 4 seconds is passed over, because the footage is still showing there.
+  assert.equal(plan.low, 22);
+  assert.ok(Math.abs(plan.high - 40 * .38) < 1e-9);
+  // A drive that never slid gets it in the middle.
+  assert.equal(api.planShiftTour(lap, points.map(() => null)).low, 20);
+
+  const eyeAt = (time, toured = true) => {
+    const shift = api.replayShiftAt(lap, time);
+    if (toured) shift.tour = api.replayTourAt(plan, time);
+    return api.replayShiftCamera(lap, time, 640, 360, shift, 1);
+  };
+  const usual = eyeAt(22, false), low = eyeAt(22), high = eyeAt(plan.high);
+  assert.ok(low.eyeHeight < usual.eyeHeight * .5, `${low.eyeHeight} under ${usual.eyeHeight}`);
+  assert.ok(high.eyeHeight > eyeAt(plan.high, false).eyeHeight * 2);
+  // Low, the lens sits behind the car on the way it came and looks the way it goes.
+  const car = points[220], travel = car.heading;
+  const back = [low.eyeX - car.x, low.eyeZ - car.z];
+  assert.ok(back[0] * Math.cos(travel) + back[1] * Math.sin(travel) < -1.5);
+  assert.ok(Math.abs(back[0] * -Math.sin(travel) + back[1] * Math.cos(travel)) < .4);
+  // Away from both moves it is the circling lens, untouched.
+  for (const time of [8, 10, 25, 26, 30]) {
+    const [a, b] = [eyeAt(time), eyeAt(time, false)];
+    assert.deepEqual([a.eyeX, a.eyeHeight, a.eyeZ], [b.eyeX, b.eyeHeight, b.eyeZ]);
+  }
+  // Nothing in the take jumps: from one frame to the next the lens moves a little.
+  let last = eyeAt(0), furthest = 0;
+  for (let frame = 1; frame <= 1200; frame++) {
+    const now = eyeAt(frame / 30);
+    furthest = Math.max(furthest, Math.hypot(now.eyeX - last.eyeX, now.eyeHeight - last.eyeHeight, now.eyeZ - last.eyeZ));
+    last = now;
+  }
+  assert.ok(furthest < .2, String(furthest));
 });

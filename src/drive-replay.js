@@ -23,7 +23,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   // Where the rider has turned to look, relative to the seat. It swings back once released.
   const look = { yaw: 0, pitch: 0 };
   let returning = false, relaxedAt;
-  let spot = 'sofa', shots, walk, stick, steppedAt;
+  let spot = 'sofa', shots, tour, walk, stick, steppedAt;
   // The drone's place around the car. `chase` runs from 0 to 1 as it comes down behind the car, on its way `toward` either.
   let drone;
   // The camera that stands in the room, and the button drawn over the picture for what can be done from here.
@@ -935,8 +935,8 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       const model = carModel();
       const scale = fitShiftScale(course, selection, model) * .95;
       car.setLivery(await readLivery(model));
-      // Its cameras stand in the video's own surroundings, so the place does not change with the cut.
-      return { scale, cameras: ['monitor', 'monitor', 'monitor'], surroundings: 'video' };
+      // One take from the camera that filmed it, in the video's own surroundings, so that the place never changes.
+      return { scale, tour: true, surroundings: 'video' };
     },
     shiftTime(index) { return replayShiftShotTime(course, index); },
     shiftShot(time) { return replayShiftShot(course, time); },
@@ -951,9 +951,10 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
           amount: smokeSettings?.amount || 1, startAngle: smokeSettings?.startAngle ?? 14, dust: false,
         }));
       if (options.compare) Object.assign(shift, { mix: .5, lift: 0, orbit: 0 });
+      else if (options.tour) shift.tour = replayTourAt(tour ??= planShiftTour(course, driveSlides(course)), time);
       if (pose.gap) shift.mix = 0;
       if (shift.mix) {
-        const shot = options.cameras?.[replayShiftShot(course, time)];
+        const shot = options.tour ? undefined : options.cameras?.[replayShiftShot(course, time)];
         const mounted = !options.compare && Object.hasOwn(replayShiftSeats, shot);
         let placed;
         if (mounted) {
@@ -1023,7 +1024,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       shiftBackdrop = shiftSmoke = undefined;
       background = sourceBackground;
       loadCourse = load;
-      course = orbit = renderedAt = shots = walk = drone = standing = prompt = undefined;
+      course = orbit = renderedAt = shots = tour = walk = drone = standing = prompt = undefined;
       if (!sizeChosen) setCarSize(null);
       panel.open = false;
       panel.hidden = !load;
