@@ -28,7 +28,6 @@ let replayClockUrl = null;
 // The 3D replay is not announced yet: it is shown only on a device that once opened the page with `?3d` at the end of
 // its address, and `?3d=off` hides it there again. The cuts from the car's cameras do not depend on it.
 const replayUnlocked = (() => {
-  if (document.documentElement?.hasAttribute?.('data-garage-preview')) return true;
   const key = 'drift-echo-3d';
   const asked = /[?&]3d(?:=([^&]*))?(?:&|$)/.exec(window.location?.search ?? '');
   const wanted = asked && asked[1] !== 'off';
