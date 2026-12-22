@@ -1143,6 +1143,15 @@ test('switching the background keeps one garage at a time and falls back to the 
   assert.equal(drawn.at(-1), 'video colors');
   assert.equal(alive.size, 0);
   viewer.setBackdrop('mono');
+  // A movie that turns the footage into 3D shows its cameras in the garage, or in the video's own surroundings when asked to.
+  viewer.setCourse(() => course, { p: new Uint8ClampedArray(4), W: 1, H: 1 });
+  panel.open = true;
+  panel.ontoggle();
+  const cameras = ['monitor', 'monitor', 'monitor'], target = { canvas: { width: 800, height: 450 } };
+  viewer.drawShiftTo(target, viewer.shiftTime(1), {}, { cameras, smoke: false });
+  assert.equal(drawn.at(-1).kind, 'mono');
+  viewer.drawShiftTo(target, viewer.shiftTime(1), {}, { cameras, smoke: false, surroundings: 'video' });
+  assert.equal(drawn.at(-1), 'video colors');
   viewer.setCourse(null);
   assert.equal(alive.size, 0);
 });

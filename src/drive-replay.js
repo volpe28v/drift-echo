@@ -935,7 +935,8 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       const model = carModel();
       const scale = fitShiftScale(course, selection, model) * .95;
       car.setLivery(await readLivery(model));
-      return { scale, cameras: ['monitor', 'monitor', 'monitor'] };
+      // Its cameras stand in the video's own surroundings, so the place does not change with the cut.
+      return { scale, cameras: ['monitor', 'monitor', 'monitor'], surroundings: 'video' };
     },
     shiftTime(index) { return replayShiftShotTime(course, index); },
     shiftShot(time) { return replayShiftShot(course, time); },
@@ -964,12 +965,14 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
             yaw: -.85, pitch: 1.06, distance: 5.4, chase: shot === 'chase' ? 1 : 0,
           });
         }
+        const filmed = (!placed || options.surroundings === 'video') && background?.p
+          ? (shiftBackdrop ??= createReplayBackdrop(background)) : null;
         drawDriveReplay(target, bodyPaint ? { ...course, paint: bodyPaint } : course, time,
           placed ? placed.view ?? 'placed' : 'shift', {
             shift: placed ? null : shift, orbit: placed, floor, car, carScale: scale,
             look: mounted ? { yaw: 0, pitch: 0 } : null,
             smoke: shift.mix === 1 ? puffs : null, lights: false, flown: true,
-            backdrop: placed ? backdrop : background?.p ? (shiftBackdrop ??= createReplayBackdrop(background)) : null,
+            backdrop: filmed ?? (placed ? backdrop : null),
           });
       }
       if (shift.mix < 1) {
