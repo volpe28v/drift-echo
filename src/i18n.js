@@ -158,7 +158,7 @@ const uiStrings = {
   replayShift: ["実写 → 3D → 実写をプレビュー", "Preview · Original → 3D → Original"],
   shiftBack: ["戻る", "Back"],
   shiftMake: ["動画を作る", "Export"],
-  shiftCompare: ["サイズ合わせ", "Match size"],
+  shiftCompare: ["実写と重ねる", "Overlay on footage"],
   shiftMatching: ["実写と3Dを重ねて表示中", "Original + 3D overlay"],
   shiftSmoke: ["白煙", "Smoke"],
   shiftReset: ["サイズを戻す", "Reset size"],

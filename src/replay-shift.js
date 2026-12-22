@@ -102,6 +102,10 @@ function paintShiftSmoke(ctx, course, car, puffs, time, scale) {
   });
 }
 
+// Laid over the footage, the 3D car wears a color no car is painted in, so the two are told apart at a glance.
+const shiftComparePaint = [.84, .96, .70, .90, 1.08].map(shade =>
+  `rgb(${[255, 64, 212].map(value => Math.min(255, Math.round(value * shade))).join(', ')})`);
+
 // Fit the model in the original lens at the selected frame. Measure along
 // the cutout's long axis so a diagonal car doesn't grow with its bounding box.
 function fitShiftScale(course, selection, model) {

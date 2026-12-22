@@ -100,12 +100,29 @@ async function makeReplayVideo(shift = false, previewCanvas = null) {
   const longSide = Math.min(1280, 2 * Math.round(shortSide * longEdge / 2));
   canvas.width = ratio >= 1 ? longSide : shortSide;
   canvas.height = ratio >= 1 ? shortSide : longSide;
-  let session, iterator, source;
+  let session, iterator, source, intro;
   try {
+    await loadCardWordmark();
     session = shift ? await DriftAudio.openFrameExport(original, canvas, rate, 8000000)
       : await DriftAudio.openCanvasExport(canvas, rate);
     if (!session) throw new Error('This browser cannot encode the video');
     const ctx = canvas.getContext('2d'), frames = Math.max(1, Math.ceil(length * rate - .000001));
+    // The 3D video opens and closes with the same cards as every other video.
+    let written = 0;
+    const animate = async (duration, _fps, paint) => {
+      const count = Math.ceil(duration * rate / 1000);
+      for (let i = 0; i < count; i++) {
+        paint(i === count - 1 && i > 0 ? duration : i * 1000 / rate);
+        await session.addFrame(written++);
+      }
+    };
+    intro = createOutputIntro(canvas);
+    if (previewCanvas) {
+      keepOutputPoster(intro, canvas);
+      previewCanvas.hidden = false;
+    }
+    await appendIntro(canvas, intro, animate);
+    const driveStart = written / rate;
     if (shift) iterator = session.frames(frames);
     // Only the main editor displays the encoder canvas. Keep garage exports unpaced.
     const pacePreview = previewCanvas && createFramePacer(rate, { catchUp: false });
@@ -122,10 +139,16 @@ async function makeReplayVideo(shift = false, previewCanvas = null) {
         ? driveReplayViewer.drawShiftTo(ctx, index / rate, source, shift)
         : driveReplayViewer.drawTo(ctx, index / rate));
       if (!drawn) throw new Error('The replay was closed');
-      // Show the actual encoder canvas as soon as the first frame is complete.
-      if (previewCanvas && index === 0) previewCanvas.hidden = false;
+      // The opening card lifts off the first second of the drive.
+      const lifted = index / rate / introFade;
+      if (lifted < 1) {
+        ctx.save();
+        ctx.globalAlpha = 1 - lifted;
+        ctx.drawImage(intro.card, 0, 0);
+        ctx.restore();
+      }
       inside.push(drawn.inside);
-      await session.addFrame(index);
+      await session.addFrame(written++);
       const percent = Math.floor(index / frames * 100);
       if (percent !== shownPercent) {
         shownPercent = percent;
@@ -136,11 +159,13 @@ async function makeReplayVideo(shift = false, previewCanvas = null) {
         await new Promise(resolve => setTimeout(resolve, 0));
       }
     }
+    // The cutouts of a filmed video lie where the camera saw them, so a 3D video closes on the line of its opening.
+    await appendEndCard(canvas, animate, createEndLine(canvas));
     let video = await session.finish(), message = 'replayMade';
-    if (previewCanvas) return video;
+    if (previewCanvas) return { video, driveStart };
     try {
       video = await DriftAudio.addOriginalAudio(
-        video, original, 0, length, shift ? session.sourceStart : outputSourceStart, replayCabinCuts(inside, rate)) ?? video;
+        video, original, driveStart, length, shift ? session.sourceStart : outputSourceStart, replayCabinCuts(inside, rate)) ?? video;
     } catch (error) {
       console.warn('Sound could not be added to the 3D video:', error);
       message = 'replayMadeSilent';
@@ -158,6 +183,7 @@ async function makeReplayVideo(shift = false, previewCanvas = null) {
     await iterator?.return().catch(() => {});
     await session?.close().catch(() => {});
     if (source) releaseCanvas(source);
+    releaseCanvas(intro?.card);
     if (!previewCanvas) releaseCanvas(canvas);
     if (replayVideoSource === original) make.disabled = $('replayShift').disabled = false;
   }
@@ -2796,11 +2822,12 @@ function createEndCourse(canvas, samples, projection) {
   return course.size >= 2 ? course : null;
 }
 
-async function appendEndCard(canvas, animate = animateFrames) {
+// `drawn` is a picture of the drive made elsewhere, to show in place of the cutouts of the filmed car.
+async function appendEndCard(canvas, animate = animateFrames, drawn = null) {
   const { width, height } = canvas;
   const samples = driveTrack?.samples ?? [];
-  const course = createEndCourse(canvas, samples, groundProjection);
-  const trail = createEndTrail(canvas, samples, course);
+  const course = drawn ? null : createEndCourse(canvas, samples, groundProjection);
+  const trail = drawn ?? createEndTrail(canvas, samples, course);
   const last = document.createElement('canvas');
   last.width = width;
   last.height = height;
@@ -2850,13 +2877,46 @@ function appendIntro(canvas, intro, animate = animateFrames) {
   });
 }
 
-function prepareOutputIntro(canvas) {
+// How long the opening card takes to lift off the start of the drive, in seconds.
+const introFade = 1;
+
+// What the cards draw the driven line from.
+function outputDrive() {
   const course = driveTrack?.replayCourse;
   const numbers = course && summarizeDrive(course);
-  const intro = createIntroCard(canvas, selectedCar, cardWordmark,
-    numbers && { course, slides: driveSlides(course), peak: numbers.peak });
-  introOverlay = { card: intro.card, start: null, duration: 1000 };
-  // The still shown before the video plays is the finished opening, with the whole line drawn.
+  return numbers && { course, slides: driveSlides(course), peak: numbers.peak };
+}
+
+function createOutputIntro(canvas) {
+  return createIntroCard(canvas, selectedCar, cardWordmark, outputDrive());
+}
+
+// The driven line for the closing card, above the wordmark. It is drawn as the card comes in.
+function createEndLine(canvas) {
+  const { width, height } = canvas, portrait = height >= width;
+  const line = createInkLine(canvas, outputDrive(), portrait
+    ? { x: width * .09, y: height * .14, w: width * .82, h: height * .56 }
+    : { x: width * .14, y: height * .06, w: width * .72, h: height * .52 });
+  const sheet = document.createElement('canvas');
+  sheet.width = width;
+  sheet.height = height;
+  const ctx = sheet.getContext('2d');
+  return { canvas: sheet, paint(progress) {
+    ctx.clearRect(0, 0, width, height);
+    line?.paint(ctx, progress);
+  } };
+}
+
+function prepareOutputIntro(canvas) {
+  const intro = createOutputIntro(canvas);
+  introOverlay = { card: intro.card, start: null, duration: introFade * 1000 };
+  keepOutputPoster(intro, canvas);
+  return intro;
+}
+
+// The still shown before the finished video plays.
+function keepOutputPoster(intro, canvas) {
+  // It is the finished opening, with the whole line drawn.
   intro.paint(introDuration);
 
   // Show the opening even on devices that defer decoding until playback starts.
@@ -2874,7 +2934,6 @@ function prepareOutputIntro(canvas) {
     releaseCanvas(poster);
   }
   intro.paint(0);
-  return intro;
 }
 
 async function loadCardWordmark() {
@@ -2938,8 +2997,9 @@ async function makeShiftEffect(file) {
     showWorkProgress('replayReadingColor');
     const defaults = await driveReplayViewer.prepareShift(selectedCar);
     if (!defaults) throw new Error('3D renderer unavailable');
-    preparedMp4 = await makeReplayVideo(shiftEffectSettings(defaults), $('shiftRender'));
-    const message = await completeVideoExport(file, 0, outputSourceStart);
+    const made = await makeReplayVideo(shiftEffectSettings(defaults), $('shiftRender'));
+    preparedMp4 = made?.video;
+    const message = await completeVideoExport(file, made?.driveStart, outputSourceStart);
     setUiText($('progress'), message);
   } finally {
     $('shiftRender').hidden = true;

@@ -967,7 +967,8 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
         }
         const filmed = (!placed || options.surroundings === 'video') && background?.p
           ? (shiftBackdrop ??= createReplayBackdrop(background)) : null;
-        drawDriveReplay(target, bodyPaint ? { ...course, paint: bodyPaint } : course, time,
+        const paint = options.compare ? shiftComparePaint : bodyPaint;
+        drawDriveReplay(target, paint ? { ...course, paint } : course, time,
           placed ? placed.view ?? 'placed' : 'shift', {
             shift: placed ? null : shift, orbit: placed, floor, car, carScale: scale,
             look: mounted ? { yaw: 0, pitch: 0 } : null,

@@ -27,10 +27,10 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
   bindUiText(seek, () => seek.setAttribute('aria-label', uiText('garageTime')));
   const clock = node('output', transport, '');
   const sizeLine = node('div', controls, 'shiftRow');
+  // The 3D car laid over the footage from the footage's own camera. It keeps playing, to show how the two cars move.
   const compare = button(sizeLine, '', 'shiftCompare', () => {
     comparing = !comparing;
-    video.pause();
-    if (comparing && time() < .05) jump(viewer.shiftTime(1));
+    if (comparing && video.paused && time() < .05) jump(viewer.shiftTime(1));
     refresh();
   });
   const percent = node('output', sizeLine, '');
@@ -95,7 +95,6 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
   }
   function toggle() {
     if (!video.paused) return video.pause();
-    comparing = false;
     refresh();
     video.play().catch(() => { if (!root.hidden) { note.hidden=false; setUiText(note,'replayPlayFailed'); } });
   }

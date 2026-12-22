@@ -1610,7 +1610,7 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
   const eyes = [];
   const viewerFactory = runInNewContext(source + `
     createReplayFloor = createReplayCar = () => null;
-    drawDriveReplay = (...args) => eyes.push([args[3], args[4].orbit?.eye?.slice(), args[4].orbit?.yaw, args[4].look?.yaw, args[2]]);
+    drawDriveReplay = (...args) => eyes.push([args[3], args[4].orbit?.eye?.slice(), args[4].orbit?.yaw, args[4].look?.yaw, args[2], args[1].paint[4]]);
     createDriveReplayViewer`, { eyes, performance, bindUiText() {}, formatTimelineTime: String,
     requestAnimationFrame(callback) { pendingFrame = callback; return 1; }, cancelAnimationFrame() { pendingFrame = undefined; },
     setUiText(element, key) { element.textContent = key; } });
@@ -1758,8 +1758,16 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
       assert.equal(result.inside, false);
     }
   }
+  // Laid over the footage to compare, the car is seen from the footage's own camera whatever cameras were chosen,
+  // in a color of its own that is kept out of every other picture.
+  const usual = eyes.at(-1)[5];
+  viewer.drawShiftTo(blankSurface({ canvas }), viewer.shiftTime(1), {}, { cameras: ['cockpit', 'cockpit', 'cockpit'], compare: true });
+  assert.equal(eyes.at(-1)[0], 'shift');
+  assert.equal(eyes.at(-1)[5], 'rgb(255, 69, 229)');
+  assert.notEqual(usual, eyes.at(-1)[5]);
   viewer.drawTo({}, 1);
   assert.equal(eyes.at(-1)[0], 'placed');
+  assert.equal(eyes.at(-1)[5], usual);
   // The video tells where it rides in the car, so that its sound can follow. A broadcast does so only in its onboard cuts.
   controls.onboard.onclick();
   assert.deepEqual({ ...viewer.drawTo({}, 1) }, { inside: true });

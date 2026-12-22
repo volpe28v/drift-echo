@@ -83,3 +83,62 @@ test('direct size matches the selected silhouette and falls back when unreliable
   selection.detectedRectangle = null;
   assert.equal(fit(drive, selection), .75);
 });
+
+// Enough of the editor's screen to press its buttons and play its video.
+function openShiftEditor() {
+  const made = {}, drawn = [], exported = [];
+  let frame;
+  function node(tag, parent, name, key) {
+    const element = {
+      tag, key, hidden: false, dataset: {}, attributes: {}, parentElement: parent, value: '', paused: true, readyState: 4, seeking: false,
+      currentTime: 0, classList: { toggle() {} }, getContext: () => ({}), focus() {}, load() {},
+      setAttribute(name, value) { this.attributes[name] = value; }, removeAttribute() {},
+      play() { this.paused = false; this.onplay?.(); return Promise.resolve(); },
+      pause() { if (!this.paused) { this.paused = true; this.onpause?.(); } },
+    };
+    if (key) made[key] = element;
+    if (tag === 'video') made.video = element;
+    return element;
+  }
+  const button = (parent, name, key, run) => Object.assign(node('button', parent, name, key), { onclick: run });
+  const viewer = { duration: 10, shiftTime: i => 3 + i, shiftShot: () => -1,
+    drawShiftTo(_ctx, time, _video, options) { drawn.push({ time, ...options }); return { inside: false }; } };
+  const create = runInNewContext(readPageScripts('replay-shift.js', 'shift-editor.js') + '\ncreateShiftEditor', {
+    uiText: key => key, bindUiText(_element, render) { render(); }, setUiText(element, key) { element.textContent = key; },
+    formatTimelineTime: String, requestAnimationFrame(next) { frame = next; return 1; }, cancelAnimationFrame() { frame = undefined; },
+  });
+  const editor = create({ stage: {}, node, button, viewer, close() {}, exportMovie: settings => exported.push(settings), sizeInput: { value: '100' } });
+  return { editor, made, drawn, exported, step() { const next = frame; frame = undefined; next?.(); } };
+}
+
+test('the 3D car stays laid over the footage while it plays, and is never exported that way', () => {
+  const { editor, made, drawn, exported, step } = openShiftEditor();
+  editor.open('blob:drive', 0, false);
+  assert.equal(made.video.paused, false);
+  made.shiftCompare.onclick();
+  // Turning it on leaves the video playing where it is.
+  assert.equal(made.video.paused, false);
+  assert.equal(made.video.currentTime, 0);
+  assert.equal(made.shiftCompare.attributes['aria-pressed'], 'true');
+  assert.equal(drawn.at(-1).compare, true);
+  const before = drawn.length;
+  made.video.currentTime = 1;
+  step();
+  assert.equal(drawn.length, before + 1);
+  assert.deepEqual([drawn.at(-1).time, drawn.at(-1).compare], [1, true]);
+  // Pausing and playing again keeps the two cars together.
+  made.replayPlay.onclick();
+  made.replayPlay.onclick();
+  assert.equal(made.video.paused, false);
+  assert.equal(drawn.at(-1).compare, true);
+  made.shiftCompare.onclick();
+  assert.equal(drawn.at(-1).compare, false);
+
+  // Turned on at the very start of a paused video, it goes to where the car is in the picture.
+  made.video.pause();
+  made.video.currentTime = 0;
+  made.shiftCompare.onclick();
+  assert.equal(made.video.currentTime, 4);
+  made.shiftMake.onclick();
+  assert.equal(exported.at(-1).compare, false);
+});

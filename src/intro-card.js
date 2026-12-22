@@ -69,6 +69,65 @@ function captureIntroSprite(source, sprite, left, top) {
   }
 }
 
+// The line the car drove, fitted into `area` of the picture and drawn in ink: the 3D course of `drive` and how far the
+// car slid at each of its points. Null for a drive without a course. `paint` draws the first `share` of it.
+function createInkLine({ width, height }, drive, area) {
+  const points = drive?.course.points;
+  if (!(points?.length > 1)) return null;
+  const size = Math.min(width, height);
+  let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+  for (const { x, z } of points) {
+    left = Math.min(left, x);
+    right = Math.max(right, x);
+    top = Math.min(top, z);
+    bottom = Math.max(bottom, z);
+  }
+  const scale = Math.min(area.w / Math.max(1, right - left), area.h / Math.max(1, bottom - top));
+  const line = points.map(({ x, z, t }, i) => ({
+    x: area.x + area.w / 2 + (x - (left + right) / 2) * scale, y: area.y + area.h / 2 + (z - (top + bottom) / 2) * scale,
+    // The brush presses harder where the car slid further.
+    press: Math.max(0, Math.min(1, (Math.abs(drive.slides[i] ?? 0) - 20) / 60)),
+    lifted: i === 0 || t - points[i - 1].t > .45,
+  }));
+  return {
+    // Each stroke is opaque, so that the short stretches it is made of do not show where they overlap: first the pale
+    // edges of the brush, then the line itself, and the hardest pressed stretches on top.
+    paint(ctx, share, ink = cardInk(ctx, width, height)) {
+      const shown = Math.ceil(line.length * share);
+      ctx.save();
+      ctx.lineCap = ctx.lineJoin = 'round';
+      const passes = [
+        { side: -.62, thickness: .34, color: '#b9bfb4' }, { side: .66, thickness: .26, color: '#c6c9bd' },
+        { side: 0, thickness: 1, color: '#74827e', pressed: false }, { side: 0, thickness: 1, color: ink, pressed: true },
+      ];
+      for (const { side, thickness, color, pressed } of passes) {
+        ctx.strokeStyle = color;
+        for (let i = 1; i < shown; i++) {
+          const { x, y, press, lifted } = line[i];
+          if (lifted || (pressed !== undefined && (press > .4) !== pressed)) continue;
+          const breadth = size * (.004 + .013 * press);
+          const dx = x - line[i - 1].x, dy = y - line[i - 1].y, reach = Math.hypot(dx, dy) || 1;
+          const offX = -dy / reach * breadth * side, offY = dx / reach * breadth * side;
+          ctx.lineWidth = Math.max(1, breadth * thickness);
+          ctx.beginPath();
+          ctx.moveTo(line[i - 1].x + offX, line[i - 1].y + offY);
+          ctx.lineTo(x + offX, y + offY);
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    },
+  };
+}
+
+function cardInk(ctx, width, height) {
+  const ink = ctx.createLinearGradient(0, 0, width, height);
+  ink.addColorStop(0, '#5e6b68');
+  ink.addColorStop(.55, '#253b3a');
+  ink.addColorStop(1, '#19292c');
+  return ink;
+}
+
 // The opening shows the title beside the line the car drove, drawn in ink, when `drive` has it: the 3D course, how far
 // the car slid at each of its points, and the widest angle it held. A drive without a course gets the car itself, cut
 // from the video, which is only as sharp as the car was large in the picture.
@@ -84,10 +143,7 @@ function createIntroCard({ width, height }, car, wordmark, drive = null) {
   const carY = height * (portrait ? .69 : .51);
   const paper = cardPaperGradient(ctx, width, height);
 
-  const ink = ctx.createLinearGradient(0, 0, width, height);
-  ink.addColorStop(0, '#5e6b68');
-  ink.addColorStop(.55, '#253b3a');
-  ink.addColorStop(1, '#19292c');
+  const ink = cardInk(ctx, width, height);
 
   const grain = document.createElement('canvas');
   grain.width = grain.height = 96;
@@ -117,54 +173,10 @@ function createIntroCard({ width, height }, car, wordmark, drive = null) {
 
   const titleX = width * (portrait ? .10 : .075), titleY = height * (portrait ? .23 : .38);
   const titleWidth = Math.min(width * (portrait ? .80 : .43), height * .86);
-  const line = drive?.course.points.length > 1 ? (() => {
-    const { points } = drive.course;
-    let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
-    for (const { x, z } of points) {
-      left = Math.min(left, x);
-      right = Math.max(right, x);
-      top = Math.min(top, z);
-      bottom = Math.max(bottom, z);
-    }
-    // Beside the title on a wide picture, under it on a tall one.
-    const area = portrait ? { x: width * .09, y: height * .47, w: width * .82, h: height * .43 }
-      : { x: width * .52, y: height * .13, w: width * .41, h: height * .74 };
-    const scale = Math.min(area.w / Math.max(1, right - left), area.h / Math.max(1, bottom - top));
-    return points.map(({ x, z, t }, i) => ({
-      x: area.x + area.w / 2 + (x - (left + right) / 2) * scale, y: area.y + area.h / 2 + (z - (top + bottom) / 2) * scale,
-      // The brush presses harder where the car slid further.
-      press: Math.max(0, Math.min(1, (Math.abs(drive.slides[i] ?? 0) - 20) / 60)),
-      lifted: i === 0 || t - points[i - 1].t > .45,
-    }));
-  })() : null;
-
-  // Each stroke is opaque, so that the short stretches it is made of do not show where they overlap: first the pale
-  // edges of the brush, then the line itself, and the hardest pressed stretches on top.
-  function paintLine(elapsed) {
-    const shown = Math.ceil(line.length * introEase(elapsed, 0, 760));
-    ctx.save();
-    ctx.lineCap = ctx.lineJoin = 'round';
-    const passes = [
-      { side: -.62, thickness: .34, color: '#b9bfb4' }, { side: .66, thickness: .26, color: '#c6c9bd' },
-      { side: 0, thickness: 1, color: '#74827e', pressed: false }, { side: 0, thickness: 1, color: ink, pressed: true },
-    ];
-    for (const { side, thickness, color, pressed } of passes) {
-      ctx.strokeStyle = color;
-      for (let i = 1; i < shown; i++) {
-        const { x, y, press, lifted } = line[i];
-        if (lifted || (pressed !== undefined && (press > .4) !== pressed)) continue;
-        const breadth = size * (.004 + .013 * press);
-        const dx = x - line[i - 1].x, dy = y - line[i - 1].y, reach = Math.hypot(dx, dy) || 1;
-        const offX = -dy / reach * breadth * side, offY = dx / reach * breadth * side;
-        ctx.lineWidth = Math.max(1, breadth * thickness);
-        ctx.beginPath();
-        ctx.moveTo(line[i - 1].x + offX, line[i - 1].y + offY);
-        ctx.lineTo(x + offX, y + offY);
-        ctx.stroke();
-      }
-    }
-    ctx.restore();
-  }
+  // Beside the title on a wide picture, under it on a tall one.
+  const line = createInkLine({ width, height }, drive, portrait
+    ? { x: width * .09, y: height * .47, w: width * .82, h: height * .43 }
+    : { x: width * .52, y: height * .13, w: width * .41, h: height * .74 });
 
   function paintPeak() {
     if (!Number.isFinite(drive.peak)) return;
@@ -256,7 +268,7 @@ function createIntroCard({ width, height }, car, wordmark, drive = null) {
         ctx.fillRect(0, 0, width, height);
       }
       if (line) {
-        paintLine(elapsed);
+        line.paint(ctx, introEase(elapsed, 0, 760), ink);
         paintTitle();
         paintPeak();
         return;
