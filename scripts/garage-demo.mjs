@@ -39,7 +39,7 @@ function demo(){
    const points=addReplayChassis(addReplayFollow(addReplayOnboardGaze(padded))).slice(60,61+frames);
    const course={points,path:replayCoursePath(points),origin:{x:300,y:200},carLength:40,projection:null,
      carScale:1,duration,paint:replayPaintPalette(),breadth:.46};
-   const oldStart=outputSourceStart;
+   const oldStart=outputSourceStart, previousCar=readEditEffects();
    document.body.append(panel);
    outputVideo.pause();
    replayClock.pause();
@@ -55,7 +55,11 @@ function demo(){
      panel.demoClock=null;
      outputSourceStart=oldStart;
      hidden.forEach(e=>e.hidden=false);
-     driveReplayViewer.setCourse(null);parent.insertBefore(panel,next);
+     driveReplayViewer.setCourse(null);
+     panel.restorePaint(previousCar.replayPaintId);
+     driveReplayViewer.setCarType(previousCar.replayCarType);
+     driveReplayViewer.setRealColor(previousCar.replayRealColor);
+     parent.insertBefore(panel,next);
    });
    enterGarage();
  };

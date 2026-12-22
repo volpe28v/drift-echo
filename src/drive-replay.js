@@ -8,6 +8,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     starting = undefined;
     previous?.cancel();
   }
+  let bodyPaint;
   const sourceVideo = video;
   let demo = false, demoLast;
   const views = { drone: droneButton, onboard, orbit: orbitButton, watch: watchButton };
@@ -402,7 +403,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   }
 
   function paint(force = false) {
-    if (!panel.open || !course || !context || panel.entering) return;
+    if (!panel.open || !course || !context || panel.entering || panel.choosingCar) return;
     const time = shownTime();
     seek.value = String(time);
     const label = formatTimelineTime(time);
@@ -434,7 +435,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     const seatView = seat === 'bonnet' ? 'onboard' :
       seat === 'onboard' && panel.updateGarage ? 'cockpit' : seat;
     const shownView = placed ? placed.view ?? 'placed' : view === 'onboard' ? seatView : view;
-    drawDriveReplay(target, shownCourse, trackTime, shownView, {
+    drawDriveReplay(target, bodyPaint ? { ...shownCourse, paint:bodyPaint } : shownCourse, trackTime, shownView, {
       orbit: placed?.view ? undefined : placed ?? orbit, look: placed?.view ? null : look,
       floor, backdrop, car, smoke, carScale: Number(carSize.value) / 100, lights: carLights.checked, chased: isChased(),
       parked: parkedNow(), flown: isFlying(),
@@ -984,6 +985,26 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       setView('watch');
     },
     setCarSize,
+    setPaint(palette) {
+      bodyPaint = palette;
+      paint(true);
+    },
+    previewCar(surface, palette) {
+      const ctx = surface.getContext('2d');
+      ctx.clearRect(0,0,surface.width,surface.height);
+      const yaw = 2.19, pitch = .24, focal = surface.width * 1.38;
+      const camera = aimedReplayCamera(null,-Math.cos(yaw)*1.63,.55,-Math.sin(yaw)*1.63,yaw,pitch,0,focal);
+      const color = palette ?? course.paint;
+      if (!car?.paint(ctx, point => camera.camera(...point), {
+        focal, near:.03, reach:10, heading:0, paint:color[4], steer:-.18, distance:0,
+        open:false, hidden:false, roll:0, pitch:0, smoke:[], light:[1,1,1], lit:true,
+      })) {
+        drawDriveReplay(ctx,{ ...course,points:[{t:0,x:0,z:0,heading:0}],paint:color },0,'placed',{
+          orbit:{eye:[camera.eyeX,camera.eyeHeight,camera.eyeZ],yaw,pitch,tilt:0,lens:1.38},
+          floor:{paint:()=>true}
+        });
+      }
+    },
     setCarType,
     showCarType,
     setRealColor,

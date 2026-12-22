@@ -656,3 +656,40 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 #replayStage .garageTray .driveReplaySize {grid-template-columns:auto 1fr 6em}
 #replayStage .garageTray .zoomOption {color:#f5f3ed}
 #replayStage .garageTray .gPage.time button[data-rate]{margin:2px}
+
+/* Garage entry, before the replay clock starts. */
+#replayStage.choosingCar > :not(.garageSetup) { visibility: hidden; }
+.garageSetup {
+  position:absolute; inset:0; z-index:6; display:grid; grid-template-columns:1fr minmax(285px,40%);
+  background:#101417; color:#f7f5ee; text-align:left; font-family:system-ui,sans-serif;
+}
+.carDisplay {
+  position:relative; min-width:0; min-height:0; display:grid; place-items:center;
+  background:radial-gradient(ellipse at 50% 55%,#725b47 0%,transparent 63%),
+    linear-gradient(#131719,#303238 55%,#554c43 56%,#181a1b);
+}
+#replayStage .carDisplay .carPreview { width:100%; height:auto; max-height:100%; object-fit:contain; }
+#replayStage .setupExit { position:absolute; top:12px; left:max(12px,env(safe-area-inset-left)); padding:0 18px; border:1px solid #ffffff40; border-radius:25px; color:white; background:#12161acc; }
+.carForm {
+  min-height:0; overflow:auto; overscroll-behavior:contain; padding:clamp(14px,3vw,36px);
+  padding-right:max(16px,env(safe-area-inset-right)); display:flex; flex-direction:column; justify-content:safe center;
+  background:linear-gradient(145deg,#24292e,#111519); border-left:1px solid #ffffff21;
+}
+.carForm > * {flex-shrink:0}
+.carForm small {color:#ffc274; font:700 11px monospace; letter-spacing:.16em}
+#replayStage .carForm h2 {color:white; font:750 clamp(20px,3vw,30px)/1.25 system-ui; margin:6px 0 16px}
+#garageModel { width:100%; background:#30363b; color:white; border:1px solid #ffffff40; border-radius:9px; padding:0 10px; min-height:44px; font-size:16px; }
+.paintName {margin-top:14px;font-size:14px;color:#e5e6e8}
+.garageSwatches {display:grid;grid-template-columns:repeat(7,1fr);margin:4px 0 14px}
+#replayStage .garageSwatches button {display:grid;place-items:center;min-width:0;min-height:44px;padding:0;background:none;border:none;touch-action:manipulation}
+.garageSwatches button::before {content:"";width:clamp(23px,3.5vw,34px);aspect-ratio:1;border-radius:50%;background:var(--body-color);box-shadow:inset 0 2px 3px #ffffff50,inset 0 -3px 4px #0004;border:1px solid #ffffff36}
+.garageSwatches button[aria-pressed=true]::before {outline:2px solid #ffc274;outline-offset:2px}
+#replayStage .startDrive {min-height:48px; border:0; border-radius:10px; background:#ffbf68; color:#161919; font-size:16px; font-weight:750}
+.startDrive::after {content:"  →";margin-left:8px}
+@media(max-height:360px) {
+  #replayStage .carForm h2 {margin:3px 0 9px}
+  .paintName {margin-top:6px}
+  .carForm .garageSwatches {margin:0 0 7px}
+}
+.garageSwatches button { -webkit-tap-highlight-color:transparent; }
+#replayStage .garageSetup .carForm { padding-left:clamp(14px,2.5vw,36px); }
