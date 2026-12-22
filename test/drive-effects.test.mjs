@@ -17,6 +17,7 @@ const directorSource = readFileSync(new URL('../src/auto-director.js', import.me
 const trackingSource = readFileSync(new URL('../src/car-tracking.js', import.meta.url), 'utf8');
 const spriteSource = readFileSync(new URL('../src/car-sprite.js', import.meta.url), 'utf8');
 const perspectiveSource = readFileSync(new URL('../src/perspective.js', import.meta.url), 'utf8');
+const tiltPadSource = readFileSync(new URL('../src/tilt-pad.js', import.meta.url), 'utf8');
 const selectionSource = readFileSync(new URL('../src/car-selection.js', import.meta.url), 'utf8');
 const videoSourceScript = readFileSync(new URL('../src/video-source.js', import.meta.url), 'utf8');
 const driftAnalysisSource = readFileSync(new URL('../src/drift-analysis.js', import.meta.url), 'utf8');
@@ -135,7 +136,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
       save() {}, restore() {}, scale() {}, translate() {}, rotate() {}, setTransform() {},
       transform(...matrix) { this.lastTransform = matrix; },
       clearRect() {}, fillRect() {}, strokeRect() {}, setLineDash() {}, fillText() {},
-      beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, ellipse() {}, stroke() {},
+      beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, ellipse() {}, stroke() {}, arc() {}, fill() {},
     };
     canvas.getContext = () => context;
     return canvas;
@@ -158,7 +159,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
   const element = id => elements[id] ??= {
     children: [], options: [], elements: [], append() {}, addEventListener() {}, contains: () => false,
     querySelector: () => createNode(), querySelectorAll: () => [], cloneNode: () => createNode(),
-    ...(id === 'video' ? video : id === 'overlay' ? createCanvas() :
+    ...(id === 'video' ? video : id === 'overlay' || id === 'groundPad' ? createCanvas() :
       id === 'outputVectors' ? createCanvas() : id === 'cameraTimeline' ? timelineSection : id === 'outputDiagnostics' ? outputDiagnostics : {}),
     checked: id === 'autoZoom' ? autoZoom : id !== 'replayRealColor', value: values[id], max: limits[id],
     selectedOptions: [{ label: '煙' }],
@@ -266,6 +267,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
       },
       updateCameraWork, zoomCropAt, createDriveFrameRenderer, createFramePacer, drawFollowers, drawStrobe,
       startLiveCameraTimeline, resetCameraTimeline, replayUnlocked, shiftEffectSettings,
+      groundTilt: () => ({ key: groundTiltKey(), direction: groundDirection }),
       appendIntro, appendEndCard,
       setCardWordmark(mark) { cardWordmark = mark; },
       setIntro(card) { introOverlay = { card, duration: 1000 }; },
@@ -279,7 +281,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
       DriftSmoke, openRealtimeRecorder,
     };
   `;
-  runInContext([i18nSource, videoSourceScript, selectionSource, trackingSource, spriteSource, perspectiveSource, directorSource, driftAnalysisSource, cameraTimelineSource,
+  runInContext([i18nSource, videoSourceScript, selectionSource, trackingSource, spriteSource, perspectiveSource, tiltPadSource, directorSource, driftAnalysisSource, cameraTimelineSource,
     introCardSource, editHistorySource, carRotationSource, replayFloorSource, driveReplaySource, replayCutsSource, 'Math.random = () => 0;', 'if (mockVideoSource) createVideoSource = () => mockVideoSource;',
     'if (mockEditHistory) createEditHistory = () => mockEditHistory;'].join('\n') + '\n' +
     appSource.replace(/\}\)\(\);\s*$/, hooks + '\n})();'), context);
@@ -1634,6 +1636,107 @@ test('the visible tilt slider enables correction and zero restores the original 
   slider.oninput();
   assert.equal(analyze().detectedRectangle.corners, undefined);
   assert.equal(app.element('groundAngleValue').textContent, '0°');
+});
+
+test('the floor can be tilted any way, and the pad reads a drag as a tilt', () => {
+  const { groundGuideForTilt, createGroundProjection, tiltFromPad, padFromTilt, tiltArrow } = runInContext(
+    perspectiveSource + tiltPadSource + '\n({ groundGuideForTilt, createGroundProjection, tiltFromPad, padFromTilt, tiltArrow })', createContext({}));
+  const W = 640, H = 360;
+  const edge = (corners, from, to) => Math.hypot(corners[to].x - corners[from].x, corners[to].y - corners[from].y);
+  // Straight away, the far edge at the top is the short one, as it was before the floor could be turned.
+  const away = groundGuideForTilt(W, H, 40).corners;
+  assert.ok(edge(away, 0, 1) < edge(away, 3, 2));
+  assert.equal(away[0].y, away[1].y);
+  // Falling away to the right, to the left and toward the viewer, the short edge is on that side.
+  const right = groundGuideForTilt(W, H, 40, 90).corners, left = groundGuideForTilt(W, H, 40, -90).corners;
+  assert.ok(edge(right, 1, 2) < edge(right, 0, 3));
+  assert.ok(edge(left, 0, 3) < edge(left, 1, 2));
+  const toward = groundGuideForTilt(W, H, 40, 180).corners;
+  assert.ok(edge(toward, 3, 2) < edge(toward, 0, 1));
+  // Turned right around is the same floor upside down.
+  for (const [i, corner] of toward.entries()) {
+    assert.ok(Math.hypot(corner.x - (W - away[(i + 2) % 4].x), corner.y - (H - away[(i + 2) % 4].y)) < 1e-9);
+  }
+  // Whichever way, the middle of the picture stays the middle of the floor, and the floor maps back onto the picture.
+  for (const direction of [0, 45, 90, 135, 180, -90, -30]) {
+    const guide = groundGuideForTilt(W, H, 40, direction);
+    const floor = createGroundProjection(guide.corners, guide.ratio, guide.eye);
+    assert.ok(floor, `direction ${direction}`);
+    const centre = floor.toGround(W / 2, H / 2);
+    const first = floor.toGround(guide.corners[0].x, guide.corners[0].y), opposite = floor.toGround(guide.corners[2].x, guide.corners[2].y);
+    assert.ok(Math.hypot(centre.x - (first.x + opposite.x) / 2, centre.y - (first.y + opposite.y) / 2) < 1e-6);
+    const seen = floor.toGround(W * .6, H * .4), back = floor.toImage(seen.x, seen.y);
+    assert.ok(Math.hypot(back.x - W * .6, back.y - H * .4) < 1e-6);
+    // The camera stands on the side the floor comes closest, never under it.
+    assert.ok(floor.eye.height > 0);
+  }
+  const eyeAway = groundGuideForTilt(W, H, 40).eye, eyeRight = groundGuideForTilt(W, H, 40, 90).eye;
+  assert.ok(eyeAway.along > .5 && Math.abs(eyeAway.across - .5) < 1e-9);
+  assert.ok(eyeRight.across < .5 && Math.abs(eyeRight.along - .5) < 1e-9);
+
+  assert.deepEqual({ ...tiltFromPad(0, 0) }, { degrees: 0, direction: 0 });
+  assert.deepEqual({ ...tiltFromPad(.02, -.02) }, { degrees: 0, direction: 0 });
+  assert.deepEqual({ ...tiltFromPad(0, -1) }, { degrees: 75, direction: 0 });
+  assert.deepEqual({ ...tiltFromPad(.4, 0) }, { degrees: 30, direction: 90 });
+  assert.deepEqual({ ...tiltFromPad(-.4, 0) }, { degrees: 30, direction: -90 });
+  assert.deepEqual({ ...tiltFromPad(0, .4) }, { degrees: 30, direction: 180 });
+  assert.deepEqual({ ...tiltFromPad(-.001, .4) }, { degrees: 30, direction: 180 });
+  assert.deepEqual({ ...tiltFromPad(.4, -.4) }, { degrees: 42, direction: 45 });
+  // A thumb that is nearly straight is taken as straight, and one past the rim as on it.
+  assert.equal(tiltFromPad(.05, -.8).direction, 0);
+  assert.equal(tiltFromPad(.3, -.8).direction, 21);
+  assert.deepEqual({ ...tiltFromPad(3, 0) }, { degrees: 75, direction: 90 });
+  for (const [degrees, direction] of [[30, 45], [60, -120], [12, 180]]) {
+    assert.deepEqual({ ...tiltFromPad(...padFromTilt(degrees, direction)) }, { degrees, direction });
+  }
+  assert.deepEqual([0, 45, 90, 180, -90, -45, 170].map(tiltArrow), ['↑', '↗', '→', '↓', '←', '↖', '↓']);
+});
+
+test('dragging the pad tilts the floor that way, and the slider keeps the way it was turned', () => {
+  const app = createApp({ autoZoom: false });
+  const pad = app.element('groundPad'), slider = app.element('groundAngle'), shown = app.element('groundAngleValue');
+  const middle = [width / 2, height / 2], radius = width / 2 * .8;
+  const press = (x, y) => pad.onpointerdown({ pointerId: 1, button: 0, clientX: middle[0] + x * radius, clientY: middle[1] + y * radius });
+  // Nothing to correct before a car is chosen.
+  press(.4, 0);
+  assert.equal(slider.value, '0');
+  app.addCar({ x: 62, y: 81, w: 66, h: 56 }, shape, heading, null);
+  const segments = [];
+  const ctx = app.overlay.getContext();
+  ctx.moveTo = ctx.lineTo = (x, y) => segments.push({ x, y });
+  press(.4, 0);
+  assert.equal(slider.value, '30');
+  assert.equal(shown.textContent, '30° →');
+  assert.deepEqual({ ...app.groundTilt() }, { key: '30@90', direction: 90 });
+  // The green frame is drawn with its short side to the right.
+  const [a, b, c, d] = segments.slice(-4);
+  assert.ok(Math.hypot(c.x - b.x, c.y - b.y) < Math.hypot(d.x - a.x, d.y - a.y));
+  pad.onpointermove({ pointerId: 1, clientX: middle[0], clientY: middle[1] - .8 * radius });
+  assert.equal(shown.textContent, '60°');
+  assert.deepEqual({ ...app.groundTilt() }, { key: 60, direction: 0 });
+  pad.onpointerup({ pointerId: 1 });
+  pad.onpointermove({ pointerId: 1, clientX: middle[0] + radius, clientY: middle[1] });
+  assert.equal(shown.textContent, '60°');
+
+  press(-.4, .4);
+  assert.equal(shown.textContent, '42° ↙');
+  slider.value = '20';
+  slider.oninput();
+  assert.equal(shown.textContent, '20° ↙');
+  assert.equal(app.groundTilt().key, '20@-135');
+  // Without a tilt there is no way for it to go.
+  slider.value = '0';
+  slider.oninput();
+  slider.value = '20';
+  slider.oninput();
+  assert.equal(shown.textContent, '20°');
+  // Each arrow key moves the dot five degrees.
+  let kept = 0;
+  pad.onkeydown({ key: 'ArrowRight', preventDefault() { kept++; } });
+  pad.onkeydown({ key: 'Tab', preventDefault() { kept++; } });
+  assert.equal(kept, 1);
+  assert.equal(slider.value, '21');
+  assert.equal(app.groundTilt().direction, 14);
 });
 
 test('the selected car rectangle previews tilt changes without rereading video pixels', () => {

@@ -198,6 +198,17 @@ let groundGuide = [];
 let groundProjection = null;
 let groundMarker = null;
 let groundAngleSet = false;
+// Which way the floor falls away in the picture, in degrees clockwise from straight up. Zero without a tilt.
+let groundDirection = 0;
+const tiltPad = createTiltPad($('groundPad'), (degrees, direction) => {
+  setGroundAngle(degrees, false, direction);
+  refreshSelectedCarRectangle();
+  draw();
+});
+// What an analysis is kept under: the angle alone while the floor falls straight away, as it was before it could be turned.
+function groundTiltKey(angle = Number($('groundAngle').value) || 0, direction = groundDirection) {
+  return angle && direction ? `${angle}@${direction}` : angle;
+}
 let groundAngleEstimated = false;
 let driveTrack = null;
 let cameraSchedule = null;
@@ -675,6 +686,7 @@ $('file').onchange = async event => {
   groundProjection = null;
   groundMarker = null;
   groundAngleSet = false;
+  groundDirection = 0;
   $('groundAngle').value = '0';
   showGroundAngle(0);
   selectionGesture = roi = null;
@@ -817,6 +829,7 @@ function ready() {
   $('sourceTime').disabled = !canSelectCar();
   $('box').classList.toggle('calibrate', canSelectCar());
   $('groundAngle').disabled = !selectable;
+  tiltPad.enable(selectable);
   $('file').disabled = isExporting();
   $('analyze').disabled = !selectable || !selectedCar;
   $('analyze').hidden = !canSelectCar() || !selectedCar;
@@ -834,20 +847,24 @@ function ready() {
 function showGroundAngle(angle, estimated = false) {
   groundAngleEstimated = estimated;
   bindUiText($('groundAngleValue'), () => {
-    $('groundAngleValue').textContent = estimated ? uiText('autoDegrees', angle) : `${angle}°`;
+    $('groundAngleValue').textContent = estimated ? uiText('autoDegrees', angle)
+      : groundDirection ? `${angle}° ${tiltArrow(groundDirection)}` : `${angle}°`;
   });
+  tiltPad.show(angle, groundDirection);
   bindUiText($('groundAngle'), () => {
     const degrees = angle ? uiText('degreeText', angle) : uiText('noTilt');
     $('groundAngle').setAttribute('aria-valuetext', estimated ? uiText('autoTiltText', degrees) : degrees);
   });
 }
 
-function setGroundAngle(angle, estimated = false) {
-  if (cachedDriveAnalysis?.tilt !== angle) cachedDriveAnalysis = null;
+// An estimate only knows a floor that falls straight away. The slider keeps the direction the pad gave.
+function setGroundAngle(angle, estimated = false, direction = estimated ? 0 : groundDirection) {
+  groundDirection = angle > 0 ? direction : 0;
+  if (cachedDriveAnalysis?.tilt !== groundTiltKey(angle)) cachedDriveAnalysis = null;
   groundAngleSet = true;
   $('groundAnglePrompt').hidden = true;
   $('groundAngle').value = String(angle);
-  const guide = angle > 0 ? groundGuideForTilt(v.videoWidth, v.videoHeight, angle) : null;
+  const guide = angle > 0 ? groundGuideForTilt(v.videoWidth, v.videoHeight, angle, groundDirection) : null;
   groundGuide = guide?.corners ?? [];
   groundProjection = guide ? createGroundProjection(guide.corners, guide.ratio, guide.eye) : null;
   showGroundAngle(angle, estimated);
@@ -907,7 +924,7 @@ $('restoreEdit').onclick = async () => {
     if (signal?.aborted || activeEdit !== edit) return;
     const sprite = restoreSelectionSprite(selection);
     groundMarker = marker;
-    setGroundAngle(tilt.degrees, tilt.estimated);
+    setGroundAngle(tilt.degrees, tilt.estimated, tilt.direction ?? 0);
     groundAngleSet = tilt.confirmed;
     reusePreviousBackground(edit);
     workspacePhase = 'ready';
@@ -1542,7 +1559,7 @@ function configureReplay(direct) {
       }
       return course;
     };
-    const file = activeEdit?.file, background = cachedBackground?.frame, tilt = Number($('groundAngle').value);
+    const file = activeEdit?.file, background = cachedBackground?.frame, tilt = Number($('groundAngle').value), direction = groundDirection;
     const { signal } = videoSource;
     const loadLivery = model => {
       const drive = loadCourse();
@@ -1550,7 +1567,7 @@ function configureReplay(direct) {
       if (!replayLiveries.has(drive)) replayLiveries.set(drive, new Map());
       const readings = replayLiveries.get(drive);
       if (!readings.has(model)) {
-        const reading = readReplayLivery({ file, samples, course: drive, projection, tilt, background, model, signal })
+        const reading = readReplayLivery({ file, samples, course: drive, projection, tilt, direction, background, model, signal })
           .catch(error => {
             if (signal?.aborted) throw error;
             return null;
@@ -1909,7 +1926,7 @@ async function analyzeSourceFrames(session, frameCount, rate) {
 }
 
 async function getDriveAnalysis(file, session, frameCount, rate) {
-  const tilt = Number($('groundAngle').value) || 0;
+  const tilt = groundTiltKey();
   const { sourceStart } = session;
   const cached = cachedDriveAnalysis;
   if (cached && cached.file === file && cached.car === selectedCar && cached.tilt === tilt &&
@@ -1946,16 +1963,16 @@ function rememberFinishedEdit(file) {
   const { x, y, w, h } = car.sprite ?? {};
   const degrees = Number($('groundAngle').value) || 0;
   const cached = cachedDriveAnalysis;
-  const analysis = cached?.file === file && cached.car === car && cached.tilt === degrees ? {
+  const analysis = cached?.file === file && cached.car === car && cached.tilt === groundTiltKey() ? {
     version: historyAnalysisVersion,
-    key: driveAnalysisKey(car, degrees, cached.frameCount, cached.rate, cached.sourceStart),
+    key: driveAnalysisKey(car, groundTiltKey(), cached.frameCount, cached.rate, cached.sourceStart),
     frames: cached.frames,
   } : null;
   edit.finished = {
     width: v.videoWidth,
     height: v.videoHeight,
     selection: { time, box, shape, heading, mask, cropOrigin, sprite: car.sprite && { x, y, w, h } },
-    tilt: { degrees, estimated: groundAngleEstimated, confirmed: groundAngleSet },
+    tilt: { degrees, direction: groundDirection, estimated: groundAngleEstimated, confirmed: groundAngleSet },
     marker: groundMarker,
     effects: readEditEffects(),
     analysis,

@@ -1188,6 +1188,22 @@ test('the livery camera agrees with the floor projection', () => {
   }
   const overhead = livery.createLiveryCamera(1920, 1080, 0, null);
   assert.ok(Math.hypot(...overhead.place(1060, 440).map((value, i) => value - [100, -100][i])) < 1e-9);
+  // The same holds whichever way the floor was tilted, with the camera on the side the floor comes closest.
+  for (const direction of [90, -45, 180]) {
+    const turned = livery.groundGuideForTilt(1920, 1080, 46, direction);
+    const ground = livery.createGroundProjection(turned.corners, turned.ratio);
+    const eye = livery.createLiveryCamera(1920, 1080, 46, ground, direction);
+    for (const [x, y] of [[300, 200], [900, 700]]) {
+      const image = eye.shoot(...eye.place(x, y), 0), expected = ground.toImage(x, y);
+      assert.ok(Math.hypot(image[0] - expected.x, image[1] - expected.y) < 1e-6, `direction ${direction}`);
+      // What stands up from the floor leans away from the camera in the picture.
+      const top = eye.shoot(...eye.place(x, y), 40), foot = eye.place(x, y);
+      const lean = [top[0] - image[0], top[1] - image[1]], out = [foot[0] - eye.eye[0], foot[1] - eye.eye[1]];
+      const base = eye.shoot(foot[0] + out[0] * .01, foot[1] + out[1] * .01, 0);
+      assert.ok(lean[0] * (base[0] - image[0]) + lean[1] * (base[1] - image[1]) > 0, `lean ${direction}`);
+    }
+  }
+  assert.ok(livery.createLiveryCamera(1920, 1080, 46, floor, 90).eye[0] < 0);
 });
 
 test('the car colors land on the matching end and side, and reversed frames are ignored', () => {

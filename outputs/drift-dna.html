@@ -415,6 +415,9 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 .sourceSeek input:focus-visible { outline-color: var(--sheet); }
 .sourceSeek .value { min-width: 4em; color: var(--sheet); text-align: end; }
 #groundAnglePrompt { grid-column: 1 / -1; margin: 0 0 4px; color: #ffe691; }
+.tiltPad { grid-column: 1 / -1; justify-self: center; width: 132px; height: 132px; touch-action: none; cursor: grab; border-radius: 50%; }
+.tiltPad[aria-disabled=true] { cursor: default; }
+.tiltPad:focus-visible { outline: 2px solid var(--sheet); outline-offset: 2px; }
 
 .empty { width: 100%; background: #fbf4e6; }
 .empty img {
@@ -834,6 +837,7 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
   <label for="groundAngle" data-i18n="tilt">傾き補正（任意）</label>
   <input id="groundAngle" type="range" min="0" max="75" step="1" value="0" aria-valuetext="0度（補正なし）" data-i18n-aria-valuetext="noTilt" disabled>
   <span id="groundAngleValue" class="value">0°</span>
+  <canvas id="groundPad" class="tiltPad" width="176" height="176" tabindex="0" role="application" aria-label="傾ける向き" data-i18n-aria-label="tiltPad" aria-disabled="true"></canvas>
   <p id="groundAnglePrompt" role="status" hidden data-i18n="tiltHint">斜めから撮った動画は、緑の枠が車体に沿うように調整できます。</p>
 </div>
 <div class="controlSheet">
@@ -1371,7 +1375,8 @@ const uiStrings = {
   selectFrame: ["車体を選ぶ位置", "Car selection frame"],
   tilt: ["傾き補正（任意）", "Camera tilt (optional)"],
   noTilt: ["0度（補正なし）", "0° (no correction)"],
-  tiltHint: ["斜めから撮った動画は、緑の枠が車体に沿うように調整できます。", "For angled footage, adjust the tilt until the green box fits the car."],
+  tiltHint: ["斜めから撮った動画は、緑の枠が車体に沿うように調整できます。丸の中をドラッグすると、傾ける向きも変えられます。", "For angled footage, adjust the tilt until the green box fits the car. Drag inside the circle to tilt it any way."],
+  tiltPad: ["傾ける向き", "Tilt direction"],
   recentEdit: ["前回の編集が見つかりました", "Previous edit found"],
   restoreEdit: ["前回の設定を使う", "Use previous settings"],
   freshEdit: ["最初から設定", "Start fresh"],
@@ -2775,18 +2780,30 @@ function captureSpritePixels(frame, pos, time, capture, { backgroundFrame, maskO
   return { image, ...geometry };
 }
 
-function groundGuideForTilt(width, height, degrees) {
+// Which way a tilted floor lies in the picture: `near` points to where the floor comes closest to the camera, and `side`
+// runs along the floor at one distance. `direction` is where the floor falls away, in degrees clockwise from straight up.
+function groundTiltAxes(direction = 0) {
+  const turn = direction * Math.PI / 180;
+  return { near: [-Math.sin(turn), Math.cos(turn)], side: [Math.cos(turn), Math.sin(turn)] };
+}
+
+function groundGuideForTilt(width, height, degrees, direction = 0) {
   const tilt = degrees * Math.PI / 180;
   const halfWidth = width * .31, halfDepth = height * .29;
-  // Approximate a centered camera with no roll and a fixed field of view.
+  // Approximate a centered camera with a fixed field of view, tilted toward `direction`. The floor keeps the picture's
+  // own left and right, whichever way it falls away.
   const focalLength = groundFocalLength(width, height);
+  const { near, side } = groundTiltAxes(direction);
   const corners = [[-halfWidth, -halfDepth], [halfWidth, -halfDepth], [halfWidth, halfDepth], [-halfWidth, halfDepth]]
     .map(([x, y]) => {
-      const scale = focalLength / (focalLength - y * Math.sin(tilt));
-      return { x: width / 2 + x * scale, y: height / 2 + y * Math.cos(tilt) * scale };
+      const across = x * side[0] + y * side[1], toward = x * near[0] + y * near[1];
+      const scale = focalLength / (focalLength - toward * Math.sin(tilt)), depth = toward * Math.cos(tilt);
+      return { x: width / 2 + (across * side[0] + depth * near[0]) * scale, y: height / 2 + (across * side[1] + depth * near[1]) * scale };
     });
   // Where that camera stands over the marked floor, in units of the floor's depth: used to allow for the height of the car.
-  const eye = { across: .5, along: .5 + focalLength * Math.sin(tilt) / (2 * halfDepth), height: focalLength * Math.cos(tilt) / (2 * halfDepth) };
+  const back = focalLength * Math.sin(tilt);
+  const eye = { across: .5 + near[0] * back / (2 * halfWidth), along: .5 + near[1] * back / (2 * halfDepth),
+    height: focalLength * Math.cos(tilt) / (2 * halfDepth) };
   return { corners, ratio: halfWidth / halfDepth, eye };
 }
 
@@ -3327,6 +3344,128 @@ function createGroundOrientation(projection, car, startFromObservedHeading = fal
       travel: imageTravel, corners: rectangle?.corners, frame: rectangle?.frame,
       angleGeometry: { x: point.x, y: point.y, length: rectangle?.length ?? groundLength,
         aspectRatio: rectangle && rectangle.length / rectangle.breadth, axis: rectangle?.heading, travel } };
+  };
+}
+
+// A round pad to tilt the floor any way. The dot is dragged toward where the floor falls away in the picture,
+// and further out for a steeper tilt.
+const tiltPadLimit = 75;
+
+// The tilt for a place on the pad, which runs from -1 to 1 each way with y down the screen.
+// The direction is in degrees, clockwise from straight up the picture.
+function tiltFromPad(x, y) {
+  const degrees = Math.round(Math.min(1, Math.hypot(x, y)) * tiltPadLimit);
+  // The middle is no tilt at all, and has to be easy to come back to.
+  if (degrees < 3) return { degrees: 0, direction: 0 };
+  let direction = Math.round(Math.atan2(x, -y) * 180 / Math.PI);
+  // Straight up, down or sideways is what is mostly wanted, and is hard to hit with a thumb.
+  const square = Math.round(direction / 90) * 90;
+  if (Math.abs(direction - square) <= 6) direction = square;
+  if (direction <= -180) direction += 360;
+  return { degrees, direction };
+}
+
+function padFromTilt(degrees, direction) {
+  const reach = degrees / tiltPadLimit, turn = direction * Math.PI / 180;
+  return [reach * Math.sin(turn), -reach * Math.cos(turn)];
+}
+
+// An arrow for the way the floor falls away, to show beside the angle.
+function tiltArrow(direction) {
+  return ['↑', '↗', '→', '↘', '↓', '↙', '←', '↖'][(Math.round(direction / 45) % 8 + 8) % 8];
+}
+
+// `change` is told the tilt the pad was moved to. The pad shows only what it is given with `show`.
+function createTiltPad(canvas, change) {
+  const ctx = canvas.getContext('2d');
+  const reach = .8;
+  let degrees = 0, direction = 0, enabled = false, held = null;
+
+  function paint() {
+    const size = canvas.width, middle = size / 2, radius = middle * reach;
+    ctx.clearRect(0, 0, size, size);
+    ctx.save();
+    ctx.globalAlpha = enabled ? 1 : .4;
+    ctx.beginPath();
+    ctx.arc(middle, middle, radius + size * .07, 0, Math.PI * 2);
+    ctx.fillStyle = '#1b2129';
+    ctx.fill();
+    ctx.lineWidth = size / 88;
+    ctx.strokeStyle = '#5b6672';
+    ctx.stroke();
+    // The floor as the correction takes it to lie: a square seen from where the camera is thought to stand.
+    const { corners } = groundGuideForTilt(size, size, degrees, direction);
+    const shrink = .78, place = ({ x, y }) => [middle + (x - middle) * shrink, middle + (y - middle) * shrink];
+    const between = (a, b, share) => ({ x: a.x + (b.x - a.x) * share, y: a.y + (b.y - a.y) * share });
+    ctx.beginPath();
+    for (const corner of corners) ctx.lineTo(...place(corner));
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(72, 214, 138, .16)';
+    ctx.fill();
+    for (const share of [1 / 3, 2 / 3]) {
+      ctx.moveTo(...place(between(corners[0], corners[1], share)));
+      ctx.lineTo(...place(between(corners[3], corners[2], share)));
+      ctx.moveTo(...place(between(corners[0], corners[3], share)));
+      ctx.lineTo(...place(between(corners[1], corners[2], share)));
+    }
+    ctx.strokeStyle = '#48d68a';
+    ctx.stroke();
+    const [x, y] = padFromTilt(degrees, direction);
+    ctx.beginPath();
+    ctx.moveTo(middle, middle);
+    ctx.lineTo(middle + x * radius, middle + y * radius);
+    ctx.strokeStyle = '#ffcf82';
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(middle + x * radius, middle + y * radius, size * .075, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffcf82';
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function moveTo(x, y) {
+    const next = tiltFromPad(x, y);
+    if (next.degrees !== degrees || next.direction !== direction) change(next.degrees, next.direction);
+  }
+  function follow(event) {
+    const { left, top, width, height } = canvas.getBoundingClientRect();
+    const radius = width / 2 * reach;
+    moveTo((event.clientX - left - width / 2) / radius, (event.clientY - top - height / 2) / radius);
+  }
+  canvas.onpointerdown = event => {
+    if (!enabled || event.button) return;
+    held = event.pointerId;
+    canvas.setPointerCapture?.(held);
+    follow(event);
+  };
+  canvas.onpointermove = event => {
+    if (held === event.pointerId) follow(event);
+  };
+  canvas.onpointerup = canvas.onpointercancel = event => {
+    if (held === event.pointerId) held = null;
+  };
+  const steps = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+  canvas.onkeydown = event => {
+    const step = steps[event.key];
+    if (!enabled || !step) return;
+    event.preventDefault();
+    const [x, y] = padFromTilt(degrees, direction);
+    // Five degrees for each press.
+    moveTo(x + step[0] / 15, y + step[1] / 15);
+  };
+
+  paint();
+  return {
+    show(angle, turn) {
+      degrees = angle;
+      direction = turn;
+      paint();
+    },
+    enable(on) {
+      enabled = on;
+      canvas.setAttribute('aria-disabled', String(!on));
+      paint();
+    },
   };
 }
 
@@ -5445,22 +5584,27 @@ const liverySide = { width: 256, height: 32 };
 const liveryReach = { along: 1.04, across: .52, up: .32 };
 
 // Recover the centered camera that groundGuideForTilt assumes, with the floor in pixels at its center.
-function createLiveryCamera(width, height, degrees, projection) {
+function createLiveryCamera(width, height, degrees, projection, direction = 0) {
   const focal = groundFocalLength(width, height);
   const tilt = projection ? degrees * Math.PI / 180 : 0;
   const sin = Math.sin(tilt), cos = Math.cos(tilt);
+  const { near, side } = groundTiltAxes(projection ? direction : 0);
   return {
-    eye: [0, focal * sin, focal * cos],
+    eye: [near[0] * focal * sin, near[1] * focal * sin, focal * cos],
     place(x, y) {
       const image = projection ? projection.toImage(x, y) : { x, y };
       if (!image) return null;
-      const down = image.y - height / 2;
+      const right = image.x - width / 2, below = image.y - height / 2;
+      const down = right * near[0] + below * near[1];
       const depth = focal * down / (focal * cos + down * sin);
-      return [(image.x - width / 2) * (focal - depth * sin) / focal, depth];
+      const across = (right * side[0] + below * side[1]) * (focal - depth * sin) / focal;
+      return [across * side[0] + depth * near[0], across * side[1] + depth * near[1]];
     },
     shoot(x, y, up) {
-      const distance = focal - y * sin - up * cos;
-      return [width / 2 + focal * x / distance, height / 2 + focal * (y * cos - up * sin) / distance, distance];
+      const across = x * side[0] + y * side[1], toward = x * near[0] + y * near[1];
+      const distance = focal - toward * sin - up * cos;
+      const aside = focal * across / distance, down = focal * (toward * cos - up * sin) / distance;
+      return [width / 2 + aside * side[0] + down * near[0], height / 2 + aside * side[1] + down * near[1], distance];
     },
   };
 }
@@ -5954,7 +6098,7 @@ function bakeReplayLivery(mesh, frames, camera) {
 }
 
 // Reads the source again at full size. Resolves to null when no frame shows the car clearly enough.
-async function readReplayLivery({ file, samples, course, projection, tilt, background, model, signal }) {
+async function readReplayLivery({ file, samples, course, projection, tilt, direction = 0, background, model, signal }) {
   if (!background || !course) return null;
   const video = document.createElement('video');
   video.muted = true;
@@ -5966,7 +6110,7 @@ async function readReplayLivery({ file, samples, course, projection, tilt, backg
   try {
     await source.open(file);
     const { videoWidth: width, videoHeight: height } = video;
-    const camera = createLiveryCamera(width, height, tilt, projection), mesh = readLiveryMesh(model);
+    const camera = createLiveryCamera(width, height, tilt, projection, direction), mesh = readLiveryMesh(model);
     const frames = [];
     for (const { t, pose: start, crop } of chooseLiveryMoments(samples, course, camera, width, height)) {
       signal?.throwIfAborted();
@@ -12587,6 +12731,17 @@ let groundGuide = [];
 let groundProjection = null;
 let groundMarker = null;
 let groundAngleSet = false;
+// Which way the floor falls away in the picture, in degrees clockwise from straight up. Zero without a tilt.
+let groundDirection = 0;
+const tiltPad = createTiltPad($('groundPad'), (degrees, direction) => {
+  setGroundAngle(degrees, false, direction);
+  refreshSelectedCarRectangle();
+  draw();
+});
+// What an analysis is kept under: the angle alone while the floor falls straight away, as it was before it could be turned.
+function groundTiltKey(angle = Number($('groundAngle').value) || 0, direction = groundDirection) {
+  return angle && direction ? `${angle}@${direction}` : angle;
+}
 let groundAngleEstimated = false;
 let driveTrack = null;
 let cameraSchedule = null;
@@ -13064,6 +13219,7 @@ $('file').onchange = async event => {
   groundProjection = null;
   groundMarker = null;
   groundAngleSet = false;
+  groundDirection = 0;
   $('groundAngle').value = '0';
   showGroundAngle(0);
   selectionGesture = roi = null;
@@ -13206,6 +13362,7 @@ function ready() {
   $('sourceTime').disabled = !canSelectCar();
   $('box').classList.toggle('calibrate', canSelectCar());
   $('groundAngle').disabled = !selectable;
+  tiltPad.enable(selectable);
   $('file').disabled = isExporting();
   $('analyze').disabled = !selectable || !selectedCar;
   $('analyze').hidden = !canSelectCar() || !selectedCar;
@@ -13223,20 +13380,24 @@ function ready() {
 function showGroundAngle(angle, estimated = false) {
   groundAngleEstimated = estimated;
   bindUiText($('groundAngleValue'), () => {
-    $('groundAngleValue').textContent = estimated ? uiText('autoDegrees', angle) : `${angle}°`;
+    $('groundAngleValue').textContent = estimated ? uiText('autoDegrees', angle)
+      : groundDirection ? `${angle}° ${tiltArrow(groundDirection)}` : `${angle}°`;
   });
+  tiltPad.show(angle, groundDirection);
   bindUiText($('groundAngle'), () => {
     const degrees = angle ? uiText('degreeText', angle) : uiText('noTilt');
     $('groundAngle').setAttribute('aria-valuetext', estimated ? uiText('autoTiltText', degrees) : degrees);
   });
 }
 
-function setGroundAngle(angle, estimated = false) {
-  if (cachedDriveAnalysis?.tilt !== angle) cachedDriveAnalysis = null;
+// An estimate only knows a floor that falls straight away. The slider keeps the direction the pad gave.
+function setGroundAngle(angle, estimated = false, direction = estimated ? 0 : groundDirection) {
+  groundDirection = angle > 0 ? direction : 0;
+  if (cachedDriveAnalysis?.tilt !== groundTiltKey(angle)) cachedDriveAnalysis = null;
   groundAngleSet = true;
   $('groundAnglePrompt').hidden = true;
   $('groundAngle').value = String(angle);
-  const guide = angle > 0 ? groundGuideForTilt(v.videoWidth, v.videoHeight, angle) : null;
+  const guide = angle > 0 ? groundGuideForTilt(v.videoWidth, v.videoHeight, angle, groundDirection) : null;
   groundGuide = guide?.corners ?? [];
   groundProjection = guide ? createGroundProjection(guide.corners, guide.ratio, guide.eye) : null;
   showGroundAngle(angle, estimated);
@@ -13296,7 +13457,7 @@ $('restoreEdit').onclick = async () => {
     if (signal?.aborted || activeEdit !== edit) return;
     const sprite = restoreSelectionSprite(selection);
     groundMarker = marker;
-    setGroundAngle(tilt.degrees, tilt.estimated);
+    setGroundAngle(tilt.degrees, tilt.estimated, tilt.direction ?? 0);
     groundAngleSet = tilt.confirmed;
     reusePreviousBackground(edit);
     workspacePhase = 'ready';
@@ -13931,7 +14092,7 @@ function configureReplay(direct) {
       }
       return course;
     };
-    const file = activeEdit?.file, background = cachedBackground?.frame, tilt = Number($('groundAngle').value);
+    const file = activeEdit?.file, background = cachedBackground?.frame, tilt = Number($('groundAngle').value), direction = groundDirection;
     const { signal } = videoSource;
     const loadLivery = model => {
       const drive = loadCourse();
@@ -13939,7 +14100,7 @@ function configureReplay(direct) {
       if (!replayLiveries.has(drive)) replayLiveries.set(drive, new Map());
       const readings = replayLiveries.get(drive);
       if (!readings.has(model)) {
-        const reading = readReplayLivery({ file, samples, course: drive, projection, tilt, background, model, signal })
+        const reading = readReplayLivery({ file, samples, course: drive, projection, tilt, direction, background, model, signal })
           .catch(error => {
             if (signal?.aborted) throw error;
             return null;
@@ -14298,7 +14459,7 @@ async function analyzeSourceFrames(session, frameCount, rate) {
 }
 
 async function getDriveAnalysis(file, session, frameCount, rate) {
-  const tilt = Number($('groundAngle').value) || 0;
+  const tilt = groundTiltKey();
   const { sourceStart } = session;
   const cached = cachedDriveAnalysis;
   if (cached && cached.file === file && cached.car === selectedCar && cached.tilt === tilt &&
@@ -14335,16 +14496,16 @@ function rememberFinishedEdit(file) {
   const { x, y, w, h } = car.sprite ?? {};
   const degrees = Number($('groundAngle').value) || 0;
   const cached = cachedDriveAnalysis;
-  const analysis = cached?.file === file && cached.car === car && cached.tilt === degrees ? {
+  const analysis = cached?.file === file && cached.car === car && cached.tilt === groundTiltKey() ? {
     version: historyAnalysisVersion,
-    key: driveAnalysisKey(car, degrees, cached.frameCount, cached.rate, cached.sourceStart),
+    key: driveAnalysisKey(car, groundTiltKey(), cached.frameCount, cached.rate, cached.sourceStart),
     frames: cached.frames,
   } : null;
   edit.finished = {
     width: v.videoWidth,
     height: v.videoHeight,
     selection: { time, box, shape, heading, mask, cropOrigin, sprite: car.sprite && { x, y, w, h } },
-    tilt: { degrees, estimated: groundAngleEstimated, confirmed: groundAngleSet },
+    tilt: { degrees, direction: groundDirection, estimated: groundAngleEstimated, confirmed: groundAngleSet },
     marker: groundMarker,
     effects: readEditEffects(),
     analysis,
