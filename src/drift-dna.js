@@ -3040,6 +3040,33 @@ function mountGarage(){
   model.disabled=false;
   bindUiText(model,()=>model.setAttribute('aria-label',uiText('replayCarType')));
   form.append(model);
+  const pager=node('div',display,'carPager');
+  pager.setAttribute('aria-hidden','true');
+  const dots=Array.from(model.options,()=>node('span',pager,''));
+  // Native fullscreen can suppress the CSS rotation even on an upright phone.
+  const rotatedDisplay=()=>getComputedStyle(stage).transform!=='none';
+  let swipe;
+  display.onpointerdown=e=>{
+    if(model.disabled || e.button!==0 || e.target.closest('button')) return;
+    if(!e.isPrimary){swipe=null;return}
+    swipe={id:e.pointerId,x:e.clientX,y:e.clientY,turned:rotatedDisplay()};
+    display.setPointerCapture(e.pointerId);
+  };
+  display.onpointercancel=display.onlostpointercapture=e=>{
+    if(swipe?.id===e.pointerId) swipe=null;
+  };
+  display.onpointerup=e=>{
+    if(swipe?.id!==e.pointerId) return;
+    const {x,y,turned}=swipe;
+    swipe=null;
+    if(setup.hidden || turned!==rotatedDisplay()) return;
+    const dx=turned?e.clientY-y:e.clientX-x;
+    const dy=turned?x-e.clientX:e.clientY-y;
+    if(Math.abs(dx)<32 || Math.abs(dx)<1.35*Math.abs(dy)) return;
+    const count=model.options.length;
+    model.selectedIndex=(model.selectedIndex+(dx<0?1:-1)+count)%count;
+    refreshCar();
+  };
   const colorName=node('div',form,'paintName');
   let draft, prior;
   const colors=swatches(form,id=>{draft=id;refreshCar()});
@@ -3057,6 +3084,7 @@ function mountGarage(){
     driveReplayViewer.previewCar(preview,null);
   };
   function refreshCar(){
+    dots.forEach((dot,index)=>dot.classList.toggle('current',index===model.selectedIndex));
     const original=draft==='original';
     start.disabled=original;
     notice.hidden=true;
@@ -3077,6 +3105,7 @@ function mountGarage(){
     startDrive();
   });
   function closeSetup(){
+    swipe=null;
     panel.choosingCar=false;
     setup.hidden=true;
     for(const child of stage.children) if(child!==setup) child.inert=false;
@@ -3092,7 +3121,7 @@ function mountGarage(){
   }
   function pickCar(){
     clock().pause();
-    model.disabled=type.disabled;
+    pager.hidden=model.disabled=type.disabled;
     cutout.hidden=Boolean(panel.demoClock)||real.disabled;
     tip.hidden=true;
     prior=model.value=type.value;
