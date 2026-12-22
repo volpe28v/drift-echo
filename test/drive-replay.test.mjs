@@ -1709,6 +1709,20 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
   assert.deepEqual({ ...viewer.drawTo({}, 99) }, { inside: false });
   assert.equal(eyes.length, drawn + 2);
   assert.deepEqual(eyes.slice(-2).map(([shown, , , , time]) => [shown, time]), [['placed', 1], ['placed', 3]]);
+  // The editor uses the same camera for paused previews and exported frames.
+  // It never changes the current seat or switches the original audio.
+  for (const camera of ['cockpit', 'road', 'onboard', 'rear']) {
+    for (let i = 0; i < 3; i++) {
+      const cameras = ['orbit', 'orbit', 'orbit'];
+      cameras[i] = camera;
+      const result = viewer.drawShiftTo({ canvas }, viewer.shiftTime(i), {}, { cameras, smoke: false });
+      assert.equal(eyes.at(-1)[0], camera);
+      assert.equal(eyes.at(-1)[3], 0);
+      assert.equal(result.inside, false);
+    }
+  }
+  viewer.drawTo({}, 1);
+  assert.equal(eyes.at(-1)[0], 'placed');
   // The video tells where it rides in the car, so that its sound can follow. A broadcast does so only in its onboard cuts.
   controls.onboard.onclick();
   assert.deepEqual({ ...viewer.drawTo({}, 1) }, { inside: true });

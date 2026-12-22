@@ -1,3 +1,11 @@
+// Use the garage's lens names. "onboard" is the bonnet camera, distinct from the cockpit.
+const replayShiftSeats = {
+  cockpit: 'shiftCockpit',
+  road: 'replayRoadSeat',
+  onboard: 'shiftBonnet',
+  rear: 'shiftRear',
+};
+
 // Keep the lens still through both dissolves. Move only after the real car is gone.
 function replayShiftAt(course, time) {
   const start = Math.max(0, course.points[0].t), end = Math.min(course.duration, course.points.at(-1).t);

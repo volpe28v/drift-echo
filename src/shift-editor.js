@@ -46,8 +46,13 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
     button(line, '', key, () => inspect(i));
     const menu = node('select', line, '');
     menu.setAttribute('aria-label', uiText(key));
-    for (const [name, label] of [['orbit','shiftOrbit'],['monitor','shiftMonitor'],['drone','replayDrone'],['chase','shiftChase']]) {
-      node('option', menu, '', label).value = name;
+    const outside = { orbit:'shiftOrbit', monitor:'shiftMonitor', drone:'replayDrone', chase:'shiftChase' };
+    for (const [title, cameras] of [['shiftOutside', outside], ['replayOnboard', replayShiftSeats]]) {
+      const group = node('optgroup', menu, '');
+      bindUiText(group, () => { group.label = uiText(title); });
+      for (const [name, label] of Object.entries(cameras)) {
+        node('option', group, '', label).value = name;
+      }
     }
     menu.onchange = () => inspect(i);
     return menu;

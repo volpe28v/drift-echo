@@ -940,8 +940,11 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       if (pose.gap) shift.mix = 0;
       if (shift.mix) {
         const shot = options.cameras?.[replayShiftShot(course, time)];
+        const mounted = !options.compare && Object.hasOwn(replayShiftSeats, shot);
         let placed;
-        if (!options.compare && shot === 'monitor') {
+        if (mounted) {
+          placed = { view: shot };
+        } else if (!options.compare && shot === 'monitor') {
           placed = replayBroadcastAt(course, shots ??= planReplayShots(course), time, roomNow());
         } else if (!options.compare && (shot === 'drone' || shot === 'chase')) {
           placed = replayDroneAt(course, time, roomNow(), {
@@ -951,6 +954,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
         drawDriveReplay(target, bodyPaint ? { ...course, paint: bodyPaint } : course, time,
           placed ? placed.view ?? 'placed' : 'shift', {
             shift: placed ? null : shift, orbit: placed, floor, car, carScale: scale,
+            look: mounted ? { yaw: 0, pitch: 0 } : null,
             smoke: shift.mix === 1 ? puffs : null, lights: false, flown: true,
             backdrop: placed ? backdrop : background?.p ? (shiftBackdrop ??= createReplayBackdrop(background)) : null,
           });
