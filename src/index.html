@@ -30,7 +30,6 @@
 </header>
 <section id="sourceView" aria-label="動画を編集" data-i18n-aria-label="editVideo">
 <input id="carLen" type="hidden" value="155">
-<div id="shiftInline" hidden></div>
 <div id="box" class="videoBox" tabindex="-1">
   <div id="empty" class="empty">
     <img id="studioCover" src="drift-echo-cover.jpg" alt="かすれて消える墨のカーブ" data-i18n-alt="coverAlt" width="1200" height="630" fetchpriority="high">
@@ -38,6 +37,7 @@
   </div>
   <video id="video" class="hidden" playsinline preload="auto"></video>
   <canvas id="overlay" aria-hidden="true"></canvas>
+  <canvas id="shiftRender" width="0" height="0" aria-hidden="true" hidden></canvas>
 </div>
 <p class="status" id="setupStatus" role="status"></p>
 <div id="analysisProgress" class="analysisProgress" hidden>
@@ -111,7 +111,6 @@
   <strong id="shiftCarLabel" data-i18n="replayCarType">車のタイプ</strong>
   <fieldset id="shiftCars" aria-labelledby="shiftCarLabel"></fieldset>
   <p data-i18n="shiftHint">車の色とサイズは動画から自動調整します。</p>
-  <button id="shiftAdjust" type="button" data-i18n="shiftPreview" disabled>プレビューで調整</button>
 </div>
 <select id="visualMode" hidden><option value="auto" selected data-i18n="smoke">煙</option><option value="trail" data-i18n="trail">残像</option><option value="strobe" data-i18n="strobe">ストロボ</option><option value="chase" data-i18n="chase">追走</option><option value="shift" data-i18n="shift">実写 → 3D → 実写</option></select>
 <div id="trailSettings" class="modeSettings hidden" role="tabpanel" aria-labelledby="trailTab">

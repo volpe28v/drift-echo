@@ -78,7 +78,7 @@ function forgetReplayVideo() {
 
 // The view, the car and the garage as they are shown now, from the start of the drive to its end, with the video's sound.
 // The motor comes close wherever the view rides in the car.
-async function makeReplayVideo(shift = false, direct = false) {
+async function makeReplayVideo(shift = false, previewCanvas = null) {
   const make = $('replayMake'), status = $('replaySaveStatus');
   const original = activeEdit?.file ?? $('file').files[0], rate = 30, length = driveReplayViewer.duration;
   if (make.disabled || !original || !length) return;
@@ -87,7 +87,7 @@ async function makeReplayVideo(shift = false, direct = false) {
   make.disabled = $('replayShift').disabled = true;
   outputVideo.pause();
   replayClock.pause();
-  const canvas = document.createElement('canvas');
+  const canvas = previewCanvas ?? document.createElement('canvas');
   const ratio = shift && v.videoWidth && v.videoHeight ? v.videoWidth / v.videoHeight : 16 / 9;
   const longEdge = Math.max(ratio, 1/ratio);
   const shortSide = Math.min(720, 2 * Math.round(640 / longEdge));
@@ -113,12 +113,14 @@ async function makeReplayVideo(shift = false, direct = false) {
         ? driveReplayViewer.drawShiftTo(ctx, index / rate, source, shift)
         : driveReplayViewer.drawTo(ctx, index / rate));
       if (!drawn) throw new Error('The replay was closed');
+      // Show the actual encoder canvas as soon as the first frame is complete.
+      if (previewCanvas && index === 0) previewCanvas.hidden = false;
       inside.push(drawn.inside);
       await session.addFrame(index);
       const percent = Math.floor(index / frames * 100);
       if (percent !== shownPercent) {
         shownPercent = percent;
-        if (direct) {
+        if (previewCanvas) {
           showWorkProgress('drawingEffects', percent, 'draw');
           $('drawingEffect').hidden = true;
         } else setUiText(status, 'replayMaking', percent);
@@ -126,7 +128,7 @@ async function makeReplayVideo(shift = false, direct = false) {
       }
     }
     let video = await session.finish(), message = 'replayMade';
-    if (direct) return video;
+    if (previewCanvas) return video;
     try {
       video = await DriftAudio.addOriginalAudio(
         video, original, 0, length, shift ? session.sourceStart : outputSourceStart, replayCabinCuts(inside, rate)) ?? video;
@@ -140,14 +142,14 @@ async function makeReplayVideo(shift = false, direct = false) {
     setUiText(status, message);
   } catch (error) {
     if (replayVideoSource !== original) return;
-    if (direct) throw error;
+    if (previewCanvas) throw error;
     console.warn('The 3D video could not be made:', error);
     setUiText(status, shift ? 'replayShiftFailed' : 'replayMakeFailed');
   } finally {
     await iterator?.return().catch(() => {});
     await session?.close().catch(() => {});
     if (source) releaseCanvas(source);
-    releaseCanvas(canvas);
+    if (!previewCanvas) releaseCanvas(canvas);
     if (replayVideoSource === original) make.disabled = $('replayShift').disabled = false;
   }
 }
@@ -575,7 +577,7 @@ function draw(mediaTime, opacity = 1) {
     paintSelectionBox(selectedCar.box);
     return;
   }
-  if (frameExportInProgress) return;
+  if (frameExportInProgress || (isExporting() && $('visualMode').value === 'shift')) return;
   o.clearRect(0, 0, ov.width, ov.height);
   if (isExporting()) {
     const time = typeof mediaTime === 'number' ? mediaTime : v.currentTime;
@@ -651,7 +653,6 @@ $('file').onchange = async event => {
   const file = fileInput.files[0];
   if (!file || isExporting()) return;
   const edit = activeEdit = { file };
-  directShiftSettings = null;
   workspacePhase = 'loading';
   showingOutput = false;
   resetCameraTimeline();
@@ -811,7 +812,6 @@ function ready() {
   $('analyze').disabled = !selectable || !selectedCar;
   $('analyze').hidden = !canSelectCar() || !selectedCar;
   $('shiftTab').disabled = $('shiftCars').disabled = isExporting();
-  $('shiftAdjust').disabled = $('analyze').disabled;
   $('driveReplay').syncCarTabs?.();
   setUiText($('analyzeLabel'), $('visualMode').value === 'shift' ? 'shiftMake' : outputUrl ? 'remake' : 'create');
   $('uiLanguage').disabled = isExporting();
@@ -983,7 +983,6 @@ function captureSelectionImage(frame, car) {
 function confirmCar(box, heading, length, shape, sprite, cropOrigin, mask, frame) {
   releaseSelectedCar(selectedCar);
   cachedDriveAnalysis = null;
-  directShiftSettings = null;
   selectedCar = {
     box: { ...box }, heading, sprite, mask, cropOrigin, time: v.currentTime,
     detectedRectangle: fitCarRectangle(sprite, mask, length), groundWorkspace: {},
@@ -1416,10 +1415,8 @@ selectVisualMode($('visualMode').value);
 const editEffectSliders = ['trailLen', 'trailDensity', 'strobeLen', 'strobeTime', 'chaseCount', 'chaseDist',
   'smokeAmount', 'smokeSensitivity'];
 
-let directShiftSettings = null;
 function readEditEffects() {
   return {
-    shift: directShiftSettings,
     mode: $('visualMode').value,
     smokeColor: smokeColor.value,
     autoZoom: isAutoZoomEnabled(),
@@ -1439,7 +1436,6 @@ function readEditEffects() {
 const defaultEditEffects = readEditEffects();
 
 function applyEditEffects(effects) {
-  directShiftSettings = effects.shift?.autoScale ? effects.shift : null;
   smokeColor.value = effects.smokeColor;
   updateSmokeAmount();
   for (const id of editEffectSliders) {
@@ -2882,9 +2878,8 @@ async function holdPreparationPreview() {
   }
 }
 
-// The direct effect reuses the same analysis and movie editor as the garage.
-// Hold neither a decoder nor an encoder open while the user edits the cuts.
-async function makeShiftEffect(file, preview) {
+// Direct creation uses automatic settings. Custom cuts stay in the garage.
+async function makeShiftEffect(file) {
   v.pause();
   const rate = 30;
   const session = await DriftAudio.openFrameExport(file, null, rate);
@@ -2905,35 +2900,18 @@ async function makeShiftEffect(file, preview) {
     showWorkProgress('replayReadingColor');
     const defaults = await driveReplayViewer.prepareShift(selectedCar);
     if (!defaults) throw new Error('3D renderer unavailable');
-    const initial = directShiftSettings ?? defaults;
-    let settings = {
-      smoke: true, ...initial, compare: false, autoScale: defaults.scale,
-      scale: initial.scale === initial.autoScale ? defaults.scale : initial.scale,
-    };
-    if (preview) {
-      const url = URL.createObjectURL(file);
-      try {
-        settings = await $('driveReplay').editShift(url, outputSourceStart, settings);
-      } finally {
-        URL.revokeObjectURL(url);
-      }
-    }
-    if (!settings) {
-      setUiText($('progress'), '');
-      return;
-    }
-    preparedMp4 = await makeReplayVideo(settings, true);
+    preparedMp4 = await makeReplayVideo({ ...defaults, smoke: true }, $('shiftRender'));
     const message = await completeVideoExport(file, 0, outputSourceStart);
     setUiText($('progress'), message);
   } finally {
+    $('shiftRender').hidden = true;
+    releaseCanvas($('shiftRender'));
     driveReplayViewer.setCourse(null);
     forgetReplayVideo();
   }
 }
 
-$('analyze').onclick = () => createMovie(false);
-$('shiftAdjust').onclick = () => createMovie(true);
-async function createMovie(preview) {
+$('analyze').onclick = async () => {
   if (!canSelectCar() || selectionGesture || $('analyze').disabled) return;
   const fileInput = $('file');
   const originalFile = activeEdit?.file ?? fileInput.files[0];
@@ -2972,7 +2950,7 @@ async function createMovie(preview) {
     }
     workTiming.add('earlier', began);
     if ($('visualMode').value === 'shift') {
-      await makeShiftEffect(originalFile, preview);
+      await makeShiftEffect(originalFile);
     } else {
       await loadCardWordmark();
       await analyzeAndExport(originalFile);
@@ -3276,7 +3254,6 @@ function mountGarage(){
         input.onchange = () => {
           if (!input.checked || isExporting()) return;
           driveReplayViewer.setCarType(input.value);
-          if (directShiftSettings) directShiftSettings.scale = directShiftSettings.autoScale;
         };
         const icon = node('canvas', label, '');
         icon.setAttribute('aria-hidden', 'true');
@@ -3287,28 +3264,6 @@ function mountGarage(){
     for (const input of cars.elements) input.checked = input.value === type.value;
   };
 
-  const inline = $('shiftInline');
-  let finishDirect;
-  const directEditor = createShiftEditor({
-    stage: inline, node, button, viewer: driveReplayViewer, sizeInput: $('replayCarSize'),
-    close(_, settings, restore) {
-      directShiftSettings = settings;
-      inline.hidden = true;
-      if (restore) finishDirect(null);
-    },
-    exportMovie(settings) { finishDirect(settings); },
-  });
-  panel.editShift = (url, start, settings) => new Promise((resolve, reject) => {
-    finishDirect = resolve;
-    inline.hidden = false;
-    try {
-      directEditor.open(url, start, false, settings);
-      scrollToPreview(inline, 'instant');
-    } catch (error) {
-      inline.hidden = true;
-      reject(error);
-    }
-  });
   const editor = createShiftEditor({
     stage, node, button, viewer: driveReplayViewer, sizeInput: $('replayCarSize'),
     close(resume) {

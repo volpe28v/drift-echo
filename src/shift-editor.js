@@ -39,7 +39,7 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
   size.setAttribute('aria-label', uiText('replayCarSize'));
   const row = node('div', controls, 'shiftRow');
   const smoke = button(row, '', 'shiftSmoke', () => { smoky = !smoky; refresh(); });
-  button(row, '', 'shiftReset', () => { size.value = autoScale ? Math.round(autoScale * 100) : sizeInput.value; refresh(); });
+  button(row, '', 'shiftReset', () => { size.value = sizeInput.value; refresh(); });
   node('strong', controls, '', 'shiftCameras');
   const menus = ['shiftFirst','shiftMiddle','shiftLast'].map((key, i) => {
     const line = node('div', controls, 'shiftShot');
@@ -57,9 +57,9 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
     menu.onchange = () => inspect(i);
     return menu;
   });
-  let source, autoScale, offset, comparing, smoky, frame, last, resume;
+  let source, offset, comparing, smoky, frame, last, resume;
   const time = () => Math.max(0, Math.min(viewer.duration, video.currentTime - offset));
-  const options = () => ({ autoScale, scale: Number(size.value)/100, smoke: smoky, compare: comparing,
+  const options = () => ({ scale: Number(size.value)/100, smoke: smoky, compare: comparing,
     cameras: menus.map(menu => menu.value) });
 
   function refresh() {
@@ -124,18 +124,17 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
     video.removeAttribute('src');
     video.load();
     canvas.width = canvas.height = 0;
-    close(restore && resume, options(), restore);
+    close(restore && resume);
   }
   return {
     dismiss: () => leave(false),
-    open(url, start, playing, initial) {
+    open(url, start, playing) {
       if (!url || !viewer.duration) return;
       if (url !== source) {
         source = url;
-        autoScale = initial?.autoScale;
-        size.value = initial ? Math.round(initial.scale * 100) : sizeInput.value;
-        smoky = initial?.smoke ?? true;
-        menus.forEach((menu, i) => menu.value = initial?.cameras[i] ?? 'orbit');
+        size.value = sizeInput.value;
+        smoky = true;
+        menus.forEach(menu => menu.value = 'orbit');
       }
       offset = start;
       resume = playing;

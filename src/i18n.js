@@ -148,7 +148,6 @@ const uiStrings = {
   carTab_supra: ["スープラ", "Supra"],
   carTab_silvia: ["シルビア", "Silvia"],
   carTab_yaris: ["ヤリス", "Yaris"],
-  shiftPreview: ["プレビューで調整", "Preview & adjust"],
   shiftHint: ["車の色とサイズは動画から自動調整します。", "Color and size are matched to your video automatically."],
   replayShift: ["実写 → 3D → 実写をプレビュー", "Preview · Original → 3D → Original"],
   shiftBack: ["戻る", "Back"],

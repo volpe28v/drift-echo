@@ -413,6 +413,7 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
   text-align: center;
 }
 
+#shiftRender { position:absolute; inset:0; width:100%; height:100%; object-fit:contain; background:#111210; pointer-events:none; }
 #overlay { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .videoBox.calibrate {
   cursor: crosshair;
@@ -722,7 +723,7 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
   #replayStage:fullscreen .garageSetup { grid-template-columns:1fr; grid-template-rows:minmax(0,1fr) minmax(300px,45%); }
 }
 
-:is(#replayStage,#shiftInline) .shiftEditor:not([hidden]) {
+#replayStage .shiftEditor:not([hidden]) {
   position:absolute; inset:0; z-index:10; display:grid;
   grid-template-columns:minmax(0,1fr) clamp(210px,30%,300px);
   grid-template-rows:minmax(0,1fr) auto; background:#090c10; color:#f8f8fa;
@@ -730,24 +731,24 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
   font-size:13px; font-variant-numeric:tabular-nums;
 }
 .shiftScreen { position:relative; min-height:0; overflow:hidden; background:black; }
-:is(#replayStage,#shiftInline) .shiftScreen canvas { display:block; width:100%; height:100%; object-fit:contain; }
+#replayStage .shiftScreen canvas { display:block; width:100%; height:100%; object-fit:contain; }
 .shiftNote { position:absolute; left:50%; bottom:8px; transform:translateX(-50%); background:#101417de; padding:5px 10px; border-radius:8px; white-space:nowrap; }
 .shiftControls { grid-area:1/2/3/3; padding:10px 12px; background:#191e23; overflow:auto; overscroll-behavior:contain; }
 .shiftControls strong { color:#ffcb7c; display:block; margin:12px 0 4px; }
 .shiftRow,.shiftTransport,.shiftShot { display:flex; align-items:center; gap:8px; justify-content:space-between; }
 .shiftTransport { padding:8px 12px; }
 .shiftRow:first-child { padding-bottom:9px; border-bottom:1px solid #ffffff26; margin-bottom:9px; }
-:is(#replayStage,#shiftInline) .shiftEditor :is(button,select) {
+#replayStage .shiftEditor :is(button,select) {
   min-height:35px; min-width:0; padding:5px 10px; font-size:13px; font-weight:600;
   color:white; background:#30363e; border:1px solid #ffffff21; border-radius:9px; white-space:nowrap;
 }
-:is(#replayStage,#shiftInline) .shiftEditor :is(.shiftExport,button[aria-pressed=true]) { color:#211b13; background:#ffca76; }
-:is(#replayStage,#shiftInline) .shiftEditor input { width:100%; min-width:0; margin:0; height:34px; accent-color:#ffca76; touch-action:none; }
+#replayStage .shiftEditor :is(.shiftExport,button[aria-pressed=true]) { color:#211b13; background:#ffca76; }
+#replayStage .shiftEditor input { width:100%; min-width:0; margin:0; height:34px; accent-color:#ffca76; touch-action:none; }
 .shiftTransport button,.shiftTransport output { flex:none; }
 .shiftShot { margin:5px 0; }
 .shiftShot select { flex:1; }
-:is(#replayStage,#shiftInline) .shiftShot.current button { border-color:#ffca76; color:#ffca76; }
-:is(#replayStage,#shiftInline) .shiftControls option { color:white; background:#30363e; }
+#replayStage .shiftShot.current button { border-color:#ffca76; color:#ffca76; }
+#replayStage .shiftControls option { color:white; background:#30363e; }
 
 #shiftSettings { padding:12px; border-radius:8px; background:#222932; color:white; }
 #shiftSettings strong { color:#ffcf82; }
@@ -759,12 +760,3 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 #shiftCars label:has(:checked) { background:#ffcf82; color:#1a1f24; }
 #shiftCars label:focus-within { outline:2px solid white; outline-offset:1px; }
 #shiftCars canvas { display:block; width:100%; max-width:90px; margin:auto; }
-#shiftAdjust { margin-top:10px; width:100%; color:white; border:1px solid #ffffff42; border-radius:6px; background:#303943; font-size:14px; }
-#shiftInline:not([hidden]) ~ :is(#box,#analysisProgress,.controlSheet) { display:none; }
-#shiftInline { scroll-margin-top:10px; }
-#shiftInline .shiftEditor:not([hidden]) { position:static; display:flex; flex-direction:column; padding:0; border-radius:10px; overflow:hidden; }
-#shiftInline .shiftScreen { order:-2; }
-#shiftInline .shiftTransport { order:-1; }
-#shiftInline .shiftScreen canvas { height:auto; max-height:45dvh; }
-#shiftInline .shiftControls { overflow:visible; }
-#shiftInline .shiftNote { white-space:normal; width:max-content; max-width:95%; }
