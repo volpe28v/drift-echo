@@ -30,7 +30,8 @@ function openGarage() {
     setCarType: type => calls.push(['type', type]), previewCar() {},
   };
   const clock = { paused: true, playbackRate: 1, pause() { this.paused = true; calls.push(['pause']); }, play: async () => {} };
-  const fullscreen = { open: false, enter() { this.open = true; }, leave() { this.open = false; } };
+  const fullscreen = { open: false, staying: false, enter() { this.open = true; }, leave() { this.open = false; },
+    stay(on) { this.staying = on; } };
   const context = {
     setUiText(element, key) { element.textContent = key; }, bindUiText(_element, render) { render(); }, uiText: key => key,
     createShiftEditor: () => ({ open() {}, dismiss() { calls.push(['dismiss']); } }),
@@ -78,14 +79,16 @@ test('a swipe along the picture changes the car, also where the picture is shown
 });
 
 test('the first visit chooses a car before the drive starts, and later visits start at once', () => {
-  const { garage, find, viewer, clock, fullscreen, acts, saved, calls, named } = openGarage();
+  const { garage, find, viewer, clock, fullscreen, acts, saved, calls, named, made } = openGarage();
   const panel = find('driveReplay'), summary = panel.querySelector('summary');
   const pressed = { preventDefault() {} };
   assert.equal(garage.paintId, null);
 
   summary.onclick(pressed);
   assert.deepEqual(calls[0], ['output paused']);
-  assert.equal(fullscreen.open, true);
+  // The garage opens in the page. Filling the window is asked for with a button of its own.
+  assert.deepEqual([fullscreen.staying, fullscreen.open], [true, false]);
+  assert.ok(named('gFull') === find('replayFull') && find('replayStage').children.includes(find('replayFull')));
   assert.equal(viewer.garage.choosing(), true);
   assert.equal(viewer.garage.entering(), false);
   assert.equal(named('garageSetup').hidden, false);
@@ -118,8 +121,19 @@ test('the first visit chooses a car before the drive starts, and later visits st
   viewer.garage.trackingChanged(true);
   assert.equal(focusCar.hidden, false);
 
-  viewer.garage.leave();
-  assert.equal(fullscreen.open, false);
+  // Making a movie is offered under the picture, and from the tray while that is open.
+  const dock = find('replayDock'), status = find('replaySaveStatus'), tray = made.find(node => node.className === 'gPage save');
+  assert.equal(dock.children.at(-1), status);
+  named('gMap').onclick();
+  made.find(node => node.dataset.place === 'save').onclick();
+  assert.equal(tray.children.at(-1), status);
+  named('garageClose').onclick();
+  assert.equal(dock.children.at(-1), status);
+
+  // Leaving also gives the window back, when it was filled.
+  fullscreen.enter();
+  find('garageLeave').onclick();
+  assert.deepEqual([fullscreen.staying, fullscreen.open], [false, false]);
   assert.equal(panel.open, false);
   assert.equal(clock.paused, true);
 

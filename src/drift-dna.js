@@ -65,8 +65,7 @@ replayClock.onplay = () => {
   outputVideo.pause();
   driveReplayViewer.sync();
 };
-const garageScreen = createReplayFullscreen({ stage: $('replayStage'), button: $('replayFull'), viewer: driveReplayViewer,
-  onLeave: () => garage.left() });
+const garageScreen = createReplayFullscreen({ stage: $('replayStage'), button: $('replayFull'), viewer: driveReplayViewer });
 const garage = createGarageScreen({
   find: $, viewer: driveReplayViewer, clock: replayClock, fullscreen: garageScreen,
   save: choice => saveReplayChoice(choice), makeMovie: settings => makeReplayVideo(settings), isExporting: () => isExporting(),

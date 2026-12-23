@@ -1,4 +1,5 @@
-// The garage: the 3D replay as a screen of its own, with the things to choose laid over the picture.
+// The garage: the 3D replay as a screen of its own in the page, with the things to choose laid over the picture.
+// It fills the window only when asked to.
 // The settings keep their original controls and handlers, which are only moved into the garage's trays.
 
 // Paints a car can be given. `auto` takes the color read from the video, and `original` wears the video's own picture.
@@ -55,7 +56,7 @@ function drawCarTab(canvas, model) {
   }
 }
 
-// `find` looks up the page's controls by id. `fullscreen` fills the window with the stage, and `clock` is the media
+// `find` looks up the page's controls by id. `fullscreen` keeps the stage in the page or fills the window with it, and `clock` is the media
 // the drive plays on. `save` keeps choices with the edit, `makeMovie` exports one, and `source` tells the address of
 // the original video and where the drive starts in it.
 function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, isExporting, source, pauseOutput, sheet = document }) {
@@ -86,8 +87,12 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   bindUiText(close, () => close.setAttribute('aria-label', uiText('garageClose')));
   let active, paintId = null, entering = false, choosing = false;
 
+  // Making a movie is offered under the picture, to start one at once. Filling the window, that is out of sight,
+  // so the same buttons go to the tray for as long as it is open.
+  const dock = find('replayDock'), saving = [panel.querySelector('.replaySaving'), find('replaySaveStatus')];
   function show(name) {
     active = name;
+    (name === 'save' ? pages.save : dock).append(...saving);
     if (name === 'bench') mark(benchColors, paintId ?? 'auto');
     tray.hidden = !name;
     for (const id in pages) pages[id].hidden = name !== id;
@@ -259,12 +264,12 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
 
   // Saving: a movie of the view, or of the footage turning into 3D and back.
   node('strong', pages.save, '', 'garageSave');
-  pages.save.append(panel.querySelector('.replaySaving'), find('replaySaveStatus'));
   const editor = createShiftEditor({
     stage, node, button, viewer, sizeInput: find('replayCarSize'),
     close(resume) {
       if (!panel.open) return;
-      show('save');
+      // Filling the window, the way back is the tray it was opened from. In the page its buttons are under the picture.
+      show(fullscreen.open ? 'save' : null);
       find('replayShift').focus({ preventScroll: true });
       if (resume) clock.play().catch(() => {});
     },
@@ -329,6 +334,10 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   });
   focusCar.hidden = true;
   const seat = button(stage, 'gFloat gSeat', 'garageSeat', () => viewer.act('next'));
+  const full = find('replayFull');
+  full.className = 'gFloat gFull';
+  stage.append(full);
+  find('garageLeave').onclick = leave;
   const tip = node('div', stage, 'gTip', 'garageHelp');
 
   let timer;
@@ -343,7 +352,8 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     }
     show(null);
     updateRate();
-    fullscreen.enter();
+    fullscreen.stay(true);
+    panel.scrollIntoView?.({ block: 'start' });
     entering = false;
     if (!paintId) return pickCar();
     startDrive();
@@ -359,6 +369,7 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   function leave() {
     cancelSetup();
     fullscreen.leave();
+    fullscreen.stay(false);
     panel.open = false;
     clock.pause();
   }
@@ -404,6 +415,7 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     editor.dismiss();
     cancelSetup();
     if (fullscreen.open) fullscreen.leave();
+    fullscreen.stay(false);
   });
 
   return {
@@ -421,10 +433,6 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
       choosePaint(enabled ? 'original' : 'auto');
       mark(benchColors, paintId);
       return rememberCar();
-    },
-    // The window stopped being filled by anything but the garage's own way out: put the replay away with it.
-    left() {
-      if (panel.open) panel.open = false;
     },
   };
 }

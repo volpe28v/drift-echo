@@ -536,8 +536,26 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 .driveReplayTransport { grid-template-columns: auto minmax(0, 1fr) 5ch auto; }
 .replayFullOpen, .replayFullOpen body { overflow: hidden; overscroll-behavior: none; }
 .replayFullOpen body { position: fixed; top: var(--garage-page-top); width: 100%; }
-.replayStage.replayFull { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
-.replayStage.replayFull canvas, .replayStage.replayFull .gFloat { touch-action: none; }
+.replayStage {
+  position: relative; aspect-ratio: 16 / 9; min-height: 240px; max-height: calc(100vh - 210px); max-height: calc(100dvh - 210px);
+  overflow: hidden; border-radius: 10px; background: #000;
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+}
+#replayStage > canvas { height: 100%; }
+.replayStage canvas, .replayStage .gFloat { touch-action: none; }
+/* The garage takes the page over from the finished video, which is one press back. */
+#outputView:has(#driveReplay[open]) :is(.outputPlayback, .controlSheet > :not(.saveActions), .saveActions > :not(#driveReplay)),
+#driveReplay[open] > summary { display: none; }
+#driveReplay[open] { flex: 1 1 100%; margin: 0; padding: 0; }
+.garageBar { margin-bottom: 10px; }
+.garageDock { margin-top: 12px; }
+/* Nothing drives yet while the car is chosen, so there is nothing to make a movie of. */
+#driveReplay:has(.choosingCar) .garageDock { display: none; }
+.garageDock .replaySaving { flex-direction: row; margin-top: 0; }
+.garageDock .replaySaving button { flex: 1 1 220px; }
+@media (max-width: 700px) and (orientation: portrait) {
+  .replayStage { aspect-ratio: 1; }
+}
 .replayStage.replayFull .garageTray { overscroll-behavior: contain; }
 .replaySaving { margin-top: 12px; gap: 8px; }
 .replaySaving { flex-direction: column; align-items: stretch; }
@@ -547,7 +565,7 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
   position: fixed;
   inset: 0;
   z-index: 1000;
-  background: #000;
+  aspect-ratio: auto; min-height: 0; max-height: none; border-radius: 0;
 }
 .replayStage.replayTurned {
   inset: 0 auto auto 0;
@@ -653,13 +671,14 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
   .garageEntry:is(:hover,:focus-visible,:active) .garageShutter { transform: translateY(-13px); }
   .garageEntry:is(:hover,:focus-visible,:active) .garageArrow { transform: translateX(4px); }
 }
-#driveReplay :is(.driveReplayViews,#replayOrbitHelp,#replayFull),#driveReplay [hidden]{display:none!important}
+#driveReplay :is(.driveReplayViews,#replayOrbitHelp),#driveReplay [hidden]{display:none!important}
 #replayStage .gFloat,#replayStage .gTip,#replayStage .garageTray{position:absolute;color:#faf8ef;background:#12181be0;border:1px solid #ffffff38;backdrop-filter:blur(10px);border-radius:24px;box-shadow:0 4px 14px #0002}
 #replayStage .gFloat{padding:0 18px;font-weight:600}
 .gBack,.gMap,.gSeat{top:max(12px,env(safe-area-inset-top))}
 .gBack{left:max(14px,env(safe-area-inset-left))}
 .gMap::before { content: ""; position: absolute; inset: -14px -18px; }
-.gFocusCar { left: max(14px,env(safe-area-inset-left)); bottom: max(14px,env(safe-area-inset-bottom)); }
+.gFull { left: max(14px,env(safe-area-inset-left)); bottom: max(14px,env(safe-area-inset-bottom)); }
+.gFocusCar { left: 50%; transform: translateX(-50%); bottom: max(14px,env(safe-area-inset-bottom)); }
 .gMap,.gTime{right:max(14px,env(safe-area-inset-right))}
 .gTime{bottom:max(14px,env(safe-area-inset-bottom))}
 .gSeat{left:50%;transform:translateX(-50%)}
@@ -676,7 +695,6 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 #replayStage .garageTray input{accent-color:#ffca76}
 #replayStage .garageTray p{color:#eee;font-size:13px}
 
-#replayStage:not(.replayFull) :is(.gTip,.gFloat,.garageTray){display:none}
 #replayStage .garageTray .replayCarType {color:#eee}
 #replayStage .garageTray .driveReplaySize {grid-template-columns:auto 1fr 6em}
 #replayStage .garageTray .zoomOption {color:#f5f3ed}
@@ -744,6 +762,13 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 @media (orientation:portrait) {
   #replayStage:fullscreen .garageSetup { grid-template-columns:1fr; grid-template-rows:minmax(0,1fr) minmax(300px,45%); }
 }
+/* In a narrow page the picture is too small to choose a car in: the choice takes the window until it is made. */
+@media (max-width:700px) {
+  #replayStage:not(.replayFull) .garageSetup { position:fixed; z-index:1000; }
+}
+@media (max-width:700px) and (orientation:portrait) {
+  #replayStage:not(.replayFull) .garageSetup { grid-template-columns:1fr; grid-template-rows:minmax(0,1fr) minmax(300px,45%); }
+}
 
 #replayStage .shiftEditor:not([hidden]) {
   position:absolute; inset:0; z-index:10; display:grid;
@@ -771,6 +796,24 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 .shiftShot select { flex:1; }
 #replayStage .shiftShot.current button { border-color:#ffca76; color:#ffca76; }
 #replayStage .shiftControls option { color:white; background:#30363e; }
+
+/* In the page the editor takes the garage's place, and is as tall as it needs: nothing has to fill the window. */
+.replayStage:not(.replayFull):has(.shiftEditor:not([hidden])) { aspect-ratio:auto; min-height:0; max-height:none; overflow:visible; background:none; }
+.replayStage:not(.replayFull):has(.shiftEditor:not([hidden])) > :not(.shiftEditor),
+#driveReplay:has(.replayStage:not(.replayFull) .shiftEditor:not([hidden])) .garageDock { display:none; }
+#replayStage:not(.replayFull) .shiftEditor:not([hidden]) { position:relative; inset:auto; grid-template-rows:auto auto; padding:0; border-radius:10px; }
+#replayStage:not(.replayFull) .shiftScreen { aspect-ratio:var(--shape, 16/9); max-height:calc(100vh - 190px); max-height:calc(100dvh - 190px); border-radius:10px 0 0 0; }
+#replayStage:not(.replayFull) .shiftControls { border-radius:0 10px 10px 0; }
+/* In a narrow page the controls go under the picture, which stays in sight while the page is scrolled through them. */
+@media (max-width:700px) {
+  #replayStage:not(.replayFull) .shiftEditor:not([hidden]) { grid-template-columns:minmax(0,1fr); grid-template-rows:none; padding-bottom:12px; }
+  #replayStage:not(.replayFull) .shiftControls { display:contents; }
+  #replayStage:not(.replayFull) .shiftControls > * { order:1; margin-inline:12px; }
+  #replayStage:not(.replayFull) .shiftEditor .shiftControls > input { width:calc(100% - 24px); margin-inline:12px; }
+  #replayStage:not(.replayFull) .shiftControls > .shiftRow:first-child { order:-1; margin:0; padding:8px 12px; border:0; }
+  #replayStage:not(.replayFull) .shiftControls > .shiftRow:not(:first-child) { margin-block:4px; }
+  #replayStage:not(.replayFull) .shiftScreen { position:sticky; top:0; z-index:2; max-height:46vh; max-height:46dvh; border-radius:0; }
+}
 
 #shiftSettings { padding:12px; border-radius:8px; background:#222932; color:white; }
 #shiftSettings strong { color:#ffcf82; }
@@ -1016,6 +1059,7 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
   </summary>
   <audio id="replayClock" preload="auto"></audio>
   <div class="driveReplayBody">
+    <div class="garageBar"><button id="garageLeave" type="button" data-i18n="garageLeave">← 完成動画に戻る</button></div>
     <div class="row driveReplayViews" role="group" aria-label="カメラ視点" data-i18n-aria-label="replayViews">
       <button id="replayDrone" type="button" aria-pressed="false" data-i18n="replayDrone">ドローン</button>
       <button id="replayOnboard" type="button" aria-pressed="false" data-i18n="replayOnboard">車載</button>
@@ -1063,12 +1107,14 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
       <span id="replayRealColorStatus" role="status"></span>
     </div>
     <div class="replayCarLook"><label class="replayCarType"><span data-i18n="replayBackdrop">背景</span><select id="replayBackdrop"><option value="loft" selected data-i18n="replayGarageLoft">コンクリートのガレージ（暖色）</option><option value="mono" data-i18n="replayGarageMono">コンクリートのガレージ（黒）</option><option value="day" data-i18n="replayGarageDay">コンクリートのガレージ（朝）</option><option value="wood" data-i18n="replayGarageWood">木造のガレージ</option><option value="video" data-i18n="replayBackdropVideo">動画の色</option></select></label></div>
+    <div id="replayDock" class="garageDock">
     <div class="row replaySaving">
       <button id="replayMake" type="button" data-i18n="replayMake">この視点で動画を作る</button>
       <button id="replayShift" type="button" data-i18n="replayShift">実写 → 3D → 実写をプレビュー</button>
       <button id="replaySave" type="button" class="primary" data-i18n="replaySave" hidden>3D動画を保存</button>
     </div>
     <p id="replaySaveStatus" class="status" role="status"></p>
+    </div>
     <p id="replayStatus" class="status" role="status"></p>
   </div>
 </details>
@@ -1539,7 +1585,8 @@ const uiStrings = {
   replayMadeSilent: ["3D動画ができました（音声なし）。", "The 3D video is ready (without sound)."],
   replayMakeFailed: ["この端末では3D動画を作れませんでした。", "The 3D video could not be made on this device."],
   replaySave: ["3D動画を保存", "Save the 3D video"],
-  replayFullExit: ["閉じる", "Close"],
+  replayFullExit: ["全画面を終了", "Exit full screen"],
+  garageLeave: ["← 完成動画に戻る", "← Back to the video"],
   replaySeek: ["完成動画とリプレイの再生位置", "Video and replay position"],
   replayCarSize: ["車体サイズ", "Car size"],
   replayAutoCarSize: ["自動 {0}%", "Auto {0}%"],
@@ -9664,6 +9711,8 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
     const factor = Math.min(1, 768 / Math.max(video.videoWidth,video.videoHeight));
     canvas.width = Math.round(video.videoWidth*factor);
     canvas.height = Math.round(video.videoHeight*factor);
+    // In the page the picture is given a place of the footage's own shape.
+    screen.style.setProperty('--shape', String(canvas.width / canvas.height));
   };
   video.onloadeddata = video.onseeked = refresh;
   video.onerror = () => { if (!root.hidden) { note.hidden = false; setUiText(note,'replayShiftFailed'); } };
@@ -11744,12 +11793,12 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   };
 }
 
-// The replay fills the screen. A phone held upright shows it on its side, so turning the phone gives the wide picture
-// even where the browser can neither go full screen nor turn the page itself, as on an iPhone.
-// `onLeave` is told when the picture stops filling the screen, however that came about.
-function createReplayFullscreen({ stage, button, viewer, page = window, sheet = document, onLeave = null }) {
+// The replay fills the screen when asked to. A phone held upright shows it on its side, so turning the phone gives the
+// wide picture even where the browser can neither go full screen nor turn the page itself, as on an iPhone.
+// Otherwise the garage shows it in the page, in whatever shape the page gives it, once told to `stay` there.
+function createReplayFullscreen({ stage, button, viewer, page = window, sheet = document }) {
   const { screen } = page;
-  let open = false;
+  let open = false, staying = false;
   let scrollX, scrollY;
 
   function guardGesture(event) {
@@ -11759,7 +11808,10 @@ function createReplayFullscreen({ stage, button, viewer, page = window, sheet = 
   }
 
   function arrange() {
-    if (!open) return;
+    if (!open) {
+      if (staying) viewer.fit({ full: true, turned: false });
+      return;
+    }
     const upright = page.innerHeight > page.innerWidth;
     // A window on a desk is simply filled, however narrow it is.
     const turned = upright && Boolean(page.matchMedia?.('(pointer: coarse)').matches);
@@ -11783,7 +11835,7 @@ function createReplayFullscreen({ stage, button, viewer, page = window, sheet = 
     stage.removeEventListener('touchmove', guardGesture, true);
     sheet.documentElement.style.removeProperty('--garage-page-top');
     stage.classList.remove('replayTurned');
-    viewer.fit({ full: false, turned: false });
+    viewer.fit({ full: staying, turned: false });
     page.scrollTo({ left: scrollX, top: scrollY, behavior: 'instant' });
   }
 
@@ -11804,7 +11856,6 @@ function createReplayFullscreen({ stage, button, viewer, page = window, sheet = 
     show(false);
     screen?.orientation?.unlock?.();
     if (sheet.fullscreenElement === stage) sheet.exitFullscreen?.().catch?.(() => {});
-    onLeave?.();
   }
 
   button.onclick = () => open ? leave() : enter();
@@ -11817,7 +11868,15 @@ function createReplayFullscreen({ stage, button, viewer, page = window, sheet = 
     if (open && event.key === 'Escape') leave();
   });
   setUiText(button, 'replayFull');
-  return { enter, leave, get open() { return open; } };
+  return {
+    enter, leave,
+    get open() { return open; },
+    // The garage is open in the page, or was closed: the picture is live there, and takes the shape of its place.
+    stay(on) {
+      staying = on;
+      if (!open) viewer.fit({ full: on, turned: false });
+    },
+  };
 }
 
 const replayCutLength = 4;
@@ -12213,7 +12272,8 @@ function createReplaySound(video, tone) {
   return route;
 }
 
-// The garage: the 3D replay as a screen of its own, with the things to choose laid over the picture.
+// The garage: the 3D replay as a screen of its own in the page, with the things to choose laid over the picture.
+// It fills the window only when asked to.
 // The settings keep their original controls and handlers, which are only moved into the garage's trays.
 
 // Paints a car can be given. `auto` takes the color read from the video, and `original` wears the video's own picture.
@@ -12270,7 +12330,7 @@ function drawCarTab(canvas, model) {
   }
 }
 
-// `find` looks up the page's controls by id. `fullscreen` fills the window with the stage, and `clock` is the media
+// `find` looks up the page's controls by id. `fullscreen` keeps the stage in the page or fills the window with it, and `clock` is the media
 // the drive plays on. `save` keeps choices with the edit, `makeMovie` exports one, and `source` tells the address of
 // the original video and where the drive starts in it.
 function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, isExporting, source, pauseOutput, sheet = document }) {
@@ -12301,8 +12361,12 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   bindUiText(close, () => close.setAttribute('aria-label', uiText('garageClose')));
   let active, paintId = null, entering = false, choosing = false;
 
+  // Making a movie is offered under the picture, to start one at once. Filling the window, that is out of sight,
+  // so the same buttons go to the tray for as long as it is open.
+  const dock = find('replayDock'), saving = [panel.querySelector('.replaySaving'), find('replaySaveStatus')];
   function show(name) {
     active = name;
+    (name === 'save' ? pages.save : dock).append(...saving);
     if (name === 'bench') mark(benchColors, paintId ?? 'auto');
     tray.hidden = !name;
     for (const id in pages) pages[id].hidden = name !== id;
@@ -12474,12 +12538,12 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
 
   // Saving: a movie of the view, or of the footage turning into 3D and back.
   node('strong', pages.save, '', 'garageSave');
-  pages.save.append(panel.querySelector('.replaySaving'), find('replaySaveStatus'));
   const editor = createShiftEditor({
     stage, node, button, viewer, sizeInput: find('replayCarSize'),
     close(resume) {
       if (!panel.open) return;
-      show('save');
+      // Filling the window, the way back is the tray it was opened from. In the page its buttons are under the picture.
+      show(fullscreen.open ? 'save' : null);
       find('replayShift').focus({ preventScroll: true });
       if (resume) clock.play().catch(() => {});
     },
@@ -12544,6 +12608,10 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   });
   focusCar.hidden = true;
   const seat = button(stage, 'gFloat gSeat', 'garageSeat', () => viewer.act('next'));
+  const full = find('replayFull');
+  full.className = 'gFloat gFull';
+  stage.append(full);
+  find('garageLeave').onclick = leave;
   const tip = node('div', stage, 'gTip', 'garageHelp');
 
   let timer;
@@ -12558,7 +12626,8 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     }
     show(null);
     updateRate();
-    fullscreen.enter();
+    fullscreen.stay(true);
+    panel.scrollIntoView?.({ block: 'start' });
     entering = false;
     if (!paintId) return pickCar();
     startDrive();
@@ -12574,6 +12643,7 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   function leave() {
     cancelSetup();
     fullscreen.leave();
+    fullscreen.stay(false);
     panel.open = false;
     clock.pause();
   }
@@ -12619,6 +12689,7 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     editor.dismiss();
     cancelSetup();
     if (fullscreen.open) fullscreen.leave();
+    fullscreen.stay(false);
   });
 
   return {
@@ -12636,10 +12707,6 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
       choosePaint(enabled ? 'original' : 'auto');
       mark(benchColors, paintId);
       return rememberCar();
-    },
-    // The window stopped being filled by anything but the garage's own way out: put the replay away with it.
-    left() {
-      if (panel.open) panel.open = false;
     },
   };
 }
@@ -12711,8 +12778,7 @@ replayClock.onplay = () => {
   outputVideo.pause();
   driveReplayViewer.sync();
 };
-const garageScreen = createReplayFullscreen({ stage: $('replayStage'), button: $('replayFull'), viewer: driveReplayViewer,
-  onLeave: () => garage.left() });
+const garageScreen = createReplayFullscreen({ stage: $('replayStage'), button: $('replayFull'), viewer: driveReplayViewer });
 const garage = createGarageScreen({
   find: $, viewer: driveReplayViewer, clock: replayClock, fullscreen: garageScreen,
   save: choice => saveReplayChoice(choice), makeMovie: settings => makeReplayVideo(settings), isExporting: () => isExporting(),

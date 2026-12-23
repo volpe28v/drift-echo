@@ -102,6 +102,8 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
     const factor = Math.min(1, 768 / Math.max(video.videoWidth,video.videoHeight));
     canvas.width = Math.round(video.videoWidth*factor);
     canvas.height = Math.round(video.videoHeight*factor);
+    // In the page the picture is given a place of the footage's own shape.
+    screen.style.setProperty('--shape', String(canvas.width / canvas.height));
   };
   video.onloadeddata = video.onseeked = refresh;
   video.onerror = () => { if (!root.hidden) { note.hidden = false; setUiText(note,'replayShiftFailed'); } };

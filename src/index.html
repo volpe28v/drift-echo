@@ -247,6 +247,7 @@
   </summary>
   <audio id="replayClock" preload="auto"></audio>
   <div class="driveReplayBody">
+    <div class="garageBar"><button id="garageLeave" type="button" data-i18n="garageLeave">← 完成動画に戻る</button></div>
     <div class="row driveReplayViews" role="group" aria-label="カメラ視点" data-i18n-aria-label="replayViews">
       <button id="replayDrone" type="button" aria-pressed="false" data-i18n="replayDrone">ドローン</button>
       <button id="replayOnboard" type="button" aria-pressed="false" data-i18n="replayOnboard">車載</button>
@@ -294,12 +295,14 @@
       <span id="replayRealColorStatus" role="status"></span>
     </div>
     <div class="replayCarLook"><label class="replayCarType"><span data-i18n="replayBackdrop">背景</span><select id="replayBackdrop"><option value="loft" selected data-i18n="replayGarageLoft">コンクリートのガレージ（暖色）</option><option value="mono" data-i18n="replayGarageMono">コンクリートのガレージ（黒）</option><option value="day" data-i18n="replayGarageDay">コンクリートのガレージ（朝）</option><option value="wood" data-i18n="replayGarageWood">木造のガレージ</option><option value="video" data-i18n="replayBackdropVideo">動画の色</option></select></label></div>
+    <div id="replayDock" class="garageDock">
     <div class="row replaySaving">
       <button id="replayMake" type="button" data-i18n="replayMake">この視点で動画を作る</button>
       <button id="replayShift" type="button" data-i18n="replayShift">実写 → 3D → 実写をプレビュー</button>
       <button id="replaySave" type="button" class="primary" data-i18n="replaySave" hidden>3D動画を保存</button>
     </div>
     <p id="replaySaveStatus" class="status" role="status"></p>
+    </div>
     <p id="replayStatus" class="status" role="status"></p>
   </div>
 </details>

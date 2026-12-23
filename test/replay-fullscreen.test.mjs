@@ -49,6 +49,23 @@ test('an upright phone that cannot go full screen shows the replay on its side u
   assert.equal(fits.length, settled);
 });
 
+test('the garage in the page keeps the picture live in the shape the page gives it, before and after filling the window', async () => {
+  const { full, stage, button, listeners, fits } = setUp({ phone: false, native: false });
+  full.stay(true);
+  assert.deepEqual({ ...fits.at(-1) }, { full: true, turned: false });
+  assert.equal(stage.classList.held.size, 0);
+  // The page was resized: the picture is fitted to its place again.
+  const before = fits.length;
+  listeners.resize();
+  assert.equal(fits.length, before + 1);
+  await button.onclick();
+  await button.onclick();
+  assert.equal(stage.classList.held.size, 0);
+  assert.deepEqual({ ...fits.at(-1) }, { full: true, turned: false });
+  full.stay(false);
+  assert.deepEqual({ ...fits.at(-1) }, { full: false, turned: false });
+});
+
 test('a narrow window on a desk is filled as it is', async () => {
   const { stage, button } = setUp({ phone: false, native: false });
   await button.onclick();
