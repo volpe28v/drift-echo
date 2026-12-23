@@ -295,9 +295,9 @@ function replayLamps(vertices, scale) {
   return { head: middle(4, 1) ?? [.45, .12, .15], tail: middle(5, -1) ?? [-.49, .17, .14] };
 }
 
-function createReplayCar(model) {
+function createReplayCar(model, antialias = true) {
   const canvas = document.createElement('canvas');
-  const gl = canvas.getContext('webgl', { alpha: true, antialias: true, depth: true });
+  const gl = canvas.getContext('webgl', { alpha: true, antialias, depth: true });
   if (!gl || gl.isContextLost()) return null;
   const release = () => gl.getExtension('WEBGL_lose_context')?.loseContext();
   const car = createReplayCarProgram(gl, replayCarVertexShader, replayCarFragmentShader);
@@ -355,14 +355,16 @@ function createReplayCar(model) {
 
   // Overlapping clouds are the slowest part to draw. Without the car they are soft enough for half the size.
   // Use one size within a frame, because resizing the canvas stalls playback.
+  let viewportWidth, viewportHeight;
   function startPicture({ width, height }, hidden) {
     const detail = hidden ? .5 : 1;
     const w = Math.ceil(width * detail), h = Math.ceil(height * detail);
-    if (canvas.width !== w || canvas.height !== h) {
-      canvas.width = w;
-      canvas.height = h;
-    }
-    gl.viewport(0, 0, w, h);
+    // Keep one backing store when beams, smoke and the other car share a frame.
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== height) canvas.height = height;
+    viewportWidth = w;
+    viewportHeight = h;
+    gl.viewport(0, height-h, w, h);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
   }
   function measure(carPoint) {
@@ -446,7 +448,7 @@ function createReplayCar(model) {
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       ctx.save();
       ctx.globalCompositeOperation = 'color-dodge';
-      ctx.drawImage(canvas, 0, 0, width, height);
+      ctx.drawImage(canvas, 0, 0, viewportWidth, viewportHeight, 0, 0, width, height);
       ctx.restore();
     },
     paint(ctx, carPoint, { focal, near, reach, heading, paint, steer, distance, open, hidden, roll, pitch, smoke, light, lit }) {
@@ -475,7 +477,7 @@ function createReplayCar(model) {
 
       if (hidden) {
         drawSmoke(smoke, projection, light, tail);
-        ctx.drawImage(canvas, 0, 0, width, height);
+        ctx.drawImage(canvas, 0, 0, viewportWidth, viewportHeight, 0, 0, width, height);
         return true;
       }
 

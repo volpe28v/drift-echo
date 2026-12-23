@@ -132,11 +132,87 @@ function replayGarageWalls(walls, wide) {
   return walls.map((_, i) => walls[(i + from - to + 4) % 4]);
 }
 
+// The pit mat a car is set up on: a dark work mat with a bay for the car, ruled edges and hazard ends.
+// It is drawn the same on the garage's floor and under the car in the pit.
+function paintReplayPitMat(c, w, h) {
+  const ink = '#ebe7dc', warm = '#ff9d2e';
+  c.save();
+  c.textAlign = 'center';
+  c.textBaseline = 'middle';
+  c.fillStyle = '#0d0f12';
+  c.fillRect(0, 0, w, h);
+  // A woven surface, lit a little in the middle.
+  c.lineWidth = 1;
+  for (let i = -h; i < w; i += 9) {
+    c.strokeStyle = '#ffffff0b';
+    c.beginPath(); c.moveTo(i, 0); c.lineTo(i + h, h); c.stroke();
+    c.strokeStyle = '#00000059';
+    c.beginPath(); c.moveTo(i + h + 4, 0); c.lineTo(i + 4, h); c.stroke();
+  }
+  const glow = c.createRadialGradient(w / 2, h / 2, 10, w / 2, h / 2, w * .55);
+  glow.addColorStop(0, '#ffffff1f');
+  glow.addColorStop(1, '#ffffff00');
+  c.fillStyle = glow;
+  c.fillRect(0, 0, w, h);
+  // Hazard stripes close the two short ends.
+  const band = 30, edge = 12;
+  for (const x of [edge, w - edge - band]) {
+    c.save();
+    c.beginPath(); c.rect(x, edge, band, h - edge * 2); c.clip();
+    c.fillStyle = warm;
+    c.fillRect(x, edge, band, h - edge * 2);
+    c.strokeStyle = '#111316';
+    c.lineWidth = 11;
+    for (let y = -band; y < h + band; y += 26) { c.beginPath(); c.moveTo(x - 4, y + band); c.lineTo(x + band + 4, y - 6); c.stroke(); }
+    c.restore();
+  }
+  c.strokeStyle = ink;
+  c.lineWidth = 3;
+  c.strokeRect(edge, edge, w - edge * 2, h - edge * 2);
+  // The bay the car stands in, with its centre lines and a rule along the near edge.
+  const bw = w * .7, bh = h * .46, bx = (w - bw) / 2, by = (h - bh) / 2 - 22;
+  c.lineWidth = 2;
+  c.setLineDash([10, 7]);
+  c.strokeStyle = '#ebe7dc9c';
+  c.strokeRect(bx, by, bw, bh);
+  c.setLineDash([]);
+  c.strokeStyle = warm;
+  c.lineWidth = 5;
+  for (const [x, y, sx, sy] of [[bx, by, 1, 1], [bx + bw, by, -1, 1], [bx, by + bh, 1, -1], [bx + bw, by + bh, -1, -1]]) {
+    c.beginPath(); c.moveTo(x + sx * 26, y); c.lineTo(x, y); c.lineTo(x, y + sy * 26); c.stroke();
+  }
+  c.strokeStyle = '#ebe7dc55';
+  c.lineWidth = 1.5;
+  c.beginPath(); c.moveTo(w / 2, by - 12); c.lineTo(w / 2, by + bh + 12); c.moveTo(bx - 12, by + bh / 2); c.lineTo(bx + bw + 12, by + bh / 2); c.stroke();
+  c.strokeStyle = ink;
+  for (let i = 0, x = edge + band + 14; x <= w - edge - band - 14; x += 11, i++) {
+    c.lineWidth = i % 5 ? 1 : 2;
+    c.beginPath(); c.moveTo(x, h - edge - 3); c.lineTo(x, h - edge - (i % 5 ? 9 : 16)); c.stroke();
+  }
+  // The name along the near edge, in front of the car, slanted like the wordmark.
+  c.save();
+  c.translate(w / 2, h - edge - 44);
+  c.transform(1, 0, -.22, 1, 0, 0);
+  c.fillStyle = ink;
+  c.font = '900 40px sans-serif';
+  c.fillText('DRIFT', -80, 0);
+  c.fillStyle = warm;
+  c.fillText('ECHO', 74, 0);
+  c.restore();
+  c.fillStyle = '#ebe7dcb8';
+  c.font = 'bold 13px sans-serif';
+  c.textAlign = 'left';
+  c.fillText('PIT  /  1:28 SETUP', edge + band + 14, edge + 16);
+  c.textAlign = 'right';
+  c.fillText('GARAGE', w - edge - band - 14, edge + 16);
+  c.restore();
+}
+
 // A home garage seen from a palm-sized car: the mat lies on its floor and everything around it is life size.
-function createReplayGarage(course, kind) {
+function createReplayGarage(course, kind, antialias = true) {
   if (!Object.hasOwn(replayGarageStyles, kind)) return null;
   const canvas = document.createElement('canvas'),
-    gl = canvas.getContext('webgl', { alpha: true, antialias: true });
+    gl = canvas.getContext('webgl', { alpha: true, antialias });
   if (!gl || gl.isContextLost()) return null;
   const style = replayGarageStyles[kind];
   // Furniture is drawn at 4.4 units per meter, then scaled so that a 1/28 car (about 16 cm) is one unit long.
@@ -510,6 +586,7 @@ function createReplayGarage(course, kind) {
         c.fillStyle = g;
         c.fillRect(0, 0, w, h);
       });
+      put('setupMat', 1500, 1520, 528, 350, (w, h) => paintReplayPitMat(c, w, h));
       put('pit', 1120, 660, 900, 200, (w, h) => {
         c.fillStyle = '#2a2e33';
         c.fillRect(0, 0, w, h);
@@ -818,7 +895,7 @@ function createReplayGarage(course, kind) {
   frame('photo', L * .36, 7.4, 2.9, 2.1);
 
   // Sofa corner: where the driver sits.
-  let seat;
+  let seat, places, droneRange;
   L = face('sofa');
   {
     const x = -L * .16,
@@ -864,13 +941,15 @@ function createReplayGarage(course, kind) {
     frame('sunset', x + 1.4, 6.4, 2.6, 3.5);
     frame('photo', x + 4.6, 6.9, 2.6, 1.9);
     frame('plan', x + 4.4, 5, 2, 1.4);
+    // Keep the display cars beside the interactive pit, clear of the walking lane.
+    const displayX = x - 5.6;
     // The pit: spare 1/28 cars, batteries, and a drink, all at true size.
     quad(
       'art',
-      [x - 3.6, .03, 7.1],
-      [x + 3.6, .03, 7.1],
-      [x + 3.6, .03, 5.5],
-      [x - 3.6, .03, 5.5],
+      [displayX - 3.6, .03, 7.1],
+      [displayX + 3.6, .03, 7.1],
+      [displayX + 3.6, .03, 5.5],
+      [displayX - 3.6, .03, 5.5],
       [0, 1, 0],
       [art.pit[0], art.pit[3], art.pit[2], art.pit[1]],
     );
@@ -880,16 +959,84 @@ function createReplayGarage(course, kind) {
       ['corvette', '#2d4a4a'],
       ['yaris', '#a32a1f'],
     ].forEach(([type, color], i) => {
-      shadow(x - 2.6 + i * .85, 6.25, .6, 1, .7);
-      addCar(type, x - 2.6 + i * .85, .035, 6.25, 1 / K, color, Math.PI / 2, true);
+      shadow(displayX - 2.6 + i * .85, 6.25, .6, 1, .7);
+      addCar(type, displayX - 2.6 + i * .85, .035, 6.25, 1 / K, color, Math.PI / 2, true);
     });
-    soft(x + 1.15, .3, 6.2, .62, .42, .36, .1, '#17191b', { gloss: .4 });
-    tube([x + 1.15, .1, 6.2], [x + 1.15, -.0, 6.2], .28, '#17191b');
-    torus([x + 1.5, .42, 6.2], .17, .05, '#2a2d30', { gloss: .3, axis: 0 });
-    tube([x + 1, .5, 6.2], [x + .8, 1.1, 6.1], .015, '#b9b9b4', { gloss: .8 });
-    for (let i = 0; i < 3; i++) box(x + 1.95 + i * .2, .12, 6.1, .14, .17, .34, ['#3c6ea0', '#3c6ea0', '#b9772f'][i], { gloss: .3 });
-    tube([x + 2.75, .03, 6.5], [x + 2.75, .53, 6.5], .145, style.accent, { gloss: .9, seg: 22 });
-    tube([x + 2.75, .53, 6.5], [x + 2.75, .55, 6.5], .125, '#c9cac8', { gloss: 1, seg: 22 });
+    soft(displayX + 1.15, .3, 6.2, .62, .42, .36, .1, '#17191b', { gloss: .4 });
+    tube([displayX + 1.15, .1, 6.2], [displayX + 1.15, -.0, 6.2], .28, '#17191b');
+    torus([displayX + 1.5, .42, 6.2], .17, .05, '#2a2d30', { gloss: .3, axis: 0 });
+    tube([displayX + 1, .5, 6.2], [displayX + .8, 1.1, 6.1], .015, '#b9b9b4', { gloss: .8 });
+    for (let i = 0; i < 3; i++) box(displayX + 1.95 + i * .2, .12, 6.1, .14, .17, .34, ['#3c6ea0', '#3c6ea0', '#b9772f'][i], { gloss: .3 });
+    tube([displayX + 2.75, .03, 6.5], [displayX + 2.75, .53, 6.5], .145, style.accent, { gloss: .9, seg: 22 });
+    tube([displayX + 2.75, .53, 6.5], [displayX + 2.75, .55, 6.5], .125, '#c9cac8', { gloss: 1, seg: 22 });
+    // Things a visitor the size of the cars can walk up to and use. They stand between the sofa and the mat.
+    const floorAt = (a, b) => {
+      const [px, , pz] = turn([a, 0, b]);
+      return [px * K + place.x, pz * K + place.z];
+    };
+    const [aheadX, , aheadZ] = turn([0, 0, 1]),
+      facing = Math.atan2(aheadZ, aheadX);
+    // The pit mat lies at the side of the course, where a car is set down. It is flat, so the first look at the car is clear.
+    // The filmed floor reaches out from the course, so the mat keeps a little short of it.
+    const benchX = x - .75, benchDepth = 6.2;
+    // The drone waits at the mat's side.
+    const droneAt = [x + .95, 6.2], monitorScale = K * .5;
+    const [standX, standZ] = floorAt(x + 1.6, 7.35),
+      [rugX, rugZ] = floorAt(x + 1.6, 4.9),
+      [parkX, parkZ] = floorAt(x + 3.12, 6.9),
+      [droneX, droneZ] = floorAt(...droneAt),
+      [screenX, screenZ] = floorAt(x + 4.1, 5.45),
+      [viewerX, viewerZ] = floorAt(x + 3.12, 5.73);
+    const [bx,bz] = floorAt(benchX, benchDepth);
+    // Flush with the floor, just above the rug. The same corners define the touch area.
+    const mw=.8, md=.53, matY=.034;
+    const corners=[[benchX-mw,benchDepth+md],[benchX+mw,benchDepth+md],
+      [benchX+mw,benchDepth-md],[benchX-mw,benchDepth-md]];
+    const uv=art.setupMat;
+    quad('art',...corners.map(([a,b])=>[a,matY,b]),[0,1,0],[uv[0],uv[3],uv[2],uv[1]]);
+    const world=corners.map(([a,b])=>floorAt(a,b));
+    places = {
+      bench: { x:bx, z:bz, at:[bx,.42*K,bz], surface:matY*K,
+        radiusX:Math.abs(world[0][0]-bx), radiusZ:Math.abs(world[0][1]-bz) },
+      stand: [standX, standZ],
+      park: { x: parkX, z: parkZ, heading: facing },
+      monitor: { x: viewerX, z: viewerZ, at: [screenX, 2.1 * monitorScale, screenZ] },
+      drone: { x: droneX, z: droneZ, at: [droneX, .7 * K, droneZ] },
+      sofa: { x: rugX, z: rugZ, at: [rugX, 1.6 * K, rugZ] },
+    };
+    // A small quadcopter, parked beside the pit. Its part of the room is left out while it flies.
+    {
+      const [d,e] = droneAt;
+      shadow(d, e, 1.1, 1.1, .6);
+      droneRange = [groups.plain.length];
+      soft(d, .3, e, .46, .16, .34, .07, '#d9d4c4', { gloss: .35 });
+      box(d, .3, e + .19, .1, .06, .04, [1, .25, .2], { gloss: -1 });
+      for (const a of [-1, 1])
+        for (const b of [-1, 1]) {
+          const rx = d + a * .4,
+            rz = e + b * .4;
+          tube([d + a * .12, .3, e + b * .1], [rx, .3, rz], .03, '#202325', { gloss: .3 });
+          tube([rx, .02, rz], [rx, .36, rz], .035, '#202325', { gloss: .3 });
+          tube([rx, .37, rz], [rx, .38, rz], .27, '#34383b', { gloss: .5, seg: 18 });
+        }
+      droneRange.push(groups.plain.length);
+    }
+    // A monitor on a low stand, turned toward the aisle beside the sofa.
+    {
+      const sofa = place,
+        tilted = Math.atan2(sofa.s, sofa.c) - 2.18;
+      at(screenX, screenZ, tilted, monitorScale);
+      // The way its screen faces, for the eye that comes up to it.
+      places.monitor.facing = [Math.sin(tilted), -Math.cos(tilted)];
+      shadow(0, 0, 3.4, 1.2, .7);
+      box(0, .06, 0, 1.7, .12, .8, '#17191b', { gloss: .3 });
+      box(0, .55, .08, .2, .9, .12, '#17191b', { gloss: .3 });
+      box(0, 2, 0, 3.5, 2.05, .12, '#101214', { gloss: .5 });
+      // Its glass shows the broadcast: a picture of its own, which is painted again as the drive goes on.
+      quad('screen', [1.65, 2.925, -.085], [-1.65, 2.925, -.085], [-1.65, 1.075, -.085], [1.65, 1.075, -.085], [0, 0, -1],
+        [0, 0, 1, 1], [1, 1, 1], -1);
+      place = sofa;
+    }
     const s = L * .32;
     shadow(s, 1.1, 8, 3, .8);
     for (const k of [-3.4, 0, 3.4]) box(s + k, 4.1, 1, .14, 8.2, 1.7, '#16181a', { gloss: .2 });
@@ -1277,6 +1424,12 @@ function createReplayGarage(course, kind) {
   quad('floor', [X0, 0, Z0], [X1, 0, Z0], [X1, 0, Z1], [X0, 0, Z1], [0, 1, 0], [X0 / 9, Z0 / 9, X1 / 9, Z1 / 9]);
   quad('light', [X0, 0, Z0], [X1, 0, Z0], [X1, 0, Z1], [X0, 0, Z1], [0, 1, 0], [0, 0, 1, 1]);
   pictures.light = floorLight;
+  // Until a broadcast is shown, the screen is on and waits.
+  // Its size is not a power of two, so that it is shown as it is, with no smaller copies to make at each new picture.
+  pictures.screen = garagePicture(240, 135, c => {
+    c.fillStyle = '#1b2a33';
+    c.fillRect(0, 0, 240, 135);
+  });
   // Positions and picture coordinates stay exact, while normals and colors fit in a byte each.
   const stride = 28,
     values = 12;
@@ -1296,6 +1449,27 @@ function createReplayGarage(course, kind) {
       bytes.setFloat32(to + 20, data[from + 7], true);
     }
     return bytes;
+  }
+  // Contiguous triangle batches retain the original ordering of transparent surfaces.
+  function batches(data) {
+    const result = [], step = 384 * 3 * values;
+    for (let first = 0; first < data.length; first += step) {
+      const end = Math.min(data.length, first + step);
+      let l = Infinity, r = -Infinity, b = Infinity, t = -Infinity, f = Infinity, a = -Infinity;
+      for (let i = first; i < end; i += values) {
+        const x = data[i], y = data[i+1], z = data[i+2];
+        l = Math.min(l,x); r = Math.max(r,x); b = Math.min(b,y); t = Math.max(t,y);
+        f = Math.min(f,z); a = Math.max(a,z);
+      }
+      result.push({start:first/values, end:end/values, x:(l+r)/2, y:(b+t)/2, z:(f+a)/2,
+        radius: Math.hypot(r-l,t-b,a-f)/2 + .002});
+    }
+    return result;
+  }
+  let cameraAt, slopeX, slopeY, radiusX, radiusY;
+  function visible(batch) {
+    const [x,y,z] = cameraAt(batch.x,batch.y,batch.z), r = batch.radius;
+    return z+r >= 0 && Math.abs(x) <= slopeX*z + radiusX*r && Math.abs(y) <= slopeY*z + radiusY*r;
   }
   const aniso = gl.getExtension('EXT_texture_filter_anisotropic'),
     parts = {};
@@ -1317,7 +1491,7 @@ function createReplayGarage(course, kind) {
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
       if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 8);
     }
-    parts[name] = { buffer, texture, count: data.length / values };
+    parts[name] = { buffer, texture, count: data.length / values, batches: data.length > 2304 * values ? batches(data) : null };
     picture.width = picture.height = 0;
   }
   const attributes = [
@@ -1333,7 +1507,8 @@ function createReplayGarage(course, kind) {
   gl.depthFunc(gl.LEQUAL);
   const uniforms = Object.fromEntries(['view', 'projection', 'eye', 'mode'].map(name => [name, program.at(name)]));
   const clear = () => gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-  function draw(name, mode = 0) {
+  // `skip` leaves out the corners between two places of the part, counted in values.
+  function draw(name, mode = 0, skip = null) {
     const part = parts[name];
     if (!part) return;
     gl.uniform1f(uniforms.mode, mode);
@@ -1341,10 +1516,29 @@ function createReplayGarage(course, kind) {
     gl.bindBuffer(gl.ARRAY_BUFFER, part.buffer);
     for (const [location, size, type, normalized, offset] of attributes)
       gl.vertexAttribPointer(location, size, type, normalized, stride, offset);
-    gl.drawArrays(gl.TRIANGLES, 0, part.count);
+    if (part.batches) {
+      const cut = skip ? skip[0]/values : Infinity, resume = skip ? skip[1]/values : Infinity;
+      let start = 0, end = 0;
+      function flush() {
+        if (end <= start) return;
+        if (start < cut) gl.drawArrays(gl.TRIANGLES, start, Math.min(end,cut)-start);
+        if (end > resume) gl.drawArrays(gl.TRIANGLES, Math.max(start,resume), end-Math.max(start,resume));
+      }
+      for (const batch of part.batches) {
+        if (!visible(batch)) continue;
+        if (end !== batch.start) { flush(); start = batch.start; }
+        end = batch.end;
+      }
+      flush();
+      return;
+    }
+    if (!skip) return gl.drawArrays(gl.TRIANGLES, 0, part.count);
+    const [from, to] = skip.map(place => place / values);
+    gl.drawArrays(gl.TRIANGLES, 0, from);
+    gl.drawArrays(gl.TRIANGLES, to, part.count - to);
   }
   return {
-    room: { left: X0, right: X1, far: Z0, close: Z1, seat },
+    room: { left: X0, right: X1, far: Z0, close: Z1, seat, ...places },
     // The car and its smoke take on the color of the lamps but stay brighter than the dark mat.
     lightAt: (x, z) => floorLightAt(x, z).map(level => .55 + .45 * level),
     // Paint the bare floor first. The filmed course goes on top of it before paintRoom adds the light and furniture.
@@ -1355,6 +1549,9 @@ function createReplayGarage(course, kind) {
         canvas.width = width;
         canvas.height = height;
       }
+      cameraAt = camera;
+      slopeX = width/(2*focal); slopeY = height/(2*focal);
+      radiusX = Math.hypot(1,slopeX); radiusY = Math.hypot(1,slopeY);
       const origin = camera(0, 0, 0),
         axes = [camera(1, 0, 0), camera(0, 1, 0), camera(0, 0, 1)].flatMap(axis => [...axis.map((value, i) => value - origin[i]), 0]),
         far = 160;
@@ -1375,7 +1572,8 @@ function createReplayGarage(course, kind) {
       ctx.drawImage(canvas, 0, 0);
       return true;
     },
-    paintRoom(ctx) {
+    // `flown` leaves out the drone, which is then where the picture is seen from.
+    paintRoom(ctx, flown = false) {
       clear();
       draw('light', 1);
       ctx.save();
@@ -1386,8 +1584,14 @@ function createReplayGarage(course, kind) {
       gl.depthMask(false);
       draw('shadow', 2);
       gl.depthMask(true);
-      for (const name of ['pine', 'concrete', 'ceil', 'oak', 'plain', 'art']) draw(name);
+      for (const name of ['pine', 'concrete', 'ceil', 'oak', 'plain', 'art', 'screen']) draw(name, 0, flown && name === 'plain' ? droneRange : null);
       ctx.drawImage(canvas, 0, 0);
+    },
+    // Puts a new picture on the monitor's glass. It is as large as the first one.
+    showOnScreen(picture) {
+      if (!parts.screen || gl.isContextLost()) return;
+      gl.bindTexture(gl.TEXTURE_2D, parts.screen.texture);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, picture);
     },
     dispose: release,
   };

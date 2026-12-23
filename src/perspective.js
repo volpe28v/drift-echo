@@ -1,15 +1,27 @@
-function groundGuideForTilt(width, height, degrees) {
+// Which way a tilted floor lies in the picture: `near` points to where the floor comes closest to the camera, and `side`
+// runs along the floor at one distance. `direction` is where the floor falls away, in degrees clockwise from straight up.
+function groundTiltAxes(direction = 0) {
+  const turn = direction * Math.PI / 180;
+  return { near: [-Math.sin(turn), Math.cos(turn)], side: [Math.cos(turn), Math.sin(turn)] };
+}
+
+function groundGuideForTilt(width, height, degrees, direction = 0) {
   const tilt = degrees * Math.PI / 180;
   const halfWidth = width * .31, halfDepth = height * .29;
-  // Approximate a centered camera with no roll and a fixed field of view.
+  // Approximate a centered camera with a fixed field of view, tilted toward `direction`. The floor keeps the picture's
+  // own left and right, whichever way it falls away.
   const focalLength = groundFocalLength(width, height);
+  const { near, side } = groundTiltAxes(direction);
   const corners = [[-halfWidth, -halfDepth], [halfWidth, -halfDepth], [halfWidth, halfDepth], [-halfWidth, halfDepth]]
     .map(([x, y]) => {
-      const scale = focalLength / (focalLength - y * Math.sin(tilt));
-      return { x: width / 2 + x * scale, y: height / 2 + y * Math.cos(tilt) * scale };
+      const across = x * side[0] + y * side[1], toward = x * near[0] + y * near[1];
+      const scale = focalLength / (focalLength - toward * Math.sin(tilt)), depth = toward * Math.cos(tilt);
+      return { x: width / 2 + (across * side[0] + depth * near[0]) * scale, y: height / 2 + (across * side[1] + depth * near[1]) * scale };
     });
   // Where that camera stands over the marked floor, in units of the floor's depth: used to allow for the height of the car.
-  const eye = { across: .5, along: .5 + focalLength * Math.sin(tilt) / (2 * halfDepth), height: focalLength * Math.cos(tilt) / (2 * halfDepth) };
+  const back = focalLength * Math.sin(tilt);
+  const eye = { across: .5 + near[0] * back / (2 * halfWidth), along: .5 + near[1] * back / (2 * halfDepth),
+    height: focalLength * Math.cos(tilt) / (2 * halfDepth) };
   return { corners, ratio: halfWidth / halfDepth, eye };
 }
 
@@ -60,6 +72,10 @@ function createGroundProjection(corners, ratio, eye = null) {
       point.x = (inv[0] * x + inv[1] * y + inv[2]) * groundWidth / w;
       point.y = (inv[3] * x + inv[4] * y + inv[5]) * groundHeight / w;
       return point;
+    },
+    imagePlane(x, y) {
+      const u = x / groundWidth, v = y / groundHeight;
+      return [j*u + k*v + l, n*u + o*v + p, g*u + h*v + 1];
     },
     toImage(x, y) {
       const u = x / groundWidth, v = y / groundHeight;

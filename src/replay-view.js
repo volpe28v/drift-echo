@@ -2,18 +2,22 @@
 const replayChaserPaint = '#3d4a57';
 
 // How far each view leans into a bend, relative to how far the body rolls out of it.
-const replayViewLean = { onboard: 1, road: 1, rear: -1, chase: .2 };
+const replayViewLean = { cockpit: 1, onboard: 1, road: 1, rear: -1, chase: .2 };
 
 // Cameras fixed to the car: their place in car lengths, the downward pitch, and the lens.
 // The driver cannot look further back than `reach`, where the opened cabin would show.
 // The road view leaves the car out, and the wheel view looks along its right side instead of into the bend.
 const replayMounts = {
+  cockpit: { along: -.18, up: .329, across: -.023, pitch: .214, lens: .42, reach: 100 * replayRadians },
   onboard: { along: .09, up: .34, across: 0, pitch: .15, lens: .61, reach: 95 * replayRadians },
   road: { along: .30, up: .20, across: 0, pitch: .18, lens: .61 },
   wheel: { along: -.78, up: .20, across: .40, pitch: .12, lens: .61, turn: -.24 },
   // Look back along the road just driven, where the smoke hangs, not along the tail of a sliding car.
   rear: { along: -.40, up: .30, across: 0, pitch: .13, lens: .61, back: true },
 };
+
+// The seats of the car that chases, after the driver's own, and the camera of the car ahead that each is like.
+const replayChaserSeats = { tandemCockpit: 'cockpit', tandemRoad: 'road', tandemWheel: 'wheel', tandemRear: 'rear' };
 
 // Follow the direction of travel rather than the nose, so a drifting car shows its angle.
 // The camera swings round a beat late, but only by a limited angle so a fast spin cannot leave it behind.
@@ -85,6 +89,22 @@ function replayCameraAt(course, time, view, orbit, carScale, look, width, height
     return { ...aimedReplayCamera(pose, eyeX, up * carScale, eyeZ, rider.heading + glance, pitch + (look ? look.pitch : 0),
       -(rider.roll ?? 0), lens * Math.max(width, height * 1.1)), rider };
   }
+  const riderMount = replayChaserSeats[view];
+  if (riderMount) {
+    // The same cameras as on the car ahead, fixed to the one that chases it.
+    const rider = replayChaserAt(course, time, carScale), mount = replayMounts[riderMount], heading = rider.heading;
+    const along = mount.along * carScale, aside = mount.across * carScale;
+    const eyeX = rider.x + Math.cos(heading) * along - Math.sin(heading) * aside;
+    const eyeZ = rider.z + Math.sin(heading) * along + Math.cos(heading) * aside;
+    // From the driver's seat the eyes go a little way toward the car ahead.
+    const seated = riderMount === 'cockpit';
+    const toward = seated ? (mixReplayAngle(heading, Math.atan2(pose.z - eyeZ, pose.x - eyeX), 1) - heading) * .35 : 0;
+    const glance = toward + (look ? look.yaw : 0), reachable = mount.reach ?? Infinity;
+    const yaw = heading + (mount.back ? Math.PI : mount.turn ?? 0) + Math.max(-reachable, Math.min(reachable, glance));
+    const frameWidth = seated ? Math.min(width, height * 1.95) : width;
+    return { ...aimedReplayCamera(pose, eyeX, mount.up * carScale, eyeZ, yaw, mount.pitch + (look ? look.pitch : 0),
+      -(rider.roll ?? 0) * (replayViewLean[riderMount] ?? 0), mount.lens * Math.max(frameWidth, height * 1.1)), rider, riderMount };
+  }
   if (view === 'placed') {
     const { eye: [x, y, z], yaw, pitch, tilt, lens } = orbit;
     return aimedReplayCamera(pose, x, y, z, yaw, pitch, tilt, lens * Math.max(width, height * 1.1));
@@ -102,14 +122,17 @@ function replayCameraAt(course, time, view, orbit, carScale, look, width, height
   const eyeZ = free ? pose.z - Math.sin(orbit.yaw) * orbitDistance : pose.z + Math.sin(follow) * offset + Math.cos(follow) * aside;
   const ahead = mount?.back ? replayTrailAt(course, time)
     : mount && mount.turn === undefined ? pose.gaze ?? follow : follow + (mount?.turn ?? 0);
-  const glance = mixReplayAngle(follow, ahead, 1) - follow + (mount && look ? look.yaw : 0);
+  const glance = (mixReplayAngle(follow, ahead, 1) - follow) * (view === "cockpit" ? .35 : 1) + (mount && look ? look.yaw : 0);
   const reachable = mount?.reach ?? Infinity;
   const yaw = free ? orbit.yaw : follow + Math.max(-reachable, Math.min(reachable, glance));
-  const eyeHeight = free ? .17 + 3.35 * Math.sin(orbit.pitch) : mount ? mount.up * carScale : 1.16;
+  // Preserve the bonnet framing on wide phones without affecting the chase or cutaway cameras.
+  const driver = view === 'onboard' && look;
+  const eyeHeight = free ? .17 + 3.35 * Math.sin(orbit.pitch) : mount ? (driver ? .325 : mount.up) * carScale : 1.16;
   const tilt = -(pose.roll ?? 0) * (replayViewLean[view] ?? 0);
   const pitch = free ? orbit.pitch : mount ? mount.pitch + (look ? look.pitch : 0) : .33;
   // A portrait video keeps a similar lens instead of shrinking the road into a strip.
-  const focal = mount ? mount.lens * Math.max(width, height * 1.1) : width * .77;
+  const frameWidth = driver || view === 'cockpit' ? Math.min(width, height * 1.95) : width;
+  const focal = mount ? mount.lens * Math.max(frameWidth, height * 1.1) : width * .77;
   return aimedReplayCamera(pose, eyeX, eyeHeight, eyeZ, yaw, pitch, tilt, focal);
 }
 
@@ -127,15 +150,16 @@ function aimedReplayCamera(pose, eyeX, eyeHeight, eyeZ, yaw, pitch, tilt, focal)
 }
 
 // The floor averages the views at each of the `exposures`, in seconds around `time`, like an open shutter.
-// `chased` adds the second car that follows the first.
+// `chased` adds the second car that follows the first. Otherwise it stands where it is `parked`.
+// `flown` leaves the garage's drone out of the picture, because the view is the drone's.
 function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, car = null, smoke = null, look = null, backdrop = null,
-  exposures = [0], lights = false, chased = false } = {}) {
+  shift = null, exposures = [0], lights = false, chased = false, parked = null, flown = false, meter = false } = {}) {
   const { width, height } = ctx.canvas;
   const near = .12, reach = 34;
-  const cameraAt = moment => replayCameraAt(course, moment, view, orbit, carScale, look, width, height);
-  const { camera, pose, eyeX, eyeHeight, eyeZ, yaw, tilt, tiltCos, tiltSin, pitch, focal, rider } = cameraAt(time);
+  const cameraAt = moment => shift ? replayShiftCamera(course, moment, width, height, shift, carScale) : replayCameraAt(course, moment, view, orbit, carScale, look, width, height);
+  const { camera, pose, eyeX, eyeHeight, eyeZ, yaw, tilt, tiltCos, tiltSin, pitch, focal, rider, riderMount } = cameraAt(time);
   // The car that chases: the one the view rides in, or a second car to watch from outside.
-  const chaser = rider ?? (chased ? replayChaserAt(course, time, carScale) : null);
+  const chaser = rider ?? (chased ? replayChaserAt(course, time, carScale) : parked ? { ...parked, at: course.points[0].t, still: true } : null);
 
   function drawPath(vertices, closed) {
     ctx.beginPath();
@@ -224,33 +248,53 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
       pose.z + (carForwardZ * along + carForwardX * across) * carScale);
   }
   const hidden = view === 'road' || view === 'rear';
+  // The dial is for the road ahead. Looking back, the picture is left clear.
+  const dial = () => meter && view === 'road' && paintReplayMeter(ctx, replayDialAt(course, time, carScale), meter === true ? 0 : meter);
   if (lights) car?.paintBeams(ctx, carPoint, { focal, near, reach, hidden });
-  garage?.paintRoom(ctx);
+  garage?.paintRoom(ctx, flown);
 
   const breadthScale = Math.max(.92, Math.min(1.1, course.breadth / .43));
   function paintChaser() {
+    // The parked car has no smoke or beams. Skip its entire canvas when it is outside the lens.
+    if (chaser.still) {
+      const [x,y,z] = camera(chaser.x, .2 * carScale, chaser.z);
+      const sx = width/(2*focal), sy = height/(2*focal), r = 1.2 * carScale;
+      if (z+r < near || Math.abs(x) > z*sx+r*Math.hypot(1,sx) ||
+          Math.abs(y) > z*sy+r*Math.hypot(1,sy)) return;
+    }
     const cos = Math.cos(chaser.heading), sin = Math.sin(chaser.heading);
     return car?.paint(ctx, ([along, y, across]) => camera(chaser.x + (cos * along - sin * across * breadthScale) * carScale, y * carScale,
       chaser.z + (sin * along + cos * across * breadthScale) * carScale), {
-      focal, near, reach, heading: chaser.heading, paint: replayChaserPaint, steer: replaySteerAt(course, chaser.at),
-      distance: (chaser.distance ?? 0) / carScale, open: Boolean(rider), hidden: false, roll: chaser.roll ?? 0, pitch: chaser.pitch ?? 0,
-      smoke: [], light: garage ? garage.lightAt(chaser.x, chaser.z) : [1, 1, 1], lit: lights && !rider,
+      focal, near, reach, heading: chaser.heading, paint: replayChaserPaint, steer: chaser.still ? 0 : replaySteerAt(course, chaser.at),
+      distance: (chaser.distance ?? 0) / carScale, open: Boolean(rider) && (!riderMount || riderMount === 'cockpit'), hidden: riderMount === 'road' || riderMount === 'rear', roll: chaser.roll ?? 0, pitch: chaser.pitch ?? 0,
+      smoke: [], light: garage ? garage.lightAt(chaser.x, chaser.z) : [1, 1, 1], lit: lights && !rider && !chaser.still,
     });
   }
   // Each car is laid over the picture whole, so the farther one goes first. The car the view rides in is always nearest.
   const chaserBeyond = chaser && !rider && camera(chaser.x, 0, chaser.z)[2] > camera(pose.x, 0, pose.z)[2];
+  function interior() {
+    if (view === 'cockpit') paintCockpit(ctx, carPoint, focal, carScale, course, time);
+    // The driver's seat of the car that chases: the same cabin, around its own place and steering.
+    if (riderMount === 'cockpit') {
+      const cos = Math.cos(chaser.heading), sin = Math.sin(chaser.heading);
+      paintCockpit(ctx, ([along, y, across]) => camera(chaser.x + (cos * along - sin * across) * carScale, y * carScale,
+        chaser.z + (sin * along + cos * across) * carScale), focal, carScale, course, chaser.at);
+    }
+  }
   if (chaserBeyond) paintChaser();
   if (car?.paint(ctx, ([along, y, across]) => carPoint([along, y, across * breadthScale]), {
     focal, near, reach, heading: pose.heading, paint: course.paint[4], steer: replaySteerAt(course, time),
-    distance: (pose.distance ?? 0) / carScale, open: view === 'onboard', hidden, roll: pose.roll ?? 0, pitch: pose.pitch ?? 0,
+    distance: (pose.distance ?? 0) / carScale, open: view === 'onboard' || view === 'cockpit', hidden, roll: pose.roll ?? 0, pitch: pose.pitch ?? 0,
     smoke: smoke ? replaySmokeAt(smoke, time, camera, carScale) : [],
     light: garage ? garage.lightAt(pose.x, pose.z) : [1, 1, 1], lit: lights,
   })) {
     if (chaser && !chaserBeyond) paintChaser();
+    interior();
+    dial();
     return;
   }
 
-  if (hidden) return;
+  if (hidden) return dial();
 
   // Without WebGL, draw a simple car from sorted flat faces.
   const faces = [];
@@ -282,7 +326,7 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
   }
   addBody(-.5, .5, .095, .265, halfWidth, -.46, .46, halfWidth * .95,
     course.paint);
-  if (view !== 'onboard') {
+  if (view !== 'onboard' && view !== 'cockpit') {
     addBody(-.27, .24, .265, .401, halfWidth * .84, -.17, .10, halfWidth * .66,
       ['#293d3e', '#304746', '#384b4c', '#516c69', course.paint[4]]);
     for (const side of [-1, 1]) {
@@ -295,4 +339,391 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
     ctx.fillStyle = face.color;
     if (drawPath(face.vertices, true)) ctx.fill();
   }
+  interior();
+}
+
+// Interior coordinates share the car's forward, up and right axes. Clip each
+// face before projection so the window frame passes the eye on a side glance.
+// How fast the car goes, in scale km/h, and how far it slides, in degrees.
+function replayDialAt(course, time, scale) {
+  const before = replayPoseAt(course,time-.05), after = replayPoseAt(course,time+.05);
+  const speed = before.gap || after.gap ? 0 : Math.hypot(after.x-before.x,after.z-before.z)/(.1*scale);
+  const direction = Math.atan2(after.z-before.z,after.x-before.x);
+  const slip = speed < .1 ? 0 : Math.abs(mixReplayAngle(direction,replayPoseAt(course,time).heading,1)-direction)/replayRadians;
+  // Use the measured length, independent of the cosmetic car size slider.
+  return { slip, kmh: replayScaleKmh(speed * scale / (course.carScale || 1), course.lengthMm) };
+}
+
+// The broadcast as it is watched on the garage's monitor: the dark rim of a screen around the picture, rounded
+// where the glass meets it, with a lamp that is on and the word that it is live.
+function paintReplayScreenFrame(ctx, width, height) {
+  const unit = Math.min(width, height), rim = unit * .034, round = unit * .05;
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  // The glass darkens toward its corners.
+  const shade = ctx.createRadialGradient(width / 2, height / 2, unit * .45, width / 2, height / 2, Math.hypot(width, height) * .56);
+  shade.addColorStop(0, 'rgba(0,0,0,0)');
+  shade.addColorStop(1, 'rgba(0,0,0,.42)');
+  ctx.fillStyle = shade;
+  ctx.fillRect(0, 0, width, height);
+  ctx.beginPath();
+  ctx.rect(0, 0, width, height);
+  ctx.roundRect(rim, rim, width - rim * 2, height - rim * 2, round);
+  ctx.fillStyle = '#0d0f11';
+  ctx.fill('evenodd');
+  ctx.lineWidth = Math.max(1, unit * .003);
+  ctx.strokeStyle = 'rgba(255,255,255,.16)';
+  ctx.beginPath();
+  ctx.roundRect(rim, rim, width - rim * 2, height - rim * 2, round);
+  ctx.stroke();
+  // Live, at the top of the glass.
+  const size = unit * .034, left = rim + unit * .04, top = rim + unit * .05;
+  ctx.fillStyle = '#e5352b';
+  ctx.beginPath();
+  ctx.arc(left, top, size * .32, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.font = `700 ${size}px ui-sans-serif, system-ui, sans-serif`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = 'rgba(255,255,255,.92)';
+  ctx.fillText('LIVE', left + size * .7, top + size * .04);
+  // The lamp on the rim.
+  ctx.fillStyle = '#58d68d';
+  ctx.beginPath();
+  ctx.arc(width - rim * 2.2, height - rim * .5, rim * .13, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+// Where the view shows nothing of the car it rides in, an open dial in the corner stands for its dash, laid straight
+// over the road: the needle is the angle of the slide, as the revs would be, and the speed is written under it.
+function paintReplayMeter(ctx, { slip, kmh }, inset = 0) {
+  const { width, height } = ctx.canvas, r = Math.min(width, height) * .2;
+  const from = Math.PI * .62, sweep = Math.PI * 1.42, most = 100, red = 60;
+  const at = degrees => from + sweep * Math.min(1, Math.max(0, degrees / most));
+  const ink = '#f4f6f8', warm = '#ffd23c', hot = '#ff3b2a';
+  ctx.save();
+  // Seen on a screen, the dial keeps inside its rim.
+  ctx.translate(width - r * 1.2 - inset, height - r * 1.24 - inset);
+  // A soft shade keeps the marks readable over a pale floor.
+  const shade = ctx.createRadialGradient(0, 0, r * .2, 0, 0, r * 1.35);
+  shade.addColorStop(0, '#0000007a');
+  shade.addColorStop(1, '#00000000');
+  ctx.fillStyle = shade;
+  ctx.fillRect(-r * 1.4, -r * 1.4, r * 2.8, r * 2.8);
+  ctx.lineCap = 'butt';
+  ctx.strokeStyle = hot;
+  ctx.lineWidth = r * .16;
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 1.02, at(red), from + sweep);
+  ctx.stroke();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (let mark = 0; mark <= most; mark += 5) {
+    const angle = at(mark), cos = Math.cos(angle), sin = Math.sin(angle), long = mark % 10 === 0;
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = r * (long ? .045 : .016);
+    ctx.beginPath();
+    ctx.moveTo(cos * r * (long ? .8 : .86), sin * r * (long ? .8 : .86));
+    ctx.lineTo(cos * r * .94, sin * r * .94);
+    ctx.stroke();
+    if (long && mark % 20 === 0 || mark === most) {
+      ctx.fillStyle = ink;
+      ctx.font = `600 ${r * .14}px system-ui, sans-serif`;
+      ctx.fillText(String(mark), cos * r * .66, sin * r * .66);
+    }
+  }
+  const needle = at(slip);
+  ctx.strokeStyle = slip >= red ? hot : ink;
+  ctx.lineWidth = r * .03;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-Math.cos(needle) * r * .08, -Math.sin(needle) * r * .08);
+  ctx.lineTo(Math.cos(needle) * r * .9, Math.sin(needle) * r * .9);
+  ctx.stroke();
+  ctx.fillStyle = ink;
+  ctx.font = `italic 800 ${r * .2}px system-ui, sans-serif`;
+  ctx.fillText('DRIFT', r * .5, r * .25);
+  ctx.fillText('METER', r * .5, r * .45);
+  // The dial is for the slip angle, so its number is the large one in the open corner. The speed rides above it.
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = slip >= red ? hot : warm;
+  ctx.font = `italic 800 ${r * .26}px system-ui, sans-serif`;
+  ctx.fillText('°', r * 1.08, r * .94);
+  const unit = ctx.measureText('°').width;
+  ctx.font = `italic 800 ${r * .46}px system-ui, sans-serif`;
+  ctx.fillText(String(Math.round(slip)), r * 1.06 - unit, r * 1.1);
+  ctx.fillStyle = ink;
+  ctx.font = `italic 800 ${r * .18}px system-ui, sans-serif`;
+  ctx.fillText(`${kmh.toFixed(0)} km/h`, r * 1.08, r * .71);
+  ctx.restore();
+}
+
+function paintCockpit(ctx, carPoint, focal, scale, course, time) {
+  const cx = ctx.canvas.width / 2, cy = ctx.canvas.height / 2, near = .012 * scale;
+  const screen = ([x,y,z]) => [cx + focal*x/z, cy - focal*y/z];
+  function face(color, points) {
+    const vertices = points.map(carPoint);
+    let last = vertices.at(-1);
+    ctx.beginPath();
+    for (const p of vertices) {
+      if ((last[2] < near) !== (p[2] < near)) {
+        const k = (near-last[2])/(p[2]-last[2]);
+        ctx.lineTo(...screen([last[0]+k*(p[0]-last[0]), last[1]+k*(p[1]-last[1]), near]));
+      }
+      if (p[2] >= near) ctx.lineTo(...screen(p));
+      last = p;
+    }
+    ctx.closePath();
+    ctx.fillStyle = color;
+    ctx.fill();
+  }
+  ctx.save();
+  const black = '#101318', trim = '#30363d', amber = '#ffc25d';
+  const band = (color, x,y,u,v,w=.215) => face(color,[[x,y,-w],[x,y,w],[u,v,w],[u,v,-w]]);
+  // Metal and fabric in car coordinates. Widths taper with perspective.
+  function bar(from,to,radius,colors,endRadius=radius) {
+    const a=carPoint(from), b=carPoint(to);
+    if (Math.max(a[2],b[2])<=near) return;
+    for (const [v,w] of [[a,b],[b,a]]) {
+      if (v[2]>=near) continue;
+      const t=(near-v[2])/(w[2]-v[2]);
+      v[0]+=(w[0]-v[0])*t;
+      v[1]+=(w[1]-v[1])*t;
+      v[2]=near;
+    }
+    const [x,y]=screen(a), [u,v]=screen(b);
+    const len=Math.hypot(u-x,v-y)||1, nx=(v-y)/len, ny=(x-u)/len;
+    const r=radius*focal*scale/a[2], s=endRadius*focal*scale/b[2];
+    const grad=ctx.createLinearGradient(u-nx*s,v-ny*s,u+nx*s,v+ny*s);
+    colors.forEach((color,i)=>grad.addColorStop(i/(colors.length-1),color));
+    ctx.fillStyle=grad;
+    ctx.beginPath();
+    ctx.moveTo(x-nx*r,y-ny*r);
+    ctx.lineTo(u-nx*s,v-ny*s);
+    ctx.lineTo(u+nx*s,v+ny*s);
+    ctx.lineTo(x+nx*r,y+ny*r);
+    ctx.fill();
+  }
+  const ivory=['#464749','#999b99','#dfded7','#f7f7ee','#a8aaa8'];
+  const chrome=['#11161b','#858b93','#f8ffff','#454c52','#0e1118','#999ea3'];
+  const rubber=['#06080a','#21242a','#32353a','#111317','#07080c'];
+  const red=['#450e14','#bd241e','#ff5037','#810e12'];
+  const shade=ctx.createLinearGradient(0,0,0,cy*2);
+  shade.addColorStop(0,'#07152575');
+  shade.addColorStop(.4,'#bfdafa0a');
+  shade.addColorStop(1,'#00020b66');
+  ctx.fillStyle=shade;
+  ctx.fillRect(0,0,cx*2,cy*2);
+  band(black,-.45,.402,.059,.402,.32);
+  band('#152236c9',.057,.404,.096,.377);
+  band('#e9562699',.096,.377,.102,.372);
+  bar([.043,.399,-.186],[.043,.399,.186],.012,ivory);
+  for (const sign of [-1,1]) {
+    const side=(color,points)=>face(color,points.map(([x,y,z])=>[x,y,z*sign]));
+    side('#111419',[[-.3,.41,.15],[.065,.41,.15],[.065,.385,.19],[-.3,.385,.19]]);
+    side('#191d23',[[-.32,.226,.196],[.24,.226,.196],[.24,0,.196],[-.32,0,.196]]);
+    side('#535861',[[-.32,.229,.211],[.24,.229,.211],[.24,.217,.19],[-.32,.217,.19]]);
+    side('#07090d',[[-.32,.402,.16],[-.251,.402,.16],[-.251,.21,.2],[-.32,.21,.2]]);
+    side('#111319',[[.052,.41,.17],[.073,.41,.158],[.23,.212,.196],[.181,.212,.211]]);
+    const rail=(a,b,r,finish)=>bar([...a.slice(0,2),a[2]*sign],[...b.slice(0,2),b[2]*sign],r,finish);
+    rail([-.25,.22,.193],[.2,.22,.193],.005,rubber);
+    rail([-.26,.1,.174],[.14,.198,.174],.012,ivory);
+    rail([.052,.404,.169],[.192,.204,.193],.012,ivory);
+    rail([.046,.398,.177],[.066,.236,.187],.009,ivory);
+    rail([.066,.236,.187],[.129,.162,.183],.009,ivory);
+    rail([.05,.36,.18],[.053,.343,.181],.01,rubber);
+  }
+  // Flocked dash, brushed fascia and exposed footwells.
+  band('#07090c',.107,.228,.107,.01);
+  band('#181a21',.22,.217,.121,.241);
+  band('#666a70',.121,.241,.107,.238);
+  band('#373b42',.107,.238,.101,.226);
+  band('#21242a',.101,.226,.101,.192);
+  band('#08090b',.101,.192,.109,.18);
+  band('#45484b',.101,.197,.101,.196);
+  bar([.106,.151,-.21],[.106,.151,.21],.009,ivory);
+  for(const side of [-1,1]) {
+    const z=.086+side*.044;
+    bar([-.12,.064,z],[.028,.112,z],.041,rubber,.034);
+  }
+  const axis = .086;
+  const panel = (color,x,y,w,h) => face(color,[[x,y,axis-w],[x,y,axis+w],[x,y-h,axis+w],[x,y-h,axis-w]]);
+  panel('#090a0c',.107,.261,.064,.065);
+  panel('#51575d',.106,.258,.061,.06);
+  panel('#17191f',.1055,.257,.06,.058);
+  panel('#090f14',.105,.254,.057,.055);
+  const { slip, kmh } = replayDialAt(course, time, scale);
+  const steering = replaySteerAt(course,time);
+
+  // Instrument markings use a local tangent plane. Cull pods outside the window.
+  function instrument(x,y,z,draw) {
+    const o=carPoint([x,y,z]), r=carPoint([x,y,z+.012]), d=carPoint([x,y-.012,z]);
+    if (Math.min(o[2],r[2],d[2]) < .045*scale) return;
+    const [u,v]=screen(o), [a,b]=screen(r), [c,e]=screen(d);
+    if (u < -cx || u > 3*cx || v < -cy || v > 3*cy) return;
+    ctx.save();
+    ctx.transform((a-u)/12,(b-v)/12,(c-u)/12,(e-v)/12,u,v);
+    ctx.textAlign='center';
+    draw();
+    ctx.restore();
+  }
+  function disc(radius,color) {
+    ctx.beginPath();
+    ctx.arc(0,0,radius,0,Math.PI*2);
+    ctx.fillStyle=color;
+    ctx.fill();
+  }
+  instrument(.099,.218,-.133,()=>{
+    ctx.transform(1,0,-.19,1,0,0);
+    ctx.font='900 italic 16px sans-serif';
+    ctx.fillStyle='#1faabf';
+    ctx.fillText('DRIFT ECHO',-1,2);
+    ctx.fillStyle='#f7f5ec';
+    ctx.fillText('DRIFT ECHO',0,0);
+    ctx.font='bold 5px monospace';
+    ctx.fillText('D R I F T   •   W O R K S',0,9);
+  });
+  // Bare transmission tunnel, electrical cut-off and illuminated switches.
+  face('#61656a',[[.1,.11,-.078],[.1,.11,.012],[-.13,.1,.012],[-.13,.1,-.078]]);
+  for(const z of [-.072,.008]) bar([-.1,.103,z],[.1,.113,z],.003,chrome);
+  instrument(.093,.155,-.037,()=>{
+    ctx.fillStyle='#343940';ctx.fillRect(-42,-27,84,54);
+    ctx.fillStyle='#0c1016';ctx.fillRect(-40,-25,80,50);
+    for(let i=0;i<10;i++){
+      ctx.save();
+      ctx.translate(-29+(i%5)*14,Math.floor(i/5)*14);
+      disc(5.6,'#343841');
+      disc(4.3,['#4bdeef','#ff6043','#56c294','#ffd56c','#5a97e1'][i%5]);
+      disc(3,'#101420');
+      ctx.restore();
+    }
+    ctx.translate(-26,-14);
+    disc(8,'#a8a6a2');disc(6,'#9f1713');disc(4,'#ff4835');
+    ctx.fillStyle='#dcd7cc';ctx.font='bold 6px monospace';ctx.fillText('IGNITION',30,2);
+  });
+  for(let i=0;i<4;i++) {
+    const wire=i%2?'#a33526':'#49535e';
+    const mid=[.058,.121+i*.004,-.10-i*.006];
+    bar([.09,.19,-.09+i*.006],mid,.0013,[wire,'#181516']);
+    bar(mid,[-.02,.11,-.045-i*.006],.0013,[wire,'#181516']);
+  }
+  bar([.066,.071,-.16],[-.055,.071,-.16],.033,red);
+  for (const x of [.035,-.021]) bar([x,.071,-.16],[x-.009,.071,-.16],.034,chrome);
+  bar([-.018,.109,-.04],[.004,.19,-.04],.004,chrome);
+  instrument(.004,.19,-.04,()=>{
+    const g=ctx.createRadialGradient(-4,-7,1,0,0,13);
+    g.addColorStop(0,'#fffce5');g.addColorStop(.35,'#ddbe7b');g.addColorStop(.75,'#3a2b18');g.addColorStop(1,'#958267');
+    disc(12,g);
+  });
+  bar([.016,.109,-.009],[.045,.239,-.009],.0038,chrome);
+  bar([.036,.198,-.009],[.046,.243,-.009],.005,rubber);
+  bar([.045,.239,-.009],[.046,.244,-.009],.005,chrome);
+  function gauge(z,label,value,max) {
+    instrument(.098,.221,z,()=>{
+      ctx.fillStyle='#111216';
+      ctx.fillRect(-17,8,34,12);
+      disc(18,'#101115');
+      disc(16.5,'#676b73');
+      disc(15.7,'#242830');
+      disc(14.2,'#080a0d');
+      ctx.save();
+      ctx.rotate(-2.27);
+      for(let i=0;i<=20;i++){
+        ctx.fillStyle=i>=16?'#ff4732':'#f7eddf';
+        ctx.fillRect(-.35,-13.5,.7,i%5?1.5:3);
+        ctx.rotate(4.54/20);
+      }
+      ctx.restore();
+      ctx.fillStyle='#ffdfbd';
+      ctx.font='bold 4px monospace';
+      ctx.fillText(label,0,9);
+      ctx.save();
+      ctx.rotate(4.54*(Math.min(1,value/max)-.5));
+      ctx.fillStyle='#ff3925';
+      ctx.fillRect(-.65,-12,1.3,16);
+      ctx.restore();
+      disc(2.3,'#646870');
+      disc(1.6,'#13151a');
+      ctx.fillStyle='#ffffff12';
+      ctx.beginPath();
+      ctx.arc(0,0,14,3.28,5.97);
+      ctx.fill();
+    });
+  }
+  gauge(-.061,'DRIFT',slip,90);
+  gauge(-.021,'STEER',Math.abs(steering)/replayRadians,60);
+
+  instrument(.104,.226,axis,()=>{
+    ctx.fillStyle='#f5f9ff';
+    ctx.font='italic bold 21px monospace';
+    ctx.fillText(kmh.toFixed(0),-13,3);
+    ctx.font='bold 6px monospace';
+    ctx.fillStyle='#a8b6c3';
+    ctx.fillText('km/h',19,3);
+    ctx.fillStyle=amber;
+    ctx.fillText(Math.round(slip)+'°',19,-5);
+    for(let i=0;i<19;i++) {
+      const color=i<9?'#46ffd1':i<14?amber:'#ff3c24';
+      ctx.fillStyle=i*4>=slip ? '#242d35' : color;
+      ctx.fillRect(-37+i*4,-19,3,4);
+    }
+    ctx.fillStyle='#ff4732';
+    ctx.font='italic bold 5px sans-serif';
+    ctx.fillText('DRIFT  /  ECHO',0,10);
+  });
+  // Turn the rim and its centre stripe with the estimated front axle angle.
+  // The ratio of a drift car's quick rack. Full countersteer (60°) turns the rim 480°, a turn and a third.
+  const steer = steering * 8;
+  function wheel(x,y,depth=0) {
+    const u=x*Math.cos(steer)+y*Math.sin(steer), v=y*Math.cos(steer)-x*Math.sin(steer);
+    return [.078+v*.25+depth,.21+v,axis+u];
+  }
+  function rim(color,r1,r2,start=-Math.PI,end=Math.PI,n=56) {
+    const arc=(r,i)=>wheel(r*Math.sin(i),r*Math.cos(i));
+    const points=[];
+    for(let i=0;i<=n;i++) points.push(arc(r1,start+(end-start)*i/n));
+    for(let i=n;i>=0;i--) points.push(arc(r2,start+(end-start)*i/n));
+    face(color,points);
+  }
+  // Dished, drilled three-spoke wheel. Positive depth goes toward the dash.
+  function hardware(angle,r,size,color,depth) {
+    face(color,Array.from({length:10},(_,i)=>{
+      const t=i*Math.PI/5;
+      return wheel(r*Math.sin(angle)+size*Math.sin(t),r*Math.cos(angle)+size*Math.cos(t),depth);
+    }));
+  }
+  for (const angle of [1.54,-1.54,Math.PI]) {
+    const spoke=(r,t)=>wheel(r*Math.sin(angle+t),r*Math.cos(angle+t),(.068-r)*.26);
+    face('#101115',[spoke(.014,-.78),spoke(.073,-.15),spoke(.073,.15),spoke(.014,.78)]);
+    face('#4b5056',[spoke(.014,-.68),spoke(.07,-.117),spoke(.07,.117),spoke(.014,.68)]);
+    face('#7b8187',[spoke(.014,-.68),spoke(.07,-.117),spoke(.07,-.103),spoke(.014,-.6)]);
+    for(const r of [.031,.046,.059]) hardware(angle,r,.0045,'#111318',(.068-r)*.26);
+  }
+  rim('#08090b',.08,.062);
+  rim('#202126',.0785,.064);
+  rim('#35363a',.077,.069);
+  rim('#434347',.075,.072);
+  rim('#141519',.066,.064);
+  for (let i=0;i<36;i++) {
+    const a=i*Math.PI/18;
+    rim('#925048',.067,.065,a,a+.061,2);
+  }
+  rim('#191a1c',.08,.062,-.086,.086,5);
+  rim(amber,.08,.062,-.058,.058,5);
+  rim('#ffe595',.076,.071,-.058,.058,5);
+  hardware(0,0,.023,'#0e0f13',.013);
+  hardware(0,0,.021,'#31353a',.012);
+  hardware(0,0,.014,'#ba271e',.011);
+  hardware(0,0,.012,'#111216',.01);
+  for (const x of [-.006,-.001,.004]) {
+    face('#f5d6ab',[[x-.002,-.003],[x+.001,-.003],[x+.004,.003],[x+.001,.003]].map(([u,v])=>wheel(u,v,.009)));
+  }
+  for(let i=0;i<6;i++){
+    const a=i*Math.PI/3;
+    hardware(a,.017,.0021,'#ababab',.011);
+    hardware(a,.017,.0013,'#16191e',.01);
+  }
+  ctx.restore();
 }

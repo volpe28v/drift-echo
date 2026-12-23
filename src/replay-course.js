@@ -776,7 +776,7 @@ function createReplayCourse(samples, projection, car, width, height, duration) {
   if (!path.length) return null;
   const cameraPoints = addReplayChassis(addReplayFollow(addReplayOnboardGaze(replayPoints)));
   const priorByTime = before && fillReplayHeadings(before) ? new Map(before.map(point => [point.t, point.heading])) : null;
-  return { points: cameraPoints, path, origin, carLength, projection, carScale: measureReplayCarScale(samples, carLength, projection),
+  return { points: cameraPoints, path, origin, carLength, projection, sourceWidth: width, sourceHeight: height, carScale: measureReplayCarScale(samples, carLength, projection),
     referenceReadings: matched?.readings ?? new Map(),
     before: priorByTime && cameraPoints.map(point => ({ ...point, heading: priorByTime.get(point.t) ?? point.heading })),
     duration: Math.max(previous.t, duration || 0),
@@ -962,6 +962,11 @@ function replayImageArrows(course, time) {
     front: direction(pose.heading), travel: pose.stopped ? null : direction(pose.travel) };
 }
 
+// Scale speed for a 1:28 RC car. Convert millimetres per second to km/h.
+function replayScaleKmh(lengthsPerSecond, lengthMm = 155) {
+  return lengthsPerSecond * lengthMm * 28 * .0036;
+}
+
 function replaySteerAt(course, time) {
   const window = .1;
   const before = replayPoseAt(course, time - window), pose = replayPoseAt(course, time), after = replayPoseAt(course, time + window);
@@ -972,7 +977,8 @@ function replaySteerAt(course, time) {
   // Point the front wheels where the front axle is actually moving. In a slide this becomes countersteer.
   const axle = .3;
   const forward = vx * cos + vz * sin, sideways = vz * cos - vx * sin + turn * axle;
-  const limit = 42 * replayRadians;
+  // A drift car's front wheels turn about this far, with the knuckles made for it.
+  const limit = 60 * replayRadians;
   const angle = Math.atan2(sideways, Math.max(.05, forward));
   return Math.max(-limit, Math.min(limit, angle)) * Math.min(1, Math.hypot(vx, vz) / .6);
 }

@@ -1,0 +1,190 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { runInNewContext } from 'node:vm';
+import { readPageScripts } from '../test-support/page-scripts.mjs';
+
+// Enough of an element for the garage to build its trays from: it keeps what is put in it and what it is told.
+function createNode(made = []) {
+  const node = {
+    hidden: false, className: '', textContent: '', dataset: {}, children: [], options: [], elements: [], attributes: {},
+    style: { setProperty(name, value) { this[name] = value; } },
+    classList: { names: new Set(), add(name) { this.names.add(name); }, remove(name) { this.names.delete(name); }, toggle() {} },
+    get childElementCount() { return this.children.length; },
+    append(...added) { this.children.push(...added); },
+    after() {}, addEventListener(type, listener) { (this.listeners ??= {})[type] = listener; },
+    focus() {}, click() { this.clicks = (this.clicks ?? 0) + 1; }, contains: () => false,
+    setAttribute(name, value) { this.attributes[name] = value; },
+    querySelector(selector) { return this.parts?.[selector] ?? (this.parts ??= {}, this.parts[selector] = createNode(made)); },
+    querySelectorAll: () => [], cloneNode: () => createNode(made), getContext: () => ({}),
+  };
+  made.push(node);
+  return node;
+}
+
+function openGarage() {
+  const made = [], found = {}, acts = [], saved = [], paints = [], calls = [];
+  let studio;
+  const find = id => found[id] ??= createNode(made);
+  const viewer = {
+    act: name => acts.push(name), attach(garage) { this.garage = garage; },
+    setPaint: palette => paints.push(palette), setRealColor: on => calls.push(['real', on]),
+    setCarType: type => calls.push(['type', type]), previewCar() {},
+  };
+  const clock = { paused: true, playbackRate: 1, pause() { this.paused = true; calls.push(['pause']); }, play: async () => {} };
+  const fullscreen = { open: false, staying: false, enter() { this.open = true; }, leave() { this.open = false; },
+    stay(on) { this.staying = on; } };
+  const context = {
+    setUiText(element, key) { element.textContent = key; }, bindUiText(_element, render) { render(); }, uiText: key => key,
+    createShiftEditor: given => studio = { ...given, done: createNode(made), open() { calls.push(['studio']); }, dismiss() { calls.push(['dismiss']); } },
+    getComputedStyle: () => ({ transform: 'none' }), setTimeout: () => 1, clearTimeout() {}, replayCarTypes: {},
+  };
+  const api = runInNewContext(readPageScripts('garage-screen.js') +
+    '\n({ createGarageScreen, garagePalette, knownGaragePaint, garageSwipe })', context);
+  Object.assign(find('replayCarType'), { value: 'supra' });
+  Object.assign(find('replayRealColor'), { checked: false });
+  find('driveReplay').ontoggle = () => {};
+  const garage = api.createGarageScreen({
+    find, viewer, clock, fullscreen, save: choice => saved.push({ ...choice }), makeMovie() {}, isExporting: () => false,
+    source: () => ({ url: 'blob:drive', start: 0 }), pauseOutput: () => calls.push(['output paused']),
+    sheet: { createElement: () => createNode(made) },
+  });
+  const named = name => made.find(node => node.className.split(' ').includes(name));
+  return { api, garage, find, viewer, clock, fullscreen, acts, saved, paints, calls, named, made, studio };
+}
+
+test('a paint is five shades of one color, and only known paints are restored', () => {
+  const { api } = openGarage();
+  assert.equal(api.garagePalette('auto'), null);
+  assert.equal(api.garagePalette('original'), null);
+  const red = api.garagePalette('red');
+  assert.equal(red.length, 5);
+  assert.equal(red[1], 'rgb(213, 36, 41)');
+  // The lightest shade never leaves what a screen can show.
+  assert.equal(api.garagePalette('white')[4], 'rgb(255, 255, 248)');
+  for (const id of ['auto', 'white', 'purple', 'original']) assert.equal(api.knownGaragePaint(id), id);
+  for (const id of ['pink', '', null, undefined, 'toString']) assert.equal(api.knownGaragePaint(id), null);
+});
+
+test('a swipe along the picture changes the car, also where the picture is shown on its side', () => {
+  const { api } = openGarage();
+  const from = { x: 200, y: 200 };
+  assert.equal(api.garageSwipe(from, { x: 140, y: 205 }, false), 1);
+  assert.equal(api.garageSwipe(from, { x: 260, y: 195 }, false), -1);
+  // Too short, or more up and down than along, is not a swipe.
+  assert.equal(api.garageSwipe(from, { x: 175, y: 200 }, false), 0);
+  assert.equal(api.garageSwipe(from, { x: 150, y: 250 }, false), 0);
+  // On its side the picture runs down the screen.
+  assert.equal(api.garageSwipe(from, { x: 205, y: 140 }, true), 1);
+  assert.equal(api.garageSwipe(from, { x: 195, y: 260 }, true), -1);
+  assert.equal(api.garageSwipe(from, { x: 140, y: 205 }, true), 0);
+});
+
+test('the first visit chooses a car before the drive starts, and later visits start at once', async () => {
+  const { garage, find, viewer, clock, fullscreen, acts, saved, calls, named, made, studio } = openGarage();
+  const panel = find('driveReplay'), summary = panel.querySelector('summary');
+  const pressed = { preventDefault() {} };
+  assert.equal(garage.paintId, null);
+
+  await summary.onclick(pressed);
+  assert.deepEqual(calls[0], ['output paused']);
+  // The garage opens in the page. Filling the window is asked for with a button of its own.
+  assert.deepEqual([fullscreen.staying, fullscreen.open], [true, false]);
+  assert.ok(named('gFull') === find('replayFull') && find('replayStage').children.includes(find('replayFull')));
+  assert.equal(viewer.garage.choosing(), true);
+  assert.equal(viewer.garage.entering(), false);
+  assert.equal(named('garageSetup').hidden, false);
+  // Nothing drives while the car is chosen.
+  assert.deepEqual(acts, []);
+  assert.equal(find('replayPlay').clicks, undefined);
+
+  // The car as it was filmed is offered first, and the drive waits for it to be read from the video.
+  const cutout = named('useCutout'), start = named('startDrive');
+  assert.deepEqual([cutout.attributes['aria-pressed'], start.disabled], ['true', true]);
+  // Where the video cannot give it, a painted car takes its place without being asked.
+  viewer.garage.liveryChanged('failed');
+  assert.deepEqual([cutout.attributes['aria-pressed'], start.disabled, named('cutoutNotice').hidden], ['false', false, false]);
+
+  start.onclick();
+  assert.equal(viewer.garage.choosing(), false);
+  assert.equal(named('garageSetup').hidden, true);
+  assert.equal(garage.paintId, 'auto');
+  assert.deepEqual(saved.at(-1), { replayCarType: 'supra', replayPaintId: 'auto', replayRealColor: false });
+  assert.deepEqual(acts, ['walk']);
+  assert.equal(find('replayPlay').clicks, 1);
+
+  // The way back is out of the seat while riding, and out of the garage on foot.
+  const back = named('gBack'), seat = named('gSeat');
+  viewer.garage.viewChanged('onboard', 'walk');
+  assert.equal(back.textContent, 'replayGetOut');
+  assert.equal(seat.hidden, false);
+  viewer.garage.viewChanged('watch', 'walk');
+  assert.equal(back.textContent, 'garageExit');
+  assert.equal(seat.hidden, true);
+  back.onclick();
+  assert.equal(acts.at(-1), 'back');
+
+  // The button to look at the car again shows only once the walker looked away from it.
+  const focusCar = named('gFocusCar');
+  assert.equal(focusCar.hidden, true);
+  viewer.garage.trackingChanged(true);
+  assert.equal(focusCar.hidden, false);
+
+  // Making a movie is offered under the picture, and from the tray while that is open.
+  const dock = find('replayDock'), saving = panel.querySelector('.replaySaving'), tray = made.find(node => node.className === 'gPage save');
+  assert.equal(dock.children.at(-1), saving);
+  named('gMap').onclick();
+  made.find(node => node.dataset.place === 'save').onclick();
+  assert.equal(tray.children.at(-1), saving);
+  named('garageClose').onclick();
+  assert.equal(dock.children.at(-1), saving);
+  // The one button opens the studio, which shows how the movie is going and the button to save it until it is closed.
+  const status = find('replaySaveStatus');
+  find('replayShift').onclick();
+  assert.deepEqual(calls.at(-1), ['studio']);
+  assert.deepEqual(studio.done.children, [find('replaySave'), status]);
+  studio.close(false);
+  assert.equal(saving.children.at(-1), status);
+
+  // Leaving also gives the window back, when it was filled.
+  fullscreen.enter();
+  find('garageLeave').onclick();
+  assert.deepEqual([fullscreen.staying, fullscreen.open], [false, false]);
+  assert.equal(panel.open, false);
+  assert.equal(clock.paused, true);
+
+  await summary.onclick(pressed);
+  assert.equal(viewer.garage.choosing(), false);
+  assert.deepEqual(acts.slice(-1), ['walk']);
+  assert.equal(find('replayPlay').clicks, 2);
+});
+
+test('leaving while a car is being chosen puts back the car that was there', async () => {
+  const { garage, find, viewer, calls, made } = openGarage();
+  await find('driveReplay').querySelector('summary').onclick({ preventDefault() {} });
+  const model = made.find(node => node.id === 'garageModel');
+  model.value = 'yaris';
+  model.onchange();
+  assert.deepEqual(calls.filter(([name]) => name === 'type').at(-1), ['type', 'yaris']);
+  viewer.garage.leave();
+  assert.equal(viewer.garage.choosing(), false);
+  assert.deepEqual(calls.filter(([name]) => name === 'type').at(-1), ['type', 'supra']);
+  assert.equal(garage.paintId, null);
+});
+
+test('an edit brings its paint back, and the video\'s own picture is one of the paints', () => {
+  const { garage, paints, saved, calls } = openGarage();
+  garage.restorePaint('blue');
+  assert.equal(garage.paintId, 'blue');
+  assert.equal(paints.at(-1).length, 5);
+  garage.restorePaint('pink');
+  assert.equal(garage.paintId, null);
+  assert.equal(paints.at(-1), null);
+
+  garage.changeOriginal(true);
+  assert.equal(garage.paintId, 'original');
+  assert.deepEqual(calls.at(-1), ['real', true]);
+  assert.equal(saved.at(-1).replayPaintId, 'original');
+  garage.changeOriginal(false);
+  assert.equal(garage.paintId, 'auto');
+  assert.deepEqual(calls.at(-1), ['real', false]);
+});

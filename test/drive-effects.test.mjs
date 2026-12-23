@@ -17,13 +17,14 @@ const directorSource = readFileSync(new URL('../src/auto-director.js', import.me
 const trackingSource = readFileSync(new URL('../src/car-tracking.js', import.meta.url), 'utf8');
 const spriteSource = readFileSync(new URL('../src/car-sprite.js', import.meta.url), 'utf8');
 const perspectiveSource = readFileSync(new URL('../src/perspective.js', import.meta.url), 'utf8');
+const tiltPadSource = readFileSync(new URL('../src/tilt-pad.js', import.meta.url), 'utf8');
 const selectionSource = readFileSync(new URL('../src/car-selection.js', import.meta.url), 'utf8');
 const videoSourceScript = readFileSync(new URL('../src/video-source.js', import.meta.url), 'utf8');
 const driftAnalysisSource = readFileSync(new URL('../src/drift-analysis.js', import.meta.url), 'utf8');
 const carRotationSource = readFileSync(new URL('../src/car-rotation.js', import.meta.url), 'utf8');
 const i18nSource = readFileSync(new URL('../src/i18n.js', import.meta.url), 'utf8');
 const replayFloorSource = readFileSync(new URL('../src/replay-floor.js', import.meta.url), 'utf8');
-const driveReplaySource = readPageScripts('replay-car-model.js', 'replay-car-types.js', 'replay-garage.js', 'replay-watch.js', 'replay-course.js', 'replay-view.js', 'drive-summary.js', 'drive-replay.js', 'replay-fullscreen.js', 'replay-sound.js');
+const driveReplaySource = readPageScripts('replay-car-model.js', 'replay-car-types.js', 'replay-garage.js', 'replay-watch.js', 'replay-course.js', 'replay-view.js', 'drive-summary.js', 'shift-editor.js', 'replay-shift.js', 'drive-replay.js', 'replay-fullscreen.js', 'replay-sound.js', 'garage-screen.js');
 const replayCutsSource = readFileSync(new URL('../src/replay-cuts.js', import.meta.url), 'utf8');
 const cameraTimelineSource = readFileSync(new URL('../src/camera-timeline.js', import.meta.url), 'utf8');
 const introCardSource = readFileSync(new URL('../src/intro-card.js', import.meta.url), 'utf8');
@@ -31,7 +32,7 @@ const editHistorySource = readFileSync(new URL('../src/edit-history.js', import.
 const appSource = readFileSync(new URL('../src/drift-dna.js', import.meta.url), 'utf8');
 
 function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSource, mockEditHistory, onCanvasDraw,
-  navigator = {}, localStorage, address = '?3d' } = {}) {
+  navigator = {}, localStorage, address = '?3d', clock = { performance, setTimeout } } = {}) {
   const video = {
     videoWidth: width, videoHeight: height, duration: 20, currentTime: 0, ended: false,
     addEventListener() {}, pause() {},
@@ -39,7 +40,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
   const values = {
     visualMode: 'auto', smokeColor: 'white', smokeAmount: '3', smokeSensitivity: '3', trailLen: '6',
     trailDensity: '0', chaseCount: '2', chaseDist: '4', strobeTime: '5',
-    strobeLen: '8', carLen: '155', rate: '30', groundAngle: '0',
+    strobeLen: '8', carLen: '155', rate: '30', groundAngle: '0', shiftSize: '100',
   };
   const limits = { chaseCount: '8', chaseDist: '8', trailLen: '8', strobeTime: '30' };
   const elements = {};
@@ -135,13 +136,30 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
       save() {}, restore() {}, scale() {}, translate() {}, rotate() {}, setTransform() {},
       transform(...matrix) { this.lastTransform = matrix; },
       clearRect() {}, fillRect() {}, strokeRect() {}, setLineDash() {}, fillText() {},
-      beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, ellipse() {}, stroke() {},
+      beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, ellipse() {}, stroke() {}, arc() {}, fill() {},
     };
     canvas.getContext = () => context;
     return canvas;
   }
+  // What the garage builds for itself: enough of an element to be filled, labelled and put in place.
+  const nodeParts = () => ({
+    hidden: false, className: '', dataset: {}, children: [], options: [], elements: [],
+    style: { setProperty(name, value) { this[name] = value; } },
+    classList: { add() {}, remove() {}, toggle() {} },
+    get childElementCount() { return this.children.length; },
+    append(...added) { this.children.push(...added); },
+    after() {}, addEventListener() {}, focus() {}, contains: () => false,
+    setAttribute(name, value) { (this.attributes ??= {})[name] = value; },
+    getAttribute(name) { return this.attributes?.[name] ?? null; },
+    querySelector: () => createNode(), querySelectorAll: () => [], cloneNode: () => createNode(),
+  });
+  function createNode() {
+    return Object.defineProperties(createCanvas(), Object.getOwnPropertyDescriptors(nodeParts()));
+  }
   const element = id => elements[id] ??= {
-    ...(id === 'video' ? video : id === 'overlay' ? createCanvas() :
+    children: [], options: [], elements: [], append() {}, addEventListener() {}, contains: () => false,
+    querySelector: () => createNode(), querySelectorAll: () => [], cloneNode: () => createNode(),
+    ...(id === 'video' ? video : id === 'overlay' || id === 'groundPad' ? createCanvas() :
       id === 'outputVectors' ? createCanvas() : id === 'cameraTimeline' ? timelineSection : id === 'outputDiagnostics' ? outputDiagnostics : {}),
     checked: id === 'autoZoom' ? autoZoom : id !== 'replayRealColor', value: values[id], max: limits[id],
     selectedOptions: [{ label: '煙' }],
@@ -182,7 +200,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
       },
       createElement(tag) {
         if (tag === 'a') return { click() { downloads.push({ href: this.href, filename: this.download }); } };
-        return createCanvas();
+        return createNode();
       },
     },
     window: { localStorage, location: { search: address }, innerHeight: height * 2, addEventListener(type, listener) { windowEvents.set(type, listener); } },
@@ -191,7 +209,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
       constructor(data, width, height) { Object.assign(this, { data, width, height }); }
     },
     devicePixelRatio: 1, console: { ...console, warn, error: warn },
-    MediaRecorder: Recorder, Blob, File, navigator, performance, setTimeout, clearTimeout, AbortController, mockVideoSource, mockEditHistory,
+    MediaRecorder: Recorder, Blob, File, navigator, ...clock, clearTimeout, AbortController, mockVideoSource, mockEditHistory,
     URL: {
       createObjectURL(blob) {
         const url = `blob:video-${nextVideoUrl++}`;
@@ -248,7 +266,8 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
         }
       },
       updateCameraWork, zoomCropAt, createDriveFrameRenderer, createFramePacer, drawFollowers, drawStrobe,
-      startLiveCameraTimeline, resetCameraTimeline, replayUnlocked,
+      startLiveCameraTimeline, resetCameraTimeline, replayUnlocked, shiftEffectSettings,
+      groundTilt: () => ({ key: groundTiltKey(), direction: groundDirection }),
       appendIntro, appendEndCard,
       setCardWordmark(mark) { cardWordmark = mark; },
       setIntro(card) { introOverlay = { card, duration: 1000 }; },
@@ -262,7 +281,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
       DriftSmoke, openRealtimeRecorder,
     };
   `;
-  runInContext([i18nSource, videoSourceScript, selectionSource, trackingSource, spriteSource, perspectiveSource, directorSource, driftAnalysisSource, cameraTimelineSource,
+  runInContext([i18nSource, videoSourceScript, selectionSource, trackingSource, spriteSource, perspectiveSource, tiltPadSource, directorSource, driftAnalysisSource, cameraTimelineSource,
     introCardSource, editHistorySource, carRotationSource, replayFloorSource, driveReplaySource, replayCutsSource, 'Math.random = () => 0;', 'if (mockVideoSource) createVideoSource = () => mockVideoSource;',
     'if (mockEditHistory) createEditHistory = () => mockEditHistory;'].join('\n') + '\n' +
     appSource.replace(/\}\)\(\);\s*$/, hooks + '\n})();'), context);
@@ -1617,6 +1636,129 @@ test('the visible tilt slider enables correction and zero restores the original 
   slider.oninput();
   assert.equal(analyze().detectedRectangle.corners, undefined);
   assert.equal(app.element('groundAngleValue').textContent, '0°');
+});
+
+test('the floor can be tilted any way, and the pad reads a drag as a tilt', () => {
+  const { groundGuideForTilt, createGroundProjection, tiltFromPad, padFromTilt, tiltDirectionText } = runInContext(
+    i18nSource + perspectiveSource + tiltPadSource + '\n({ groundGuideForTilt, createGroundProjection, tiltFromPad, padFromTilt, tiltDirectionText })',
+    createContext({ document: { documentElement: { lang: 'ja' }, addEventListener() {}, querySelectorAll: () => [] }, window: { location: { search: '' } } }));
+  const W = 640, H = 360;
+  const edge = (corners, from, to) => Math.hypot(corners[to].x - corners[from].x, corners[to].y - corners[from].y);
+  // Straight away, the far edge at the top is the short one, as it was before the floor could be turned.
+  const away = groundGuideForTilt(W, H, 40).corners;
+  assert.ok(edge(away, 0, 1) < edge(away, 3, 2));
+  assert.equal(away[0].y, away[1].y);
+  // Falling away to the right, to the left and toward the viewer, the short edge is on that side.
+  const right = groundGuideForTilt(W, H, 40, 90).corners, left = groundGuideForTilt(W, H, 40, -90).corners;
+  assert.ok(edge(right, 1, 2) < edge(right, 0, 3));
+  assert.ok(edge(left, 0, 3) < edge(left, 1, 2));
+  const toward = groundGuideForTilt(W, H, 40, 180).corners;
+  assert.ok(edge(toward, 3, 2) < edge(toward, 0, 1));
+  // Turned right around is the same floor upside down.
+  for (const [i, corner] of toward.entries()) {
+    assert.ok(Math.hypot(corner.x - (W - away[(i + 2) % 4].x), corner.y - (H - away[(i + 2) % 4].y)) < 1e-9);
+  }
+  // Whichever way, the middle of the picture stays the middle of the floor, and the floor maps back onto the picture.
+  for (const direction of [0, 45, 90, 135, 180, -90, -30]) {
+    const guide = groundGuideForTilt(W, H, 40, direction);
+    const floor = createGroundProjection(guide.corners, guide.ratio, guide.eye);
+    assert.ok(floor, `direction ${direction}`);
+    const centre = floor.toGround(W / 2, H / 2);
+    const first = floor.toGround(guide.corners[0].x, guide.corners[0].y), opposite = floor.toGround(guide.corners[2].x, guide.corners[2].y);
+    assert.ok(Math.hypot(centre.x - (first.x + opposite.x) / 2, centre.y - (first.y + opposite.y) / 2) < 1e-6);
+    const seen = floor.toGround(W * .6, H * .4), back = floor.toImage(seen.x, seen.y);
+    assert.ok(Math.hypot(back.x - W * .6, back.y - H * .4) < 1e-6);
+    // The camera stands on the side the floor comes closest, never under it.
+    assert.ok(floor.eye.height > 0);
+  }
+  const eyeAway = groundGuideForTilt(W, H, 40).eye, eyeRight = groundGuideForTilt(W, H, 40, 90).eye;
+  assert.ok(eyeAway.along > .5 && Math.abs(eyeAway.across - .5) < 1e-9);
+  assert.ok(eyeRight.across < .5 && Math.abs(eyeRight.along - .5) < 1e-9);
+
+  assert.deepEqual({ ...tiltFromPad(0, 0) }, { degrees: 0, direction: 0 });
+  assert.deepEqual({ ...tiltFromPad(.02, -.02) }, { degrees: 0, direction: 0 });
+  assert.deepEqual({ ...tiltFromPad(0, -1) }, { degrees: 75, direction: 0 });
+  assert.deepEqual({ ...tiltFromPad(.4, 0) }, { degrees: 30, direction: 90 });
+  assert.deepEqual({ ...tiltFromPad(-.4, 0) }, { degrees: 30, direction: -90 });
+  assert.deepEqual({ ...tiltFromPad(0, .4) }, { degrees: 30, direction: 180 });
+  assert.deepEqual({ ...tiltFromPad(-.001, .4) }, { degrees: 30, direction: 180 });
+  assert.deepEqual({ ...tiltFromPad(.4, -.4) }, { degrees: 42, direction: 45 });
+  // A thumb that is nearly straight is taken as straight, and one past the rim as on it.
+  assert.equal(tiltFromPad(.03, -.8).direction, 0);
+  // A little to one side is kept, since a slight turn is what a floor mostly needs.
+  assert.equal(tiltFromPad(.07, -.8).direction, 5);
+  assert.equal(tiltFromPad(.3, -.8).direction, 21);
+  assert.deepEqual({ ...tiltFromPad(3, 0) }, { degrees: 75, direction: 90 });
+  for (const [degrees, direction] of [[30, 45], [60, -120], [12, 180]]) {
+    assert.deepEqual({ ...tiltFromPad(...padFromTilt(degrees, direction)) }, { degrees, direction });
+  }
+  assert.deepEqual([0, 45, 90, 180, -90, -45, 12, -170].map(tiltDirectionText), ['↑', '↗', '→', '↓', '←', '↖', '右12°', '左170°']);
+});
+
+test('pushing the dot across the pad tilts the floor that way, and the slider keeps the way it was turned', () => {
+  const app = createApp({ autoZoom: false });
+  const pad = app.element('groundPad'), slider = app.element('groundAngle'), shown = app.element('groundAngleValue');
+  const middle = [width / 2, height / 2], radius = width / 2 * .8;
+  // The finger goes two and a half times as far as the dot, from wherever it comes down.
+  const at = (x, y) => ({ pointerId: 1, button: 0, clientX: middle[0] + x * radius, clientY: middle[1] + y * radius });
+  const push = (x, y, from = [.3, -.2]) => {
+    pad.onpointerdown(at(...from));
+    pad.onpointermove(at(from[0] + x / .4, from[1] + y / .4));
+  };
+  // Nothing to correct before a car is chosen.
+  push(.4, 0);
+  pad.onpointerup({ pointerId: 1 });
+  assert.equal(slider.value, '0');
+  app.addCar({ x: 62, y: 81, w: 66, h: 56 }, shape, heading, null);
+  const segments = [];
+  const ctx = app.overlay.getContext();
+  ctx.moveTo = ctx.lineTo = (x, y) => segments.push({ x, y });
+  // Touching the pad moves nothing: the dot does not jump under the finger.
+  pad.onpointerdown(at(.9, .1));
+  pad.onpointerup({ pointerId: 1 });
+  assert.equal(slider.value, '0');
+  push(.4, 0);
+  assert.equal(slider.value, '30');
+  assert.equal(shown.textContent, '30° →');
+  assert.deepEqual({ ...app.groundTilt() }, { key: '30@90', direction: 90 });
+  // The green frame is drawn with its short side to the right.
+  const [a, b, c, d] = segments.slice(-4);
+  assert.ok(Math.hypot(c.x - b.x, c.y - b.y) < Math.hypot(d.x - a.x, d.y - a.y));
+  pad.onpointermove(at(.3 + (.4 - .4) / .4, -.2 - .8 / .4));
+  assert.equal(shown.textContent, '60°');
+  assert.deepEqual({ ...app.groundTilt() }, { key: 60, direction: 0 });
+  pad.onpointerup({ pointerId: 1 });
+  pad.onpointermove({ pointerId: 1, clientX: middle[0] + radius, clientY: middle[1] });
+  assert.equal(shown.textContent, '60°');
+
+  // The next push starts from where the dot was left, and it stops at the rim.
+  push(-.4, 1.2, [-.5, .5]);
+  assert.equal(shown.textContent, '42° ↙');
+  pad.onpointerup({ pointerId: 1 });
+  push(-2, 2);
+  assert.equal(shown.textContent, '75° ↙');
+  pad.onpointerup({ pointerId: 1 });
+  push(.4 / Math.SQRT2 * (75 - 42) / 30, -.4 / Math.SQRT2 * (75 - 42) / 30);
+  pad.onpointerup({ pointerId: 1 });
+  assert.equal(shown.textContent, '42° ↙');
+  slider.value = '20';
+  slider.oninput();
+  assert.equal(shown.textContent, '20° ↙');
+  assert.equal(app.groundTilt().key, '20@-135');
+  // Without a tilt there is no way for it to go.
+  slider.value = '0';
+  slider.oninput();
+  slider.value = '20';
+  slider.oninput();
+  assert.equal(shown.textContent, '20°');
+  // Each arrow key moves the dot five degrees.
+  let kept = 0;
+  pad.onkeydown({ key: 'ArrowRight', preventDefault() { kept++; } });
+  pad.onkeydown({ key: 'Tab', preventDefault() { kept++; } });
+  assert.equal(kept, 1);
+  assert.equal(slider.value, '21');
+  assert.equal(app.groundTilt().direction, 14);
+  assert.equal(shown.textContent, '21° 右14°');
 });
 
 test('the selected car rectangle previews tilt changes without rereading video pixels', () => {
@@ -2987,6 +3129,26 @@ test('drawing catches up with the video after a slow frame without rushing', asy
   for (let i = 1; i < starts.length; i++) assert.ok(starts[i] - starts[i - 1] >= 25);
 });
 
+test('direct 3D preview runs at 1x and never races to recover a slow frame', async () => {
+  let now = 0;
+  const clock = {
+    performance: { now: () => now },
+    setTimeout(callback, delay) { now += delay; callback(); },
+  };
+  const pace = createApp({ clock }).createFramePacer(30, { catchUp: false });
+  await pace();
+  for (let frame = 1; frame <= 120; frame++) {
+    now += 5; // Fast render and encode.
+    await pace();
+    assert.ok(Math.abs(now - frame * 1000 / 30) < .001);
+  }
+  now += 150;
+  await pace();
+  const late = now;
+  await pace();
+  assert.ok(Math.abs(now - late - 1000 / 30) < .001);
+});
+
 test('the live preview can follow every drawn frame', () => {
   const app = createApp();
   const renderer = app.createDriveFrameRenderer(null, { paint: () => true }, 30);
@@ -3159,6 +3321,8 @@ test('export controls recover after a failed repeat and a replacement clears the
   analyze.focus = options => { focusOptions = options; };
   // The 3D replay keeps its own time, with the sound of the original video. Only one of the two plays at a time.
   const clock = app.element('replayClock');
+  assert.equal(clock.loop, true);
+  assert.notEqual(player.loop, true);
   player.paused = false;
   clock.paused = false;
   clock.onplay();
@@ -3336,4 +3500,65 @@ test('the 3D replay is shown only on a device that opened the page with ?3d, unt
   assert.equal(createApp({ localStorage: broken, address: '?3d' }).replayUnlocked, true);
   assert.equal(createApp({ localStorage: broken, address: '' }).replayUnlocked, false);
   assert.equal(createApp({ address: '?3d' }).replayUnlocked, true);
+});
+
+test('the 3D effect is offered to everyone, and the garage only where it has been opted into', () => {
+  const app = createApp({ address: '?3d' });
+  assert.notEqual(app.element('shiftTab').hidden, true);
+  app.element('shiftTab').onclick();
+  assert.equal(app.element('visualMode').value, 'shift');
+  assert.equal(app.element('analyzeLabel').textContent, '動画を作る');
+  app.element('autoTab').onclick();
+  assert.equal(app.element('visualMode').value, 'auto');
+  assert.notEqual(app.element('analyzeLabel').textContent, '動画を作る');
+
+  // Without the opt-in the tab is there as well, and an edit saved with the effect opens with it.
+  for (const address of ['', '?3d=off']) {
+    const plain = createApp({ address });
+    assert.equal(plain.replayUnlocked, false);
+    assert.notEqual(plain.element('shiftTab').hidden, true);
+    plain.element('shiftTab').onclick();
+    assert.equal(plain.element('visualMode').value, 'shift');
+    plain.element('autoTab').onclick();
+    plain.applyEditEffects({ ...plain.readEditEffects(), mode: 'shift' });
+    assert.equal(plain.element('visualMode').value, 'shift');
+  }
+});
+
+test('the 3D effect sizes the car as a share of the automatic fit, and keeps the share with the edit', () => {
+  const app = createApp({ address: '?3d' });
+  const size = app.element('shiftSize'), shown = app.element('shiftSizeVal');
+  const fitted = { scale: .8, surroundings: 'video' }, camera = app.element('shiftCamera');
+  // It is one take unless the cuts of the monitor are chosen.
+  camera.value = 'tour';
+  assert.deepEqual(JSON.parse(JSON.stringify(app.shiftEffectSettings(fitted))), { ...fitted, smoke: true, tour: true, cameras: [] });
+  camera.value = 'cuts';
+  assert.deepEqual(JSON.parse(JSON.stringify(app.shiftEffectSettings(fitted))),
+    { ...fitted, smoke: true, tour: false, cameras: ['monitor', 'monitor', 'monitor'] });
+  const chosen = app.readEditEffects();
+  camera.value = 'tour';
+  app.applyEditEffects(chosen);
+  assert.equal(camera.value, 'cuts');
+  // An edit saved before there was a choice was made with the cuts, and opens that way.
+  camera.value = 'tour';
+  app.applyEditEffects({ ...chosen, shiftCamera: undefined });
+  assert.equal(camera.value, 'cuts');
+  size.value = '125';
+  size.oninput({ target: size });
+  assert.equal(shown.textContent, '自動の 125%');
+  assert.equal(app.shiftEffectSettings(fitted).scale, 1);
+
+  const saved = app.readEditEffects();
+  assert.equal(saved.sliders.shiftSize, '125');
+  size.value = '100';
+  size.oninput({ target: size });
+  assert.equal(shown.textContent, '自動');
+  app.applyEditEffects(saved);
+  assert.equal(size.value, '125');
+  assert.equal(shown.textContent, '自動の 125%');
+  // An edit saved before the slider existed opens with the automatic size.
+  const { shiftSize, ...sliders } = saved.sliders;
+  app.applyEditEffects({ ...saved, sliders });
+  assert.equal(size.value, '100');
+  assert.equal(shown.textContent, '自動');
 });

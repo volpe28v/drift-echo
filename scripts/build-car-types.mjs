@@ -35,28 +35,34 @@ const types = {
     plateHeight: .130, mirror: [.135, .199, .212], wing: { along: -.448, up: .294, breadth: .370 },
   },
   supra: {
-    axles: { front: .290, rear: -.278 }, track: .190, beltline: .215,
-    deck: [[-.5, .208], [-.46, .222], [-.40, .222], [-.3, .212], [.0, .196], [.12, .192], [.24, .184], [.34, .166], [.42, .139], [.47, .112], [.5, .090]],
-    crest: [[-.5, .196], [-.44, .216], [-.34, .222], [-.26, .220], [-.14, .198], [0, .186], [.14, .186], [.26, .194], [.33, .186], [.40, .161], [.46, .122], [.5, .088]],
-    breadth: [[-.5, .178], [-.46, .202], [-.38, .220], [-.28, .228], [-.15, .208], [0, .200], [.14, .206], [.28, .220], [.37, .212], [.43, .190], [.47, .155], [.5, .085]],
-    waist: [[-.5, .150], [-.3, .145], [0, .125], [.3, .125], [.45, .085], [.5, .066]],
+    // Measured from a model of the car: the hood runs level to a cabin that starts well behind the front
+    // wheels, the roof peaks behind the driver, and the tail lifts where the long rear glass ends.
+    axles: { front: .279, rear: -.285 }, track: .190, beltline: .215,
+    deck: [[-.5, .205], [-.478, .227], [-.45, .222], [-.42, .221], [-.38, .214], [-.3, .210], [.0, .208], [.125, .215], [.2, .212], [.25, .209], [.3, .205], [.35, .197], [.4, .183], [.45, .161], [.475, .145], [.5, .121]],
+    crest: [[-.5, .170], [-.47, .186], [-.43, .198], [-.3, .201], [-.2, .210], [0, .206], [.12, .200], [.2, .196], [.3, .192], [.35, .176], [.4, .146], [.45, .122], [.475, .112], [.5, .095]],
+    breadth: [[-.5, .162], [-.475, .173], [-.45, .182], [-.425, .189], [-.4, .197], [-.375, .208], [-.3, .214], [-.2, .210], [-.08, .197], [.08, .199], [.2, .212], [.3, .212], [.375, .206], [.4, .198], [.425, .185], [.45, .154], [.475, .110], [.5, .060]],
+    waist: [[-.5, .150], [-.3, .155], [0, .125], [.3, .150], [.45, .090], [.5, .070]],
     sill: [[-.5, .082], [-.42, .058], [-.3, .040], [0, .034], [.3, .034], [.44, .038], [.5, .050]],
-    roof: [[-.44, .216], [-.38, .229], [-.30, .252], [-.20, .277], [-.10, .289], [-.02, .287], [.05, .268], [.11, .238], [.16, .207], [.195, .184]],
-    foot: [[-.44, .060], [-.38, .110], [-.28, .142], [-.16, .166], [-.02, .176], [.06, .172], [.12, .150], [.165, .105], [.195, .03]],
-    edge: [[-.44, .050], [-.38, .086], [-.28, .100], [-.16, .110], [-.04, .118], [.04, .122], [.11, .120], [.16, .085], [.195, .025]],
-    windshield: .005, rearGlass: [-.375, -.205], sideGlass: [[-.205, .10]], bubble: .007,
+    roof: [[-.43, .222], [-.4, .231], [-.35, .248], [-.3, .265], [-.25, .277], [-.2, .285], [-.15, .291], [-.1, .292], [-.05, .289], [0, .281], [.025, .273], [.05, .260], [.075, .244], [.1, .228], [.125, .216]],
+    foot: [[-.43, .125], [-.4, .125], [-.35, .132], [-.3, .145], [-.25, .172], [-.1, .172], [0, .173], [.05, .176], [.1, .169], [.125, .158]],
+    edge: [[-.43, .100], [-.4, .105], [-.35, .110], [-.3, .118], [-.25, .127], [-.15, .137], [-.05, .138], [0, .130], [.05, .135], [.1, .150], [.125, .155]],
+    windshield: 0, rearGlass: [-.415, -.277], sideGlass: [[-.23, .03]], bubble: .008, darkMirrors: true,
     details({ patch, addBox }) {
-      // Slim swept lamps, the vent behind the front wheel, and a broad center grille.
-      patch(headlight, [3.95, 4.4, 4.9], v => .392 - (v - 4) * .020, v => .452 - (v - 4) * .012);
-      patch(trim, [1.3, 1.8, 2.4], v => .165 - v * .010, v => .195);
-      patch(trim, [5.4, 5.9, 6.3], v => .255 + (v - 5) * .012, v => .300);
+      // Each lamp starts on the front corner and runs to a point beside the nose.
+      patch(headlight, [3, 3.7, 4.4, 5, 5.6, 6], v => .368 + Math.max(0, v - 3.8) * .045, v => .400 + (v - 3) * .028);
+      // The dark lower nose and tail, the slim vent on the fender behind the front wheel, and the one in the door.
+      patch(trim, [.2, 1, 1.9], () => .405, () => .497);
+      patch(trim, [.2, 1, 1.9], () => -.497, () => -.462);
+      patch(trim, [4.2, 4.8], () => .165, () => .212);
+      patch(trim, [2.2, 2.9, 3.6], v => -.199 - (v - 2.2) * .004, v => -.134 - (v - 2.2) * .012);
       for (const side of [-1, 1]) {
-        addBox(taillight, [-.5, .180, side * .128], [.012, .014, .080]);
-        addBox(taillight, [-.492, .172, side * .176], [.030, .024, .022]);
-        addBox(plate, [-.5, .078, side * .110], [.018, .018, .024]);
+        // A thin band of tail lamps that wraps onto the sides, and the reflectors under it.
+        addBox(taillight, [-.5, .178, side * .106], [.012, .014, .086]);
+        addBox(taillight, [-.478, .176, side * .168], [.052, .018, .016]);
+        addBox(taillight, [-.502, .090, side * .109], [.008, .006, .036]);
       }
     },
-    plateHeight: .135, mirror: [.075, .212, .212], wing: { along: -.450, up: .305, breadth: .365 },
+    plateHeight: .125, mirror: [.03, .215, .208], wing: { along: -.450, up: .305, breadth: .365 },
   },
   silvia: {
     axles: { front: .288, rear: -.280 }, track: .183, beltline: .212,
@@ -108,7 +114,7 @@ const types = {
   },
 };
 
-function shapeCar({ axles, track, beltline, details, plateHeight, mirror, wing, ...shape }) {
+function shapeCar({ axles, track, beltline, details, plateHeight, mirror, wing, darkMirrors, ...shape }) {
   const { body, addBox, addSlab, face, loft, capEnd } = createCarBody();
   const [deck, crest, breadth, waist, sill, roof, foot, edge] =
     ['deck', 'crest', 'breadth', 'waist', 'sill', 'roof', 'foot', 'edge'].map(name => curve(...shape[name]));
@@ -175,7 +181,7 @@ function shapeCar({ axles, track, beltline, details, plateHeight, mirror, wing, 
   addBox(trim, [-.04, .080, 0], [.80, .088, .29]);
   for (const side of [-1, 1]) {
     const [along, up, across] = mirror;
-    addBox(paint, [along, up, side * across], [.026, .018, .030]);
+    addBox(darkMirrors ? trim : paint, [along, up, side * across], [.026, .018, .030]);
     addBox(trim, [along + .015, up - .009, side * (across - .022)], [.012, .006, .030]);
     addBox(trim, [.005, .030, side * breadth(0)], [.40, .012, .034]);
   }

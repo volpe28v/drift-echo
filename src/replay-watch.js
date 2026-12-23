@@ -8,8 +8,45 @@ function replayRoomAround(course) {
   const xs = course.points.map(point => point.x), zs = course.points.map(point => point.z);
   const left = Math.min(...xs), right = Math.max(...xs), far = Math.min(...zs), close = Math.max(...zs);
   // The seat looks across the long side of the mat.
-  const seat = right - left >= close - far ? [(left + right) / 2, 5.2, close + 7] : [right + 7, 5.2, (far + close) / 2];
-  return { left: left - 11, right: right + 11, far: far - 11, close: close + 11, seat };
+  const wide = right - left >= close - far;
+  const seat = wide ? [(left + right) / 2, 5.2, close + 7] : [right + 7, 5.2, (far + close) / 2];
+  // Step off the seat toward the mat, where a second car also waits for someone to take it out.
+  const stand = wide ? [seat[0], seat[2] - 2.8] : [seat[0] - 2.8, seat[2]];
+  const park = wide ? { x: seat[0] + 4, z: seat[2] - 3.6, heading: -Math.PI / 2 } : { x: seat[0] - 3.6, z: seat[2] + 4, heading: Math.PI };
+  return { left: left - 11, right: right + 11, far: far - 11, close: close + 11, seat, stand, park,
+    sofa: { x: stand[0], z: stand[1], at: [seat[0], 3.6, seat[2]] } };
+}
+
+// The things in the room that someone on foot can walk up to and use, nearest first, within `reach` car lengths.
+function replayPlacesNear(room, x, z, reach) {
+  return ['monitor', 'drone', 'sofa', 'bench'].filter(name => room[name])
+    .map(name => ({ name, ...room[name], distance: Math.hypot(room[name].x - x, room[name].z - z) }))
+    .filter(({ distance }) => distance <= reach).sort((a, b) => a.distance - b.distance);
+}
+
+// A drone hangs over the car and is turned around it. `chase` from 0 to 1 brings it down behind the car,
+// to look along the way the car travels. `rise` from 0 to 1 is its take-off `from` where it stood on the floor:
+// up first and then out to its place, with its eye on the car all the way. Run back to 0, it comes in and lands.
+function replayDroneAt(course, time, room, { yaw, pitch, distance, chase, rise = 1, from = null }) {
+  const subject = replaySubjectAt(course, time, .3, .3), flat = distance * Math.cos(pitch);
+  const [x, z] = keepInReplayRoom(room, subject.x - Math.cos(yaw) * flat, subject.z - Math.sin(yaw) * flat);
+  let flying = aimReplayCamera([x, .17 + distance * Math.sin(pitch), z], [subject.x, .17, subject.z], .78);
+  if (chase > 0) {
+    const pose = replayPoseAt(course, time), follow = replayFollowAt(course, time);
+    const earlier = replayPoseAt(course, time - .15);
+    const anchor = pose.gap || earlier.gap || Math.hypot(pose.x - earlier.x, pose.z - earlier.z) > 1.5 ? pose : earlier;
+    const back = 2.45 + Math.hypot(pose.x - anchor.x, pose.z - anchor.z);
+    const behind = { eye: [pose.x - Math.cos(follow) * back, 1.16, pose.z - Math.sin(follow) * back], yaw: follow, pitch: .33,
+      tilt: -(pose.roll ?? 0) * .2, lens: .77 };
+    const ease = chase * chase * (3 - 2 * chase), mix = (a, b) => a + (b - a) * ease;
+    flying = { eye: flying.eye.map((value, i) => mix(value, behind.eye[i])), yaw: mixReplayAngle(flying.yaw, behind.yaw, ease),
+      pitch: mix(flying.pitch, behind.pitch), tilt: behind.tilt * ease, lens: mix(flying.lens, behind.lens) };
+  }
+  if (!(rise < 1 && from)) return flying;
+  // It leaves the floor gently, and is well up before it sets out.
+  const smooth = t => t * t * (3 - 2 * t), up = smooth(Math.min(1, rise * 1.35)), out = smooth(Math.max(0, (rise - .2) / .8)), low = .3;
+  return aimReplayCamera([from[0] + (flying.eye[0] - from[0]) * out, low + (flying.eye[1] - low) * up,
+    from[2] + (flying.eye[2] - from[2]) * out], [subject.x, .17, subject.z], .78);
 }
 
 function keepInReplayRoom(room, x, z, margin = .7) {
@@ -151,20 +188,19 @@ function replaySofaAt(course, time, room, look) {
 // How close to the middle of a car a person on foot can come, in car lengths.
 const replayWalkerClearance = .85;
 
-// The cars on the mat, each with the seat a person who walks into it is given.
-function replayCarsAt(course, time, carScale, chased) {
+// The cars in the room, each with the seat a person who walks into it is given.
+// The second car chases the first, or else waits where it is `parked` for someone to take it out.
+function replayCarsAt(course, time, carScale, chased, parked = null) {
   const cars = [['onboard', replayPoseAt(course, time)]];
   if (chased) cars.push(['tandem', replayChaserAt(course, time, carScale)]);
+  else if (parked) cars.push(['tandem', parked]);
   return cars;
 }
 
 function createReplayWalker(course, room, time, carScale = 1) {
   const car = replaySubjectAt(course, time);
-  const xs = course.points.map(point => point.x), zs = course.points.map(point => point.z);
-  // Start at the edge of the mat that is closest to the car.
-  const edges = [[Math.min(...xs) - 1.3, car.z], [Math.max(...xs) + 1.3, car.z], [car.x, Math.min(...zs) - 1.3], [car.x, Math.max(...zs) + 1.3]];
-  const distance = ([x, z]) => Math.hypot(x - car.x, z - car.z);
-  const [x, z] = keepInReplayRoom(room, ...edges.sort((a, b) => distance(a) - distance(b))[0]);
+  // Start in front of the sofa, having just got up from it.
+  const [x, z] = keepInReplayRoom(room, ...room.stand);
   const first = aimReplayCamera([x, replayWalkerEye * carScale, z], [car.x, .15 * carScale, car.z], .66);
   const walker = { x, z, size: carScale, yaw: first.yaw, pitch: first.pitch, tracking: true, steps: 0, stride: 0 };
   return {
@@ -180,7 +216,7 @@ function createReplayWalker(course, room, time, carScale = 1) {
       [walker.x, walker.z] = keepInReplayRoom(room, pose.x + Math.sin(pose.heading) * beside, pose.z - Math.cos(pose.heading) * beside);
       Object.assign(walker, { size: carScale, yaw: pose.heading, pitch: 0, tracking: true, touched: null, stride: 0 });
     },
-    step(elapsed, [ahead, aside], now, chased = false) {
+    step(elapsed, [ahead, aside], now, chased = false, parked = null) {
       const push = Math.min(1, Math.hypot(ahead, aside)), size = Math.hypot(ahead, aside) || 1;
       const forward = ahead / size * push, sideways = aside / size * push;
       const cos = Math.cos(walker.yaw), sin = Math.sin(walker.yaw), distance = replayWalkSpeed * elapsed;
@@ -190,7 +226,7 @@ function createReplayWalker(course, room, time, carScale = 1) {
       walker.stride += (push - walker.stride) * (1 - Math.exp(-elapsed / .12));
       // Walking into a car is how to get in. A car that drives up to someone standing still only moves them aside.
       walker.touched = null;
-      for (const [seat, pose] of push > .3 ? replayCarsAt(course, now, walker.size, chased) : []) {
+      for (const [seat, pose] of push > .3 ? replayCarsAt(course, now, walker.size, chased, parked) : []) {
         const dx = pose.x - walker.x, dz = pose.z - walker.z;
         const toward = dx * (cos * forward - sin * sideways) + dz * (sin * forward + cos * sideways);
         if (toward > 0 && Math.hypot(dx, dz) < replayWalkerClearance * walker.size * 1.06) {
@@ -206,9 +242,9 @@ function createReplayWalker(course, room, time, carScale = 1) {
       walker.pitch += (Math.max(-.2, Math.min(.5, aim.pitch)) - walker.pitch) * follow;
     },
     // Step out of the way of a car, which would otherwise drive through the person.
-    view(now, carScale = 1, chased = false) {
+    view(now, carScale = 1, chased = false, parked = null) {
       walker.size = carScale;
-      for (const [, pose] of replayCarsAt(course, now, carScale, chased)) {
+      for (const [, pose] of replayCarsAt(course, now, carScale, chased, parked)) {
         const dx = walker.x - pose.x, dz = walker.z - pose.z;
         const distance = Math.hypot(dx, dz), clearance = replayWalkerClearance * carScale;
         if (distance < clearance) {

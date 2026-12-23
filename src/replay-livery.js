@@ -7,22 +7,27 @@ const liverySide = { width: 256, height: 32 };
 const liveryReach = { along: 1.04, across: .52, up: .32 };
 
 // Recover the centered camera that groundGuideForTilt assumes, with the floor in pixels at its center.
-function createLiveryCamera(width, height, degrees, projection) {
+function createLiveryCamera(width, height, degrees, projection, direction = 0) {
   const focal = groundFocalLength(width, height);
   const tilt = projection ? degrees * Math.PI / 180 : 0;
   const sin = Math.sin(tilt), cos = Math.cos(tilt);
+  const { near, side } = groundTiltAxes(projection ? direction : 0);
   return {
-    eye: [0, focal * sin, focal * cos],
+    eye: [near[0] * focal * sin, near[1] * focal * sin, focal * cos],
     place(x, y) {
       const image = projection ? projection.toImage(x, y) : { x, y };
       if (!image) return null;
-      const down = image.y - height / 2;
+      const right = image.x - width / 2, below = image.y - height / 2;
+      const down = right * near[0] + below * near[1];
       const depth = focal * down / (focal * cos + down * sin);
-      return [(image.x - width / 2) * (focal - depth * sin) / focal, depth];
+      const across = (right * side[0] + below * side[1]) * (focal - depth * sin) / focal;
+      return [across * side[0] + depth * near[0], across * side[1] + depth * near[1]];
     },
     shoot(x, y, up) {
-      const distance = focal - y * sin - up * cos;
-      return [width / 2 + focal * x / distance, height / 2 + focal * (y * cos - up * sin) / distance, distance];
+      const across = x * side[0] + y * side[1], toward = x * near[0] + y * near[1];
+      const distance = focal - toward * sin - up * cos;
+      const aside = focal * across / distance, down = focal * (toward * cos - up * sin) / distance;
+      return [width / 2 + aside * side[0] + down * near[0], height / 2 + aside * side[1] + down * near[1], distance];
     },
   };
 }
@@ -516,7 +521,7 @@ function bakeReplayLivery(mesh, frames, camera) {
 }
 
 // Reads the source again at full size. Resolves to null when no frame shows the car clearly enough.
-async function readReplayLivery({ file, samples, course, projection, tilt, background, model, signal }) {
+async function readReplayLivery({ file, samples, course, projection, tilt, direction = 0, background, model, signal }) {
   if (!background || !course) return null;
   const video = document.createElement('video');
   video.muted = true;
@@ -528,7 +533,7 @@ async function readReplayLivery({ file, samples, course, projection, tilt, backg
   try {
     await source.open(file);
     const { videoWidth: width, videoHeight: height } = video;
-    const camera = createLiveryCamera(width, height, tilt, projection), mesh = readLiveryMesh(model);
+    const camera = createLiveryCamera(width, height, tilt, projection, direction), mesh = readLiveryMesh(model);
     const frames = [];
     for (const { t, pose: start, crop } of chooseLiveryMoments(samples, course, camera, width, height)) {
       signal?.throwIfAborted();
@@ -553,4 +558,46 @@ async function readReplayLivery({ file, samples, course, projection, tilt, backg
     source.close();
     canvas.width = canvas.height = 0;
   }
+}
+
+// If the video cannot be matched to this mesh, orient the selected cutout
+// nose-right and extend its masked edges, never the surrounding track.
+function replayCutoutLivery({ sprite, introSprite, heading, shape }) {
+  if (introSprite?.canvas?.width) sprite = introSprite;
+  if (!sprite?.canvas?.width || !sprite.canvas.height || !Number.isFinite(heading) ||
+      !(shape?.length > 0 && shape.breadth > 0)) return null;
+  const { width, height: top } = liveryTop;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = top;
+  const ctx = canvas.getContext('2d');
+  ctx.translate(width/2,top/2);
+  ctx.scale(width/(shape.length*liveryReach.along),top/shape.breadth);
+  ctx.rotate(-heading);
+  ctx.drawImage(sprite.canvas,-sprite.w/2,-sprite.h/2,sprite.w,sprite.h);
+  const rgba = ctx.getImageData(0,0,width,top).data;
+  const colors = new Uint8ClampedArray(width*top*3), weights = new Uint8Array(width*top);
+  let count = 0;
+  for (let i=0; i<weights.length; i++) {
+    if (rgba[i*4+3] < 128) continue;
+    weights[i] = 1;
+    count++;
+    for (let c=0; c<3; c++) colors[i*3+c] = rgba[i*4+c];
+  }
+  if (count < width*top*.12) return null;
+  fillLiveryGaps(colors,weights,width,top);
+  const height = top+liverySide.height;
+  const pixels = new Uint8Array(width*height*4).fill(255);
+  for (let i=0; i<weights.length; i++) {
+    for (let c=0; c<3; c++) pixels[i*4+c] = colors[i*3+c];
+  }
+  // The side strip is shared by both doors. Sample the outer body panels.
+  for (let y=0; y<liverySide.height; y++) {
+    const edge = Math.round((1-y/liverySide.height)*top*.17);
+    for (let x=0; x<width; x++) for (let c=0; c<3; c++) {
+      pixels[((top+y)*width+x)*4+c] = (colors[(edge*width+x)*3+c] +
+        colors[((top-1-edge)*width+x)*3+c])/2;
+    }
+  }
+  return { width, height, pixels };
 }

@@ -1,11 +1,22 @@
-// The replay fills the screen. A phone held upright shows it on its side, so turning the phone gives the wide picture
-// even where the browser can neither go full screen nor turn the page itself, as on an iPhone.
+// The replay fills the screen when asked to. A phone held upright shows it on its side, so turning the phone gives the
+// wide picture even where the browser can neither go full screen nor turn the page itself, as on an iPhone.
+// Otherwise the garage shows it in the page, in whatever shape the page gives it, once told to `stay` there.
 function createReplayFullscreen({ stage, button, viewer, page = window, sheet = document }) {
   const { screen } = page;
-  let open = false;
+  let open = false, staying = false;
+  let scrollX, scrollY;
+
+  function guardGesture(event) {
+    // Keep tray scrolling and slight finger movement on buttons native.
+    if (event.touches.length === 1 && event.target.closest?.('.garageTray, .gFloat, .garageSetup, .shiftEditor')) return;
+    if (event.cancelable) event.preventDefault();
+  }
 
   function arrange() {
-    if (!open) return;
+    if (!open) {
+      if (staying) viewer.fit({ full: true, turned: false });
+      return;
+    }
     const upright = page.innerHeight > page.innerWidth;
     // A window on a desk is simply filled, however narrow it is.
     const turned = upright && Boolean(page.matchMedia?.('(pointer: coarse)').matches);
@@ -14,13 +25,25 @@ function createReplayFullscreen({ stage, button, viewer, page = window, sheet = 
   }
 
   function show(full) {
+    if (open === full) return;
+    if (full) {
+      scrollX = page.scrollX;
+      scrollY = page.scrollY;
+      sheet.documentElement.style.setProperty('--garage-page-top', `${-scrollY}px`);
+      stage.addEventListener('touchmove', guardGesture, { passive: false, capture: true });
+    }
     open = full;
     stage.classList.toggle('replayFull', full);
     sheet.documentElement.classList.toggle('replayFullOpen', full);
     setUiText(button, full ? 'replayFullExit' : 'replayFull');
+    // Whoever lays buttons around the picture is told, to lay them again.
+    api.changed?.(full);
     if (full) return arrange();
+    stage.removeEventListener('touchmove', guardGesture, true);
+    sheet.documentElement.style.removeProperty('--garage-page-top');
     stage.classList.remove('replayTurned');
-    viewer.fit({ full: false, turned: false });
+    viewer.fit({ full: staying, turned: false });
+    page.scrollTo({ left: scrollX, top: scrollY, behavior: 'instant' });
   }
 
   async function enter() {
@@ -52,5 +75,14 @@ function createReplayFullscreen({ stage, button, viewer, page = window, sheet = 
     if (open && event.key === 'Escape') leave();
   });
   setUiText(button, 'replayFull');
-  return { enter, leave, get open() { return open; } };
+  const api = {
+    enter, leave,
+    get open() { return open; },
+    // The garage is open in the page, or was closed: the picture is live there, and takes the shape of its place.
+    stay(on) {
+      staying = on;
+      if (!open) viewer.fit({ full: on, turned: false });
+    },
+  };
+  return api;
 }

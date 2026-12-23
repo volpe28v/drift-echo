@@ -22,9 +22,13 @@ const outputFilename = 'drift-afterimage.mp4';
 const outputVideo = $('outputVideo');
 // The 3D replay keeps its own time and plays the sound of the original video, apart from the finished video.
 const replayClock = $('replayClock');
+// Let the media timeline wrap both the picture and the original audio together.
+replayClock.loop = true;
 let replayClockUrl = null;
-// The 3D replay is not announced yet: it is shown only on a device that once opened the page with `?3d` at the end of
-// its address, and `?3d=off` hides it there again. The cuts from the car's cameras do not depend on it.
+// The video, car and tilt whose drive the garage is ready to show.
+let replayReady = null;
+// The garage is not announced yet: it is shown only on a device that once opened the page with `?3d` at the end of
+// its address, and `?3d=off` hides it there again. The 3D effect and the cuts from the car's cameras do not depend on it.
 const replayUnlocked = (() => {
   const key = 'drift-echo-3d';
   const asked = /[?&]3d(?:=([^&]*))?(?:&|$)/.exec(window.location?.search ?? '');
@@ -41,7 +45,7 @@ const replayUnlocked = (() => {
   }
 })();
 const driveReplayViewer = createDriveReplayViewer({
-  panel: $('driveReplay'), canvas: $('replayCanvas'), onboard: $('replayOnboard'), chase: $('replayChase'),
+  panel: $('driveReplay'), canvas: $('replayCanvas'), onboard: $('replayOnboard'), drone: $('replayDrone'),
   watchButton: $('replayWatch'), spots: $('replaySpots'), broadcastSpot: $('replayBroadcast'), sofaSpot: $('replaySofa'), walkSpot: $('replayWalk'),
   trackCar: $('replayTrackCar'),
   orbitButton: $('replayOrbit'), orbitHelp: $('replayOrbitHelp'),
@@ -52,7 +56,9 @@ const driveReplayViewer = createDriveReplayViewer({
   carType: $('replayCarType'), realColor: $('replayRealColor'), realColorStatus: $('replayRealColorStatus'),
   carLights: $('replayCarLights'), chaseCar: $('replayChaseCar'), getOut: $('replayGetOut'), backdropChoice: $('replayBackdrop'),
   video: replayClock, driveStart: () => outputSourceStart,
-  sound: createReplaySound(replayClock, () => DriftAudio.cabinTone),
+  // Keep native audio for the entire live replay. Switching back to the outside
+  // mix cannot detach a MediaElementSource from this element. Export mixes separately.
+  sound: null,
 });
 // Only one of the two plays at a time: the finished video, or the 3D replay with the sound of the original.
 replayClock.onloadedmetadata = replayClock.ontimeupdate = replayClock.onseeking = replayClock.onseeked =
@@ -61,54 +67,116 @@ replayClock.onplay = () => {
   outputVideo.pause();
   driveReplayViewer.sync();
 };
-createReplayFullscreen({ stage: $('replayStage'), button: $('replayFull'), viewer: driveReplayViewer });
+const garageScreen = createReplayFullscreen({ stage: $('replayStage'), button: $('replayFull'), viewer: driveReplayViewer });
+const garage = createGarageScreen({
+  find: $, viewer: driveReplayViewer, clock: replayClock, fullscreen: garageScreen,
+  save: choice => saveReplayChoice(choice), makeMovie: (settings, progress) => makeReplayVideo(settings, null, progress), isExporting: () => isExporting(),
+  source: () => ({ url: replayClockUrl, start: outputSourceStart }), pauseOutput: () => outputVideo.pause(),
+  prepare: () => prepareGarage(),
+});
 const replayFilename = 'drift-echo-3d.mp4';
-let replayVideo = null, replayVideoSource = null, outputSourceStart = 0;
+let replayVideo = null, replayVideoSource = null, replayMaking = false, outputSourceStart = 0;
 
 function forgetReplayVideo() {
   replayVideo = replayVideoSource = null;
   $('replaySave').hidden = true;
-  $('replayMake').disabled = false;
+  replayMaking = false;
   setUiText($('replaySaveStatus'), '');
 }
 
 // The view, the car and the garage as they are shown now, from the start of the drive to its end, with the video's sound.
 // The motor comes close wherever the view rides in the car.
-async function makeReplayVideo() {
-  const make = $('replayMake'), status = $('replaySaveStatus');
+// `progress` is told of each frame of the drive as it is made: the picture, its time, and the part that is done.
+async function makeReplayVideo(shift = false, previewCanvas = null, progress = null) {
+  const status = $('replaySaveStatus');
   const original = activeEdit?.file ?? $('file').files[0], rate = 30, length = driveReplayViewer.duration;
-  if (make.disabled || !original || !length) return;
+  if (replayMaking || !original || !length) return;
   forgetReplayVideo();
   replayVideoSource = original;
-  make.disabled = true;
+  replayMaking = true;
   outputVideo.pause();
   replayClock.pause();
   const canvas = document.createElement('canvas');
-  canvas.width = 1280;
-  canvas.height = 720;
-  let session;
+  // A movie that shows the footage is read from it frame by frame and has its shape.
+  const filmed = Boolean(shift) && shift.footage !== false;
+  const ratio = filmed && v.videoWidth && v.videoHeight ? v.videoWidth / v.videoHeight : 16 / 9;
+  const longEdge = Math.max(ratio, 1/ratio);
+  const shortSide = Math.min(720, 2 * Math.round(640 / longEdge));
+  const longSide = Math.min(1280, 2 * Math.round(shortSide * longEdge / 2));
+  canvas.width = ratio >= 1 ? longSide : shortSide;
+  canvas.height = ratio >= 1 ? shortSide : longSide;
+  // While it is made, the page shows the drive alone. The cards belong to the finished video.
+  if (previewCanvas) Object.assign(previewCanvas, { width: canvas.width, height: canvas.height });
+  const shown = previewCanvas?.getContext('2d');
+  let session, iterator, source, intro;
   try {
-    session = await DriftAudio.openCanvasExport(canvas, rate);
+    await loadCardWordmark();
+    session = filmed ? await DriftAudio.openFrameExport(original, canvas, rate, 8000000)
+      : await DriftAudio.openCanvasExport(canvas, rate);
     if (!session) throw new Error('This browser cannot encode the video');
     const ctx = canvas.getContext('2d'), frames = Math.max(1, Math.ceil(length * rate - .000001));
+    // The 3D video opens and closes with the same cards as every other video.
+    let written = 0;
+    const animate = async (duration, _fps, paint) => {
+      const count = Math.ceil(duration * rate / 1000);
+      for (let i = 0; i < count; i++) {
+        paint(i === count - 1 && i > 0 ? duration : i * 1000 / rate);
+        await session.addFrame(written++);
+      }
+    };
+    intro = createOutputIntro(canvas);
+    if (previewCanvas) keepOutputPoster(intro, canvas);
+    await appendIntro(canvas, intro, animate);
+    const driveStart = written / rate;
+    if (filmed) iterator = session.frames(frames);
+    // Only the main editor displays the encoder canvas. Keep garage exports unpaced.
+    const pacePreview = previewCanvas && createFramePacer(rate, { catchUp: false });
     const inside = [];
     let shownPercent = -1;
     for (let index = 0; index < frames; index++) {
-      const drawn = replayVideoSource === original && driveReplayViewer.drawTo(ctx, index / rate);
+      if (iterator) {
+        const { value, done } = await iterator.next();
+        source = value?.canvas ?? source;
+        if (done || !source) throw new Error('Missing source frame');
+      }
+      if (pacePreview) await pacePreview();
+      const drawn = replayVideoSource === original && (shift
+        ? driveReplayViewer.drawShiftTo(ctx, index / rate, source ?? null, shift)
+        : driveReplayViewer.drawTo(ctx, index / rate));
       if (!drawn) throw new Error('The replay was closed');
+      if (shown) {
+        shown.drawImage(canvas, 0, 0);
+        previewCanvas.hidden = false;
+      }
+      // The opening card lifts off the first second of the drive.
+      const lifted = index / rate / introFade;
+      if (lifted < 1) {
+        ctx.save();
+        ctx.globalAlpha = 1 - lifted;
+        ctx.drawImage(intro.card, 0, 0);
+        ctx.restore();
+      }
       inside.push(drawn.inside);
-      await session.addFrame(index);
+      progress?.({ picture: canvas, time: index / rate, done: index / frames });
+      await session.addFrame(written++);
       const percent = Math.floor(index / frames * 100);
       if (percent !== shownPercent) {
         shownPercent = percent;
-        setUiText(status, 'replayMaking', percent);
+        if (previewCanvas) {
+          showWorkProgress('drawingEffects', percent, 'draw');
+          $('drawingEffect').hidden = true;
+        } else setUiText(status, 'replayMaking', percent);
         await new Promise(resolve => setTimeout(resolve, 0));
       }
     }
+    // The cutouts of a filmed video lie where the camera saw them, so a 3D video closes on the line of its opening.
+    progress?.({ time: length, done: 1 });
+    await appendEndCard(canvas, animate, createEndLine(canvas));
     let video = await session.finish(), message = 'replayMade';
+    if (previewCanvas) return { video, driveStart };
     try {
       video = await DriftAudio.addOriginalAudio(
-        video, original, 0, length, outputSourceStart, replayCabinCuts(inside, rate)) ?? video;
+        video, original, driveStart, length, filmed ? session.sourceStart : outputSourceStart, replayCabinCuts(inside, rate)) ?? video;
     } catch (error) {
       console.warn('Sound could not be added to the 3D video:', error);
       message = 'replayMadeSilent';
@@ -118,16 +186,20 @@ async function makeReplayVideo() {
     $('replaySave').hidden = false;
     setUiText(status, message);
   } catch (error) {
-    await session?.close().catch(() => {});
     if (replayVideoSource !== original) return;
+    if (previewCanvas) throw error;
     console.warn('The 3D video could not be made:', error);
-    setUiText(status, 'replayMakeFailed');
+    setUiText(status, shift ? 'replayShiftFailed' : 'replayMakeFailed');
   } finally {
+    await iterator?.return().catch(() => {});
+    await session?.close().catch(() => {});
+    if (source) releaseCanvas(source);
+    releaseCanvas(intro?.card);
     releaseCanvas(canvas);
-    if (replayVideoSource === original) make.disabled = false;
+    if (replayVideoSource === original) replayMaking = false;
   }
 }
-$('replayMake').onclick = makeReplayVideo;
+
 $('replaySave').onclick = async () => {
   if (!replayVideo) return;
   const file = new File([replayVideo], replayFilename, { type: 'video/mp4' }), data = { files: [file] };
@@ -162,6 +234,17 @@ let groundGuide = [];
 let groundProjection = null;
 let groundMarker = null;
 let groundAngleSet = false;
+// Which way the floor falls away in the picture, in degrees clockwise from straight up. Zero without a tilt.
+let groundDirection = 0;
+const tiltPad = createTiltPad($('groundPad'), (degrees, direction) => {
+  setGroundAngle(degrees, false, direction);
+  refreshSelectedCarRectangle();
+  draw();
+});
+// What an analysis is kept under: the angle alone while the floor falls straight away, as it was before it could be turned.
+function groundTiltKey(angle = Number($('groundAngle').value) || 0, direction = groundDirection) {
+  return angle && direction ? `${angle}@${direction}` : angle;
+}
 let groundAngleEstimated = false;
 let driveTrack = null;
 let cameraSchedule = null;
@@ -550,7 +633,7 @@ function draw(mediaTime, opacity = 1) {
     paintSelectionBox(selectedCar.box);
     return;
   }
-  if (frameExportInProgress) return;
+  if (frameExportInProgress || (isExporting() && $('visualMode').value === 'shift')) return;
   o.clearRect(0, 0, ov.width, ov.height);
   if (isExporting()) {
     const time = typeof mediaTime === 'number' ? mediaTime : v.currentTime;
@@ -639,12 +722,14 @@ $('file').onchange = async event => {
   groundProjection = null;
   groundMarker = null;
   groundAngleSet = false;
+  groundDirection = 0;
   $('groundAngle').value = '0';
   showGroundAngle(0);
   selectionGesture = roi = null;
   pendingCarSelection = selectionPointerRelease = null;
   resetOutput();
   driveReplayViewer.setCarSize(null);
+  garage.restorePaint(null);
   driveReplayViewer.setCarType('sedan');
   driveReplayViewer.setRealColor(false);
   driveReplayViewer.setBackdrop('loft');
@@ -780,10 +865,17 @@ function ready() {
   $('sourceTime').disabled = !canSelectCar();
   $('box').classList.toggle('calibrate', canSelectCar());
   $('groundAngle').disabled = !selectable;
+  tiltPad.enable(selectable);
   $('file').disabled = isExporting();
   $('analyze').disabled = !selectable || !selectedCar;
   $('analyze').hidden = !canSelectCar() || !selectedCar;
-  setUiText($('analyzeLabel'), outputUrl ? 'remake' : 'create');
+  // The garage is entered from the car that was chosen, as the other thing to do with it.
+  $('driveReplay').hidden = !replayUnlocked || $('analyze').hidden;
+  // The effect belongs to the video that is made of the car, so it waits for the car as the button does.
+  $('effectDetails').hidden = !selectedCar;
+  $('shiftTab').disabled = $('shiftCars').disabled = $('shiftSize').disabled = $('shiftCamera').disabled = isExporting();
+  garage.syncCarTabs();
+  setUiText($('analyzeLabel'), $('visualMode').value === 'shift' ? 'shiftMake' : outputUrl ? 'remake' : 'create');
   $('uiLanguage').disabled = isExporting();
   if (!isExporting()) $('onboardCuts').disabled = $('onboardWipe').disabled = false;
   $('groundAnglePrompt').hidden = $('analyze').disabled || groundAngleSet;
@@ -795,20 +887,24 @@ function ready() {
 function showGroundAngle(angle, estimated = false) {
   groundAngleEstimated = estimated;
   bindUiText($('groundAngleValue'), () => {
-    $('groundAngleValue').textContent = estimated ? uiText('autoDegrees', angle) : `${angle}°`;
+    $('groundAngleValue').textContent = estimated ? uiText('autoDegrees', angle)
+      : groundDirection ? `${angle}° ${tiltDirectionText(groundDirection)}` : `${angle}°`;
   });
+  tiltPad.show(angle, groundDirection);
   bindUiText($('groundAngle'), () => {
     const degrees = angle ? uiText('degreeText', angle) : uiText('noTilt');
     $('groundAngle').setAttribute('aria-valuetext', estimated ? uiText('autoTiltText', degrees) : degrees);
   });
 }
 
-function setGroundAngle(angle, estimated = false) {
-  if (cachedDriveAnalysis?.tilt !== angle) cachedDriveAnalysis = null;
+// An estimate only knows a floor that falls straight away. The slider keeps the direction the pad gave.
+function setGroundAngle(angle, estimated = false, direction = estimated ? 0 : groundDirection) {
+  groundDirection = angle > 0 ? direction : 0;
+  if (cachedDriveAnalysis?.tilt !== groundTiltKey(angle)) cachedDriveAnalysis = null;
   groundAngleSet = true;
   $('groundAnglePrompt').hidden = true;
   $('groundAngle').value = String(angle);
-  const guide = angle > 0 ? groundGuideForTilt(v.videoWidth, v.videoHeight, angle) : null;
+  const guide = angle > 0 ? groundGuideForTilt(v.videoWidth, v.videoHeight, angle, groundDirection) : null;
   groundGuide = guide?.corners ?? [];
   groundProjection = guide ? createGroundProjection(guide.corners, guide.ratio, guide.eye) : null;
   showGroundAngle(angle, estimated);
@@ -868,14 +964,14 @@ $('restoreEdit').onclick = async () => {
     if (signal?.aborted || activeEdit !== edit) return;
     const sprite = restoreSelectionSprite(selection);
     groundMarker = marker;
-    setGroundAngle(tilt.degrees, tilt.estimated);
+    setGroundAngle(tilt.degrees, tilt.estimated, tilt.direction ?? 0);
     groundAngleSet = tilt.confirmed;
     reusePreviousBackground(edit);
-    applyEditEffects(effects);
     workspacePhase = 'ready';
     confirmCar(selection.box, selection.heading, selection.shape.length, selection.shape,
       sprite, selection.cropOrigin, selection.mask);
     selectedCar.time = selection.time;
+    applyEditEffects(effects);
     updateSourceTime();
     state('settingsRestored');
     $('analyze').focus({ preventScroll: true });
@@ -1196,10 +1292,10 @@ function captureSprite(frame, position, time, capture) {
 $('csv').onclick = () => {
   if (!driveTrack) return;
   const header = 'time_s,x_px,y_px,heading_deg,travel_deg,drift_deg,speed_px_s,scale_speed_kmh,quality';
-  const pxPerMm = driveTrack.shape.length / Number($('carLen').value);
+  const lengthMm = Number($('carLen').value);
   const rows = driveTrack.samples.map(row => [
     row.t, row.x, row.y, row.heading * 180 / Math.PI, row.travel * 180 / Math.PI,
-    row.drift, row.speed, row.speed / pxPerMm * 28 * .0036, row.quality,
+    row.drift, row.speed, replayScaleKmh(row.speed / driveTrack.shape.length, lengthMm), row.quality,
   ].map(value => value === null ? '' : Number(value).toFixed(3)).join(','));
   download(new Blob([[header, ...rows].join('\n')], { type: 'text/csv' }), 'drift-dna.csv');
 };
@@ -1312,7 +1408,8 @@ function showActiveEffect() {
   const mode = $('visualMode').value;
   const effect = mode === 'auto' ? (smokeColor.value === 'dust' ? 'dust' : 'whiteSmoke') : mode;
   setUiText($('activeEffect'), effect);
-  bindUiText($('analyzeEffect'), () => { $('analyzeEffect').textContent = uiText('createWith', uiText(effect)); });
+  setUiText($('analyzeLabel'), mode === 'shift' ? 'shiftMake' : outputUrl ? 'remake' : 'create');
+  bindUiText($('analyzeEffect'), () => { $('analyzeEffect').textContent = mode === 'shift' ? uiText(effect) : uiText('createWith', uiText(effect)); });
 }
 smokeColor.onchange = () => {
   updateSmokeAmount();
@@ -1331,14 +1428,16 @@ smokeSensitivity.oninput = () => {
   setUiText($('smokeSensitivityVal'), label);
 };
 
-const visualModes = ['auto', 'trail', 'strobe', 'chase'];
+const visualModes = ['auto', 'trail', 'strobe', 'chase', 'shift'];
 function selectVisualMode(mode) {
+  if (isExporting() && (mode === 'shift' || $('visualMode').value === 'shift')) return;
   $('visualMode').value = mode;
+  if (mode === 'shift') garage.syncCarTabs();
   for (const key of visualModes) {
     const selected = key === mode;
     const tab = $(key + 'Tab');
     tab.setAttribute('aria-selected', String(selected));
-    $(key + 'QuickEffect').setAttribute('aria-pressed', String(selected));
+    if (key !== 'shift') $(key + 'QuickEffect').setAttribute('aria-pressed', String(selected));
     tab.tabIndex = selected ? 0 : -1;
     $(key + 'Settings').classList.toggle('hidden', !selected);
   }
@@ -1347,7 +1446,7 @@ function selectVisualMode(mode) {
 }
 
 for (const [index, key] of visualModes.entries()) {
-  $(key + 'QuickEffect').onclick = () => {
+  if (key !== 'shift') $(key + 'QuickEffect').onclick = () => {
     $('effectDetails').open = true;
     selectVisualMode(key);
   };
@@ -1379,8 +1478,15 @@ $('strobeTime').oninput = event => {
 };
 selectVisualMode($('visualMode').value);
 
+// The 3D effect fits the car to the video by itself. Where the fit looks off, the size is set as a share of it.
+$('shiftSize').oninput = event => {
+  const share = Number(event.target.value);
+  if (share === 100) setUiText($('shiftSizeVal'), 'shiftSizeAuto');
+  else setUiText($('shiftSizeVal'), 'shiftSizeBy', share);
+};
+
 const editEffectSliders = ['trailLen', 'trailDensity', 'strobeLen', 'strobeTime', 'chaseCount', 'chaseDist',
-  'smokeAmount', 'smokeSensitivity'];
+  'smokeAmount', 'smokeSensitivity', 'shiftSize'];
 
 function readEditEffects() {
   return {
@@ -1392,9 +1498,11 @@ function readEditEffects() {
     replayCarSize: Number($('replayCarSize').value),
     replayCarSizeChosen: driveReplayViewer.isCarSizeChosen(),
     replayCarType: $('replayCarType').value,
+    replayPaintId: garage.paintId,
     replayRealColor: $('replayRealColor').checked,
     replayCarLights: $('replayCarLights').checked,
     replayBackdrop: $('replayBackdrop').value,
+    shiftCamera: $('shiftCamera').value,
     sliders: Object.fromEntries(editEffectSliders.map(id => [id, $(id).value])),
   };
 }
@@ -1406,15 +1514,22 @@ function applyEditEffects(effects) {
   updateSmokeAmount();
   for (const id of editEffectSliders) {
     const input = $(id);
-    input.value = effects.sliders[id];
+    // An edit saved before a slider existed leaves it where it starts.
+    input.value = effects.sliders[id] ?? defaultEditEffects.sliders[id];
     input.oninput({ target: input });
   }
+  // An edit saved before there was a choice was made with the cuts.
+  $('shiftCamera').value = effects.shiftCamera ?? 'cuts';
   $('autoZoom').checked = effects.autoZoom;
   $('onboardCuts').checked = effects.onboardCuts ?? true;
   $('onboardWipe').checked = effects.onboardWipe ?? true;
   // Edits saved before sizes were measured count as chosen only if moved from 100%.
   const sizeChosen = effects.replayCarSizeChosen ?? effects.replayCarSize !== 100;
   driveReplayViewer.setCarSize(sizeChosen ? effects.replayCarSize : null);
+  // Old edits also stored the default sedan. Only non-default settings prove a choice.
+  const legacyPaint = effects.replayRealColor ? 'original' :
+    effects.replayCarType && effects.replayCarType !== 'sedan' ? 'auto' : null;
+  garage.restorePaint(effects.replayPaintId ?? legacyPaint);
   driveReplayViewer.setCarType(effects.replayCarType);
   driveReplayViewer.setRealColor(effects.replayRealColor ?? false);
   driveReplayViewer.setLights(effects.replayCarLights ?? true);
@@ -1423,12 +1538,14 @@ function applyEditEffects(effects) {
 }
 $('png').onclick=()=>{let c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;let z=c.getContext('2d');z.drawImage(v,0,0);paintAfterimages(z,v.currentTime);download(new Promise(r=>c.toBlob(r,'image/png')),'drift-afterimage.png')};
 function resetOutput() {
+  garage.dismissShift();
   driveReplayViewer.setCourse(null);
   replayClock.pause();
   replayClock.removeAttribute('src');
   replayClock.load();
   URL.revokeObjectURL(replayClockUrl);
   replayClockUrl = null;
+  replayReady = null;
   forgetReplayVideo();
   outputSourceStart = 0;
   preparedMp4 = null;
@@ -1463,6 +1580,14 @@ function showOutputPreview() {
   outputPoster = '';
   outputVideo.src = outputUrl;
   $('outputPreview').hidden = false;
+  const loadCourse = configureReplay(false);
+  updateOutputDiagnostics = liveTimeline?.mountReplay($('outputDiagnostics'), paintOutputDirections, setOutputDirectionsVisible, loadCourse);
+  syncOutputDiagnostics();
+}
+
+// `direct` gives the drive to the replay whether or not the garage is unlocked. `clock` also gives it the sound of the
+// original video to play on, which the garage needs and a movie made straight from the drive does not.
+function configureReplay(direct, clock = !direct) {
   let loadCourse;
   if (driveTrack?.samples.length > 1) {
     const { samples } = driveTrack;
@@ -1470,10 +1595,13 @@ function showOutputPreview() {
     const { videoWidth, videoHeight, duration } = v;
     let course = driveTrack.replayCourse;
     loadCourse = () => {
-      if (course === undefined) course = createReplayCourse(samples, projection, car, videoWidth, videoHeight, duration);
+      if (course === undefined) {
+        course = createReplayCourse(samples, projection, car, videoWidth, videoHeight, duration);
+        if (course) course.lengthMm = Number($('carLen').value);
+      }
       return course;
     };
-    const file = activeEdit?.file, background = cachedBackground?.frame, tilt = Number($('groundAngle').value);
+    const file = activeEdit?.file, background = cachedBackground?.frame, tilt = Number($('groundAngle').value), direction = groundDirection;
     const { signal } = videoSource;
     const loadLivery = model => {
       const drive = loadCourse();
@@ -1481,20 +1609,30 @@ function showOutputPreview() {
       if (!replayLiveries.has(drive)) replayLiveries.set(drive, new Map());
       const readings = replayLiveries.get(drive);
       if (!readings.has(model)) {
-        const reading = readReplayLivery({ file, samples, course: drive, projection, tilt, background, model, signal });
+        const reading = readReplayLivery({ file, samples, course: drive, projection, tilt, direction, background, model, signal })
+          .catch(error => {
+            if (signal?.aborted) throw error;
+            return null;
+          })
+          .then(image => {
+            signal?.throwIfAborted();
+            return image ?? replayCutoutLivery(car);
+          });
         readings.set(model, reading);
         reading.catch(() => readings.delete(model));
       }
       return readings.get(model);
     };
     const original = file ?? $('file').files[0];
-    if (replayUnlocked && original) {
-      replayClock.src = replayClockUrl = URL.createObjectURL(original);
+    if (direct || (replayUnlocked && original)) {
+      if (clock) {
+        replayClock.src = replayClockUrl = URL.createObjectURL(original);
+        replayReady = { file: original, car, tilt: groundTiltKey() };
+      }
       driveReplayViewer.setCourse(loadCourse, background, replaySmokeSettings(), loadLivery);
     }
   }
-  updateOutputDiagnostics = liveTimeline?.mountReplay($('outputDiagnostics'), paintOutputDirections, setOutputDirectionsVisible, loadCourse);
-  syncOutputDiagnostics();
+  return loadCourse;
 }
 
 function syncOutputDiagnostics() {
@@ -1748,6 +1886,13 @@ function createDriveTracker(interval, { analysisOnly = false, measureImageRotati
 const workStages = { prepare: 'workStagePrepare', draw: 'workStageDraw' };
 
 function showWorkProgress(message, value = null, stage = 'prepare', from = 0, to = 100) {
+  // On the way into the garage its door shows the preparation, with nothing about drawing a video.
+  if (!$('garageLoading').hidden && stage === 'prepare') {
+    const door = $('garageLoadingBar');
+    door.value = Math.max(door.value, from + (to - from) * (value ?? 0) / 100);
+    $('garageLoading').style.setProperty('--open', door.value / 100);
+    setUiText($('garageLoadingStep'), message);
+  }
   const panel = $('analysisProgress');
   if (stage !== workStage) {
     if (stage === 'prepare') workProgressPosition = 0;
@@ -1833,7 +1978,7 @@ async function analyzeSourceFrames(session, frameCount, rate) {
 }
 
 async function getDriveAnalysis(file, session, frameCount, rate) {
-  const tilt = Number($('groundAngle').value) || 0;
+  const tilt = groundTiltKey();
   const { sourceStart } = session;
   const cached = cachedDriveAnalysis;
   if (cached && cached.file === file && cached.car === selectedCar && cached.tilt === tilt &&
@@ -1870,16 +2015,16 @@ function rememberFinishedEdit(file) {
   const { x, y, w, h } = car.sprite ?? {};
   const degrees = Number($('groundAngle').value) || 0;
   const cached = cachedDriveAnalysis;
-  const analysis = cached?.file === file && cached.car === car && cached.tilt === degrees ? {
+  const analysis = cached?.file === file && cached.car === car && cached.tilt === groundTiltKey() ? {
     version: historyAnalysisVersion,
-    key: driveAnalysisKey(car, degrees, cached.frameCount, cached.rate, cached.sourceStart),
+    key: driveAnalysisKey(car, groundTiltKey(), cached.frameCount, cached.rate, cached.sourceStart),
     frames: cached.frames,
   } : null;
   edit.finished = {
     width: v.videoWidth,
     height: v.videoHeight,
     selection: { time, box, shape, heading, mask, cropOrigin, sprite: car.sprite && { x, y, w, h } },
-    tilt: { degrees, estimated: groundAngleEstimated, confirmed: groundAngleSet },
+    tilt: { degrees, direction: groundDirection, estimated: groundAngleEstimated, confirmed: groundAngleSet },
     marker: groundMarker,
     effects: readEditEffects(),
     analysis,
@@ -1912,7 +2057,7 @@ $('replayCarSize').onchange = () =>
   saveReplayChoice({ replayCarSize: Number($('replayCarSize').value), replayCarSizeChosen: true });
 $('replayCarType').onchange = event => {
   driveReplayViewer.showCarType();
-  return saveReplayChoice({ replayCarType: event.target.value });
+  return garage.rememberCar();
 };
 $('replayBackdrop').onchange = event => {
   driveReplayViewer.showBackdrop();
@@ -1922,12 +2067,9 @@ $('replayCarLights').onchange = event => {
   driveReplayViewer.showLights();
   return saveReplayChoice({ replayCarLights: event.target.checked });
 };
-$('replayRealColor').onchange = event => {
-  driveReplayViewer.showLivery();
-  return saveReplayChoice({ replayRealColor: event.target.checked });
-};
+$('replayRealColor').onchange = event => garage.changeOriginal(event.target.checked);
 
-function createAnalyzedDriveReplay(frames) {
+function createAnalyzedDriveReplay(frames, analysisOnly = false) {
   const track = createDriveTrack();
   const cached = cachedDriveAnalysis?.frames === frames ? cachedDriveAnalysis : null;
   let course = cached?.course;
@@ -1945,6 +2087,13 @@ function createAnalyzedDriveReplay(frames) {
     if (cached) cached.course = course;
   }
   track.replayCourse = course;
+  if (analysisOnly) {
+    for (const {sample} of frames.values()) {
+      if (sample) track.samples.push({ ...sample, sprite:null,
+        drift:course?.referenceReadings.get(sample.t)?.reference ?? null });
+    }
+    return track;
+  }
   startDriveEffects(track);
   return (index, time, source) => {
     const entry = frames.get(index);
@@ -1987,13 +2136,13 @@ async function completeVideoExport(originalFile, driveStart, sourceStart = 0, cu
 }
 
 // Draw at the speed of the video so that effects can be switched at the right moment.
-function createFramePacer(rate) {
+function createFramePacer(rate, { catchUp = true } = {}) {
   const interval = 1000 / rate;
   let due, startedAt = -Infinity;
   return async () => {
     const now = performance.now();
-    // Make up for slow frames a little at a time, and let go of a long pause instead of rushing through it.
-    if (due === undefined || now - due > 500) due = now;
+    // A late 3D frame starts a new interval, so slow shots never cause a burst afterwards.
+    if (due === undefined || now - due > (catchUp ? 500 : 0)) due = now;
     const next = Math.max(due, startedAt + interval * .6);
     if (next > now) await new Promise(resolve => setTimeout(resolve, next - now));
     startedAt = performance.now();
@@ -2699,11 +2848,12 @@ function createEndCourse(canvas, samples, projection) {
   return course.size >= 2 ? course : null;
 }
 
-async function appendEndCard(canvas, animate = animateFrames) {
+// `drawn` is a picture of the drive made elsewhere, to show in place of the cutouts of the filmed car.
+async function appendEndCard(canvas, animate = animateFrames, drawn = null) {
   const { width, height } = canvas;
   const samples = driveTrack?.samples ?? [];
-  const course = createEndCourse(canvas, samples, groundProjection);
-  const trail = createEndTrail(canvas, samples, course);
+  const course = drawn ? null : createEndCourse(canvas, samples, groundProjection);
+  const trail = drawn ?? createEndTrail(canvas, samples, course);
   const last = document.createElement('canvas');
   last.width = width;
   last.height = height;
@@ -2753,13 +2903,46 @@ function appendIntro(canvas, intro, animate = animateFrames) {
   });
 }
 
-function prepareOutputIntro(canvas) {
+// How long the opening card takes to lift off the start of the drive, in seconds.
+const introFade = 1;
+
+// What the cards draw the driven line from.
+function outputDrive() {
   const course = driveTrack?.replayCourse;
   const numbers = course && summarizeDrive(course);
-  const intro = createIntroCard(canvas, selectedCar, cardWordmark,
-    numbers && { course, slides: driveSlides(course), peak: numbers.peak });
-  introOverlay = { card: intro.card, start: null, duration: 1000 };
-  // The still shown before the video plays is the finished opening, with the whole line drawn.
+  return numbers && { course, slides: driveSlides(course), peak: numbers.peak };
+}
+
+function createOutputIntro(canvas) {
+  return createIntroCard(canvas, selectedCar, cardWordmark, outputDrive());
+}
+
+// The driven line for the closing card, above the wordmark. It is drawn as the card comes in.
+function createEndLine(canvas) {
+  const { width, height } = canvas, portrait = height >= width;
+  const line = createInkLine(canvas, outputDrive(), portrait
+    ? { x: width * .09, y: height * .14, w: width * .82, h: height * .56 }
+    : { x: width * .14, y: height * .06, w: width * .72, h: height * .52 });
+  const sheet = document.createElement('canvas');
+  sheet.width = width;
+  sheet.height = height;
+  const ctx = sheet.getContext('2d');
+  return { canvas: sheet, paint(progress) {
+    ctx.clearRect(0, 0, width, height);
+    line?.paint(ctx, progress);
+  } };
+}
+
+function prepareOutputIntro(canvas) {
+  const intro = createOutputIntro(canvas);
+  introOverlay = { card: intro.card, start: null, duration: introFade * 1000 };
+  keepOutputPoster(intro, canvas);
+  return intro;
+}
+
+// The still shown before the finished video plays.
+function keepOutputPoster(intro, canvas) {
+  // It is the finished opening, with the whole line drawn.
   intro.paint(introDuration);
 
   // Show the opening even on devices that defer decoding until playback starts.
@@ -2777,7 +2960,6 @@ function prepareOutputIntro(canvas) {
     releaseCanvas(poster);
   }
   intro.paint(0);
-  return intro;
 }
 
 async function loadCardWordmark() {
@@ -2814,7 +2996,87 @@ async function holdPreparationPreview() {
   }
 }
 
-$('analyze').onclick = async () => {
+// What the direct 3D effect is made with: the automatic fit, with the car at the slider's share of the fitted size.
+function shiftEffectSettings(fitted) {
+  const cuts = $('shiftCamera').value === 'cuts';
+  return { ...fitted, scale: fitted.scale * Number($('shiftSize').value) / 100, smoke: true,
+    tour: !cuts, cameras: cuts ? ['monitor', 'monitor', 'monitor'] : [] };
+}
+
+// Direct creation uses automatic settings. Custom cuts stay in the garage.
+// Follow the car through the video, for the drive alone: nothing is drawn or encoded.
+async function readDriveForReplay(file) {
+  v.pause();
+  const rate = 30;
+  const session = await DriftAudio.openFrameExport(file, null, rate);
+  if (!session) throw new Error('Source cannot be decoded');
+  try {
+    outputSourceStart = session.sourceStart;
+    const count = Math.max(1, Math.ceil(v.duration * rate - .000001));
+    const frames = await getDriveAnalysis(file, session, count, rate);
+    driveTrack = createAnalyzedDriveReplay(frames, true);
+  } finally {
+    await session.close();
+  }
+  if (!driveTrack.replayCourse || driveTrack.samples.length < 2) {
+    throw Object.assign(new Error('No replay course'), {shiftReason:'replayUnavailable'});
+  }
+}
+
+// The garage's own way in: the preparation of a video, and then the drive, without making the video.
+// Tells whether there is a drive to show.
+async function prepareGarage() {
+  const file = activeEdit?.file ?? $('file').files[0];
+  if (replayReady && replayReady.file === file && replayReady.car === selectedCar && replayReady.tilt === groundTiltKey()) return true;
+  const door = $('garageLoading');
+  $('garageLoadingBar').value = 0;
+  door.style.setProperty('--open', 0);
+  setUiText($('garageLoadingStep'), 'preparingVideo');
+  door.hidden = false;
+  let ready = false;
+  try {
+    ready = await makeFromVideo(true) === true;
+    if (ready) {
+      // The shutter finishes rising, and the way in is through the light behind it.
+      $('garageLoadingBar').value = 100;
+      door.style.setProperty('--open', 1);
+      await new Promise(resolve => setTimeout(resolve, 380));
+    }
+    return ready;
+  } finally {
+    if (ready) {
+      door.classList.add('entering');
+      setTimeout(() => {
+        door.hidden = true;
+        door.classList.remove('entering');
+      }, 700);
+    } else door.hidden = true;
+  }
+}
+
+async function makeShiftEffect(file) {
+  await readDriveForReplay(file);
+  try {
+    configureReplay(true);
+    showWorkProgress('replayReadingColor');
+    const defaults = await driveReplayViewer.prepareShift(selectedCar);
+    if (!defaults) throw new Error('3D renderer unavailable');
+    const made = await makeReplayVideo(shiftEffectSettings(defaults), $('shiftRender'));
+    preparedMp4 = made?.video;
+    const message = await completeVideoExport(file, made?.driveStart, outputSourceStart);
+    setUiText($('progress'), message);
+  } finally {
+    $('shiftRender').hidden = true;
+    releaseCanvas($('shiftRender'));
+    driveReplayViewer.setCourse(null);
+    forgetReplayVideo();
+  }
+}
+
+$('analyze').onclick = () => makeFromVideo();
+
+// Prepare the video and make it, or with `garageOnly` prepare it and read the drive for the garage.
+async function makeFromVideo(garageOnly = false) {
   if (!canSelectCar() || selectionGesture || $('analyze').disabled) return;
   const fileInput = $('file');
   const originalFile = activeEdit?.file ?? fileInput.files[0];
@@ -2852,8 +3114,15 @@ $('analyze').onclick = async () => {
       selectionPath = await backtrackSelection(selectedCar, backgroundFrame);
     }
     workTiming.add('earlier', began);
-    await loadCardWordmark();
-    await analyzeAndExport(originalFile);
+    if (garageOnly) {
+      await readDriveForReplay(originalFile);
+      configureReplay(true, true);
+    } else if ($('visualMode').value === 'shift') {
+      await makeShiftEffect(originalFile);
+    } else {
+      await loadCardWordmark();
+      await analyzeAndExport(originalFile);
+    }
     workTiming.show();
     if (preparedMp4) {
       finishedPhase = 'complete';
@@ -2863,7 +3132,7 @@ $('analyze').onclick = async () => {
     console.error(error);
     resetOutput();
     finishedPhase = 'failed';
-    state('exportFailed');
+    state(garageOnly || $('visualMode').value === 'shift' ? error.shiftReason ?? 'replayShiftFailed' : 'exportFailed');
     setUiText($('progress'), '');
   } finally {
     $('analysisProgress').hidden = true;
@@ -2894,6 +3163,7 @@ $('analyze').onclick = async () => {
     ready();
     draw();
   }
-};
+  return finishedPhase !== 'failed';
+}
 connectLanguageControl($('uiLanguage'));
 })();
