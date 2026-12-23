@@ -3502,9 +3502,9 @@ test('the 3D replay is shown only on a device that opened the page with ?3d, unt
   assert.equal(createApp({ address: '?3d' }).replayUnlocked, true);
 });
 
-test('the 3D effect is offered only where the 3D replay has been opted into', () => {
+test('the 3D effect is offered to everyone, and the garage only where it has been opted into', () => {
   const app = createApp({ address: '?3d' });
-  assert.equal(app.element('shiftTab').hidden, false);
+  assert.notEqual(app.element('shiftTab').hidden, true);
   app.element('shiftTab').onclick();
   assert.equal(app.element('visualMode').value, 'shift');
   assert.equal(app.element('analyzeLabel').textContent, '動画を作る');
@@ -3512,13 +3512,17 @@ test('the 3D effect is offered only where the 3D replay has been opted into', ()
   assert.equal(app.element('visualMode').value, 'auto');
   assert.notEqual(app.element('analyzeLabel').textContent, '動画を作る');
 
-  // Without the opt-in there is no tab, and neither the tab nor an edit saved with the effect selects it.
-  const plain = createApp({ address: '' });
-  assert.equal(plain.element('shiftTab').hidden, true);
-  plain.element('shiftTab').onclick();
-  assert.equal(plain.element('visualMode').value, 'auto');
-  plain.applyEditEffects({ ...plain.readEditEffects(), mode: 'shift' });
-  assert.equal(plain.element('visualMode').value, 'auto');
+  // Without the opt-in the tab is there as well, and an edit saved with the effect opens with it.
+  for (const address of ['', '?3d=off']) {
+    const plain = createApp({ address });
+    assert.equal(plain.replayUnlocked, false);
+    assert.notEqual(plain.element('shiftTab').hidden, true);
+    plain.element('shiftTab').onclick();
+    assert.equal(plain.element('visualMode').value, 'shift');
+    plain.element('autoTab').onclick();
+    plain.applyEditEffects({ ...plain.readEditEffects(), mode: 'shift' });
+    assert.equal(plain.element('visualMode').value, 'shift');
+  }
 });
 
 test('the 3D effect sizes the car as a share of the automatic fit, and keeps the share with the edit', () => {

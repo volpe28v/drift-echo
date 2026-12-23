@@ -27,8 +27,8 @@ replayClock.loop = true;
 let replayClockUrl = null;
 // The video, car and tilt whose drive the garage is ready to show.
 let replayReady = null;
-// The 3D replay is not announced yet: it is shown only on a device that once opened the page with `?3d` at the end of
-// its address, and `?3d=off` hides it there again. The cuts from the car's cameras do not depend on it.
+// The garage is not announced yet: it is shown only on a device that once opened the page with `?3d` at the end of
+// its address, and `?3d=off` hides it there again. The 3D effect and the cuts from the car's cameras do not depend on it.
 const replayUnlocked = (() => {
   const key = 'drift-echo-3d';
   const asked = /[?&]3d(?:=([^&]*))?(?:&|$)/.exec(window.location?.search ?? '');
@@ -1429,11 +1429,7 @@ smokeSensitivity.oninput = () => {
 };
 
 const visualModes = ['auto', 'trail', 'strobe', 'chase', 'shift'];
-// The 3D effect is part of the 3D replay, which is not announced yet: without the opt-in its tab is not shown,
-// and an edit that was saved with it opens as smoke.
-$('shiftTab').hidden = !replayUnlocked;
 function selectVisualMode(mode) {
-  if (mode === 'shift' && !replayUnlocked) mode = 'auto';
   if (isExporting() && (mode === 'shift' || $('visualMode').value === 'shift')) return;
   $('visualMode').value = mode;
   if (mode === 'shift') garage.syncCarTabs();

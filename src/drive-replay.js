@@ -488,7 +488,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       feed.height = 135;
     }
     const pen = feed.getContext('2d'), shot = replayBroadcastAt(course, shots ??= planReplayShots(course), trackTime, roomNow());
-    drawDriveReplay(pen, shownCar, trackTime, shot.view ?? 'placed', { ...options, meter: false, flown: false,
+    drawDriveReplay(pen, shownCar, trackTime, shot.view ?? 'placed', { ...options, meter: true, flown: false,
       orbit: shot.view ? undefined : shot, look: null });
     pen.fillStyle = '#e5352b';
     pen.beginPath();
