@@ -2027,3 +2027,202 @@ test('a masked cutout supplies the roof and side strip when video fitting fails'
     assert.equal(result.pixels[offset+255*4],220);
   }
 });
+
+const pit = runInNewContext(source + '\n({ replayFloorCover, replayPitDepth, replayDialAt })', { atob });
+
+test('the pit mat keeps to the side of the course, and gives way only as far as the filmed floor reaches', () => {
+  // A picture of four by two tiles over a floor from 10 to 18 across and 0 to 4 deep, seen in its left half only.
+  const pixels = new Uint8Array(4 * 2 * 4);
+  for (const tile of [0, 1, 4, 5]) pixels[tile * 4 + 3] = 255;
+  // A faint rim does not count: nothing can be made out there.
+  pixels[2 * 4 + 3] = 20;
+  const covered = pit.replayFloorCover({ pixels, w: 4, h: 2, corners: [[10, 0], [18, 0], [10, 4], [18, 4]] });
+  assert.deepEqual([[11, 1], [13.9, 3.9], [14.1, 1], [17, 3], [9.9, 1], [11, -.1], [11, 4.1]].map(([x, z]) => covered(x, z)),
+    [true, true, false, false, false, false, false]);
+
+  // The mat's place is asked for by its depth from the wall. Here it covers one spot, .6 nearer the course than its middle.
+  const samplesAt = depth => [[0, depth + .6]];
+  const laid = reach => pit.replayPitDepth((_x, z) => z > reach, samplesAt);
+  // Where the filmed floor stays away, the mat lies where it was laid out, and so it does without a filmed floor at all.
+  assert.equal(laid(7), 6.2);
+  assert.equal(pit.replayPitDepth(null, samplesAt), 6.2);
+  // Where the floor reaches under it, it moves back just far enough.
+  const moved = laid(6.5);
+  assert.ok(moved < 6.2 && moved + .6 <= 6.5 && moved + .6 > 6.5 - .051, `laid at ${moved}`);
+  // It never goes under the sofa, however far the floor reaches, also where there would be a clear place under it.
+  assert.equal(laid(-Infinity), 5.1);
+  assert.equal(laid(5.3), 5.1);
+});
+
+test('the gauges of the chasing car read its own run, not the run of the car ahead', () => {
+  const course = createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3);
+  const scale = 1, ahead = time => pit.replayDialAt(course, time, scale);
+  const chasing = time => pit.replayDialAt(course, time, scale, at => replayChaserAt(course, at, scale));
+  // Deep in the drive it slides through the same bend at much the same pace.
+  assert.ok(Math.abs(chasing(2).slip - ahead(2).slip) < 15 && ahead(2).slip > 20, `${chasing(2).slip} behind ${ahead(2).slip}`);
+  assert.ok(Math.abs(chasing(2).kmh / ahead(2).kmh - 1) < .35, `${chasing(2).kmh} behind ${ahead(2).kmh}`);
+  // At the start it comes up straight behind the line, at the pace of the car it follows, while that one already slides.
+  const early = .12;
+  assert.ok(chasing(early).slip < 2 && ahead(early).slip > 10, `${chasing(early).slip} behind ${ahead(early).slip}`);
+  assert.ok(chasing(early).kmh > 0 && Math.abs(chasing(early).kmh / ahead(early).kmh - 1) < .35, `${chasing(early).kmh} behind ${ahead(early).kmh}`);
+
+  // The driver's seat of each car shows its own angle.
+  const shown = view => {
+    const texts = [];
+    drawDriveReplay(blankSurface({ canvas: { width: 800, height: 450 }, fillText: text => texts.push(String(text)),
+      createLinearGradient: () => ({ addColorStop() {} }) }), course, early, view,
+      { floor: null, carScale: scale, car: { paint: () => true }, chased: true });
+    return texts.filter(text => text.endsWith('°'));
+  };
+  assert.deepEqual(shown('tandemCockpit'), [`${Math.round(chasing(early).slip)}°`]);
+  assert.deepEqual(shown('cockpit'), [`${Math.round(ahead(early).slip)}°`]);
+  assert.notDeepEqual(shown('tandemCockpit'), shown('cockpit'));
+});
+
+// A viewer shown in the garage, with a clock of the test's own: frames are drawn when asked for, and time passes with them.
+function garageViewer() {
+  let pendingFrame, clock = 1000;
+  const drawn = [], fed = [], framed = [], opened = [], texts = [];
+  const course = createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3), around = replayRoomAround(course);
+  const [standX, standZ] = around.stand;
+  const room = { ...around,
+    bench: { x: standX - 6, z: standZ, at: [standX - 6, .6, standZ], surface: .05, radiusX: 1.1, radiusZ: .7 },
+    monitor: { x: standX + 6, z: standZ, at: [standX + 7.5, 1.4, standZ + 1.5], facing: [-.7, -.7] },
+    drone: { x: standX + 3, z: standZ - 3, at: [standX + 3, 1, standZ - 3] } };
+  const context = blankSurface({ fillText: text => texts.push(text) });
+  const viewerFactory = runInNewContext(source + `
+    createReplayFloor = () => ({ dispose() {}, covers: () => false });
+    createReplayGarage = () => ({ room, showOnScreen: picture => fed.push(picture), dispose() {} });
+    createReplayCar = () => null;
+    paintReplayScreenFrame = () => framed.push(drawn.length);
+    drawDriveReplay = (target, _course, time, view, options) => drawn.push({ onPicture: target === context, time, view,
+      eye: options.orbit?.eye?.slice(), meter: options.meter, flown: options.flown });
+    createDriveReplayViewer`, { room, fed, framed, drawn, context, performance: { now: () => clock }, matchMedia: () => ({ matches: false }),
+    document: { createElement: () => ({ getContext: () => blankSurface() }) }, bindUiText() {}, formatTimelineTime: String,
+    requestAnimationFrame(callback) { pendingFrame = callback; return 1; }, cancelAnimationFrame() { pendingFrame = undefined; },
+    setUiText(element, key) { element.textContent = key; } });
+  const control = () => ({ dataset: {}, classList: { toggle() {} }, setPointerCapture() {}, removeAttribute() {},
+    setAttribute(name, value) { this[name] = value; }, getBoundingClientRect: () => ({ left: 0, top: 0, right: 400, width: 400, height: 225 }) });
+  const controls = new Proxy({}, { get: (made, name) => made[name] ??= control() });
+  const canvas = { ...control(), width: 800, height: 450, getContext: () => context };
+  const video = { currentTime: 1, duration: 3, paused: true, ended: false, pause() {} };
+  const viewer = viewerFactory(replayViewerParts(name => controls[name], { canvas, video, driveStart: () => 0 }));
+  viewer.attach({ entering: () => false, choosing: () => false, leave() {}, viewChanged() {}, liveryChanged() {}, trackingChanged() {},
+    openBench: () => opened.push(drawn.length) });
+  viewer.setCourse(() => course);
+  controls.panel.open = true;
+  controls.panel.ontoggle();
+  // Runs the frames that are waiting, a `step` of milliseconds apart, and tells how many there were.
+  const run = (count, step = 50, each = () => {}) => {
+    let ran = 0;
+    for (; ran < count && pendingFrame; ran++) {
+      const next = pendingFrame;
+      pendingFrame = undefined;
+      each();
+      next(clock += step);
+    }
+    return ran;
+  };
+  const shown = () => drawn.findLast(({ onPicture }) => onPicture);
+  return { viewer, course, room, video, canvas, controls, drawn, fed, framed, opened, texts, run, shown, waiting: () => Boolean(pendingFrame) };
+}
+
+test('in the garage the eye moves over to another place, and the picture comes to rest once it is there', () => {
+  const { viewer, room, run, shown, waiting } = garageViewer();
+  viewer.act('walk');
+  run(40);
+  assert.equal(waiting(), false);
+  const afoot = shown().eye;
+  viewer.act('sofa');
+  // The first picture is still seen from where the person stood.
+  assert.deepEqual(shown().eye, afoot);
+  const way = [];
+  while (run(1)) way.push(shown());
+  // The eye takes about .7 seconds, a frame at a time, each closer to the seat than the last.
+  assert.ok(way.length >= 13 && way.length <= 16, `${way.length} frames on the way`);
+  const left = way.map(({ eye }) => Math.hypot(...eye.map((value, i) => value - room.seat[i])));
+  assert.ok(left.every((distance, i) => i === 0 || distance <= left[i - 1] + 1e-9));
+  assert.ok(way.every(({ view }) => view === 'placed'));
+  assert.deepEqual(shown().eye, room.seat);
+  // Half way there it has gone half the way.
+  const half = way[6].eye, whole = Math.hypot(...afoot.map((value, i) => value - room.seat[i]));
+  assert.ok(Math.abs(Math.hypot(...half.map((value, i) => value - afoot[i])) / whole - .5) < .12);
+});
+
+test('the monitor in the garage shows the broadcast a few times a second, and frames it for someone who goes up to it', () => {
+  const { viewer, video, canvas, drawn, fed, framed, run, shown } = garageViewer();
+  viewer.act('walk');
+  run(40);
+  const before = fed.length;
+  // A second of walking, drawn every 20 milliseconds while the video moves on.
+  canvas.onkeydown({ key: 'w', preventDefault() {} });
+  run(50, 20, () => { video.currentTime += .002; });
+  canvas.onkeyup({ key: 'w', preventDefault() {} });
+  const live = fed.length - before;
+  assert.ok(live >= 9 && live <= 15, `${live} pictures on the monitor in a second`);
+  // Its picture is a small one of its own, with the dial, and without the drone left out.
+  const feed = drawn.findLast(({ onPicture }) => !onPicture);
+  assert.deepEqual([feed.meter, feed.flown], [true, false]);
+  // The same moment is not drawn twice: walking on while the video stands still adds nothing.
+  const still = fed.length;
+  canvas.onkeydown({ key: 'w', preventDefault() {} });
+  assert.equal(run(40, 20), 40);
+  canvas.onkeyup({ key: 'w', preventDefault() {} });
+  run(5);
+  // One picture at most, of the moment the video stopped at.
+  assert.ok(fed.length - still <= 1, `${fed.length - still} pictures of one moment`);
+
+  // Going up to the monitor, its screen takes the whole picture. The frame of a screen comes once the eye is there.
+  const frames = framed.length, watching = fed.length;
+  viewer.act('monitor');
+  assert.equal(framed.length, frames);
+  run(10, 50, () => { video.currentTime += .002; });
+  assert.equal(framed.length, frames);
+  assert.ok(run(40, 50, () => { video.currentTime += .002; }) > 5);
+  assert.ok(framed.length > frames);
+  // Then the dial keeps clear of the frame. The screen in the room is not drawn on the way there or in front of it.
+  assert.equal(shown().meter, Math.min(canvas.width, canvas.height) * .06);
+  assert.equal(fed.length, watching);
+});
+
+test('the chasing car has its own round of seats, and its rider gets out beside it', () => {
+  const { viewer, course, canvas, texts, run, shown } = garageViewer();
+  viewer.act('walk');
+  run(40);
+  viewer.act('tandem');
+  for (const seat of ['tandemCockpit', 'tandemRoad', 'tandemWheel', 'tandemRear', 'tandemCockpit']) {
+    run(40);
+    assert.equal(shown().view, seat);
+    viewer.act('next');
+  }
+  texts.length = 0;
+  run(40);
+  // The way out is the one button over the picture, at the bottom in the middle.
+  assert.ok(texts.includes('replayGetOut'));
+  canvas.onpointerdown({ pointerId: 1, button: 0, clientX: 20, clientY: 20, preventDefault() {} });
+  canvas.onpointerup({ pointerId: 1 });
+  assert.notEqual(shown().view, 'placed');
+  canvas.onpointerdown({ pointerId: 2, button: 0, clientX: 200, clientY: 225 - 34, preventDefault() {} });
+  run(40);
+  assert.equal(shown().view, 'placed');
+  const chaser = replayChaserAt(course, 1, course.carScale ?? 1);
+  const from = ({ x, z }) => Math.hypot(shown().eye[0] - x, shown().eye[2] - z);
+  // The eye has come all the way out of the car, also with the video paused, and stands clear of it.
+  assert.ok(from(chaser) > .9 && from(chaser) < 1.6 && from(chaser) < from(replayPoseAt(course, 1)),
+    `stood ${from(chaser)} from the car that chased, and ${from(replayPoseAt(course, 1))} from the one ahead`);
+});
+
+test('the pit mat is walked up to, and opens once the person is there', () => {
+  const { viewer, room, opened, run, shown } = garageViewer();
+  viewer.act('sofa');
+  run(40);
+  viewer.act('bench');
+  assert.deepEqual(opened, []);
+  const from = Math.hypot(shown().eye[0] - room.bench.x, shown().eye[2] - room.bench.z);
+  run(8);
+  assert.deepEqual(opened, []);
+  run(600);
+  assert.equal(opened.length, 1);
+  const reached = Math.hypot(shown().eye[0] - room.bench.x, shown().eye[2] - room.bench.z);
+  assert.ok(from > 3 && reached < 1.2, `${reached} from the mat, after ${from}`);
+});

@@ -188,3 +188,35 @@ test('an edit brings its paint back, and the video\'s own picture is one of the 
   assert.equal(garage.paintId, 'auto');
   assert.deepEqual(calls.at(-1), ['real', false]);
 });
+
+test('how to walk is told to someone on foot, and the time bar lies under the picture until the window is filled', async () => {
+  const { find, viewer, fullscreen, named, made } = openGarage();
+  await find('driveReplay').querySelector('summary').onclick({ preventDefault() {} });
+  named('startDrive').onclick();
+  const tip = named('gTip');
+  assert.equal(tip.hidden, false);
+  // Still on foot, the tip stays. On the sofa, at the monitor, in the air or in a car there is nothing to walk with.
+  viewer.garage.viewChanged('watch', 'walk');
+  assert.equal(tip.hidden, false);
+  for (const [view, spot] of [['watch', 'sofa'], ['watch', 'broadcast'], ['drone', 'walk'], ['orbit', 'walk'], ['onboard', 'walk']]) {
+    tip.hidden = false;
+    viewer.garage.viewChanged(view, spot);
+    assert.equal(tip.hidden, true, `${view} ${spot}`);
+  }
+
+  // The time bar and the speeds are one box. In the page it is under the picture, and in the filled window in its tray.
+  const time = named('gClock'), tray = made.find(node => node.className === 'gPage time');
+  // These stand-ins keep everything that was ever put in them, so each move shows as one more time the box was put there.
+  const put = into => into.children.filter(node => node === time).length;
+  const under = find('garageClock');
+  assert.deepEqual([put(under), put(tray)], [1, 1]);
+  fullscreen.enter();
+  fullscreen.changed(true);
+  assert.deepEqual([put(under), put(tray)], [1, 2]);
+  fullscreen.leave();
+  fullscreen.changed(false);
+  assert.deepEqual([put(under), put(tray)], [2, 2]);
+  // Filling the window is asked for from above the picture, with the button that is over the picture afterwards.
+  find('garageFull').onclick();
+  assert.equal(find('replayFull').clicks, 1);
+});

@@ -467,7 +467,8 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     openBench: () => openPit(),
     viewChanged(view, spot) {
       seat.hidden = view !== 'onboard';
-      if (view === 'onboard') tip.hidden = true;
+      // How to walk is told only to someone on foot.
+      if (view !== 'watch' || spot !== 'walk') tip.hidden = true;
       setUiText(back, view === 'onboard' ? 'replayGetOut' : view === 'watch' && spot === 'walk' ? 'garageExit' : 'replayStepBack');
       stage.dataset.mode = view === 'watch' ? spot : view;
     },

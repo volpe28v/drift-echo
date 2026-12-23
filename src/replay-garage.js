@@ -132,6 +132,18 @@ function replayGarageWalls(walls, wide) {
   return walls.map((_, i) => walls[(i + from - to + 4) % 4]);
 }
 
+// How far from the sofa's wall the pit mat lies. It is laid at the side of the course, and moves toward the wall only
+// as far as it takes to lie clear of the filmed floor, which reaches a different way in each video.
+// `samplesAt` gives the places on the floor that the mat would cover at a depth.
+function replayPitDepth(covered, samplesAt, nearest = 6.2, farthest = 5.1, step = .05) {
+  if (!covered) return nearest;
+  for (let i = 0; nearest - i * step > farthest - 1e-9; i++) {
+    const depth = nearest - i * step;
+    if (!samplesAt(depth).some(([x, z]) => covered(x, z))) return depth;
+  }
+  return farthest;
+}
+
 // The pit mat a car is set up on: a dark work mat with a bay for the car, ruled edges and hazard ends.
 // It is drawn the same on the garage's floor and under the car in the pit.
 function paintReplayPitMat(c, w, h) {
@@ -209,7 +221,8 @@ function paintReplayPitMat(c, w, h) {
 }
 
 // A home garage seen from a palm-sized car: the mat lies on its floor and everything around it is life size.
-function createReplayGarage(course, kind, antialias = true) {
+// `covered` tells where the filmed floor lies, so that the pit can be set down beside it.
+function createReplayGarage(course, kind, antialias = true, covered = null) {
   if (!Object.hasOwn(replayGarageStyles, kind)) return null;
   const canvas = document.createElement('canvas'),
     gl = canvas.getContext('webgl', { alpha: true, antialias });
@@ -978,8 +991,11 @@ function createReplayGarage(course, kind, antialias = true) {
       facing = Math.atan2(aheadZ, aheadX);
     // The pit mat lies at the side of the course, where a car is set down. It is flat, so the first look at the car is clear.
     // The filmed floor reaches out from the course, so the mat keeps a little short of it.
-    const benchX = x - .75, benchDepth = 6.2;
-    // The drone waits at the mat's side.
+    const benchX = x - .75, mw = .8, md = .53, matY = .034, spare = .12;
+    const benchDepth = replayPitDepth(covered, depth => [-1, -2 / 3, -1 / 3, 0, 1 / 3, 2 / 3, 1].flatMap(a =>
+      [-1, -.5, 0, .5, 1].map(b => floorAt(benchX + a * (mw + spare), depth + b * (md + spare)))));
+    // The drone waits beside where the mat is first laid, and stays there: it is small enough to stand on the filmed floor,
+    // and further back it would be in the way of the sofa.
     const droneAt = [x + .95, 6.2], monitorScale = K * .5;
     const [standX, standZ] = floorAt(x + 1.6, 7.35),
       [rugX, rugZ] = floorAt(x + 1.6, 4.9),
@@ -989,7 +1005,6 @@ function createReplayGarage(course, kind, antialias = true) {
       [viewerX, viewerZ] = floorAt(x + 3.12, 5.73);
     const [bx,bz] = floorAt(benchX, benchDepth);
     // Flush with the floor, just above the rug. The same corners define the touch area.
-    const mw=.8, md=.53, matY=.034;
     const corners=[[benchX-mw,benchDepth+md],[benchX+mw,benchDepth+md],
       [benchX+mw,benchDepth-md],[benchX-mw,benchDepth-md]];
     const uv=art.setupMat;

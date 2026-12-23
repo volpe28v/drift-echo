@@ -5658,6 +5658,17 @@ function buildReplayFloorTexture(course, background) {
   return covered ? { pixels, w, h, corners: [[left, front], [right, front], [left, back], [right, back]] } : null;
 }
 
+// Tells where the filmed floor can be seen. Its picture ends where the camera did not look, which is a different
+// shape in every video, and fades out along its rim.
+function replayFloorCover({ pixels, w, h, corners: [[left, front], , , [right, back]] }) {
+  const shown = new Uint8Array(w * h);
+  for (let i = 0; i < shown.length; i++) shown[i] = pixels[i * 4 + 3] > 24 ? 1 : 0;
+  return (x, z) => {
+    const col = Math.floor((x - left) / (right - left) * w), row = Math.floor((z - front) / (back - front) * h);
+    return col >= 0 && row >= 0 && col < w && row < h && shown[row * w + col] === 1;
+  };
+}
+
 function createReplayFloor(course, background) {
   if (!background?.p) return null;
   const canvas = document.createElement('canvas');
@@ -5720,6 +5731,7 @@ function createReplayFloor(course, background) {
   gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE);
   const { corners } = image;
   return {
+    covers: replayFloorCover(image),
     // Average the cameras here, so that a blurred frame still costs one copy into the 2D canvas.
     paint(ctx, cameras, focal, near, reach) {
       if (gl.isContextLost()) return false;
@@ -7072,6 +7084,18 @@ function replayGarageWalls(walls, wide) {
   return walls.map((_, i) => walls[(i + from - to + 4) % 4]);
 }
 
+// How far from the sofa's wall the pit mat lies. It is laid at the side of the course, and moves toward the wall only
+// as far as it takes to lie clear of the filmed floor, which reaches a different way in each video.
+// `samplesAt` gives the places on the floor that the mat would cover at a depth.
+function replayPitDepth(covered, samplesAt, nearest = 6.2, farthest = 5.1, step = .05) {
+  if (!covered) return nearest;
+  for (let i = 0; nearest - i * step > farthest - 1e-9; i++) {
+    const depth = nearest - i * step;
+    if (!samplesAt(depth).some(([x, z]) => covered(x, z))) return depth;
+  }
+  return farthest;
+}
+
 // The pit mat a car is set up on: a dark work mat with a bay for the car, ruled edges and hazard ends.
 // It is drawn the same on the garage's floor and under the car in the pit.
 function paintReplayPitMat(c, w, h) {
@@ -7149,7 +7173,8 @@ function paintReplayPitMat(c, w, h) {
 }
 
 // A home garage seen from a palm-sized car: the mat lies on its floor and everything around it is life size.
-function createReplayGarage(course, kind, antialias = true) {
+// `covered` tells where the filmed floor lies, so that the pit can be set down beside it.
+function createReplayGarage(course, kind, antialias = true, covered = null) {
   if (!Object.hasOwn(replayGarageStyles, kind)) return null;
   const canvas = document.createElement('canvas'),
     gl = canvas.getContext('webgl', { alpha: true, antialias });
@@ -7918,8 +7943,11 @@ function createReplayGarage(course, kind, antialias = true) {
       facing = Math.atan2(aheadZ, aheadX);
     // The pit mat lies at the side of the course, where a car is set down. It is flat, so the first look at the car is clear.
     // The filmed floor reaches out from the course, so the mat keeps a little short of it.
-    const benchX = x - .75, benchDepth = 6.2;
-    // The drone waits at the mat's side.
+    const benchX = x - .75, mw = .8, md = .53, matY = .034, spare = .12;
+    const benchDepth = replayPitDepth(covered, depth => [-1, -2 / 3, -1 / 3, 0, 1 / 3, 2 / 3, 1].flatMap(a =>
+      [-1, -.5, 0, .5, 1].map(b => floorAt(benchX + a * (mw + spare), depth + b * (md + spare)))));
+    // The drone waits beside where the mat is first laid, and stays there: it is small enough to stand on the filmed floor,
+    // and further back it would be in the way of the sofa.
     const droneAt = [x + .95, 6.2], monitorScale = K * .5;
     const [standX, standZ] = floorAt(x + 1.6, 7.35),
       [rugX, rugZ] = floorAt(x + 1.6, 4.9),
@@ -7929,7 +7957,6 @@ function createReplayGarage(course, kind, antialias = true) {
       [viewerX, viewerZ] = floorAt(x + 3.12, 5.73);
     const [bx,bz] = floorAt(benchX, benchDepth);
     // Flush with the floor, just above the rug. The same corners define the touch area.
-    const mw=.8, md=.53, matY=.034;
     const corners=[[benchX-mw,benchDepth+md],[benchX+mw,benchDepth+md],
       [benchX+mw,benchDepth-md],[benchX-mw,benchDepth-md]];
     const uv=art.setupMat;
@@ -10676,10 +10703,12 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
   function interior() {
     if (view === 'cockpit') paintCockpit(ctx, carPoint, focal, carScale, course, time);
     // The driver's seat of the car that chases: the same cabin, around its own place and steering.
+    // Its gauges read its own run. It closes up and drops back, so its speed is not the speed the car ahead had there.
     if (riderMount === 'cockpit') {
       const cos = Math.cos(chaser.heading), sin = Math.sin(chaser.heading);
       paintCockpit(ctx, ([along, y, across]) => camera(chaser.x + (cos * along - sin * across) * carScale, y * carScale,
-        chaser.z + (sin * along + cos * across) * carScale), focal, carScale, course, chaser.at);
+        chaser.z + (sin * along + cos * across) * carScale), focal, carScale, course, chaser.at,
+        replayDialAt(course, time, carScale, at => replayChaserAt(course, at, carScale)));
     }
   }
   if (chaserBeyond) paintChaser();
@@ -10746,11 +10775,12 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
 // Interior coordinates share the car's forward, up and right axes. Clip each
 // face before projection so the window frame passes the eye on a side glance.
 // How fast the car goes, in scale km/h, and how far it slides, in degrees.
-function replayDialAt(course, time, scale) {
-  const before = replayPoseAt(course,time-.05), after = replayPoseAt(course,time+.05);
+// `poseAt` is the car that is read: the one that was filmed, unless another is given.
+function replayDialAt(course, time, scale, poseAt = at => replayPoseAt(course, at)) {
+  const before = poseAt(time-.05), after = poseAt(time+.05);
   const speed = before.gap || after.gap ? 0 : Math.hypot(after.x-before.x,after.z-before.z)/(.1*scale);
   const direction = Math.atan2(after.z-before.z,after.x-before.x);
-  const slip = speed < .1 ? 0 : Math.abs(mixReplayAngle(direction,replayPoseAt(course,time).heading,1)-direction)/replayRadians;
+  const slip = speed < .1 ? 0 : Math.abs(mixReplayAngle(direction,poseAt(time).heading,1)-direction)/replayRadians;
   // Use the measured length, independent of the cosmetic car size slider.
   return { slip, kmh: replayScaleKmh(speed * scale / (course.carScale || 1), course.lengthMm) };
 }
@@ -10861,7 +10891,7 @@ function paintReplayMeter(ctx, { slip, kmh }, inset = 0) {
   ctx.restore();
 }
 
-function paintCockpit(ctx, carPoint, focal, scale, course, time) {
+function paintCockpit(ctx, carPoint, focal, scale, course, time, dial = replayDialAt(course, time, scale)) {
   const cx = ctx.canvas.width / 2, cy = ctx.canvas.height / 2, near = .012 * scale;
   const screen = ([x,y,z]) => [cx + focal*x/z, cy - focal*y/z];
   function face(color, points) {
@@ -10955,7 +10985,7 @@ function paintCockpit(ctx, carPoint, focal, scale, course, time) {
   panel('#51575d',.106,.258,.061,.06);
   panel('#17191f',.1055,.257,.06,.058);
   panel('#090f14',.105,.254,.057,.055);
-  const { slip, kmh } = replayDialAt(course, time, scale);
+  const { slip, kmh } = dial;
   const steering = replaySteerAt(course,time);
 
   // Instrument markings use a local tangent plane. Cull pods outside the window.
@@ -11893,6 +11923,8 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     if (turnable) canvas.setAttribute('aria-describedby', orbitHelp.id);
     else canvas.removeAttribute('aria-describedby');
     paint(true);
+    // The eye moves over to the new place, also while the video is paused.
+    sync();
   }
 
   function selectSeat(next) {
@@ -11953,7 +11985,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   // Where a garage cannot be drawn, the colors of the video surround the course instead.
   function buildBackdrop() {
     backdrop?.dispose?.();
-    backdrop = floor && (createReplayGarage(course, backdropChoice.value) ?? createReplayBackdrop(background));
+    backdrop = floor && (createReplayGarage(course, backdropChoice.value, true, floor.covers) ?? createReplayBackdrop(background));
   }
   function showBackdrop() {
     if (!floor) return;
@@ -13433,7 +13465,8 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     openBench: () => openPit(),
     viewChanged(view, spot) {
       seat.hidden = view !== 'onboard';
-      if (view === 'onboard') tip.hidden = true;
+      // How to walk is told only to someone on foot.
+      if (view !== 'watch' || spot !== 'walk') tip.hidden = true;
       setUiText(back, view === 'onboard' ? 'replayGetOut' : view === 'watch' && spot === 'walk' ? 'garageExit' : 'replayStepBack');
       stage.dataset.mode = view === 'watch' ? spot : view;
     },
