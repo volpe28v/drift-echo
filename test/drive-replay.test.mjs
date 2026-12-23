@@ -1633,7 +1633,7 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
   const eyes = [];
   const viewerFactory = runInNewContext(source + `
     createReplayFloor = createReplayCar = () => null;
-    drawDriveReplay = (...args) => eyes.push([args[3], args[4].orbit?.eye?.slice(), args[4].orbit?.yaw, args[4].look?.yaw, args[2], args[1].paint[4]]);
+    drawDriveReplay = (...args) => eyes.push([args[3], args[4].orbit?.eye?.slice(), args[4].orbit?.yaw, args[4].look?.yaw, args[2], args[1].paint[4], args[4].plain]);
     createDriveReplayViewer`, { eyes, performance, bindUiText() {}, formatTimelineTime: String,
     requestAnimationFrame(callback) { pendingFrame = callback; return 1; }, cancelAnimationFrame() { pendingFrame = undefined; },
     setUiText(element, key) { element.textContent = key; } });
@@ -1798,6 +1798,10 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
   assert.equal(eyes.at(-1)[0], 'shift');
   assert.equal(eyes.at(-1)[5], 'rgb(255, 69, 229)');
   assert.notEqual(usual, eyes.at(-1)[5]);
+  // The picture of the filmed car is left off it too: wearing that, it could not be told from the car in the footage.
+  assert.equal(eyes.at(-1)[6], true);
+  viewer.drawShiftTo(blankSurface({ canvas }), viewer.shiftTime(1), {}, { cameras: ['cockpit', 'cockpit', 'cockpit'] });
+  assert.equal(eyes.at(-1)[6], false);
   viewer.drawTo({}, 1);
   assert.equal(eyes.at(-1)[0], 'placed');
   assert.equal(eyes.at(-1)[5], usual);

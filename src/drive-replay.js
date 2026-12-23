@@ -1101,6 +1101,8 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
             look: mounted ? { yaw: 0, pitch: 0 } : null,
             smoke: shift.mix === 1 ? puffs : null, lights: false, flown: true,
             meter: true,
+            // Laid over the footage, the car must not look like the car under it: its own color, without the filmed picture.
+            plain: Boolean(options.compare),
             backdrop: filmed ?? (placed || solid ? backdrop : null),
           });
       }

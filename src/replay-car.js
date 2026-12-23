@@ -451,7 +451,8 @@ function createReplayCar(model, antialias = true) {
       ctx.drawImage(canvas, 0, 0, viewportWidth, viewportHeight, 0, 0, width, height);
       ctx.restore();
     },
-    paint(ctx, carPoint, { focal, near, reach, heading, paint, steer, distance, open, hidden, roll, pitch, smoke, light, lit }) {
+    // `plain` leaves the filmed car's picture off the body for this one drawing, and shows the paint alone.
+    paint(ctx, carPoint, { focal, near, reach, heading, paint, steer, distance, open, hidden, roll, pitch, smoke, light, lit, plain = false }) {
       if (gl.isContextLost()) return false;
       if (hidden && !smoke.length) return true;
       const { width, height } = ctx.canvas;
@@ -497,7 +498,7 @@ function createReplayCar(model, antialias = true) {
       gl.uniform3fv(car.at('paint'), replayPaintColor(paint));
       gl.uniform1i(car.at('livery'), 0);
       gl.uniform1f(car.at('lit'), lit ? 1 : 0);
-      gl.uniform1f(car.at('liveried'), liveried ? 1 : 0);
+      gl.uniform1f(car.at('liveried'), liveried && !plain ? 1 : 0);
       gl.uniform3f(car.at('liveryReach'), liveryReach.along, liveryReach.across, liveryReach.up);
       gl.uniform2f(car.at('liverySplit'), liveryTop.height, liveryTop.height + liverySide.height);
       gl.uniform1f(car.at('ceiling'), open ? model.beltline ?? replayCarBeltline : 2);
