@@ -153,11 +153,26 @@ test('one studio makes both kinds of movie, each from as many 3D cameras as are 
   const lines = made.all.filter(node => node.name === 'shiftShot');
   const parts = line => made.all.filter(node => node.parentElement === line);
   const shown = () => lines.filter(line => !line.hidden).length;
-  // It opens on the footage turning into 3D, with one camera that circles the car: a single take on the filmed floor.
+  // It opens on 3D alone, the first of the two kinds, in the garage.
+  assert.deepEqual([made.shiftKindSolid.attributes['aria-pressed'], made.shiftCompare.hidden, drawn.at(-1).footage], ['true', true, false]);
+  assert.ok(made.all.indexOf(made.shiftKindSolid) < made.all.indexOf(made.shiftKindShift));
+  // The footage turning into 3D starts with one camera that circles the car: a single take on the filmed floor.
+  made.shiftKindShift.onclick();
   assert.equal(made.shiftKindShift.attributes['aria-pressed'], 'true');
   assert.deepEqual([shown(), made.shiftCompare.hidden], [1, false]);
   assert.deepEqual({ ...drawn.at(-1), time: 0, cameras: Array.from(drawn.at(-1).cameras) },
-    { time: 0, scale: 1, smoke: true, compare: false, cameras: ['orbit'], footage: true, surroundings: 'video' });
+    { time: 0, scale: 1, smoke: 'white', compare: false, cameras: ['orbit'], footage: true, surroundings: 'video' });
+  // The smoke is white, the dust of a rally, or none.
+  const smoke = made.all.find(part => part.name === 'shiftSmoke');
+  assert.equal(smoke.value, 'white');
+  smoke.value = 'dust';
+  smoke.onchange();
+  assert.equal(drawn.at(-1).smoke, 'dust');
+  smoke.value = 'none';
+  smoke.onchange();
+  assert.equal(drawn.at(-1).smoke, false);
+  smoke.value = 'white';
+  smoke.onchange();
   // The only camera cannot be taken away.
   assert.equal(parts(lines[0]).at(-1).hidden, true);
 

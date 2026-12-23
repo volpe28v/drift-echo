@@ -229,7 +229,8 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
       pose.z + (carForwardZ * along + carForwardX * across) * carScale);
   }
   const hidden = view === 'road' || view === 'rear';
-  const dial = () => meter && hidden && paintReplayMeter(ctx, replayDialAt(course, time, carScale));
+  // The dial is for the road ahead. Looking back, the picture is left clear.
+  const dial = () => meter && view === 'road' && paintReplayMeter(ctx, replayDialAt(course, time, carScale));
   if (lights) car?.paintBeams(ctx, carPoint, { focal, near, reach, hidden });
   garage?.paintRoom(ctx, flown);
 
@@ -584,7 +585,7 @@ function paintCockpit(ctx, carPoint, focal, scale, course, time) {
     });
   }
   gauge(-.061,'DRIFT',slip,90);
-  gauge(-.021,'STEER',Math.abs(steering)/replayRadians,42);
+  gauge(-.021,'STEER',Math.abs(steering)/replayRadians,60);
 
   instrument(.104,.226,axis,()=>{
     ctx.fillStyle='#f5f9ff';
@@ -605,8 +606,8 @@ function paintCockpit(ctx, carPoint, focal, scale, course, time) {
     ctx.fillText('DRIFT  /  ECHO',0,10);
   });
   // Turn the rim and its centre stripe with the estimated front axle angle.
-  // Visual steering ratio only. Full countersteer (42°) turns the rim 231°.
-  const steer = steering * 5.5;
+  // The ratio of a drift car's quick rack. Full countersteer (60°) turns the rim 480°, a turn and a third.
+  const steer = steering * 8;
   function wheel(x,y,depth=0) {
     const u=x*Math.cos(steer)+y*Math.sin(steer), v=y*Math.cos(steer)-x*Math.sin(steer);
     return [.078+v*.25+depth,.21+v,axis+u];

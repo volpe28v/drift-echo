@@ -61,7 +61,8 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
     }
   });
   const tabs = node('div', controls, 'shiftRow shiftTabs');
-  const kinds = { shift: 'shiftKindShift', solid: 'shiftKindSolid' };
+  // 3D alone comes first and is the kind a studio opens on.
+  const kinds = { solid: 'shiftKindSolid', shift: 'shiftKindShift' };
   for (const [name, key] of Object.entries(kinds)) {
     kinds[name] = button(tabs, '', key, () => {
       if (kind === name) return;
@@ -101,7 +102,11 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
   size.type = 'range'; size.min = 50; size.max = 150; size.step = 1;
   bindUiText(size, () => size.setAttribute('aria-label', uiText('replayCarSize')));
   const row = node('div', controls, 'shiftRow');
-  const smoke = button(row, '', 'shiftSmoke', () => { smoky = !smoky; refresh(); });
+  // The smoke of the tires: white, the dust of a rally, or none.
+  const smoke = node('select', row, 'shiftSmoke');
+  bindUiText(smoke, () => smoke.setAttribute('aria-label', uiText('smoke')));
+  for (const [name, key] of [['white', 'whiteSmoke'], ['dust', 'shiftSmokeRally'], ['none', 'shiftSmokeNone']]) node('option', smoke, '', key).value = name;
+  smoke.onchange = () => { smoky = smoke.value; refresh(); };
   button(row, '', 'shiftReset', () => { size.value = sizeInput.value; refresh(); });
   node('strong', controls, '', 'shiftCameras');
   // A line for each camera there can be. The ones not in use are kept out of sight.
@@ -143,7 +148,7 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
     else refresh();
   });
   node('p', controls, 'shiftHint', 'shiftCamerasHint');
-  let source, offset, comparing, smoky, frame, last, resume, kind = 'shift', making = false, cameras = ['orbit'];
+  let source, offset, comparing, smoky, frame, last, resume, kind = 'solid', making = false, cameras = ['orbit'];
   // While a movie is made the picture rests on its last frame, and nothing here can be changed.
   function busy(on) {
     making = on;
@@ -193,13 +198,13 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
   }
   const time = () => Math.max(0, Math.min(viewer.duration, video.currentTime - offset));
   // Between the footage, every camera keeps the floor the video filmed. Alone, the 3D is in the garage.
-  const options = () => ({ scale: Number(size.value)/100, smoke: smoky, compare: comparing && footage(),
+  const options = () => ({ scale: Number(size.value)/100, smoke: smoky !== 'none' && smoky, compare: comparing && footage(),
     cameras: [...cameras], footage: footage(), surroundings: footage() ? 'video' : undefined });
 
   function refresh() {
     if (root.hidden) return;
     compare.setAttribute('aria-pressed', String(Boolean(comparing)));
-    smoke.setAttribute('aria-pressed', String(Boolean(smoky)));
+    smoke.value = smoky;
     percent.textContent = size.value + '%';
     const at = time();
     seek.value = at;
@@ -265,7 +270,7 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
       if (url !== source) {
         source = url;
         size.value = sizeInput.value;
-        smoky = true;
+        smoky = 'white';
         cameras = ['orbit'];
       }
       offset = start;

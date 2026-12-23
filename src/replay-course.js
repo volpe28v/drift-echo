@@ -977,7 +977,8 @@ function replaySteerAt(course, time) {
   // Point the front wheels where the front axle is actually moving. In a slide this becomes countersteer.
   const axle = .3;
   const forward = vx * cos + vz * sin, sideways = vz * cos - vx * sin + turn * axle;
-  const limit = 42 * replayRadians;
+  // A drift car's front wheels turn about this far, with the knuckles made for it.
+  const limit = 60 * replayRadians;
   const angle = Math.atan2(sideways, Math.max(.05, forward));
   return Math.max(-limit, Math.min(limit, angle)) * Math.min(1, Math.hypot(vx, vz) / .6);
 }

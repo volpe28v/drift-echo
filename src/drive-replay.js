@@ -949,9 +949,11 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       const shift = solid ? replaySolidAt(course, time) : replayShiftAt(course, time);
       const pose = replayPoseAt(course, time);
       const scale = options.scale ?? Number(carSize.value) / 100;
+      // White smoke unless the dust of a rally is asked for. Each is worked out once, or is the garage's own.
+      const dust = options.smoke === 'dust', kind = dust ? 'dust' : 'white';
       const puffs = options.compare || options.smoke === false ? null :
-        (shiftSmoke ??= smoke && !smokeSettings?.dust ? smoke : createReplaySmoke(course, {
-          amount: smokeSettings?.amount || 1, startAngle: smokeSettings?.startAngle ?? 14, dust: false,
+        ((shiftSmoke ??= {})[kind] ??= smoke && Boolean(smokeSettings?.dust) === dust ? smoke : createReplaySmoke(course, {
+          amount: smokeSettings?.amount || 1, startAngle: smokeSettings?.startAngle ?? 14, dust,
         }));
       // One camera for each shot. "tour" is the drone's one take.
       const count = options.cameras?.length || 3, index = replayShiftShot(course, time, count, !solid);

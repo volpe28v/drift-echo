@@ -1705,7 +1705,8 @@ const uiStrings = {
   shiftMake: ["動画を作る", "Make it"],
   shiftCompare: ["実写と重ねる", "Overlay on footage"],
   shiftMatching: ["実写と3Dを重ねて表示中", "Original + 3D overlay"],
-  shiftSmoke: ["白煙", "Smoke"],
+  shiftSmokeRally: ["ラリー煙", "Rally dust"],
+  shiftSmokeNone: ["煙なし", "No smoke"],
   shiftReset: ["サイズを戻す", "Reset size"],
   shiftCameras: ["3Dカメラ", "3D cameras"],
   shiftOutside: ["外から撮影", "External cameras"],
@@ -9748,7 +9749,8 @@ function replaySteerAt(course, time) {
   // Point the front wheels where the front axle is actually moving. In a slide this becomes countersteer.
   const axle = .3;
   const forward = vx * cos + vz * sin, sideways = vz * cos - vx * sin + turn * axle;
-  const limit = 42 * replayRadians;
+  // A drift car's front wheels turn about this far, with the knuckles made for it.
+  const limit = 60 * replayRadians;
   const angle = Math.atan2(sideways, Math.max(.05, forward));
   return Math.max(-limit, Math.min(limit, angle)) * Math.min(1, Math.hypot(vx, vz) / .6);
 }
@@ -9816,7 +9818,8 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
     }
   });
   const tabs = node('div', controls, 'shiftRow shiftTabs');
-  const kinds = { shift: 'shiftKindShift', solid: 'shiftKindSolid' };
+  // 3D alone comes first and is the kind a studio opens on.
+  const kinds = { solid: 'shiftKindSolid', shift: 'shiftKindShift' };
   for (const [name, key] of Object.entries(kinds)) {
     kinds[name] = button(tabs, '', key, () => {
       if (kind === name) return;
@@ -9856,7 +9859,11 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
   size.type = 'range'; size.min = 50; size.max = 150; size.step = 1;
   bindUiText(size, () => size.setAttribute('aria-label', uiText('replayCarSize')));
   const row = node('div', controls, 'shiftRow');
-  const smoke = button(row, '', 'shiftSmoke', () => { smoky = !smoky; refresh(); });
+  // The smoke of the tires: white, the dust of a rally, or none.
+  const smoke = node('select', row, 'shiftSmoke');
+  bindUiText(smoke, () => smoke.setAttribute('aria-label', uiText('smoke')));
+  for (const [name, key] of [['white', 'whiteSmoke'], ['dust', 'shiftSmokeRally'], ['none', 'shiftSmokeNone']]) node('option', smoke, '', key).value = name;
+  smoke.onchange = () => { smoky = smoke.value; refresh(); };
   button(row, '', 'shiftReset', () => { size.value = sizeInput.value; refresh(); });
   node('strong', controls, '', 'shiftCameras');
   // A line for each camera there can be. The ones not in use are kept out of sight.
@@ -9898,7 +9905,7 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
     else refresh();
   });
   node('p', controls, 'shiftHint', 'shiftCamerasHint');
-  let source, offset, comparing, smoky, frame, last, resume, kind = 'shift', making = false, cameras = ['orbit'];
+  let source, offset, comparing, smoky, frame, last, resume, kind = 'solid', making = false, cameras = ['orbit'];
   // While a movie is made the picture rests on its last frame, and nothing here can be changed.
   function busy(on) {
     making = on;
@@ -9948,13 +9955,13 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
   }
   const time = () => Math.max(0, Math.min(viewer.duration, video.currentTime - offset));
   // Between the footage, every camera keeps the floor the video filmed. Alone, the 3D is in the garage.
-  const options = () => ({ scale: Number(size.value)/100, smoke: smoky, compare: comparing && footage(),
+  const options = () => ({ scale: Number(size.value)/100, smoke: smoky !== 'none' && smoky, compare: comparing && footage(),
     cameras: [...cameras], footage: footage(), surroundings: footage() ? 'video' : undefined });
 
   function refresh() {
     if (root.hidden) return;
     compare.setAttribute('aria-pressed', String(Boolean(comparing)));
-    smoke.setAttribute('aria-pressed', String(Boolean(smoky)));
+    smoke.value = smoky;
     percent.textContent = size.value + '%';
     const at = time();
     seek.value = at;
@@ -10020,7 +10027,7 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
       if (url !== source) {
         source = url;
         size.value = sizeInput.value;
-        smoky = true;
+        smoky = 'white';
         cameras = ['orbit'];
       }
       offset = start;
@@ -10524,7 +10531,8 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
       pose.z + (carForwardZ * along + carForwardX * across) * carScale);
   }
   const hidden = view === 'road' || view === 'rear';
-  const dial = () => meter && hidden && paintReplayMeter(ctx, replayDialAt(course, time, carScale));
+  // The dial is for the road ahead. Looking back, the picture is left clear.
+  const dial = () => meter && view === 'road' && paintReplayMeter(ctx, replayDialAt(course, time, carScale));
   if (lights) car?.paintBeams(ctx, carPoint, { focal, near, reach, hidden });
   garage?.paintRoom(ctx, flown);
 
@@ -10879,7 +10887,7 @@ function paintCockpit(ctx, carPoint, focal, scale, course, time) {
     });
   }
   gauge(-.061,'DRIFT',slip,90);
-  gauge(-.021,'STEER',Math.abs(steering)/replayRadians,42);
+  gauge(-.021,'STEER',Math.abs(steering)/replayRadians,60);
 
   instrument(.104,.226,axis,()=>{
     ctx.fillStyle='#f5f9ff';
@@ -10900,8 +10908,8 @@ function paintCockpit(ctx, carPoint, focal, scale, course, time) {
     ctx.fillText('DRIFT  /  ECHO',0,10);
   });
   // Turn the rim and its centre stripe with the estimated front axle angle.
-  // Visual steering ratio only. Full countersteer (42°) turns the rim 231°.
-  const steer = steering * 5.5;
+  // The ratio of a drift car's quick rack. Full countersteer (60°) turns the rim 480°, a turn and a third.
+  const steer = steering * 8;
   function wheel(x,y,depth=0) {
     const u=x*Math.cos(steer)+y*Math.sin(steer), v=y*Math.cos(steer)-x*Math.sin(steer);
     return [.078+v*.25+depth,.21+v,axis+u];
@@ -12029,9 +12037,11 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       const shift = solid ? replaySolidAt(course, time) : replayShiftAt(course, time);
       const pose = replayPoseAt(course, time);
       const scale = options.scale ?? Number(carSize.value) / 100;
+      // White smoke unless the dust of a rally is asked for. Each is worked out once, or is the garage's own.
+      const dust = options.smoke === 'dust', kind = dust ? 'dust' : 'white';
       const puffs = options.compare || options.smoke === false ? null :
-        (shiftSmoke ??= smoke && !smokeSettings?.dust ? smoke : createReplaySmoke(course, {
-          amount: smokeSettings?.amount || 1, startAngle: smokeSettings?.startAngle ?? 14, dust: false,
+        ((shiftSmoke ??= {})[kind] ??= smoke && Boolean(smokeSettings?.dust) === dust ? smoke : createReplaySmoke(course, {
+          amount: smokeSettings?.amount || 1, startAngle: smokeSettings?.startAngle ?? 14, dust,
         }));
       // One camera for each shot. "tour" is the drone's one take.
       const count = options.cameras?.length || 3, index = replayShiftShot(course, time, count, !solid);
