@@ -25,21 +25,28 @@ function replayPlacesNear(room, x, z, reach) {
 }
 
 // A drone hangs over the car and is turned around it. `chase` from 0 to 1 brings it down behind the car,
-// to look along the way the car travels.
-function replayDroneAt(course, time, room, { yaw, pitch, distance, chase }) {
+// to look along the way the car travels. `rise` from 0 to 1 is its take-off `from` where it stood on the floor:
+// up first and then out to its place, with its eye on the car all the way. Run back to 0, it comes in and lands.
+function replayDroneAt(course, time, room, { yaw, pitch, distance, chase, rise = 1, from = null }) {
   const subject = replaySubjectAt(course, time, .3, .3), flat = distance * Math.cos(pitch);
   const [x, z] = keepInReplayRoom(room, subject.x - Math.cos(yaw) * flat, subject.z - Math.sin(yaw) * flat);
-  const free = aimReplayCamera([x, .17 + distance * Math.sin(pitch), z], [subject.x, .17, subject.z], .78);
-  if (!(chase > 0)) return free;
-  const pose = replayPoseAt(course, time), follow = replayFollowAt(course, time);
-  const earlier = replayPoseAt(course, time - .15);
-  const anchor = pose.gap || earlier.gap || Math.hypot(pose.x - earlier.x, pose.z - earlier.z) > 1.5 ? pose : earlier;
-  const back = 2.45 + Math.hypot(pose.x - anchor.x, pose.z - anchor.z);
-  const behind = { eye: [pose.x - Math.cos(follow) * back, 1.16, pose.z - Math.sin(follow) * back], yaw: follow, pitch: .33,
-    tilt: -(pose.roll ?? 0) * .2, lens: .77 };
-  const ease = chase * chase * (3 - 2 * chase), mix = (a, b) => a + (b - a) * ease;
-  return { eye: free.eye.map((value, i) => mix(value, behind.eye[i])), yaw: mixReplayAngle(free.yaw, behind.yaw, ease),
-    pitch: mix(free.pitch, behind.pitch), tilt: behind.tilt * ease, lens: mix(free.lens, behind.lens) };
+  let flying = aimReplayCamera([x, .17 + distance * Math.sin(pitch), z], [subject.x, .17, subject.z], .78);
+  if (chase > 0) {
+    const pose = replayPoseAt(course, time), follow = replayFollowAt(course, time);
+    const earlier = replayPoseAt(course, time - .15);
+    const anchor = pose.gap || earlier.gap || Math.hypot(pose.x - earlier.x, pose.z - earlier.z) > 1.5 ? pose : earlier;
+    const back = 2.45 + Math.hypot(pose.x - anchor.x, pose.z - anchor.z);
+    const behind = { eye: [pose.x - Math.cos(follow) * back, 1.16, pose.z - Math.sin(follow) * back], yaw: follow, pitch: .33,
+      tilt: -(pose.roll ?? 0) * .2, lens: .77 };
+    const ease = chase * chase * (3 - 2 * chase), mix = (a, b) => a + (b - a) * ease;
+    flying = { eye: flying.eye.map((value, i) => mix(value, behind.eye[i])), yaw: mixReplayAngle(flying.yaw, behind.yaw, ease),
+      pitch: mix(flying.pitch, behind.pitch), tilt: behind.tilt * ease, lens: mix(flying.lens, behind.lens) };
+  }
+  if (!(rise < 1 && from)) return flying;
+  // It leaves the floor gently, and is well up before it sets out.
+  const smooth = t => t * t * (3 - 2 * t), up = smooth(Math.min(1, rise * 1.35)), out = smooth(Math.max(0, (rise - .2) / .8)), low = .3;
+  return aimReplayCamera([from[0] + (flying.eye[0] - from[0]) * out, low + (flying.eye[1] - low) * up,
+    from[2] + (flying.eye[2] - from[2]) * out], [subject.x, .17, subject.z], .78);
 }
 
 function keepInReplayRoom(room, x, z, margin = .7) {

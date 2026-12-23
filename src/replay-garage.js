@@ -977,9 +977,10 @@ function createReplayGarage(course, kind, antialias = true) {
     const [aheadX, , aheadZ] = turn([0, 0, 1]),
       facing = Math.atan2(aheadZ, aheadX);
     // The pit mat lies at the side of the course, where a car is set down. It is flat, so the first look at the car is clear.
-    const benchX = x - .75, benchDepth = 6.8;
-    // The drone waits behind the mat, nearer the sofa.
-    const droneAt = [x + .08, 5.5], monitorScale = K * .5;
+    // The filmed floor reaches out from the course, so the mat keeps a little short of it.
+    const benchX = x - .75, benchDepth = 6.2;
+    // The drone waits at the mat's side.
+    const droneAt = [x + .95, 6.2], monitorScale = K * .5;
     const [standX, standZ] = floorAt(x + 1.6, 7.35),
       [rugX, rugZ] = floorAt(x + 1.6, 4.9),
       [parkX, parkZ] = floorAt(x + 3.12, 6.9),
@@ -988,7 +989,7 @@ function createReplayGarage(course, kind, antialias = true) {
       [viewerX, viewerZ] = floorAt(x + 3.12, 5.73);
     const [bx,bz] = floorAt(benchX, benchDepth);
     // Flush with the floor, just above the rug. The same corners define the touch area.
-    const mw=1.12, md=.74, matY=.034;
+    const mw=.8, md=.53, matY=.034;
     const corners=[[benchX-mw,benchDepth+md],[benchX+mw,benchDepth+md],
       [benchX+mw,benchDepth-md],[benchX-mw,benchDepth-md]];
     const uv=art.setupMat;
@@ -1025,15 +1026,15 @@ function createReplayGarage(course, kind, antialias = true) {
       const sofa = place,
         tilted = Math.atan2(sofa.s, sofa.c) - 2.18;
       at(screenX, screenZ, tilted, monitorScale);
+      // The way its screen faces, for the eye that comes up to it.
+      places.monitor.facing = [Math.sin(tilted), -Math.cos(tilted)];
       shadow(0, 0, 3.4, 1.2, .7);
       box(0, .06, 0, 1.7, .12, .8, '#17191b', { gloss: .3 });
       box(0, .55, .08, .2, .9, .12, '#17191b', { gloss: .3 });
       box(0, 2, 0, 3.5, 2.05, .12, '#101214', { gloss: .5 });
-      box(0, 2, -.066, 3.3, 1.85, .01, [.2, .3, .36], { gloss: -1 });
-      // The picture on it: a strip of light floor with a car, as a broadcast frames it.
-      box(0, 1.62, -.074, 3.3, .55, .01, [.42, .38, .3], { gloss: -1 });
-      box(.3, 1.98, -.08, .7, .26, .01, [.75, .2, .12], { gloss: -1 });
-      box(-1.25, 2.72, -.08, .5, .14, .01, [.9, .2, .15], { gloss: -1 });
+      // Its glass shows the broadcast: a picture of its own, which is painted again as the drive goes on.
+      quad('screen', [1.65, 2.925, -.085], [-1.65, 2.925, -.085], [-1.65, 1.075, -.085], [1.65, 1.075, -.085], [0, 0, -1],
+        [0, 0, 1, 1], [1, 1, 1], -1);
       place = sofa;
     }
     const s = L * .32;
@@ -1423,6 +1424,12 @@ function createReplayGarage(course, kind, antialias = true) {
   quad('floor', [X0, 0, Z0], [X1, 0, Z0], [X1, 0, Z1], [X0, 0, Z1], [0, 1, 0], [X0 / 9, Z0 / 9, X1 / 9, Z1 / 9]);
   quad('light', [X0, 0, Z0], [X1, 0, Z0], [X1, 0, Z1], [X0, 0, Z1], [0, 1, 0], [0, 0, 1, 1]);
   pictures.light = floorLight;
+  // Until a broadcast is shown, the screen is on and waits.
+  // Its size is not a power of two, so that it is shown as it is, with no smaller copies to make at each new picture.
+  pictures.screen = garagePicture(240, 135, c => {
+    c.fillStyle = '#1b2a33';
+    c.fillRect(0, 0, 240, 135);
+  });
   // Positions and picture coordinates stay exact, while normals and colors fit in a byte each.
   const stride = 28,
     values = 12;
@@ -1577,8 +1584,14 @@ function createReplayGarage(course, kind, antialias = true) {
       gl.depthMask(false);
       draw('shadow', 2);
       gl.depthMask(true);
-      for (const name of ['pine', 'concrete', 'ceil', 'oak', 'plain', 'art']) draw(name, 0, flown && name === 'plain' ? droneRange : null);
+      for (const name of ['pine', 'concrete', 'ceil', 'oak', 'plain', 'art', 'screen']) draw(name, 0, flown && name === 'plain' ? droneRange : null);
       ctx.drawImage(canvas, 0, 0);
+    },
+    // Puts a new picture on the monitor's glass. It is as large as the first one.
+    showOnScreen(picture) {
+      if (!parts.screen || gl.isContextLost()) return;
+      gl.bindTexture(gl.TEXTURE_2D, parts.screen.texture);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, picture);
     },
     dispose: release,
   };

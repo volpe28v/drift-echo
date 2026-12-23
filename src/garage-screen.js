@@ -113,8 +113,7 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   for (const [name, key] of Object.entries(places)) {
     button(grid, '', key, () => {
       show(null);
-      if (name === 'bench') openPit();
-      else if (pages[name]) show(name);
+      if (pages[name] && name !== 'bench') show(name);
       else viewer.act(name);
     }).dataset.place = name;
   }
@@ -378,21 +377,27 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
 
   // Time: where the drive is, and how fast it runs.
   node('strong', pages.time, '', 'garageTime');
-  pages.time.append(panel.querySelector('.driveReplayTransport'));
-  for (const rate of [.25, .5, 1, 2]) {
-    const speed = button(pages.time, '', null, () => {
+  // Filling the window, the time is in its tray. In the page it lies under the picture, always at hand.
+  const timeBox = node('div', pages.time, 'gClock');
+  timeBox.append(panel.querySelector('.driveReplayTransport'));
+  const speeds = [.25, .5, 1, 2].map(rate => {
+    const speed = button(timeBox, '', null, () => {
       clock.playbackRate = rate;
       updateRate();
     });
     speed.textContent = `${rate}×`;
     speed.dataset.rate = rate;
-  }
+    return speed;
+  });
   function updateRate() {
-    for (const speed of pages.time.querySelectorAll('[data-rate]')) {
-      speed.setAttribute('aria-pressed', Number(speed.dataset.rate) === clock.playbackRate);
-    }
+    for (const speed of speeds) speed.setAttribute('aria-pressed', Number(speed.dataset.rate) === clock.playbackRate);
   }
   updateRate();
+  function layTime() {
+    (fullscreen.open ? pages.time : find('garageClock')).append(timeBox);
+  }
+  fullscreen.changed = layTime;
+  layTime();
 
   // The few buttons that float over the picture.
   const back = button(stage, 'gFloat gBack', 'garageExit', () => active ? show(null) : viewer.act('back'));
@@ -404,9 +409,11 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   });
   focusCar.hidden = true;
   const seat = button(stage, 'gFloat gSeat', 'garageSeat', () => viewer.act('next'));
+  // The button that fills the window is above the picture in the page, and over it once the window is filled.
   const full = find('replayFull');
   full.className = 'gFloat gFull';
   stage.append(full);
+  find('garageFull').onclick = () => full.click();
   find('garageLeave').onclick = leave;
   const tip = node('div', stage, 'gTip', 'garageHelp');
 

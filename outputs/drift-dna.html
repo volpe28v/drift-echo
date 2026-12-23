@@ -578,10 +578,18 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 #sourceView:has(#driveReplay[open]) #editorActions > :not(#driveReplay),
 #driveReplay[open] > summary { display: none; }
 #driveReplay[open] { flex: 1 1 100%; margin: 0; padding: 0; }
-.garageBar { margin-bottom: 10px; }
+.garageBar { margin-bottom: 10px; display:flex; justify-content:space-between; gap:10px; }
+/* In the page the picture keeps few buttons: the way out, the window button and the time are around it. */
+#replayStage:not(.replayFull) :is(.gBack, .gFull, .gTime) { display:none; }
+.garageClock .gClock { display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:6px; margin-top:10px; }
+.garageClock .driveReplayTransport { flex:1 1 100%; margin:0; grid-template-columns:auto minmax(0,1fr) 5ch; color:#e5e6e8; }
+.garageClock .driveReplayTransport input { accent-color:#ffca76; }
+#driveReplay[open] .garageClock button { min-height:36px; padding:0 12px; }
+#driveReplay[open] .garageClock .gClock > button { min-height:30px; padding:0 10px; font-size:12px; }
+#driveReplay[open] .garageClock button[aria-pressed=true]:is(*, :not(:disabled):hover) { background:#ffca76; color:#181916; border-color:#ffca76; }
 .garageDock { margin-top: 12px; }
 /* Nothing drives yet while the car is chosen, so there is nothing to make a movie of. */
-#driveReplay:has(.choosingCar) .garageDock { display: none; }
+#driveReplay:has(.choosingCar) :is(.garageDock, .garageClock, #garageFull) { display: none; }
 .garageDock .replaySaving { flex-direction: row; margin-top: 0; }
 .garageDock .replaySaving button { flex: 1 1 220px; }
 .replaySaving .status { flex: 1 1 100%; }
@@ -709,7 +717,8 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 .gBack{left:max(14px,env(safe-area-inset-left))}
 .gMap::before { content: ""; position: absolute; inset: -14px -18px; }
 .gFull { left: max(14px,env(safe-area-inset-left)); bottom: max(14px,env(safe-area-inset-bottom)); }
-.gFocusCar { left: 50%; transform: translateX(-50%); bottom: max(14px,env(safe-area-inset-bottom)); }
+/* Above the word on the picture that says what a tap would do. */
+.gFocusCar { left: 50%; transform: translateX(-50%); bottom: calc(max(14px,env(safe-area-inset-bottom)) + 52px); }
 .gMap,.gTime{right:max(14px,env(safe-area-inset-right))}
 .gTime{bottom:max(14px,env(safe-area-inset-bottom))}
 .gSeat{left:50%;transform:translateX(-50%)}
@@ -770,13 +779,13 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
   color:var(--ink);
 }
 
-#driveReplay[open] :is(.garageBar, .garageDock) button {
+#driveReplay[open] :is(.garageBar, .garageDock, .garageClock) button {
   border-color:#ffffff40; background:#ffffff0d; color:#f7f5ee;
 }
-#driveReplay[open] :is(.garageBar, .garageDock) button:not(:disabled):hover { border-color:#ffc274; background:#ffc27414; }
+#driveReplay[open] :is(.garageBar, .garageDock, .garageClock) button:not(:disabled):hover { border-color:#ffc274; background:#ffc27414; }
 #driveReplay[open] .garageDock #replayShift { border-color:#ffbf68; background:#ffbf68; color:#161919; font-weight:750; }
 #driveReplay[open] .garageDock #replayShift:not(:disabled):hover { background:#ffcf82; }
-#driveReplay[open] :is(.garageBar, .garageDock) button:disabled { opacity:.48; }
+#driveReplay[open] :is(.garageBar, .garageDock, .garageClock) button:disabled { opacity:.48; }
 
 /* Garage entry, before the replay clock starts. */
 #replayStage.choosingCar > :not(.garageSetup) { visibility: hidden; }
@@ -932,7 +941,7 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
 /* In the page the editor takes the garage's place, and is as tall as it needs: nothing has to fill the window. */
 .replayStage:not(.replayFull):has(.shiftEditor:not([hidden])) { aspect-ratio:auto; min-height:0; max-height:none; overflow:visible; background:none; }
 .replayStage:not(.replayFull):has(.shiftEditor:not([hidden])) > :not(.shiftEditor),
-#driveReplay:has(.replayStage:not(.replayFull) .shiftEditor:not([hidden])) :is(.garageDock, .garageBar) { display:none; }
+#driveReplay:has(.replayStage:not(.replayFull) .shiftEditor:not([hidden])) :is(.garageDock, .garageBar, .garageClock) { display:none; }
 #replayStage:not(.replayFull) .shiftEditor:not([hidden]) { position:relative; inset:auto; grid-template-rows:auto auto; padding:0; border-radius:10px; }
 #replayStage:not(.replayFull) .shiftScreen { aspect-ratio:var(--shape, 16/9); max-height:calc(100vh - 190px); max-height:calc(100dvh - 190px); border-radius:10px 0 0 0; }
 #replayStage:not(.replayFull) .shiftControls { border-radius:0 10px 10px 0; }
@@ -1138,7 +1147,7 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
   </summary>
   <audio id="replayClock" preload="auto"></audio>
   <div class="driveReplayBody">
-    <div class="garageBar"><button id="garageLeave" type="button" data-i18n="garageLeave">← 完成動画に戻る</button></div>
+    <div class="garageBar"><button id="garageLeave" type="button" data-i18n="garageLeave">← 完成動画に戻る</button><button id="garageFull" type="button" data-i18n="replayFull">全画面</button></div>
     <div class="row driveReplayViews" role="group" aria-label="カメラ視点" data-i18n-aria-label="replayViews">
       <button id="replayDrone" type="button" aria-pressed="false" data-i18n="replayDrone">ドローン</button>
       <button id="replayOnboard" type="button" aria-pressed="false" data-i18n="replayOnboard">車載</button>
@@ -1186,6 +1195,7 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
       <span id="replayRealColorStatus" role="status"></span>
     </div>
     <div class="replayCarLook"><label class="replayCarType"><span data-i18n="replayBackdrop">背景</span><select id="replayBackdrop"><option value="loft" selected data-i18n="replayGarageLoft">コンクリートのガレージ（暖色）</option><option value="mono" data-i18n="replayGarageMono">コンクリートのガレージ（黒）</option><option value="day" data-i18n="replayGarageDay">コンクリートのガレージ（朝）</option><option value="wood" data-i18n="replayGarageWood">木造のガレージ</option><option value="video" data-i18n="replayBackdropVideo">動画の色</option></select></label></div>
+    <div id="garageClock" class="garageClock"></div>
     <div id="replayDock" class="garageDock">
     <div class="row replaySaving">
       <button id="replayShift" type="button" data-i18n="replayShift">動画を作る</button>
@@ -7905,9 +7915,10 @@ function createReplayGarage(course, kind, antialias = true) {
     const [aheadX, , aheadZ] = turn([0, 0, 1]),
       facing = Math.atan2(aheadZ, aheadX);
     // The pit mat lies at the side of the course, where a car is set down. It is flat, so the first look at the car is clear.
-    const benchX = x - .75, benchDepth = 6.8;
-    // The drone waits behind the mat, nearer the sofa.
-    const droneAt = [x + .08, 5.5], monitorScale = K * .5;
+    // The filmed floor reaches out from the course, so the mat keeps a little short of it.
+    const benchX = x - .75, benchDepth = 6.2;
+    // The drone waits at the mat's side.
+    const droneAt = [x + .95, 6.2], monitorScale = K * .5;
     const [standX, standZ] = floorAt(x + 1.6, 7.35),
       [rugX, rugZ] = floorAt(x + 1.6, 4.9),
       [parkX, parkZ] = floorAt(x + 3.12, 6.9),
@@ -7916,7 +7927,7 @@ function createReplayGarage(course, kind, antialias = true) {
       [viewerX, viewerZ] = floorAt(x + 3.12, 5.73);
     const [bx,bz] = floorAt(benchX, benchDepth);
     // Flush with the floor, just above the rug. The same corners define the touch area.
-    const mw=1.12, md=.74, matY=.034;
+    const mw=.8, md=.53, matY=.034;
     const corners=[[benchX-mw,benchDepth+md],[benchX+mw,benchDepth+md],
       [benchX+mw,benchDepth-md],[benchX-mw,benchDepth-md]];
     const uv=art.setupMat;
@@ -7953,15 +7964,15 @@ function createReplayGarage(course, kind, antialias = true) {
       const sofa = place,
         tilted = Math.atan2(sofa.s, sofa.c) - 2.18;
       at(screenX, screenZ, tilted, monitorScale);
+      // The way its screen faces, for the eye that comes up to it.
+      places.monitor.facing = [Math.sin(tilted), -Math.cos(tilted)];
       shadow(0, 0, 3.4, 1.2, .7);
       box(0, .06, 0, 1.7, .12, .8, '#17191b', { gloss: .3 });
       box(0, .55, .08, .2, .9, .12, '#17191b', { gloss: .3 });
       box(0, 2, 0, 3.5, 2.05, .12, '#101214', { gloss: .5 });
-      box(0, 2, -.066, 3.3, 1.85, .01, [.2, .3, .36], { gloss: -1 });
-      // The picture on it: a strip of light floor with a car, as a broadcast frames it.
-      box(0, 1.62, -.074, 3.3, .55, .01, [.42, .38, .3], { gloss: -1 });
-      box(.3, 1.98, -.08, .7, .26, .01, [.75, .2, .12], { gloss: -1 });
-      box(-1.25, 2.72, -.08, .5, .14, .01, [.9, .2, .15], { gloss: -1 });
+      // Its glass shows the broadcast: a picture of its own, which is painted again as the drive goes on.
+      quad('screen', [1.65, 2.925, -.085], [-1.65, 2.925, -.085], [-1.65, 1.075, -.085], [1.65, 1.075, -.085], [0, 0, -1],
+        [0, 0, 1, 1], [1, 1, 1], -1);
       place = sofa;
     }
     const s = L * .32;
@@ -8351,6 +8362,12 @@ function createReplayGarage(course, kind, antialias = true) {
   quad('floor', [X0, 0, Z0], [X1, 0, Z0], [X1, 0, Z1], [X0, 0, Z1], [0, 1, 0], [X0 / 9, Z0 / 9, X1 / 9, Z1 / 9]);
   quad('light', [X0, 0, Z0], [X1, 0, Z0], [X1, 0, Z1], [X0, 0, Z1], [0, 1, 0], [0, 0, 1, 1]);
   pictures.light = floorLight;
+  // Until a broadcast is shown, the screen is on and waits.
+  // Its size is not a power of two, so that it is shown as it is, with no smaller copies to make at each new picture.
+  pictures.screen = garagePicture(240, 135, c => {
+    c.fillStyle = '#1b2a33';
+    c.fillRect(0, 0, 240, 135);
+  });
   // Positions and picture coordinates stay exact, while normals and colors fit in a byte each.
   const stride = 28,
     values = 12;
@@ -8505,8 +8522,14 @@ function createReplayGarage(course, kind, antialias = true) {
       gl.depthMask(false);
       draw('shadow', 2);
       gl.depthMask(true);
-      for (const name of ['pine', 'concrete', 'ceil', 'oak', 'plain', 'art']) draw(name, 0, flown && name === 'plain' ? droneRange : null);
+      for (const name of ['pine', 'concrete', 'ceil', 'oak', 'plain', 'art', 'screen']) draw(name, 0, flown && name === 'plain' ? droneRange : null);
       ctx.drawImage(canvas, 0, 0);
+    },
+    // Puts a new picture on the monitor's glass. It is as large as the first one.
+    showOnScreen(picture) {
+      if (!parts.screen || gl.isContextLost()) return;
+      gl.bindTexture(gl.TEXTURE_2D, parts.screen.texture);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, picture);
     },
     dispose: release,
   };
@@ -8611,21 +8634,28 @@ function replayPlacesNear(room, x, z, reach) {
 }
 
 // A drone hangs over the car and is turned around it. `chase` from 0 to 1 brings it down behind the car,
-// to look along the way the car travels.
-function replayDroneAt(course, time, room, { yaw, pitch, distance, chase }) {
+// to look along the way the car travels. `rise` from 0 to 1 is its take-off `from` where it stood on the floor:
+// up first and then out to its place, with its eye on the car all the way. Run back to 0, it comes in and lands.
+function replayDroneAt(course, time, room, { yaw, pitch, distance, chase, rise = 1, from = null }) {
   const subject = replaySubjectAt(course, time, .3, .3), flat = distance * Math.cos(pitch);
   const [x, z] = keepInReplayRoom(room, subject.x - Math.cos(yaw) * flat, subject.z - Math.sin(yaw) * flat);
-  const free = aimReplayCamera([x, .17 + distance * Math.sin(pitch), z], [subject.x, .17, subject.z], .78);
-  if (!(chase > 0)) return free;
-  const pose = replayPoseAt(course, time), follow = replayFollowAt(course, time);
-  const earlier = replayPoseAt(course, time - .15);
-  const anchor = pose.gap || earlier.gap || Math.hypot(pose.x - earlier.x, pose.z - earlier.z) > 1.5 ? pose : earlier;
-  const back = 2.45 + Math.hypot(pose.x - anchor.x, pose.z - anchor.z);
-  const behind = { eye: [pose.x - Math.cos(follow) * back, 1.16, pose.z - Math.sin(follow) * back], yaw: follow, pitch: .33,
-    tilt: -(pose.roll ?? 0) * .2, lens: .77 };
-  const ease = chase * chase * (3 - 2 * chase), mix = (a, b) => a + (b - a) * ease;
-  return { eye: free.eye.map((value, i) => mix(value, behind.eye[i])), yaw: mixReplayAngle(free.yaw, behind.yaw, ease),
-    pitch: mix(free.pitch, behind.pitch), tilt: behind.tilt * ease, lens: mix(free.lens, behind.lens) };
+  let flying = aimReplayCamera([x, .17 + distance * Math.sin(pitch), z], [subject.x, .17, subject.z], .78);
+  if (chase > 0) {
+    const pose = replayPoseAt(course, time), follow = replayFollowAt(course, time);
+    const earlier = replayPoseAt(course, time - .15);
+    const anchor = pose.gap || earlier.gap || Math.hypot(pose.x - earlier.x, pose.z - earlier.z) > 1.5 ? pose : earlier;
+    const back = 2.45 + Math.hypot(pose.x - anchor.x, pose.z - anchor.z);
+    const behind = { eye: [pose.x - Math.cos(follow) * back, 1.16, pose.z - Math.sin(follow) * back], yaw: follow, pitch: .33,
+      tilt: -(pose.roll ?? 0) * .2, lens: .77 };
+    const ease = chase * chase * (3 - 2 * chase), mix = (a, b) => a + (b - a) * ease;
+    flying = { eye: flying.eye.map((value, i) => mix(value, behind.eye[i])), yaw: mixReplayAngle(flying.yaw, behind.yaw, ease),
+      pitch: mix(flying.pitch, behind.pitch), tilt: behind.tilt * ease, lens: mix(flying.lens, behind.lens) };
+  }
+  if (!(rise < 1 && from)) return flying;
+  // It leaves the floor gently, and is well up before it sets out.
+  const smooth = t => t * t * (3 - 2 * t), up = smooth(Math.min(1, rise * 1.35)), out = smooth(Math.max(0, (rise - .2) / .8)), low = .3;
+  return aimReplayCamera([from[0] + (flying.eye[0] - from[0]) * out, low + (flying.eye[1] - low) * up,
+    from[2] + (flying.eye[2] - from[2]) * out], [subject.x, .17, subject.z], .78);
 }
 
 function keepInReplayRoom(room, x, z, margin = .7) {
@@ -10385,6 +10415,9 @@ const replayMounts = {
   rear: { along: -.40, up: .30, across: 0, pitch: .13, lens: .61, back: true },
 };
 
+// The seats of the car that chases, after the driver's own, and the camera of the car ahead that each is like.
+const replayChaserSeats = { tandemRoad: 'road', tandemWheel: 'wheel', tandemRear: 'rear' };
+
 // Follow the direction of travel rather than the nose, so a drifting car shows its angle.
 // The camera swings round a beat late, but only by a limited angle so a fast spin cannot leave it behind.
 function replayFollowAt(course, time) {
@@ -10455,6 +10488,16 @@ function replayCameraAt(course, time, view, orbit, carScale, look, width, height
     return { ...aimedReplayCamera(pose, eyeX, up * carScale, eyeZ, rider.heading + glance, pitch + (look ? look.pitch : 0),
       -(rider.roll ?? 0), lens * Math.max(width, height * 1.1)), rider };
   }
+  const riderMount = replayChaserSeats[view];
+  if (riderMount) {
+    // The same cameras as on the car ahead, fixed to the one that chases it.
+    const rider = replayChaserAt(course, time, carScale), mount = replayMounts[riderMount], heading = rider.heading;
+    const along = mount.along * carScale, aside = mount.across * carScale;
+    const yaw = heading + (mount.back ? Math.PI : mount.turn ?? 0) + (look ? look.yaw : 0);
+    return { ...aimedReplayCamera(pose, rider.x + Math.cos(heading) * along - Math.sin(heading) * aside, mount.up * carScale,
+      rider.z + Math.sin(heading) * along + Math.cos(heading) * aside, yaw, mount.pitch + (look ? look.pitch : 0),
+      -(rider.roll ?? 0) * (replayViewLean[riderMount] ?? 0), mount.lens * Math.max(width, height * 1.1)), rider, riderMount };
+  }
   if (view === 'placed') {
     const { eye: [x, y, z], yaw, pitch, tilt, lens } = orbit;
     return aimedReplayCamera(pose, x, y, z, yaw, pitch, tilt, lens * Math.max(width, height * 1.1));
@@ -10507,7 +10550,7 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
   const { width, height } = ctx.canvas;
   const near = .12, reach = 34;
   const cameraAt = moment => shift ? replayShiftCamera(course, moment, width, height, shift, carScale) : replayCameraAt(course, moment, view, orbit, carScale, look, width, height);
-  const { camera, pose, eyeX, eyeHeight, eyeZ, yaw, tilt, tiltCos, tiltSin, pitch, focal, rider } = cameraAt(time);
+  const { camera, pose, eyeX, eyeHeight, eyeZ, yaw, tilt, tiltCos, tiltSin, pitch, focal, rider, riderMount } = cameraAt(time);
   // The car that chases: the one the view rides in, or a second car to watch from outside.
   const chaser = rider ?? (chased ? replayChaserAt(course, time, carScale) : parked ? { ...parked, at: course.points[0].t, still: true } : null);
 
@@ -10599,7 +10642,7 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
   }
   const hidden = view === 'road' || view === 'rear';
   // The dial is for the road ahead. Looking back, the picture is left clear.
-  const dial = () => meter && view === 'road' && paintReplayMeter(ctx, replayDialAt(course, time, carScale));
+  const dial = () => meter && view === 'road' && paintReplayMeter(ctx, replayDialAt(course, time, carScale), meter === true ? 0 : meter);
   if (lights) car?.paintBeams(ctx, carPoint, { focal, near, reach, hidden });
   garage?.paintRoom(ctx, flown);
 
@@ -10616,7 +10659,7 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
     return car?.paint(ctx, ([along, y, across]) => camera(chaser.x + (cos * along - sin * across * breadthScale) * carScale, y * carScale,
       chaser.z + (sin * along + cos * across * breadthScale) * carScale), {
       focal, near, reach, heading: chaser.heading, paint: replayChaserPaint, steer: chaser.still ? 0 : replaySteerAt(course, chaser.at),
-      distance: (chaser.distance ?? 0) / carScale, open: Boolean(rider), hidden: false, roll: chaser.roll ?? 0, pitch: chaser.pitch ?? 0,
+      distance: (chaser.distance ?? 0) / carScale, open: Boolean(rider) && !riderMount, hidden: riderMount === 'road' || riderMount === 'rear', roll: chaser.roll ?? 0, pitch: chaser.pitch ?? 0,
       smoke: [], light: garage ? garage.lightAt(chaser.x, chaser.z) : [1, 1, 1], lit: lights && !rider && !chaser.still,
     });
   }
@@ -10698,15 +10741,57 @@ function replayDialAt(course, time, scale) {
   return { slip, kmh: replayScaleKmh(speed * scale / (course.carScale || 1), course.lengthMm) };
 }
 
+// The broadcast as it is watched on the garage's monitor: the dark rim of a screen around the picture, rounded
+// where the glass meets it, with a lamp that is on and the word that it is live.
+function paintReplayScreenFrame(ctx, width, height) {
+  const unit = Math.min(width, height), rim = unit * .034, round = unit * .05;
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  // The glass darkens toward its corners.
+  const shade = ctx.createRadialGradient(width / 2, height / 2, unit * .45, width / 2, height / 2, Math.hypot(width, height) * .56);
+  shade.addColorStop(0, 'rgba(0,0,0,0)');
+  shade.addColorStop(1, 'rgba(0,0,0,.42)');
+  ctx.fillStyle = shade;
+  ctx.fillRect(0, 0, width, height);
+  ctx.beginPath();
+  ctx.rect(0, 0, width, height);
+  ctx.roundRect(rim, rim, width - rim * 2, height - rim * 2, round);
+  ctx.fillStyle = '#0d0f11';
+  ctx.fill('evenodd');
+  ctx.lineWidth = Math.max(1, unit * .003);
+  ctx.strokeStyle = 'rgba(255,255,255,.16)';
+  ctx.beginPath();
+  ctx.roundRect(rim, rim, width - rim * 2, height - rim * 2, round);
+  ctx.stroke();
+  // Live, at the top of the glass.
+  const size = unit * .034, left = rim + unit * .04, top = rim + unit * .05;
+  ctx.fillStyle = '#e5352b';
+  ctx.beginPath();
+  ctx.arc(left, top, size * .32, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.font = `700 ${size}px ui-sans-serif, system-ui, sans-serif`;
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = 'rgba(255,255,255,.92)';
+  ctx.fillText('LIVE', left + size * .7, top + size * .04);
+  // The lamp on the rim.
+  ctx.fillStyle = '#58d68d';
+  ctx.beginPath();
+  ctx.arc(width - rim * 2.2, height - rim * .5, rim * .13, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
 // Where the view shows nothing of the car it rides in, an open dial in the corner stands for its dash, laid straight
 // over the road: the needle is the angle of the slide, as the revs would be, and the speed is written under it.
-function paintReplayMeter(ctx, { slip, kmh }) {
+function paintReplayMeter(ctx, { slip, kmh }, inset = 0) {
   const { width, height } = ctx.canvas, r = Math.min(width, height) * .2;
   const from = Math.PI * .62, sweep = Math.PI * 1.42, most = 90, red = 60;
   const at = degrees => from + sweep * Math.min(1, Math.max(0, degrees / most));
   const ink = '#f4f6f8', warm = '#ffd23c', hot = '#ff3b2a';
   ctx.save();
-  ctx.translate(width - r * 1.2, height - r * .98);
+  // Seen on a screen, the dial keeps inside its rim.
+  ctx.translate(width - r * 1.2 - inset, height - r * 1.1 - inset);
   // A soft shade keeps the marks readable over a pale floor.
   const shade = ctx.createRadialGradient(0, 0, r * .2, 0, 0, r * 1.35);
   shade.addColorStop(0, '#0000007a');
@@ -10744,20 +10829,20 @@ function paintReplayMeter(ctx, { slip, kmh }) {
   ctx.lineTo(Math.cos(needle) * r * .9, Math.sin(needle) * r * .9);
   ctx.stroke();
   ctx.fillStyle = ink;
-  ctx.font = `600 ${r * .11}px system-ui, sans-serif`;
-  ctx.fillText('DRIFT', r * .34, r * .2);
+  ctx.font = `italic 800 ${r * .27}px system-ui, sans-serif`;
+  ctx.fillText('DRIFT', r * .5, r * .26);
   // The dial is for the slip angle, so its number is the large one in the open corner. The speed rides above it.
   ctx.textAlign = 'right';
   ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = slip >= red ? hot : warm;
   ctx.font = `italic 800 ${r * .26}px system-ui, sans-serif`;
-  ctx.fillText('°', r * 1.08, r * .66);
+  ctx.fillText('°', r * 1.08, r * .8);
   const unit = ctx.measureText('°').width;
   ctx.font = `italic 800 ${r * .46}px system-ui, sans-serif`;
-  ctx.fillText(String(Math.round(slip)), r * 1.06 - unit, r * .82);
+  ctx.fillText(String(Math.round(slip)), r * 1.06 - unit, r * .96);
   ctx.fillStyle = ink;
   ctx.font = `italic 800 ${r * .18}px system-ui, sans-serif`;
-  ctx.fillText(`${kmh.toFixed(0)} km/h`, r * 1.08, r * .44);
+  ctx.fillText(`${kmh.toFixed(0)} km/h`, r * 1.08, r * .59);
   ctx.restore();
 }
 
@@ -11182,7 +11267,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   // The drone's place around the car. `chase` runs from 0 to 1 as it comes down behind the car, on its way `toward` either.
   let drone;
   // The camera that stands in the room, and the button drawn over the picture for what can be done from here.
-  let standing, prompt, destination, targets = [];
+  let standing, prompt, destination, targets = [], glide, shownPlace, shownEye, feed, fedAt = 0, fedTime;
   function goTo(x,z,place) {
     const w = walk.walker;
     const [tx,tz] = keepInReplayRoom(roomNow(),x,z);
@@ -11221,6 +11306,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   }
   const keys = new Set();
   const isWalking = () => view === 'watch' && spot === 'walk';
+  const inChaser = () => String(seat).startsWith('tandem');
   const isOnSofa = () => view === 'watch' && spot === 'sofa';
   const isFlying = () => view === 'drone' && Boolean(drone);
   const usesStick = () => isWalking() || isOnSofa() || isFlying();
@@ -11331,7 +11417,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   function actionNow() {
     if (!course) return null;
     if (view === 'onboard') return { label: 'replayGetOut', run: climbOut };
-    if (view === 'drone') return { label: 'replayStepBack', run: walkAgain };
+    if (view === 'drone') return { label: 'replayStepBack', run: landDrone };
     if(view==='orbit') return {label:'replayStepBack',run:walkAgain};
     if (view !== 'watch') return null;
     if (spot === 'broadcast') return { label: 'replayStepBack', run: walkAgain };
@@ -11353,7 +11439,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     if(name==='bench') return host?.openBench();
     if (name !== 'drone') return selectSpot(name === 'monitor' ? 'broadcast' : 'sofa');
     // Take off looking the way the person was looking.
-    drone = { yaw: walk.walker.yaw, pitch: .85, distance: 6, chase: 0, toward: 0 };
+    drone = launchDrone(walk.walker.yaw);
     setView('drone');
     sync();
   }
@@ -11367,6 +11453,19 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     sync();
   }
 
+  // The drone lifts off the floor where it stood. Where motion is to be spared, it is in the air at once.
+  function launchDrone(yaw) {
+    const from = roomNow()?.drone?.at, still = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    return { yaw, pitch: .85, distance: 6, chase: 0, toward: 0, rise: from && !still ? 0 : 1, from };
+  }
+
+  // Stepping off the drone, it comes back to where it stood and sets down first.
+  function landDrone() {
+    if (!drone?.from || !(drone.rise > 0) || globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return walkAgain();
+    drone.landing = true;
+    sync();
+  }
+
   // The drone takes its place behind the car as where it is turned from, once it is steered again.
   function steerDrone() {
     if (drone.chase > .5) Object.assign(drone, { yaw: replayFollowAt(course, driveTime()), pitch: .37, distance: 2.9, chase: 0 });
@@ -11376,6 +11475,13 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   function flyDrone(now) {
     const elapsed = Number.isFinite(now - steppedAt) ? Math.max(0, Math.min(.05, (now - steppedAt) / 1000)) : 1 / 60;
     steppedAt = now;
+    if (drone.landing) {
+      drone.rise = Math.max(0, drone.rise - elapsed / 1.6);
+      renderedAt = undefined;
+      if (drone.rise > 0) return;
+      drone.landing = false;
+      return walkAgain();
+    }
     if (stick && (stick.dx || stick.dy)) {
       steerDrone();
       // Push ahead to come closer, and aside to fly around.
@@ -11385,9 +11491,10 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     if (drone.chase !== drone.toward) {
       drone.chase = drone.toward ? Math.min(1, drone.chase + elapsed / .9) : Math.max(0, drone.chase - elapsed / .9);
     }
+    if (drone.rise < 1) drone.rise = Math.min(1, drone.rise + elapsed / 1.9);
     renderedAt = undefined;
   }
-  const isDroneMoving = () => isFlying() && (drone.chase !== drone.toward || Boolean(stick && (stick.dx || stick.dy)));
+  const isDroneMoving = () => isFlying() && (drone.landing || drone.rise < 1 || drone.chase !== drone.toward || Boolean(stick && (stick.dx || stick.dy)));
 
   // Turns a place in the room into a place on the picture, for the camera that stands in the room.
   function projector() {
@@ -11448,7 +11555,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
         const at=project(pose.x,.19*scale,pose.z);
         if(!at) continue;
         targets.push({...at,seat,w:Math.max(23*points,at.size*scale*.47),h:Math.max(22*points,at.size*scale*.22)});
-        if(seat==='tandem' && parked){
+        if(inChaser() && parked){
           const y=at.y-.34*at.size*scale;
           label(say('replayTandemSeat'),at.x,y,12*points,false);
           targets.push({seat,x:at.x,y,w:36*points,h:21*points});
@@ -11465,7 +11572,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
         }
       }
     }
-    const action = view === 'onboard' && host ? null : actionNow();
+    const action = actionNow();
     prompt = action && { ...label(say(action.label), canvas.width / 2, canvas.height - 34 * points, 15 * points, true), run: action.run };
     context.restore();
   }
@@ -11495,14 +11602,19 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       const w=walk.walker, {x,z,place,until}=destination;
       const dx=x-w.x,dz=z-w.z;
       if(Math.hypot(dx,dz)<(place ? .85 : .12) || now>until){
-        destination=null;
-        if(place && now<=until) return usePlace(place);
+        // There already, the place still waits for the eye to come over.
+        if(place && glide && now<=until) direction=[0,0];
+        else{
+          destination=null;
+          if(place && now<=until) return usePlace(place);
+        }
       }else{
         const angle=Math.atan2(dz,dx)-w.yaw;
         direction=[Math.cos(angle),Math.sin(angle)];
       }
     }
-    walk.step(elapsed,direction,driveTime(),isChased(),parkedNow());
+    // Led to a place, the walk is brisk.
+    walk.step(elapsed * (destination ? 1.8 : 1),direction,driveTime(),isChased(),parkedNow());
     renderedAt = undefined;
     if (walk.walker.touched && !destination) climbIn(walk.walker.touched);
   }
@@ -11520,7 +11632,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     if (!course || view !== 'onboard') return;
     const time = driveTime(), scale = carScaleFor(course);
     walk ??= createReplayWalker(course, roomNow(), time, scale);
-    walk.leave(seat === 'tandem' ? replayChaserAt(course, time, scale) : replayPoseAt(course, time), scale);
+    walk.leave(inChaser() ? replayChaserAt(course, time, scale) : replayPoseAt(course, time), scale);
     // Turn to the car at once, even while the video is paused.
     walk.step(1, [0, 0], time, isChased(), parkedNow());
     spot = 'walk';
@@ -11581,13 +11693,82 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     // A broadcast also cuts to a camera on the car, which is drawn as that seat.
     const seatView = seat === 'onboard' && host ? 'cockpit' : seat;
     const shownView = placed ? placed.view ?? 'placed' : view === 'onboard' ? seatView : view;
-    drawDriveReplay(target, bodyPaint ? { ...shownCourse, paint:bodyPaint } : shownCourse, trackTime, shownView, {
-      meter: true,
+    const options = {
+      // On the monitor the dial keeps clear of the screen's rim. A number is how far in.
+      meter: target === context && onScreen() ? Math.min(canvas.width, canvas.height) * .06 : true,
       orbit: placed?.view ? undefined : placed ?? orbit, look: placed?.view ? null : look,
       floor, backdrop, car, smoke, carScale: Number(carSize.value) / 100, lights: carLights.checked, chased: isChased(),
       parked: parkedNow(), flown: isFlying(),
-    });
+    };
+    const shownCar = bodyPaint ? { ...shownCourse, paint:bodyPaint } : shownCourse;
+    if (target === context) feedScreen(shownCar, trackTime, options);
+    const between = glideFrom(shownCourse, trackTime, shownView, options);
+    if (between) drawDriveReplay(target, shownCar, trackTime, 'placed', { ...options, orbit: between, look: null });
+    else drawDriveReplay(target, shownCar, trackTime, shownView, options);
+    // Arrived at the monitor, the broadcast is seen on its screen.
+    if (!between && target === context && onScreen()) paintReplayScreenFrame(target, canvas.width, canvas.height);
     return view === 'onboard' || Boolean(placed?.view);
+  }
+
+  const onScreen = () => Boolean(host) && view === 'watch' && spot === 'broadcast';
+
+  // The monitor in the garage shows the broadcast live. That is the whole scene drawn a second time, so it is drawn
+  // small and only a few times a second, and not at all from where the monitor is too small to make out.
+  function feedScreen(shownCar, trackTime, options) {
+    if (!host || !backdrop?.showOnScreen || onScreen() || isFlying() || view === 'orbit') return;
+    const now = performance.now();
+    if (trackTime === fedTime || now - fedAt < 160) return;
+    fedAt = now;
+    fedTime = trackTime;
+    if (!feed) {
+      feed = document.createElement('canvas');
+      feed.width = 240;
+      feed.height = 135;
+    }
+    const pen = feed.getContext('2d'), shot = replayBroadcastAt(course, shots ??= planReplayShots(course), trackTime, roomNow());
+    drawDriveReplay(pen, shownCar, trackTime, shot.view ?? 'placed', { ...options, meter: false, flown: false,
+      orbit: shot.view ? undefined : shot, look: null });
+    pen.fillStyle = '#e5352b';
+    pen.beginPath();
+    pen.arc(14, 14, 4, 0, Math.PI * 2);
+    pen.fill();
+    pen.fillStyle = '#fff';
+    pen.font = '700 11px ui-sans-serif, system-ui, sans-serif';
+    pen.textBaseline = 'middle';
+    pen.fillText('LIVE', 22, 14.5);
+    backdrop.showOnScreen(feed);
+  }
+  // Up close in front of the monitor, where its screen fills the picture.
+  function screenEye() {
+    const monitor = roomNow()?.monitor;
+    if (!monitor?.at) return null;
+    const [x, top, z] = monitor.at, y = top * .952, back = top * 1.16;
+    const [dx, dz] = monitor.facing ?? [monitor.x - x, monitor.z - z].map((v, i, all) => v / (Math.hypot(...all) || 1));
+    return aimReplayCamera([x + dx * back, y, z + dz * back], [x, y, z], .78);
+  }
+
+  // In the garage, going to another place is a move of the eye and not a cut: for a moment the picture is seen
+  // from between where the eye was and where it is going. Tells that eye, or nothing once it has arrived.
+  function glideFrom(shownCourse, trackTime, shownView, options) {
+    const place = host ? `${view}/${view === 'watch' ? spot : view === 'onboard' ? seat : ''}` : '';
+    const moved = place && shownPlace && place !== shownPlace;
+    shownPlace = place;
+    if (!place || !globalThis.matchMedia || matchMedia('(prefers-reduced-motion: reduce)').matches) return glide = shownEye = null;
+    const size = Math.max(canvas.width, canvas.height * 1.1);
+    const at = replayCameraAt(shownCourse, trackTime, shownView, options.orbit, carScaleFor(course), options.look, canvas.width, canvas.height);
+    // The way to the monitor ends at its screen, and the way from it starts there.
+    const to = onScreen() && screenEye()
+      || { eye: [at.eyeX, at.eyeHeight, at.eyeZ], yaw: at.yaw, pitch: at.pitch, tilt: at.tilt, lens: at.focal / size };
+    if (moved && shownEye) glide = { from: shownEye, started: performance.now(), takes: onScreen() ? 1000 : 700 };
+    const passed = glide ? (performance.now() - glide.started) / glide.takes : 1;
+    if (passed >= 1) {
+      glide = null;
+      shownEye = to;
+      return null;
+    }
+    const weight = passed * passed * (3 - 2 * passed), mix = (a, b) => a + (b - a) * weight, { from } = glide;
+    return shownEye = { eye: from.eye.map((value, i) => mix(value, to.eye[i])), yaw: mixReplayAngle(from.yaw, to.yaw, weight),
+      pitch: mix(from.pitch, to.pitch), tilt: mix(from.tilt, to.tilt), lens: mix(from.lens, to.lens) };
   }
 
   // Dragging reports faster than the video moves on, so leave the drawing to the next picture while it plays.
@@ -11630,7 +11811,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   }
 
   function tick(now) {
-    const input = (pointer?.moved && renderedAt === undefined) || stick || keys.size || destination || returning || isDroneMoving();
+    const input = (pointer?.moved && renderedAt === undefined) || stick || keys.size || destination || returning || isDroneMoving() || glide;
     if ((!input || now-paintedAt < 14) && isWaitingForVideo(now)) {
       frame = requestAnimationFrame(tick);
       return;
@@ -11638,6 +11819,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     frame = undefined;
     paintedAt = now;
     relaxLook(now);
+    if (glide) renderedAt = undefined;
     if (isWalking()) stepWalk(now);
     else if (isFlying()) flyDrone(now);
     sync();
@@ -11658,7 +11840,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     }
     // Audio timeupdate and pointer events can coincide with an already queued frame.
     if (!stage.full || !playing || frame === undefined || video.seeking) paint();
-    const moving = playing || returning || (isWalking() && (destination || walkingPush().some(Boolean))) || isDroneMoving();
+    const moving = playing || returning || (isWalking() && (destination || walkingPush().some(Boolean))) || isDroneMoving() || Boolean(glide);
     if (moving && frame === undefined) frame = requestAnimationFrame(tick);
     if (!moving) {
       started=0;
@@ -11674,7 +11856,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       orbit = { yaw: pose.heading - .7, pitch: .47 };
     }
     if (next === 'drone' && !drone && course) {
-      drone = { yaw: replayPoseAt(course, driveTime()).heading - .7, pitch: .85, distance: 6, chase: 0, toward: 0 };
+      drone = launchDrone(replayPoseAt(course, driveTime()).heading - .7);
     }
     pointer = undefined;
     faceForward();
@@ -11701,6 +11883,8 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     faceForward();
     for (const [name, button] of Object.entries(seatButtons)) button.setAttribute('aria-pressed', String(name === seat));
     paint(true);
+    // The eye moves over to the seat, also while the video is paused.
+    sync();
   }
 
   function selectSpot(next) {
@@ -11820,12 +12004,21 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       if (isWalking() && walk && !walk.walker.tracking) trackCar.onclick();
       return;
     }
-    if(name==='next') return selectSeat(({onboard:'road',road:'wheel',wheel:'rear',rear:'onboard'})[seat]||'onboard');
+    // Each car has its own round of seats: the rider of the chasing car does not change over to the car ahead.
+    if(name==='next') return selectSeat(({onboard:'road',road:'wheel',wheel:'rear',rear:'onboard',
+      tandem:'tandemRoad',tandemRoad:'tandemWheel',tandemWheel:'tandemRear',tandemRear:'tandem'})[seat]||'onboard');
     // Out of a seat is down beside the car, not back where the walker stood before getting in.
     if ((name==='back' || name==='walk') && view==='onboard') return climbOut();
-    if(name==='back') return isWalking()?host?.leave():walkAgain();
+    if(name==='back') return isWalking() ? host?.leave() : view === 'drone' ? landDrone() : walkAgain();
     if(name==='ride'||name==='tandem') return climbIn(name==='ride'?'onboard':'tandem');
     if(name==='orbit') return setView('orbit');
+    if (name === 'bench') {
+      // The pit mat is walked up to, and opens once the person is there.
+      if (view === 'onboard') climbOut();
+      else if (!isWalking()) walkAgain();
+      const mat = roomNow()?.bench;
+      return walk && mat ? goTo(mat.x, mat.z, 'bench') : usePlace('bench');
+    }
     walkAgain();
     if(name!=='walk') usePlace(name);
   }
@@ -12194,7 +12387,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       shiftBackdrop = shiftSmoke = undefined;
       background = sourceBackground;
       loadCourse = load;
-      course = orbit = renderedAt = shots = tours = walk = drone = standing = prompt = undefined;
+      course = orbit = renderedAt = shots = tours = walk = drone = standing = prompt = glide = shownPlace = shownEye = undefined;
       if (!sizeChosen) setCarSize(null);
       panel.open = false;
       status.dataset.message = '';
@@ -12310,6 +12503,8 @@ function createReplayFullscreen({ stage, button, viewer, page = window, sheet = 
     stage.classList.toggle('replayFull', full);
     sheet.documentElement.classList.toggle('replayFullOpen', full);
     setUiText(button, full ? 'replayFullExit' : 'replayFull');
+    // Whoever lays buttons around the picture is told, to lay them again.
+    api.changed?.(full);
     if (full) return arrange();
     stage.removeEventListener('touchmove', guardGesture, true);
     sheet.documentElement.style.removeProperty('--garage-page-top');
@@ -12347,7 +12542,7 @@ function createReplayFullscreen({ stage, button, viewer, page = window, sheet = 
     if (open && event.key === 'Escape') leave();
   });
   setUiText(button, 'replayFull');
-  return {
+  const api = {
     enter, leave,
     get open() { return open; },
     // The garage is open in the page, or was closed: the picture is live there, and takes the shape of its place.
@@ -12356,6 +12551,7 @@ function createReplayFullscreen({ stage, button, viewer, page = window, sheet = 
       if (!open) viewer.fit({ full: on, turned: false });
     },
   };
+  return api;
 }
 
 const replayCutLength = 4;
@@ -12866,8 +13062,7 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   for (const [name, key] of Object.entries(places)) {
     button(grid, '', key, () => {
       show(null);
-      if (name === 'bench') openPit();
-      else if (pages[name]) show(name);
+      if (pages[name] && name !== 'bench') show(name);
       else viewer.act(name);
     }).dataset.place = name;
   }
@@ -13131,21 +13326,27 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
 
   // Time: where the drive is, and how fast it runs.
   node('strong', pages.time, '', 'garageTime');
-  pages.time.append(panel.querySelector('.driveReplayTransport'));
-  for (const rate of [.25, .5, 1, 2]) {
-    const speed = button(pages.time, '', null, () => {
+  // Filling the window, the time is in its tray. In the page it lies under the picture, always at hand.
+  const timeBox = node('div', pages.time, 'gClock');
+  timeBox.append(panel.querySelector('.driveReplayTransport'));
+  const speeds = [.25, .5, 1, 2].map(rate => {
+    const speed = button(timeBox, '', null, () => {
       clock.playbackRate = rate;
       updateRate();
     });
     speed.textContent = `${rate}×`;
     speed.dataset.rate = rate;
-  }
+    return speed;
+  });
   function updateRate() {
-    for (const speed of pages.time.querySelectorAll('[data-rate]')) {
-      speed.setAttribute('aria-pressed', Number(speed.dataset.rate) === clock.playbackRate);
-    }
+    for (const speed of speeds) speed.setAttribute('aria-pressed', Number(speed.dataset.rate) === clock.playbackRate);
   }
   updateRate();
+  function layTime() {
+    (fullscreen.open ? pages.time : find('garageClock')).append(timeBox);
+  }
+  fullscreen.changed = layTime;
+  layTime();
 
   // The few buttons that float over the picture.
   const back = button(stage, 'gFloat gBack', 'garageExit', () => active ? show(null) : viewer.act('back'));
@@ -13157,9 +13358,11 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   });
   focusCar.hidden = true;
   const seat = button(stage, 'gFloat gSeat', 'garageSeat', () => viewer.act('next'));
+  // The button that fills the window is above the picture in the page, and over it once the window is filled.
   const full = find('replayFull');
   full.className = 'gFloat gFull';
   stage.append(full);
+  find('garageFull').onclick = () => full.click();
   find('garageLeave').onclick = leave;
   const tip = node('div', stage, 'gTip', 'garageHelp');
 

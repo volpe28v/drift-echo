@@ -6,8 +6,8 @@ import { pageScripts, readPageScripts } from '../test-support/page-scripts.mjs';
 // Every script of the page but the one that runs the page itself. The texts are left out too, so that a label reads as
 // its name here.
 const source = readPageScripts(...pageScripts.filter(name => !['i18n.js', 'drift-dna.js'].includes(name)));
-const { summarizeDrive, driveSlides, paintDriveLine, createReplayCourse, replayPoseAt, replayImageArrows, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, replayLamps, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut, replayWipeBox, chooseWipeCorner, mixReplayWipeBox, replayRoomAround, planReplayShots, replayBroadcastAt, replaySofaAt, createReplayWalker, replayChaserAt, aimedReplayCamera, replayGarageWalls, replayGarageStyles } = runInNewContext(
-  source + '\n({ summarizeDrive, driveSlides, paintDriveLine, createReplayCourse, replayPoseAt, replayImageArrows, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, replayLamps, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut, replayWipeBox, chooseWipeCorner, mixReplayWipeBox, replayRoomAround, planReplayShots, replayBroadcastAt, replaySofaAt, createReplayWalker, replayChaserAt, aimedReplayCamera, replayGarageWalls, replayGarageStyles });',
+const { replayDroneAt, summarizeDrive, driveSlides, paintDriveLine, createReplayCourse, replayPoseAt, replayImageArrows, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, replayLamps, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut, replayWipeBox, chooseWipeCorner, mixReplayWipeBox, replayRoomAround, planReplayShots, replayBroadcastAt, replaySofaAt, createReplayWalker, replayChaserAt, aimedReplayCamera, replayGarageWalls, replayGarageStyles } = runInNewContext(
+  source + '\n({ replayDroneAt, summarizeDrive, driveSlides, paintDriveLine, createReplayCourse, replayPoseAt, replayImageArrows, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, replayLamps, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut, replayWipeBox, chooseWipeCorner, mixReplayWipeBox, replayRoomAround, planReplayShots, replayBroadcastAt, replaySofaAt, createReplayWalker, replayChaserAt, aimedReplayCamera, replayGarageWalls, replayGarageStyles });',
 );
 const car = { box: { x: 0, y: 0, w: 20, h: 10 }, shape: { length: 20, breadth: 10 }, heading: 0 };
 
@@ -899,6 +899,28 @@ test('the onboard cut shows the measured drift angle inside the bars in either o
   const unknown = draw(1920, 1080, null);
   assert.equal(unknown.bars.length, 2);
   assert.equal(unknown.texts.length, 0);
+});
+
+test('the drone lifts off the floor where it stood, up before out, watching the car', () => {
+  const course = createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3);
+  const room = { left: -40, right: 40, far: -40, close: 40 }, from = [9, 1, -7];
+  const at = rise => replayDroneAt(course, 1, room, { yaw: .4, pitch: .85, distance: 6, chase: 0, rise, from });
+  const flying = replayDroneAt(course, 1, room, { yaw: .4, pitch: .85, distance: 6, chase: 0 });
+  const ground = at(0), half = at(.5);
+  assert.deepEqual([ground.eye[0], ground.eye[2]], [9, -7]);
+  assert.ok(ground.eye[1] < .5 && flying.eye[1] > 4);
+  // Half way through it has most of its height and less of its way.
+  assert.ok((half.eye[1] - ground.eye[1]) / (flying.eye[1] - ground.eye[1]) > .7);
+  assert.ok((half.eye[0] - 9) / (flying.eye[0] - 9) < .4);
+  // It leaves the floor gently.
+  assert.ok(at(.05).eye[1] - ground.eye[1] < .1);
+  assert.deepEqual({ ...at(1) }, { ...flying });
+  // Landing runs the same way back, also from behind the car where it chased.
+  const chasing = rise => replayDroneAt(course, 1, room, { yaw: .4, pitch: .85, distance: 6, chase: 1, rise, from });
+  assert.deepEqual([chasing(0).eye[0], chasing(0).eye[2]], [9, -7]);
+  assert.ok(chasing(0).eye[1] < .5 && chasing(.6).eye[1] < chasing(1).eye[1]);
+  // From the floor it looks along the floor toward the car, not down on it yet.
+  assert.ok(ground.pitch < .1 && flying.pitch > .7);
 });
 
 test('tire smoke follows the drift setting, stays put for a seek, and leaves the rear wheels', () => {

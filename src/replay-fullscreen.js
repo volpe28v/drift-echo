@@ -36,6 +36,8 @@ function createReplayFullscreen({ stage, button, viewer, page = window, sheet = 
     stage.classList.toggle('replayFull', full);
     sheet.documentElement.classList.toggle('replayFullOpen', full);
     setUiText(button, full ? 'replayFullExit' : 'replayFull');
+    // Whoever lays buttons around the picture is told, to lay them again.
+    api.changed?.(full);
     if (full) return arrange();
     stage.removeEventListener('touchmove', guardGesture, true);
     sheet.documentElement.style.removeProperty('--garage-page-top');
@@ -73,7 +75,7 @@ function createReplayFullscreen({ stage, button, viewer, page = window, sheet = 
     if (open && event.key === 'Escape') leave();
   });
   setUiText(button, 'replayFull');
-  return {
+  const api = {
     enter, leave,
     get open() { return open; },
     // The garage is open in the page, or was closed: the picture is live there, and takes the shape of its place.
@@ -82,4 +84,5 @@ function createReplayFullscreen({ stage, button, viewer, page = window, sheet = 
       if (!open) viewer.fit({ full: on, turned: false });
     },
   };
+  return api;
 }
