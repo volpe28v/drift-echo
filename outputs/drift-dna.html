@@ -9328,9 +9328,10 @@ function solveReplayBand(diagonal, first, second, right) {
 // The replay shows the drive as a clean drift that passes through what was read of it, and no longer follows every
 // reading. This is the time over which the angle between the car and its path is evened out: the side the car leans
 // to, how deep, and when it swings back all come from the readings, and the wavering in between does not.
-const replayTurnTime = .18;
+// Longer times make the car heavier: it then starts a swing early and stops short of how deep the swing was read.
+const replayTurnTime = .15;
 // The time over which the turning of the car's body itself is evened out.
-const replayBodyTime = .14;
+const replayBodyTime = .11;
 
 // The readings of the front are evidence, not the answer. Over each stretch of driving the drift angle taken is the one
 // curve that stays closest to the readings while changing its swing as little as it can. A reading far from the curve
