@@ -21,7 +21,7 @@ const uiStrings = {
   selectFrame: ["車体を選ぶ位置", "Car selection frame"],
   tilt: ["傾き補正（任意）", "Camera tilt (optional)"],
   noTilt: ["0度（補正なし）", "0° (no correction)"],
-  tiltHint: ["斜めから撮った動画は、緑の枠が車体に沿うように調整できます。丸の中をドラッグすると、傾ける向きも変えられます。", "For angled footage, adjust the tilt until the green box fits the car. Drag inside the circle to tilt it any way."],
+  tiltHint: ["斜めから撮った動画は、緑の枠が車体に沿うように調整できます。丸の中をなぞると、傾ける向きも少しずつ変えられます。", "For angled footage, adjust the tilt until the green box fits the car. Swipe inside the circle to nudge the tilt any way."],
   tiltPad: ["傾ける向き", "Tilt direction"],
   tiltRight: ["右{0}°", "right {0}°"],
   tiltLeft: ["左{0}°", "left {0}°"],

@@ -1695,33 +1695,51 @@ test('the floor can be tilted any way, and the pad reads a drag as a tilt', () =
   assert.deepEqual([0, 45, 90, 180, -90, -45, 12, -170].map(tiltDirectionText), ['↑', '↗', '→', '↓', '←', '↖', '右12°', '左170°']);
 });
 
-test('dragging the pad tilts the floor that way, and the slider keeps the way it was turned', () => {
+test('pushing the dot across the pad tilts the floor that way, and the slider keeps the way it was turned', () => {
   const app = createApp({ autoZoom: false });
   const pad = app.element('groundPad'), slider = app.element('groundAngle'), shown = app.element('groundAngleValue');
   const middle = [width / 2, height / 2], radius = width / 2 * .8;
-  const press = (x, y) => pad.onpointerdown({ pointerId: 1, button: 0, clientX: middle[0] + x * radius, clientY: middle[1] + y * radius });
+  // The finger goes two and a half times as far as the dot, from wherever it comes down.
+  const at = (x, y) => ({ pointerId: 1, button: 0, clientX: middle[0] + x * radius, clientY: middle[1] + y * radius });
+  const push = (x, y, from = [.3, -.2]) => {
+    pad.onpointerdown(at(...from));
+    pad.onpointermove(at(from[0] + x / .4, from[1] + y / .4));
+  };
   // Nothing to correct before a car is chosen.
-  press(.4, 0);
+  push(.4, 0);
+  pad.onpointerup({ pointerId: 1 });
   assert.equal(slider.value, '0');
   app.addCar({ x: 62, y: 81, w: 66, h: 56 }, shape, heading, null);
   const segments = [];
   const ctx = app.overlay.getContext();
   ctx.moveTo = ctx.lineTo = (x, y) => segments.push({ x, y });
-  press(.4, 0);
+  // Touching the pad moves nothing: the dot does not jump under the finger.
+  pad.onpointerdown(at(.9, .1));
+  pad.onpointerup({ pointerId: 1 });
+  assert.equal(slider.value, '0');
+  push(.4, 0);
   assert.equal(slider.value, '30');
   assert.equal(shown.textContent, '30° →');
   assert.deepEqual({ ...app.groundTilt() }, { key: '30@90', direction: 90 });
   // The green frame is drawn with its short side to the right.
   const [a, b, c, d] = segments.slice(-4);
   assert.ok(Math.hypot(c.x - b.x, c.y - b.y) < Math.hypot(d.x - a.x, d.y - a.y));
-  pad.onpointermove({ pointerId: 1, clientX: middle[0], clientY: middle[1] - .8 * radius });
+  pad.onpointermove(at(.3 + (.4 - .4) / .4, -.2 - .8 / .4));
   assert.equal(shown.textContent, '60°');
   assert.deepEqual({ ...app.groundTilt() }, { key: 60, direction: 0 });
   pad.onpointerup({ pointerId: 1 });
   pad.onpointermove({ pointerId: 1, clientX: middle[0] + radius, clientY: middle[1] });
   assert.equal(shown.textContent, '60°');
 
-  press(-.4, .4);
+  // The next push starts from where the dot was left, and it stops at the rim.
+  push(-.4, 1.2, [-.5, .5]);
+  assert.equal(shown.textContent, '42° ↙');
+  pad.onpointerup({ pointerId: 1 });
+  push(-2, 2);
+  assert.equal(shown.textContent, '75° ↙');
+  pad.onpointerup({ pointerId: 1 });
+  push(.4 / Math.SQRT2 * (75 - 42) / 30, -.4 / Math.SQRT2 * (75 - 42) / 30);
+  pad.onpointerup({ pointerId: 1 });
   assert.equal(shown.textContent, '42° ↙');
   slider.value = '20';
   slider.oninput();

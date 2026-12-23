@@ -1,5 +1,6 @@
-// A round pad to tilt the floor any way. The dot is dragged toward where the floor falls away in the picture,
-// and further out for a steeper tilt.
+// A round pad to tilt the floor any way. The dot is pushed toward where the floor falls away in the picture,
+// and further out for a steeper tilt. It is pushed from anywhere on the pad, as on a trackpad, and goes less far than
+// the finger does: a thumb covers the dot, and a degree is too little to place by pointing at it.
 const tiltPadLimit = 75;
 
 // The tilt for a place on the pad, which runs from -1 to 1 each way with y down the screen.
@@ -31,8 +32,8 @@ function tiltDirectionText(direction) {
 // `change` is told the tilt the pad was moved to. The pad shows only what it is given with `show`.
 function createTiltPad(canvas, change) {
   const ctx = canvas.getContext('2d');
-  const reach = .8;
-  let degrees = 0, direction = 0, enabled = false, held = null;
+  const reach = .8, gain = .4;
+  let degrees = 0, direction = 0, enabled = false, held = null, at, last;
 
   function paint() {
     const size = canvas.width, middle = size / 2, radius = middle * reach;
@@ -80,19 +81,22 @@ function createTiltPad(canvas, change) {
     const next = tiltFromPad(x, y);
     if (next.degrees !== degrees || next.direction !== direction) change(next.degrees, next.direction);
   }
-  function follow(event) {
-    const { left, top, width, height } = canvas.getBoundingClientRect();
-    const radius = width / 2 * reach;
-    moveTo((event.clientX - left - width / 2) / radius, (event.clientY - top - height / 2) / radius);
-  }
   canvas.onpointerdown = event => {
     if (!enabled || event.button) return;
     held = event.pointerId;
     canvas.setPointerCapture?.(held);
-    follow(event);
+    // Where the dot is, before it is rounded to a degree or drawn to a straight way: a slow push must still add up.
+    at = padFromTilt(degrees, direction);
+    last = [event.clientX, event.clientY];
   };
   canvas.onpointermove = event => {
-    if (held === event.pointerId) follow(event);
+    if (held !== event.pointerId) return;
+    const radius = canvas.getBoundingClientRect().width / 2 * reach;
+    at = at.map((value, i) => value + ([event.clientX, event.clientY][i] - last[i]) / radius * gain);
+    const out = Math.max(1, Math.hypot(...at));
+    at = at.map(value => value / out);
+    last = [event.clientX, event.clientY];
+    moveTo(...at);
   };
   canvas.onpointerup = canvas.onpointercancel = event => {
     if (held === event.pointerId) held = null;

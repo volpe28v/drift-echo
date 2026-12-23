@@ -396,7 +396,7 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 .sourceSeek input:focus-visible { outline-color: var(--sheet); }
 .sourceSeek .value { min-width: 4em; color: var(--sheet); text-align: end; }
 #groundAnglePrompt { grid-column: 1 / -1; margin: 0 0 4px; color: #ffe691; }
-.tiltPad { grid-column: 1 / -1; justify-self: center; width: 132px; height: 132px; touch-action: none; cursor: grab; border-radius: 50%; }
+.tiltPad { grid-column: 1 / -1; justify-self: center; width: 168px; height: 168px; touch-action: none; cursor: grab; border-radius: 50%; }
 .tiltPad[aria-disabled=true] { cursor: default; }
 .tiltPad:focus-visible { outline: 2px solid var(--sheet); outline-offset: 2px; }
 
