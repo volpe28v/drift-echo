@@ -46,6 +46,17 @@ function buildReplayFloorTexture(course, background) {
   return covered ? { pixels, w, h, corners: [[left, front], [right, front], [left, back], [right, back]] } : null;
 }
 
+// Tells where the filmed floor can be seen. Its picture ends where the camera did not look, which is a different
+// shape in every video, and fades out along its rim.
+function replayFloorCover({ pixels, w, h, corners: [[left, front], , , [right, back]] }) {
+  const shown = new Uint8Array(w * h);
+  for (let i = 0; i < shown.length; i++) shown[i] = pixels[i * 4 + 3] > 24 ? 1 : 0;
+  return (x, z) => {
+    const col = Math.floor((x - left) / (right - left) * w), row = Math.floor((z - front) / (back - front) * h);
+    return col >= 0 && row >= 0 && col < w && row < h && shown[row * w + col] === 1;
+  };
+}
+
 function createReplayFloor(course, background) {
   if (!background?.p) return null;
   const canvas = document.createElement('canvas');
@@ -108,6 +119,7 @@ function createReplayFloor(course, background) {
   gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE);
   const { corners } = image;
   return {
+    covers: replayFloorCover(image),
     // Average the cameras here, so that a blurred frame still costs one copy into the 2D canvas.
     paint(ctx, cameras, focal, near, reach) {
       if (gl.isContextLost()) return false;

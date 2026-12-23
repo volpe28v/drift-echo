@@ -222,6 +222,7 @@ const uiStrings = {
   readjust: ["設定を調整して作り直す", "Adjust settings and remake"],
   releases: ["更新履歴", "What's new"],
   olderReleases: ["過去の更新履歴", "Earlier releases"],
+  r031: ["3Dの演出で、車が振り始めの動きに追いつきやすくなりました。実写の動きとのずれが小さくなります。", "In the 3D effect, the car now keeps up better with the start of a swing, so it stays closer to the footage."],
   r030: ["演出に「3D」を加えました。実写の走りが途中から3Dの車に入れ替わり、撮影していない角度から走りを見て、また実写に戻ります。車の形は選べて、色と大きさは動画に合わせます。カメラは1カットで回り込むか、中継のカット割りかを選べます。傾き補正は、丸いパッドでどの向きにも合わせられるようになりました。", "Added a 3D effect. Part-way through, the footage gives way to a 3D car, shows your drive from angles the camera never had, and returns to the footage. You choose the car's shape, its color and size are matched to your video, and the camera either circles in one take or cuts like a broadcast. Tilt correction now works in any direction from a round pad."],
   r021: ["車載カメラの映像を、動画の隅にいつも映すようにしました。車載のカットに入るときは隅の映像が画面いっぱいに広がり、実写と入れ替わります。車載のカットは4秒に伸ばしました。", "The view from the car now stays in a corner of the video. When an onboard cut begins, that corner grows to fill the screen and trades places with the footage. Onboard cuts now last four seconds."],
   r020: ["ドリフト角の読み取りをなめらかにし、煙の出方が走りに合うようになりました。車載カメラの視点のカットを動画に差し込みます。タイトルは走ったラインを筆で描く演出になり、走行の分析に走行ラインと数字のまとめを加えました。", "Smoothed the drift-angle reading so the smoke follows the drive more closely. Videos now cut to views from the car's cameras. The opening draws the line you drove in ink, and the driving analysis adds the line of the drive and a summary in numbers."],

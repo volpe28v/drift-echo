@@ -153,7 +153,7 @@ function aimedReplayCamera(pose, eyeX, eyeHeight, eyeZ, yaw, pitch, tilt, focal)
 // `chased` adds the second car that follows the first. Otherwise it stands where it is `parked`.
 // `flown` leaves the garage's drone out of the picture, because the view is the drone's.
 function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, car = null, smoke = null, look = null, backdrop = null,
-  shift = null, exposures = [0], lights = false, chased = false, parked = null, flown = false, meter = false } = {}) {
+  shift = null, exposures = [0], lights = false, chased = false, parked = null, flown = false, meter = false, plain = false } = {}) {
   const { width, height } = ctx.canvas;
   const near = .12, reach = 34;
   const cameraAt = moment => shift ? replayShiftCamera(course, moment, width, height, shift, carScale) : replayCameraAt(course, moment, view, orbit, carScale, look, width, height);
@@ -275,10 +275,12 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
   function interior() {
     if (view === 'cockpit') paintCockpit(ctx, carPoint, focal, carScale, course, time);
     // The driver's seat of the car that chases: the same cabin, around its own place and steering.
+    // Its gauges read its own run. It closes up and drops back, so its speed is not the speed the car ahead had there.
     if (riderMount === 'cockpit') {
       const cos = Math.cos(chaser.heading), sin = Math.sin(chaser.heading);
       paintCockpit(ctx, ([along, y, across]) => camera(chaser.x + (cos * along - sin * across) * carScale, y * carScale,
-        chaser.z + (sin * along + cos * across) * carScale), focal, carScale, course, chaser.at);
+        chaser.z + (sin * along + cos * across) * carScale), focal, carScale, course, chaser.at,
+        replayDialAt(course, time, carScale, at => replayChaserAt(course, at, carScale)));
     }
   }
   if (chaserBeyond) paintChaser();
@@ -286,7 +288,7 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
     focal, near, reach, heading: pose.heading, paint: course.paint[4], steer: replaySteerAt(course, time),
     distance: (pose.distance ?? 0) / carScale, open: view === 'onboard' || view === 'cockpit', hidden, roll: pose.roll ?? 0, pitch: pose.pitch ?? 0,
     smoke: smoke ? replaySmokeAt(smoke, time, camera, carScale) : [],
-    light: garage ? garage.lightAt(pose.x, pose.z) : [1, 1, 1], lit: lights,
+    light: garage ? garage.lightAt(pose.x, pose.z) : [1, 1, 1], lit: lights, plain,
   })) {
     if (chaser && !chaserBeyond) paintChaser();
     interior();
@@ -345,11 +347,12 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
 // Interior coordinates share the car's forward, up and right axes. Clip each
 // face before projection so the window frame passes the eye on a side glance.
 // How fast the car goes, in scale km/h, and how far it slides, in degrees.
-function replayDialAt(course, time, scale) {
-  const before = replayPoseAt(course,time-.05), after = replayPoseAt(course,time+.05);
+// `poseAt` is the car that is read: the one that was filmed, unless another is given.
+function replayDialAt(course, time, scale, poseAt = at => replayPoseAt(course, at)) {
+  const before = poseAt(time-.05), after = poseAt(time+.05);
   const speed = before.gap || after.gap ? 0 : Math.hypot(after.x-before.x,after.z-before.z)/(.1*scale);
   const direction = Math.atan2(after.z-before.z,after.x-before.x);
-  const slip = speed < .1 ? 0 : Math.abs(mixReplayAngle(direction,replayPoseAt(course,time).heading,1)-direction)/replayRadians;
+  const slip = speed < .1 ? 0 : Math.abs(mixReplayAngle(direction,poseAt(time).heading,1)-direction)/replayRadians;
   // Use the measured length, independent of the cosmetic car size slider.
   return { slip, kmh: replayScaleKmh(speed * scale / (course.carScale || 1), course.lengthMm) };
 }
@@ -460,7 +463,7 @@ function paintReplayMeter(ctx, { slip, kmh }, inset = 0) {
   ctx.restore();
 }
 
-function paintCockpit(ctx, carPoint, focal, scale, course, time) {
+function paintCockpit(ctx, carPoint, focal, scale, course, time, dial = replayDialAt(course, time, scale)) {
   const cx = ctx.canvas.width / 2, cy = ctx.canvas.height / 2, near = .012 * scale;
   const screen = ([x,y,z]) => [cx + focal*x/z, cy - focal*y/z];
   function face(color, points) {
@@ -554,7 +557,7 @@ function paintCockpit(ctx, carPoint, focal, scale, course, time) {
   panel('#51575d',.106,.258,.061,.06);
   panel('#17191f',.1055,.257,.06,.058);
   panel('#090f14',.105,.254,.057,.055);
-  const { slip, kmh } = replayDialAt(course, time, scale);
+  const { slip, kmh } = dial;
   const steering = replaySteerAt(course,time);
 
   // Instrument markings use a local tangent plane. Cull pods outside the window.

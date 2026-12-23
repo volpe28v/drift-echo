@@ -638,6 +638,8 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     if (turnable) canvas.setAttribute('aria-describedby', orbitHelp.id);
     else canvas.removeAttribute('aria-describedby');
     paint(true);
+    // The eye moves over to the new place, also while the video is paused.
+    sync();
   }
 
   function selectSeat(next) {
@@ -698,7 +700,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   // Where a garage cannot be drawn, the colors of the video surround the course instead.
   function buildBackdrop() {
     backdrop?.dispose?.();
-    backdrop = floor && (createReplayGarage(course, backdropChoice.value) ?? createReplayBackdrop(background));
+    backdrop = floor && (createReplayGarage(course, backdropChoice.value, true, floor.covers) ?? createReplayBackdrop(background));
   }
   function showBackdrop() {
     if (!floor) return;
@@ -1099,6 +1101,8 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
             look: mounted ? { yaw: 0, pitch: 0 } : null,
             smoke: shift.mix === 1 ? puffs : null, lights: false, flown: true,
             meter: true,
+            // Laid over the footage, the car must not look like the car under it: its own color, without the filmed picture.
+            plain: Boolean(options.compare),
             backdrop: filmed ?? (placed || solid ? backdrop : null),
           });
       }
