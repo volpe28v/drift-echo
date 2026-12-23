@@ -14,6 +14,15 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
   const canvas = node('canvas', screen, '');
   const ctx = canvas.getContext('2d', {alpha:false});
   const note = node('span', screen, 'shiftNote');
+  // While a movie is made the screen is a viewfinder: the frame being shot, the camera it is on, and how far it is.
+  const slate = node('div', screen, 'shiftSlate');
+  slate.hidden = true;
+  node('span', slate, 'shiftRec').textContent = 'REC';
+  const code = node('output', slate, 'shiftCode');
+  const camera = node('span', slate, 'shiftCam');
+  const count = node('strong', slate, 'shiftCount');
+  const reel = node('div', slate, 'shiftReel');
+  const fill = node('i', reel, '');
   const controls = node('div', root, 'shiftControls');
   const header = node('div', controls, 'shiftRow');
   button(header, '', 'shiftBack', () => leave(true));
@@ -25,10 +34,25 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
     busy(true);
     video.removeAttribute('src');
     video.load();
+    // The reel is marked where the movie cuts from one camera to the next.
+    const marks = [];
+    for (let i = 0, was; i <= 200; i++) {
+      const shot = viewer.shiftShot(viewer.duration * i / 200, cameras.length, footage());
+      if (i && shot !== was) marks.push(i / 2);
+      was = shot;
+    }
+    reel.style?.setProperty('--cuts', marks.length ? `linear-gradient(90deg, ${marks.map(mark =>
+      `#0000 ${mark - .4}%, #fff ${mark - .4}% ${mark + .4}%, #0000 ${mark + .4}%`).join(', ')})` : 'none');
+    note.hidden = true;
+    slate.hidden = false;
+    shownAt = 0;
+    cut = undefined;
+    shoot({});
     try {
-      await exportMovie(settings);
+      await exportMovie(settings, shoot);
     } finally {
       busy(false);
+      slate.hidden = true;
       if (!root.hidden) {
         video.src = source;
         video.load();
@@ -98,7 +122,9 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
     }
     menu.onchange = () => {
       cameras[i] = menu.value;
-      inspect(i);
+      // As with a camera that is added: a movie that is playing plays on, and a still one goes to the shot.
+      if (video.paused) inspect(i);
+      else refresh();
     };
     const remove = button(line, 'shiftRemove', null, () => {
       cameras.splice(i, 1);
@@ -125,6 +151,25 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
       ...lines.flatMap(({ menu, remove }) => [menu, remove])]) control.disabled = on;
   }
   const footage = () => kind === 'shift';
+  let shownAt = 0, cut;
+  // Called for each frame of the movie as it is made. The screen follows at a pace that leaves the making its time.
+  function shoot({ picture, time: at = 0, done: part = 0 }) {
+    const now = Date.now();
+    if (part < 1 && now - shownAt < 66) return;
+    shownAt = now;
+    if (picture) ctx.drawImage(picture, 0, 0, canvas.width, canvas.height);
+    const shot = part >= 1 ? -2 : viewer.shiftShot(at, cameras.length, footage());
+    if (shot !== cut) {
+      cut = shot;
+      // Each cut flashes the viewfinder.
+      slate.dataset.cut = slate.dataset.cut === '1' ? '0' : '1';
+      camera.textContent = shot === -2 ? uiText('shiftFinishing') : shot < 0 ? uiText('shiftFootage')
+        : `CAM ${shot + 1} · ${uiText({ ...outside, ...replayShiftSeats }[cameras[shot]]).split(/[（(]/)[0].trim()}`;
+    }
+    count.textContent = String(Math.floor(part * 100));
+    code.textContent = formatTimelineTime(at);
+    fill.style?.setProperty('--done', String(part));
+  }
   // The picture has the shape of the movie that will be made: the footage's own, or a wide one for 3D alone.
   function arrange() {
     for (const [name, tab] of Object.entries(kinds)) tab.setAttribute('aria-pressed', String(kind === name));

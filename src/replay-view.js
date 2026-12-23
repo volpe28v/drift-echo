@@ -134,7 +134,7 @@ function aimedReplayCamera(pose, eyeX, eyeHeight, eyeZ, yaw, pitch, tilt, focal)
 // `chased` adds the second car that follows the first. Otherwise it stands where it is `parked`.
 // `flown` leaves the garage's drone out of the picture, because the view is the drone's.
 function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, car = null, smoke = null, look = null, backdrop = null,
-  shift = null, exposures = [0], lights = false, chased = false, parked = null, flown = false } = {}) {
+  shift = null, exposures = [0], lights = false, chased = false, parked = null, flown = false, meter = false } = {}) {
   const { width, height } = ctx.canvas;
   const near = .12, reach = 34;
   const cameraAt = moment => shift ? replayShiftCamera(course, moment, width, height, shift, carScale) : replayCameraAt(course, moment, view, orbit, carScale, look, width, height);
@@ -229,6 +229,7 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
       pose.z + (carForwardZ * along + carForwardX * across) * carScale);
   }
   const hidden = view === 'road' || view === 'rear';
+  const dial = () => meter && hidden && paintReplayMeter(ctx, replayDialAt(course, time, carScale));
   if (lights) car?.paintBeams(ctx, carPoint, { focal, near, reach, hidden });
   garage?.paintRoom(ctx, flown);
 
@@ -263,10 +264,11 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
   })) {
     if (chaser && !chaserBeyond) paintChaser();
     interior();
+    dial();
     return;
   }
 
-  if (hidden) return;
+  if (hidden) return dial();
 
   // Without WebGL, draw a simple car from sorted flat faces.
   const faces = [];
@@ -316,6 +318,79 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
 
 // Interior coordinates share the car's forward, up and right axes. Clip each
 // face before projection so the window frame passes the eye on a side glance.
+// How fast the car goes, in scale km/h, and how far it slides, in degrees.
+function replayDialAt(course, time, scale) {
+  const before = replayPoseAt(course,time-.05), after = replayPoseAt(course,time+.05);
+  const speed = before.gap || after.gap ? 0 : Math.hypot(after.x-before.x,after.z-before.z)/(.1*scale);
+  const direction = Math.atan2(after.z-before.z,after.x-before.x);
+  const slip = speed < .1 ? 0 : Math.abs(mixReplayAngle(direction,replayPoseAt(course,time).heading,1)-direction)/replayRadians;
+  // Use the measured length, independent of the cosmetic car size slider.
+  return { slip, kmh: replayScaleKmh(speed * scale / (course.carScale || 1), course.lengthMm) };
+}
+
+// Where the view shows nothing of the car it rides in, an open dial in the corner stands for its dash, laid straight
+// over the road: the needle is the angle of the slide, as the revs would be, and the speed is written under it.
+function paintReplayMeter(ctx, { slip, kmh }) {
+  const { width, height } = ctx.canvas, r = Math.min(width, height) * .2;
+  const from = Math.PI * .62, sweep = Math.PI * 1.42, most = 90, red = 60;
+  const at = degrees => from + sweep * Math.min(1, Math.max(0, degrees / most));
+  const ink = '#f4f6f8', warm = '#ffd23c', hot = '#ff3b2a';
+  ctx.save();
+  ctx.translate(width - r * 1.2, height - r * .98);
+  // A soft shade keeps the marks readable over a pale floor.
+  const shade = ctx.createRadialGradient(0, 0, r * .2, 0, 0, r * 1.35);
+  shade.addColorStop(0, '#0000007a');
+  shade.addColorStop(1, '#00000000');
+  ctx.fillStyle = shade;
+  ctx.fillRect(-r * 1.4, -r * 1.4, r * 2.8, r * 2.8);
+  ctx.lineCap = 'butt';
+  ctx.strokeStyle = hot;
+  ctx.lineWidth = r * .16;
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 1.02, at(red), from + sweep);
+  ctx.stroke();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (let mark = 0; mark <= most; mark += 5) {
+    const angle = at(mark), cos = Math.cos(angle), sin = Math.sin(angle), long = mark % 10 === 0;
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = r * (long ? .045 : .016);
+    ctx.beginPath();
+    ctx.moveTo(cos * r * (long ? .8 : .86), sin * r * (long ? .8 : .86));
+    ctx.lineTo(cos * r * .94, sin * r * .94);
+    ctx.stroke();
+    if (long && mark % 20 === 0 || mark === most) {
+      ctx.fillStyle = ink;
+      ctx.font = `600 ${r * .14}px system-ui, sans-serif`;
+      ctx.fillText(String(mark), cos * r * .66, sin * r * .66);
+    }
+  }
+  const needle = at(slip);
+  ctx.strokeStyle = slip >= red ? hot : ink;
+  ctx.lineWidth = r * .03;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-Math.cos(needle) * r * .08, -Math.sin(needle) * r * .08);
+  ctx.lineTo(Math.cos(needle) * r * .9, Math.sin(needle) * r * .9);
+  ctx.stroke();
+  ctx.fillStyle = ink;
+  ctx.font = `600 ${r * .11}px system-ui, sans-serif`;
+  ctx.fillText('DRIFT', r * .34, r * .2);
+  // The dial is for the slip angle, so its number is the large one in the open corner. The speed rides above it.
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = slip >= red ? hot : warm;
+  ctx.font = `italic 800 ${r * .26}px system-ui, sans-serif`;
+  ctx.fillText('°', r * 1.08, r * .66);
+  const unit = ctx.measureText('°').width;
+  ctx.font = `italic 800 ${r * .46}px system-ui, sans-serif`;
+  ctx.fillText(String(Math.round(slip)), r * 1.06 - unit, r * .82);
+  ctx.fillStyle = ink;
+  ctx.font = `italic 800 ${r * .18}px system-ui, sans-serif`;
+  ctx.fillText(`${kmh.toFixed(0)} km/h`, r * 1.08, r * .44);
+  ctx.restore();
+}
+
 function paintCockpit(ctx, carPoint, focal, scale, course, time) {
   const cx = ctx.canvas.width / 2, cy = ctx.canvas.height / 2, near = .012 * scale;
   const screen = ([x,y,z]) => [cx + focal*x/z, cy - focal*y/z];
@@ -410,11 +485,8 @@ function paintCockpit(ctx, carPoint, focal, scale, course, time) {
   panel('#51575d',.106,.258,.061,.06);
   panel('#17191f',.1055,.257,.06,.058);
   panel('#090f14',.105,.254,.057,.055);
-  const before = replayPoseAt(course,time-.05), after = replayPoseAt(course,time+.05);
-  const speed = before.gap || after.gap ? 0 : Math.hypot(after.x-before.x,after.z-before.z)/(.1*scale);
+  const { slip, kmh } = replayDialAt(course, time, scale);
   const steering = replaySteerAt(course,time);
-  const direction = Math.atan2(after.z-before.z,after.x-before.x);
-  const slip = speed < .1 ? 0 : Math.abs(mixReplayAngle(direction,replayPoseAt(course,time).heading,1)-direction)/replayRadians;
 
   // Instrument markings use a local tangent plane. Cull pods outside the window.
   function instrument(x,y,z,draw) {
@@ -514,8 +586,6 @@ function paintCockpit(ctx, carPoint, focal, scale, course, time) {
   gauge(-.061,'DRIFT',slip,90);
   gauge(-.021,'STEER',Math.abs(steering)/replayRadians,42);
 
-  // Use the measured length, independent of the cosmetic car size slider.
-  const kmh = replayScaleKmh(speed * scale / (course.carScale || 1), course.lengthMm);
   instrument(.104,.226,axis,()=>{
     ctx.fillStyle='#f5f9ff';
     ctx.font='italic bold 21px monospace';

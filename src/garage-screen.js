@@ -174,6 +174,27 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   model.disabled = false;
   bindUiText(model, () => model.setAttribute('aria-label', uiText('replayCarType')));
   form.append(model);
+  // The cars are shown as they are in the effect's own tabs: drawn, to pick by sight.
+  const lineup = node('div', form, 'carLineup');
+  lineup.setAttribute('role', 'group');
+  function showLineup() {
+    if (!lineup.childElementCount) {
+      for (const option of model.options) {
+        const car = button(lineup, '', null, () => {
+          if (model.disabled) return;
+          model.value = option.value;
+          refreshCar();
+        });
+        car.dataset.car = option.value;
+        drawCarTab(node('canvas', car, ''), replayCarTypes[option.value]);
+        node('span', car, '', `carTab_${option.value}`);
+      }
+    }
+    for (const car of lineup.children) {
+      car.setAttribute('aria-pressed', String(car.dataset.car === model.value));
+      car.disabled = model.disabled;
+    }
+  }
   const pager = node('div', display, 'carPager');
   pager.setAttribute('aria-hidden', 'true');
   const dots = Array.from(model.options, () => node('span', pager, ''));
@@ -215,8 +236,29 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   });
   const notice = node('div', display, 'cutoutNotice');
   notice.setAttribute('role', 'status');
+  // The car turns on its stand while it is chosen, to be seen from every side.
+  let turn = 0, turning = null, turnedAt, drawnAt = 0;
+  const drawCar = () => viewer.previewCar(preview, draft === 'original' ? null : garagePalette(draft), turn);
+  function turnCar(now) {
+    turning = null;
+    if (setup.hidden) return;
+    if (turnedAt !== undefined) turn = (turn + Math.min(.1, (now - turnedAt) / 1000) * .5) % (Math.PI * 2);
+    turnedAt = now;
+    if (now - drawnAt > 30) {
+      drawnAt = now;
+      drawCar();
+    }
+    turning = requestAnimationFrame(turnCar);
+  }
+  function startTurning() {
+    turn = 0;
+    turnedAt = undefined;
+    const still = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (!still && globalThis.requestAnimationFrame && turning === null) turning = requestAnimationFrame(turnCar);
+  }
   function refreshCar() {
     dots.forEach((dot, index) => dot.classList.toggle('current', index === model.selectedIndex));
+    showLineup();
     const original = draft === 'original';
     start.disabled = original;
     notice.hidden = true;
@@ -226,7 +268,7 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     mark(colors, draft);
     setUiText(colorName, `paint_${draft}`);
     if (original) viewer.setRealColor(true);
-    else viewer.previewCar(preview, garagePalette(draft));
+    else drawCar();
   }
   model.onchange = refreshCar;
   const start = button(form, 'startDrive', 'garageStart', () => {
@@ -240,6 +282,8 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     swipe = null;
     choosing = false;
     setup.hidden = true;
+    if (turning !== null) globalThis.cancelAnimationFrame?.(turning);
+    turning = null;
     for (const child of stage.children) if (child !== setup) child.inert = false;
     stage.classList.remove('choosingCar');
     prior = null;
@@ -257,10 +301,12 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     cutout.hidden = real.disabled;
     tip.hidden = true;
     prior = model.value = type.value;
-    draft = 'auto';
+    // The car as it was filmed is the first offer, where the video can give it.
+    draft = real.disabled ? 'auto' : 'original';
     choosing = true;
     setup.hidden = false;
     stage.classList.add('choosingCar');
+    startTurning();
     for (const child of stage.children) if (child !== setup) child.inert = true;
     refreshCar();
     model.focus({ preventScroll: true });
@@ -278,7 +324,7 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
       find('replayShift').focus({ preventScroll: true });
       if (resume) clock.play().catch(() => {});
     },
-    exportMovie: settings => makeMovie(settings),
+    exportMovie: (settings, progress) => makeMovie(settings, progress),
   });
   find('replayShift').onclick = () => {
     const playing = !clock.paused, { url, start: driveStart } = source();
@@ -405,10 +451,18 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     },
     liveryChanged(state) {
       if (setup.hidden || draft !== 'original') return;
+      if (state === 'failed') {
+        // Offered without being asked for, the filmed car must not hold up the drive: a painted one takes its place.
+        draft = 'auto';
+        refreshCar();
+        notice.hidden = false;
+        setUiText(notice, 'replayNoColor');
+        return;
+      }
       start.disabled = state !== 'ready';
       notice.hidden = state === 'ready';
-      setUiText(notice, state === 'loading' ? 'replayReadingColor' : state === 'failed' ? 'replayNoColor' : '');
-      viewer.previewCar(preview, null);
+      setUiText(notice, state === 'loading' ? 'replayReadingColor' : '');
+      drawCar();
     },
   });
 

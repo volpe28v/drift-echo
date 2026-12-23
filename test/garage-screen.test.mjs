@@ -97,7 +97,14 @@ test('the first visit chooses a car before the drive starts, and later visits st
   assert.deepEqual(acts, []);
   assert.equal(find('replayPlay').clicks, undefined);
 
-  named('startDrive').onclick();
+  // The car as it was filmed is offered first, and the drive waits for it to be read from the video.
+  const cutout = named('useCutout'), start = named('startDrive');
+  assert.deepEqual([cutout.attributes['aria-pressed'], start.disabled], ['true', true]);
+  // Where the video cannot give it, a painted car takes its place without being asked.
+  viewer.garage.liveryChanged('failed');
+  assert.deepEqual([cutout.attributes['aria-pressed'], start.disabled, named('cutoutNotice').hidden], ['false', false, false]);
+
+  start.onclick();
   assert.equal(viewer.garage.choosing(), false);
   assert.equal(named('garageSetup').hidden, true);
   assert.equal(garage.paintId, 'auto');

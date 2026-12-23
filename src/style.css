@@ -120,12 +120,35 @@ body {
 .uploadActions p { margin: 0; text-align: center; }
 .uploadActions #uploadPrivacy { font-size: 12px; }
 .editorOptions, .saveActions { margin-top: 10px; }
-/* Beside the garage's door, making the video and its effect read as one thing: the effect has no part in the garage. */
+/* With the garage unlocked, the chosen car has two ways to go, shown as equals: a video with its effect, or the garage.
+   The effect has no part in the garage, so it stays inside the video's card. */
+.pathTitle { display:none; }
+.garageHint { display:none; }
 #editorActions:has(#driveReplay:not([hidden])) .makeGroup {
-  padding: 10px 10px 2px; border: 1px solid var(--line, rgba(0,0,0,.18)); border-radius: 14px;
+  padding: 12px 12px 2px; border: 1px solid var(--line); border-radius: 14px; background: #fffdf6;
 }
 #editorActions:has(#driveReplay:not([hidden])) .makeGroup .toolDetails { border-bottom: 0; }
-#editorActions:has(#driveReplay:not([hidden])) #driveReplay:not([open]) { margin-top: 14px; }
+#editorActions:has(#driveReplay:not([hidden])) .pathTitle {
+  display:grid; grid-template-columns:auto 1fr; align-items:baseline; column-gap:10px; margin:0 2px 10px; color:var(--ink);
+}
+.pathTitle small { grid-column:1 / -1; color:var(--stamp); font:700 11px/1.6 monospace; letter-spacing:.16em; }
+.pathTitle strong { font:800 clamp(16px,4.6vw,21px)/1.3 system-ui,sans-serif; }
+.pathTitle span { color:var(--soft-ink); font-size:12px; }
+#editorActions:has(#driveReplay:not([hidden])) #driveReplay:not([open]) { margin-top: 12px; }
+#driveReplay .garageEntry { border-radius:14px; }
+#driveReplay .garageHint { display:block; color:#c9cdd1; font:500 12px/1.4 system-ui,sans-serif; }
+@media (min-width: 760px) {
+  #editorActions:not([hidden]):has(#driveReplay:not([hidden]):not([open])) {
+    display:grid; grid-template-columns:1fr 1fr; gap:14px; align-items:stretch;
+  }
+  #editorActions:has(#driveReplay:not([hidden])) #driveReplay:not([open]) { margin-top:0; display:grid; }
+  #driveReplay:not([open]) .garageEntry {
+    grid-template-columns:1fr auto; grid-template-rows:minmax(96px,1fr) auto; justify-content:stretch; gap:0 12px;
+    padding:0 18px 0 0; height:100%;
+  }
+  #driveReplay:not([open]) .garageDoor { grid-column:1 / -1; max-width:none; height:100%; min-height:96px; }
+  #driveReplay:not([open]) .garageLabel { padding:12px 0 14px 16px; }
+}
 #analyze {
   width: 100%;
   min-height: 56px;
@@ -689,6 +712,53 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 #replayStage .garageTray .zoomOption {color:#f5f3ed}
 #replayStage .garageTray .gPage.time button[data-rate]{margin:2px}
 
+/* The way into the garage: its shutter rises as the drive is read from the video. */
+.garageLoading {
+  position:fixed; inset:0; z-index:2000; display:grid; place-content:center; justify-items:center; gap:10px;
+  padding:24px; background:radial-gradient(ellipse at 50% 42%,#3a3027 0%,#14181b 58%,#0c0f11 100%);
+  color:#f7f5ee; font-family:system-ui,sans-serif; text-align:center;
+}
+.garageLoading[hidden] { display:none; }
+.garageGate {
+  position:relative; width:min(300px,62vw); aspect-ratio:16/10; margin-bottom:14px; overflow:hidden;
+  border:3px solid #2b3035; border-bottom-width:0; border-radius:6px 6px 0 0;
+  background:radial-gradient(ellipse at 50% 100%,#ffd9a0 0%,#ffb65c 34%,#7a4a1e 72%,#2a1c10 100%);
+  box-shadow:0 26px 40px -18px #ffb65c80;
+}
+.garageGate i {
+  position:absolute; inset:0; transform:translateY(calc(var(--open,0) * -100%)); transition:transform .35s ease-out;
+  background:repeating-linear-gradient(#3c434a 0 9px,#2a3036 9px 11px); border-bottom:4px solid #1b1f23;
+}
+.garageLoading small { color:#ffc274; font:700 11px monospace; letter-spacing:.16em; }
+.garageLoading strong { font:750 clamp(19px,4.6vw,26px)/1.3 system-ui,sans-serif; }
+.garageLoading span { min-height:1.4em; color:#c9cdd1; font-size:14px; }
+.garageLoading progress { width:min(300px,62vw); height:4px; border:0; border-radius:4px; overflow:hidden; background:#ffffff26; accent-color:#ffc274; }
+.garageLoading progress::-webkit-progress-bar { background:#ffffff26; }
+.garageLoading progress::-webkit-progress-value { background:#ffc274; transition:width .3s; }
+.garageLoading progress::-moz-progress-bar { background:#ffc274; }
+
+.garageLoading.entering { pointer-events:none; transform-origin:50% 44%; animation:garageEnter .7s ease-in forwards; }
+@keyframes garageEnter { 55% { opacity:1; } to { opacity:0; transform:scale(3.2); } }
+@media (prefers-reduced-motion: reduce) { .garageLoading.entering { animation:none; opacity:0; } }
+
+/* Nothing of the page that makes videos stays around the garage. */
+body:has(#driveReplay[open]) :is(.masthead, .localNote, .releaseHistory) { display:none; }
+
+/* In the garage the page itself goes dark with it. */
+body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
+  --paper:#0c0f11; --sheet:#15191c; --ink:#f1f0ea; --soft-ink:#a9aeb3; --line:#2e3439;
+  background:radial-gradient(ellipse at 50% 0%,#2a241e 0,transparent 55%), var(--paper);
+  color:var(--ink);
+}
+
+#driveReplay[open] :is(.garageBar, .garageDock) button {
+  border-color:#ffffff40; background:#ffffff0d; color:#f7f5ee;
+}
+#driveReplay[open] :is(.garageBar, .garageDock) button:not(:disabled):hover { border-color:#ffc274; background:#ffc27414; }
+#driveReplay[open] .garageDock #replayShift { border-color:#ffbf68; background:#ffbf68; color:#161919; font-weight:750; }
+#driveReplay[open] .garageDock #replayShift:not(:disabled):hover { background:#ffcf82; }
+#driveReplay[open] :is(.garageBar, .garageDock) button:disabled { opacity:.48; }
+
 /* Garage entry, before the replay clock starts. */
 #replayStage.choosingCar > :not(.garageSetup) { visibility: hidden; }
 .garageSetup {
@@ -710,7 +780,16 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 .carForm > * {flex-shrink:0}
 .carForm small {color:#ffc274; font:700 11px monospace; letter-spacing:.16em}
 #replayStage .carForm h2 {color:white; font:750 clamp(20px,3vw,30px)/1.25 system-ui; margin:6px 0 16px}
-#garageModel { width:100%; background:#30363b; color:white; border:1px solid #ffffff40; border-radius:9px; padding:0 10px; min-height:44px; font-size:16px; }
+#garageModel { display:none; }
+.carLineup { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:4px; }
+#replayStage .carLineup button {
+  display:flex; flex-direction:column; align-items:stretch; min-width:0; min-height:0; padding:5px 0 4px; border:0; border-radius:7px; background:#343e49; color:white;
+  font:600 clamp(10px,2.6vw,13px)/1.4 system-ui,sans-serif; touch-action:manipulation;
+}
+#replayStage .carLineup button[aria-pressed=true] { background:#ffcf82; color:#1a1f24; }
+.carLineup canvas { display:block; width:100%; max-width:90px; margin:auto; }
+.carLineup span { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#garageModelOld { width:100%; background:#30363b; color:white; border:1px solid #ffffff40; border-radius:9px; padding:0 10px; min-height:44px; font-size:16px; }
 .paintName {margin-top:14px;font-size:14px;color:#e5e6e8}
 .garageSwatches {display:grid;grid-template-columns:repeat(7,1fr);margin:4px 0 14px}
 #replayStage .garageSwatches button {display:grid;place-items:center;min-width:0;min-height:44px;padding:0;background:none;border:none;touch-action:manipulation}
@@ -769,6 +848,34 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 .shiftScreen { position:relative; min-height:0; overflow:hidden; background:black; }
 #replayStage .shiftScreen canvas { display:block; width:100%; height:100%; object-fit:contain; }
 .shiftNote { position:absolute; left:50%; bottom:8px; transform:translateX(-50%); background:#101417de; padding:5px 10px; border-radius:8px; white-space:nowrap; }
+.shiftSlate {
+  position:absolute; inset:0; pointer-events:none; color:#fff; font-weight:800; letter-spacing:.06em;
+  text-shadow:0 1px 4px #000c; --corner:#ffffffd9;
+  background:
+    linear-gradient(var(--corner),var(--corner)) left 14px top 14px/26px 2px, linear-gradient(var(--corner),var(--corner)) left 14px top 14px/2px 26px,
+    linear-gradient(var(--corner),var(--corner)) right 14px top 14px/26px 2px, linear-gradient(var(--corner),var(--corner)) right 14px top 14px/2px 26px,
+    linear-gradient(var(--corner),var(--corner)) left 14px bottom 14px/26px 2px, linear-gradient(var(--corner),var(--corner)) left 14px bottom 14px/2px 26px,
+    linear-gradient(var(--corner),var(--corner)) right 14px bottom 14px/26px 2px, linear-gradient(var(--corner),var(--corner)) right 14px bottom 14px/2px 26px,
+    linear-gradient(#0000 62%, #000a);
+  background-repeat:no-repeat;
+}
+.shiftSlate[hidden] { display:none; }
+.shiftSlate::after { content:""; position:absolute; inset:0; background:#fff; opacity:0; }
+.shiftSlate[data-cut="0"]::after { animation:shiftCutA .32s ease-out; }
+.shiftSlate[data-cut="1"]::after { animation:shiftCutB .32s ease-out; }
+@keyframes shiftCutA { from { opacity:.55; } to { opacity:0; } }
+@keyframes shiftCutB { from { opacity:.55; } to { opacity:0; } }
+.shiftRec { position:absolute; left:28px; top:26px; display:flex; align-items:center; gap:7px; font-size:13px; }
+.shiftRec::before { content:""; width:11px; height:11px; border-radius:50%; background:#ff3b30; box-shadow:0 0 10px #ff3b30; animation:shiftRecBlink 1s steps(2,jump-none) infinite; }
+@keyframes shiftRecBlink { from { opacity:1; } to { opacity:.15; } }
+.shiftCode { position:absolute; right:28px; top:26px; font-size:13px; }
+.shiftCam { position:absolute; left:28px; bottom:44px; font-size:13px; padding:3px 8px; border-radius:4px; background:#ffca76; color:#211b13; text-shadow:none; }
+.shiftCount { position:absolute; right:28px; bottom:38px; font-size:clamp(34px,9vw,58px); line-height:1; font-style:italic; color:#ffd23f; letter-spacing:0; }
+.shiftCount::after { content:"%"; font-size:.4em; margin-left:3px; color:#fff; }
+.shiftReel { position:absolute; left:28px; right:28px; bottom:26px; height:6px; border-radius:3px; background:#ffffff38; overflow:hidden; }
+.shiftReel i { display:block; height:100%; width:calc(var(--done,0) * 100%); background:linear-gradient(90deg,#ffca76,#ffd23f); box-shadow:0 0 12px #ffd23f; }
+.shiftReel::after { content:""; position:absolute; inset:0; background:var(--cuts,none); mix-blend-mode:difference; }
+@media (prefers-reduced-motion:reduce) { .shiftRec::before, .shiftSlate::after { animation:none; } }
 .shiftControls { grid-area:1/2/3/3; padding:10px 12px; background:#191e23; overflow:auto; overscroll-behavior:contain; }
 .shiftControls strong { color:#ffcb7c; display:block; margin:12px 0 4px; }
 .shiftRow,.shiftTransport,.shiftShot { display:flex; align-items:center; gap:8px; justify-content:space-between; }
@@ -800,7 +907,7 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 /* In the page the editor takes the garage's place, and is as tall as it needs: nothing has to fill the window. */
 .replayStage:not(.replayFull):has(.shiftEditor:not([hidden])) { aspect-ratio:auto; min-height:0; max-height:none; overflow:visible; background:none; }
 .replayStage:not(.replayFull):has(.shiftEditor:not([hidden])) > :not(.shiftEditor),
-#driveReplay:has(.replayStage:not(.replayFull) .shiftEditor:not([hidden])) .garageDock { display:none; }
+#driveReplay:has(.replayStage:not(.replayFull) .shiftEditor:not([hidden])) :is(.garageDock, .garageBar) { display:none; }
 #replayStage:not(.replayFull) .shiftEditor:not([hidden]) { position:relative; inset:auto; grid-template-rows:auto auto; padding:0; border-radius:10px; }
 #replayStage:not(.replayFull) .shiftScreen { aspect-ratio:var(--shape, 16/9); max-height:calc(100vh - 190px); max-height:calc(100dvh - 190px); border-radius:10px 0 0 0; }
 #replayStage:not(.replayFull) .shiftControls { border-radius:0 10px 10px 0; }

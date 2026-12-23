@@ -28,6 +28,13 @@
     <button id="replaceVideo" type="button" hidden data-i18n="replaceVideo">動画を選び直す</button>
   </div>
 </header>
+<div id="garageLoading" class="garageLoading" role="status" hidden>
+  <div class="garageGate" aria-hidden="true"><i></i></div>
+  <small>DRIFT ECHO &nbsp; / &nbsp; GARAGE</small>
+  <strong data-i18n="garageOpening">ガレージを開けています</strong>
+  <span id="garageLoadingStep"></span>
+  <progress id="garageLoadingBar" max="100" value="0" aria-labelledby="garageLoadingStep"></progress>
+</div>
 <section id="sourceView" aria-label="動画を編集" data-i18n-aria-label="editVideo">
 <input id="carLen" type="hidden" value="155">
 <div id="box" class="videoBox" tabindex="-1">
@@ -93,6 +100,7 @@
 <div id="progress" class="status" role="status"></div>
 <div id="editorActions" hidden>
 <div class="makeGroup">
+<p class="pathTitle"><small>MOVIE</small><strong data-i18n="pathMovie">動画にする</strong><span data-i18n="pathMovieHint">演出を付けて、保存できる動画に</span></p>
 <button id="analyze" class="primary" type="button" aria-labelledby="analyzeLabel" aria-describedby="analyzeEffect" disabled>
   <span id="analyzeLabel" data-i18n="create">走りを描く</span>
   <span id="analyzeEffect" class="analyzeEffect" data-i18n="defaultEffect">白煙で作成</span>
@@ -178,7 +186,7 @@
       </g>
       <path fill="url(#bayFade)" d="M119 0h31v84h-31z"/>
     </svg>
-    <span class="garageLabel"><small>3D REPLAY</small><span data-i18n="replayTitle">ガレージへ</span></span>
+    <span class="garageLabel"><small>GARAGE</small><span data-i18n="replayTitle">ガレージで見る</span><span class="garageHint" data-i18n="pathGarageHint">3D の走りを、歩いて・乗って・撮る</span></span>
     <svg class="garageArrow" aria-hidden="true" viewBox="0 0 28 24">
       <path stroke="currentColor" fill="none" stroke-width="2" d="M1 12h24M16 3l9 9-9 9"/>
     </svg>

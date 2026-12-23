@@ -46,7 +46,8 @@ function headingAgreement(a, b) {
 // A drawing surface that takes every call, and measures text as a real one does.
 // `own` are the calls a test watches.
 function blankSurface(own = {}) {
-  return new Proxy(own, { get: (surface, name) => surface[name] ?? (name === 'measureText' ? text => ({ width: 6 * text.length }) : () => {}),
+  return new Proxy(own, { get: (surface, name) => surface[name] ?? (name === 'measureText' ? text => ({ width: 6 * text.length })
+    : name === 'createRadialGradient' ? () => ({ addColorStop() {} }) : () => {}),
     set: () => true });
 }
 

@@ -428,6 +428,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       seat === 'onboard' && host ? 'cockpit' : seat;
     const shownView = placed ? placed.view ?? 'placed' : view === 'onboard' ? seatView : view;
     drawDriveReplay(target, bodyPaint ? { ...shownCourse, paint:bodyPaint } : shownCourse, trackTime, shownView, {
+      meter: true,
       orbit: placed?.view ? undefined : placed ?? orbit, look: placed?.view ? null : look,
       floor, backdrop, car, smoke, carScale: Number(carSize.value) / 100, lights: carLights.checked, chased: isChased(),
       parked: parkedNow(), flown: isFlying(),
@@ -986,6 +987,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
             shift: placed ? null : shift, orbit: placed, floor, car, carScale: scale,
             look: mounted ? { yaw: 0, pitch: 0 } : null,
             smoke: shift.mix === 1 ? puffs : null, lights: false, flown: true,
+            meter: true,
             backdrop: filmed ?? (placed || solid ? backdrop : null),
           });
       }
@@ -1058,17 +1060,19 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       bodyPaint = palette;
       paint(true);
     },
-    previewCar(surface, palette) {
+    // `turn` is how far the car has come round on its turntable.
+    previewCar(surface, palette, turn = 0) {
       const ctx = surface.getContext('2d');
       ctx.clearRect(0,0,surface.width,surface.height);
       const yaw = 2.19, pitch = .24, focal = surface.width * 1.38;
       const camera = aimedReplayCamera(null,-Math.cos(yaw)*1.63,.55,-Math.sin(yaw)*1.63,yaw,pitch,0,focal);
       const color = palette ?? course.paint;
-      if (!car?.paint(ctx, point => camera.camera(...point), {
-        focal, near:.03, reach:10, heading:0, paint:color[4], steer:-.18, distance:0,
+      const cos = Math.cos(turn), sin = Math.sin(turn);
+      if (!car?.paint(ctx, ([x, y, z]) => camera.camera(x * cos - z * sin, y, x * sin + z * cos), {
+        focal, near:.03, reach:10, heading:turn, paint:color[4], steer:-.18, distance:0,
         open:false, hidden:false, roll:0, pitch:0, smoke:[], light:[1,1,1], lit:true,
       })) {
-        drawDriveReplay(ctx,{ ...course,points:[{t:0,x:0,z:0,heading:0}],paint:color },0,'placed',{
+        drawDriveReplay(ctx,{ ...course,points:[{t:0,x:0,z:0,heading:turn}],paint:color },0,'placed',{
           orbit:{eye:[camera.eyeX,camera.eyeHeight,camera.eyeZ],yaw,pitch,tilt:0,lens:1.38},
           floor:{paint:()=>true}
         });

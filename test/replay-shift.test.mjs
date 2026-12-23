@@ -91,7 +91,7 @@ function openShiftEditor() {
   function node(tag, parent, name, key) {
     const element = {
       tag, key, hidden: false, dataset: {}, attributes: {}, parentElement: parent, value: '', paused: true, readyState: 4, seeking: false,
-      currentTime: 0, classList: { toggle() {} }, getContext: () => ({}), focus() {}, load() {},
+      currentTime: 0, classList: { toggle() {} }, getContext: () => ({ drawImage(picture) { made.shot = picture; } }), focus() {}, load() {},
       setAttribute(name, value) { this.attributes[name] = value; }, removeAttribute() {},
       play() { this.paused = false; this.onplay?.(); return Promise.resolve(); },
       pause() { if (!this.paused) { this.paused = true; this.onpause?.(); } },
@@ -109,7 +109,7 @@ function openShiftEditor() {
     uiText: key => key, bindUiText(_element, render) { render(); }, setUiText(element, key) { element.textContent = key; },
     formatTimelineTime: String, requestAnimationFrame(next) { frame = next; return 1; }, cancelAnimationFrame() { frame = undefined; },
   });
-  const editor = create({ stage: {}, node, button, viewer, close() {}, exportMovie: settings => exported.push(settings), sizeInput: { value: '100' },
+  const editor = create({ stage: {}, node, button, viewer, close() {}, exportMovie: (settings, progress) => { exported.push(settings); made.progress = progress; }, sizeInput: { value: '100' },
     backdropInput: made.garage = { value: 'loft', onchange({ target }) { this.chosen = target.value; } } });
   return { editor, made, drawn, exported, step() { const next = frame; frame = undefined; next?.(); } };
 }
@@ -173,6 +173,16 @@ test('one studio makes both kinds of movie, each from as many 3D cameras as are 
   menu.value = 'monitor';
   menu.onchange();
   assert.deepEqual(Array.from(drawn.at(-1).cameras), ['orbit', 'monitor']);
+  // A camera that is changed is the same: a still movie has gone to its shot, and one that is playing plays on.
+  assert.deepEqual([made.video.paused, made.video.currentTime], [true, 4]);
+  made.video.currentTime = 1;
+  made.video.play();
+  menu.value = 'drone';
+  menu.onchange();
+  assert.deepEqual([made.video.paused, made.video.currentTime, Array.from(drawn.at(-1).cameras)], [false, 1, ['orbit', 'drone']]);
+  made.video.pause();
+  menu.value = 'monitor';
+  menu.onchange();
 
   // Making stops the preview and keeps the studio open, for the word on how it goes and the button to save.
   const making = made.shiftMake.onclick();
@@ -181,7 +191,13 @@ test('one studio makes both kinds of movie, each from as many 3D cameras as are 
   const before = drawn.length;
   made.video.onseeked();
   assert.equal(drawn.length, before);
+  // Meanwhile the screen is a viewfinder that follows the frames as they are made, and it goes when the movie is done.
+  const slate = made.all.find(part => part.name === 'shiftSlate'), word = name => slate && made.all.find(part => part.name === name).textContent;
+  assert.deepEqual([slate.hidden, word('shiftCount'), word('shiftCam')], [false, '0', 'shiftFootage']);
+  made.progress({ picture: 'frame', time: 5, done: 1 });
+  assert.deepEqual([made.shot, word('shiftCount'), word('shiftCam'), word('shiftCode')], ['frame', '100', 'shiftFinishing', '5']);
   await making;
+  assert.equal(slate.hidden, true);
   assert.deepEqual([made.shiftMake.disabled, made.shiftKindSolid.disabled, made.video.src], [false, false, 'blob:drive']);
 
   // 3D alone has no footage to lay the car over, is in the garage, and shares the whole drive among its cameras.

@@ -70,7 +70,7 @@ replayClock.onplay = () => {
 const garageScreen = createReplayFullscreen({ stage: $('replayStage'), button: $('replayFull'), viewer: driveReplayViewer });
 const garage = createGarageScreen({
   find: $, viewer: driveReplayViewer, clock: replayClock, fullscreen: garageScreen,
-  save: choice => saveReplayChoice(choice), makeMovie: settings => makeReplayVideo(settings), isExporting: () => isExporting(),
+  save: choice => saveReplayChoice(choice), makeMovie: (settings, progress) => makeReplayVideo(settings, null, progress), isExporting: () => isExporting(),
   source: () => ({ url: replayClockUrl, start: outputSourceStart }), pauseOutput: () => outputVideo.pause(),
   prepare: () => prepareGarage(),
 });
@@ -86,7 +86,8 @@ function forgetReplayVideo() {
 
 // The view, the car and the garage as they are shown now, from the start of the drive to its end, with the video's sound.
 // The motor comes close wherever the view rides in the car.
-async function makeReplayVideo(shift = false, previewCanvas = null) {
+// `progress` is told of each frame of the drive as it is made: the picture, its time, and the part that is done.
+async function makeReplayVideo(shift = false, previewCanvas = null, progress = null) {
   const status = $('replaySaveStatus');
   const original = activeEdit?.file ?? $('file').files[0], rate = 30, length = driveReplayViewer.duration;
   if (replayMaking || !original || !length) return;
@@ -156,6 +157,7 @@ async function makeReplayVideo(shift = false, previewCanvas = null) {
         ctx.restore();
       }
       inside.push(drawn.inside);
+      progress?.({ picture: canvas, time: index / rate, done: index / frames });
       await session.addFrame(written++);
       const percent = Math.floor(index / frames * 100);
       if (percent !== shownPercent) {
@@ -168,6 +170,7 @@ async function makeReplayVideo(shift = false, previewCanvas = null) {
       }
     }
     // The cutouts of a filmed video lie where the camera saw them, so a 3D video closes on the line of its opening.
+    progress?.({ time: length, done: 1 });
     await appendEndCard(canvas, animate, createEndLine(canvas));
     let video = await session.finish(), message = 'replayMade';
     if (previewCanvas) return { video, driveStart };
@@ -868,6 +871,8 @@ function ready() {
   $('analyze').hidden = !canSelectCar() || !selectedCar;
   // The garage is entered from the car that was chosen, as the other thing to do with it.
   $('driveReplay').hidden = !replayUnlocked || $('analyze').hidden;
+  // The effect belongs to the video that is made of the car, so it waits for the car as the button does.
+  $('effectDetails').hidden = !selectedCar;
   $('shiftTab').disabled = $('shiftCars').disabled = $('shiftSize').disabled = $('shiftCamera').disabled = isExporting();
   garage.syncCarTabs();
   setUiText($('analyzeLabel'), $('visualMode').value === 'shift' ? 'shiftMake' : outputUrl ? 'remake' : 'create');
@@ -1885,6 +1890,13 @@ function createDriveTracker(interval, { analysisOnly = false, measureImageRotati
 const workStages = { prepare: 'workStagePrepare', draw: 'workStageDraw' };
 
 function showWorkProgress(message, value = null, stage = 'prepare', from = 0, to = 100) {
+  // On the way into the garage its door shows the preparation, with nothing about drawing a video.
+  if (!$('garageLoading').hidden && stage === 'prepare') {
+    const door = $('garageLoadingBar');
+    door.value = Math.max(door.value, from + (to - from) * (value ?? 0) / 100);
+    $('garageLoading').style.setProperty('--open', door.value / 100);
+    setUiText($('garageLoadingStep'), message);
+  }
   const panel = $('analysisProgress');
   if (stage !== workStage) {
     if (stage === 'prepare') workProgressPosition = 0;
@@ -3020,7 +3032,30 @@ async function readDriveForReplay(file) {
 async function prepareGarage() {
   const file = activeEdit?.file ?? $('file').files[0];
   if (replayReady && replayReady.file === file && replayReady.car === selectedCar && replayReady.tilt === groundTiltKey()) return true;
-  return await makeFromVideo(true) === true;
+  const door = $('garageLoading');
+  $('garageLoadingBar').value = 0;
+  door.style.setProperty('--open', 0);
+  setUiText($('garageLoadingStep'), 'preparingVideo');
+  door.hidden = false;
+  let ready = false;
+  try {
+    ready = await makeFromVideo(true) === true;
+    if (ready) {
+      // The shutter finishes rising, and the way in is through the light behind it.
+      $('garageLoadingBar').value = 100;
+      door.style.setProperty('--open', 1);
+      await new Promise(resolve => setTimeout(resolve, 380));
+    }
+    return ready;
+  } finally {
+    if (ready) {
+      door.classList.add('entering');
+      setTimeout(() => {
+        door.hidden = true;
+        door.classList.remove('entering');
+      }, 700);
+    } else door.hidden = true;
+  }
 }
 
 async function makeShiftEffect(file) {
