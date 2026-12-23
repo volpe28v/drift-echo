@@ -82,7 +82,7 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
   node('strong', controls, '', 'shiftCameras');
   // A line for each camera there can be. The ones not in use are kept out of sight.
   const limit = 6;
-  const outside = { orbit:'shiftOrbit', tour:'shiftTour', monitor:'shiftMonitor' };
+  const outside = { orbit:'shiftOrbit', tour:'shiftTour', monitor:'shiftMonitor', sofa:'replaySofa' };
   const lines = Array.from({ length: limit }, (_, i) => {
     const line = node('div', controls, 'shiftShot');
     const number = button(line, '', null, () => inspect(i));

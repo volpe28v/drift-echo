@@ -1758,6 +1758,13 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
       assert.equal(result.inside, false);
     }
   }
+  // The sofa is a camera too, set down in the room, and so are any number of cameras with or without the footage.
+  viewer.drawShiftTo({ canvas }, viewer.shiftTime(1, 2, true), {}, { cameras: ['orbit', 'sofa'], smoke: false });
+  assert.equal(eyes.at(-1)[0], 'placed');
+  viewer.drawShiftTo({ canvas }, viewer.shiftTime(0, 2, true), {}, { cameras: ['orbit', 'sofa'], smoke: false });
+  assert.equal(eyes.at(-1)[0], 'shift');
+  assert.ok(viewer.drawShiftTo({ canvas }, viewer.shiftTime(0, 1, false), null, { cameras: ['sofa'], smoke: false, footage: false }));
+  assert.equal(eyes.at(-1)[0], 'placed');
   // Laid over the footage to compare, the car is seen from the footage's own camera whatever cameras were chosen,
   // in a color of its own that is kept out of every other picture.
   const usual = eyes.at(-1)[5];

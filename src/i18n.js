@@ -188,7 +188,7 @@ const uiStrings = {
   replayMakeFailed: ["この端末では3D動画を作れませんでした。", "The 3D video could not be made on this device."],
   replaySave: ["3D動画を保存", "Save the 3D video"],
   replayFullExit: ["全画面を終了", "Exit full screen"],
-  garageLeave: ["← 完成動画に戻る", "← Back to the video"],
+  garageLeave: ["← 車の選択に戻る", "← Back to the car"],
   replaySeek: ["完成動画とリプレイの再生位置", "Video and replay position"],
   replayCarSize: ["車体サイズ", "Car size"],
   replayAutoCarSize: ["自動 {0}%", "Auto {0}%"],

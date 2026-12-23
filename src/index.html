@@ -92,6 +92,7 @@
 </div>
 <div id="progress" class="status" role="status"></div>
 <div id="editorActions" hidden>
+<div class="makeGroup">
 <button id="analyze" class="primary" type="button" aria-labelledby="analyzeLabel" aria-describedby="analyzeEffect" disabled>
   <span id="analyzeLabel" data-i18n="create">走りを描く</span>
   <span id="analyzeEffect" class="analyzeEffect" data-i18n="defaultEffect">白煙で作成</span>
@@ -140,69 +141,6 @@
 </details>
 </div>
 </div>
-<div class="diagnostics">
-<details id="cameraTimeline" class="cameraTimeline" hidden>
-  <summary data-i18n="analysis">走行の分析</summary>
-  <div class="driveSummary" hidden>
-    <dl class="driveNumbers">
-      <div><dt data-i18n="drivePeak">最大ドリフト角</dt><dd class="drivePeak"></dd></div>
-      <div><dt data-i18n="driveShare">ドリフトしていた時間</dt><dd class="driveShare"></dd></div>
-      <div><dt data-i18n="driveLongest">最長のドリフト</dt><dd class="driveLongest"></dd></div>
-      <div><dt data-i18n="driveSwitches">切り返し</dt><dd class="driveSwitches"></dd></div>
-    </dl>
-    <div class="anglePlotLabel">
-      <span data-i18n="driveLine">走行ライン</span>
-      <span class="anglePlotKey driveLineKey" data-i18n="driveLineKey">濃いほどドリフト角が大きい</span>
-    </div>
-    <div class="driveLineFrame">
-      <canvas class="driveLinePlot" role="img" aria-label="真上から見た走行ライン" data-i18n-aria-label="driveLineAlt"></canvas>
-      <span class="driveLineArrow driveLineTravel" hidden></span>
-      <span class="driveLineArrow driveLineFront" hidden></span>
-      <span class="driveLineDot" hidden></span>
-    </div>
-  </div>
-  <div class="trackingTimeline" hidden>
-    <div class="anglePlotLabel">
-      <span data-i18n="driftAngle">ドリフト角</span>
-      <span class="anglePlotKey trackingTime"></span>
-    </div>
-    <div class="trackingCar">
-      <div class="trackingPlots">
-        <div class="trackingPlotArea"><canvas class="anglePlot" aria-hidden="true"></canvas></div>
-        <div class="trackingPlotArea"><canvas class="detectionPlot" aria-hidden="true"></canvas></div>
-      </div>
-      <p class="trackingValue"></p>
-    </div>
-    <ul class="cameraTimelineLegend trackingLegend" aria-label="車体の検出状況" data-i18n-aria-label="trackingLegend">
-      <li class="positionDetected" data-i18n="positionTracked">位置あり</li>
-      <li class="bodyDetected" data-i18n="bodyOnly">車体のみ</li>
-      <li class="notDetected" data-i18n="notTracked">未検出</li>
-    </ul>
-  </div>
-  <ul class="cameraTimelineLegend vectorLegend" aria-label="動画に重ねる矢印の凡例" data-i18n-aria-label="vectorLegend">
-    <li class="frontVector" data-i18n="heading">前方</li>
-    <li class="travelVector" data-i18n="travel">進行方向</li>
-  </ul>
-</details>
-</div>
-</div>
-</section>
-<section id="outputView" aria-labelledby="outputHeading" hidden>
-<div class="outputPlayback">
-<div id="outputPreview" tabindex="-1" hidden>
-  <div class="videoBox"><div class="outputMedia">
-    <video id="outputVideo" controls playsinline preload="metadata" aria-label="完成した動画" data-i18n-aria-label="videoAlt"></video>
-    <canvas id="outputVectors" aria-hidden="true" hidden></canvas>
-  </div></div>
-</div>
-<pre id="workTiming" class="workTiming" hidden></pre>
-</div>
-<div class="controlSheet">
-  <h2 id="outputHeading" data-i18n="videoReady">完成動画</h2>
-  <div id="outputPreviewStatus" class="status" role="status"></div>
-<div class="row saveActions">
-  <button id="webm" type="button" class="primary" disabled data-i18n="save">動画を保存</button>
-  <button id="adjustOutput" type="button" hidden data-i18n="readjust">設定を調整して作り直す</button>
 <details id="driveReplay" class="driveReplay toolDetails" hidden>
   <summary class="garageEntry">
     <svg class="garageDoor" aria-hidden="true" viewBox="0 0 150 84" preserveAspectRatio="xMidYMid slice">
@@ -305,6 +243,70 @@
     <p id="replayStatus" class="status" role="status"></p>
   </div>
 </details>
+</div>
+<div class="diagnostics">
+<details id="cameraTimeline" class="cameraTimeline" hidden>
+  <summary data-i18n="analysis">走行の分析</summary>
+  <div class="driveSummary" hidden>
+    <dl class="driveNumbers">
+      <div><dt data-i18n="drivePeak">最大ドリフト角</dt><dd class="drivePeak"></dd></div>
+      <div><dt data-i18n="driveShare">ドリフトしていた時間</dt><dd class="driveShare"></dd></div>
+      <div><dt data-i18n="driveLongest">最長のドリフト</dt><dd class="driveLongest"></dd></div>
+      <div><dt data-i18n="driveSwitches">切り返し</dt><dd class="driveSwitches"></dd></div>
+    </dl>
+    <div class="anglePlotLabel">
+      <span data-i18n="driveLine">走行ライン</span>
+      <span class="anglePlotKey driveLineKey" data-i18n="driveLineKey">濃いほどドリフト角が大きい</span>
+    </div>
+    <div class="driveLineFrame">
+      <canvas class="driveLinePlot" role="img" aria-label="真上から見た走行ライン" data-i18n-aria-label="driveLineAlt"></canvas>
+      <span class="driveLineArrow driveLineTravel" hidden></span>
+      <span class="driveLineArrow driveLineFront" hidden></span>
+      <span class="driveLineDot" hidden></span>
+    </div>
+  </div>
+  <div class="trackingTimeline" hidden>
+    <div class="anglePlotLabel">
+      <span data-i18n="driftAngle">ドリフト角</span>
+      <span class="anglePlotKey trackingTime"></span>
+    </div>
+    <div class="trackingCar">
+      <div class="trackingPlots">
+        <div class="trackingPlotArea"><canvas class="anglePlot" aria-hidden="true"></canvas></div>
+        <div class="trackingPlotArea"><canvas class="detectionPlot" aria-hidden="true"></canvas></div>
+      </div>
+      <p class="trackingValue"></p>
+    </div>
+    <ul class="cameraTimelineLegend trackingLegend" aria-label="車体の検出状況" data-i18n-aria-label="trackingLegend">
+      <li class="positionDetected" data-i18n="positionTracked">位置あり</li>
+      <li class="bodyDetected" data-i18n="bodyOnly">車体のみ</li>
+      <li class="notDetected" data-i18n="notTracked">未検出</li>
+    </ul>
+  </div>
+  <ul class="cameraTimelineLegend vectorLegend" aria-label="動画に重ねる矢印の凡例" data-i18n-aria-label="vectorLegend">
+    <li class="frontVector" data-i18n="heading">前方</li>
+    <li class="travelVector" data-i18n="travel">進行方向</li>
+  </ul>
+</details>
+</div>
+</div>
+</section>
+<section id="outputView" aria-labelledby="outputHeading" hidden>
+<div class="outputPlayback">
+<div id="outputPreview" tabindex="-1" hidden>
+  <div class="videoBox"><div class="outputMedia">
+    <video id="outputVideo" controls playsinline preload="metadata" aria-label="完成した動画" data-i18n-aria-label="videoAlt"></video>
+    <canvas id="outputVectors" aria-hidden="true" hidden></canvas>
+  </div></div>
+</div>
+<pre id="workTiming" class="workTiming" hidden></pre>
+</div>
+<div class="controlSheet">
+  <h2 id="outputHeading" data-i18n="videoReady">完成動画</h2>
+  <div id="outputPreviewStatus" class="status" role="status"></div>
+<div class="row saveActions">
+  <button id="webm" type="button" class="primary" disabled data-i18n="save">動画を保存</button>
+  <button id="adjustOutput" type="button" hidden data-i18n="readjust">設定を調整して作り直す</button>
   <span hidden><button id="csv" disabled>CSV</button><button id="png" disabled>PNG</button></span>
 </div>
 <div id="saveStatus" class="status" role="status"></div>

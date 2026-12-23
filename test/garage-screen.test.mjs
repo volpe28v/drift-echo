@@ -79,13 +79,13 @@ test('a swipe along the picture changes the car, also where the picture is shown
   assert.equal(api.garageSwipe(from, { x: 140, y: 205 }, true), 0);
 });
 
-test('the first visit chooses a car before the drive starts, and later visits start at once', () => {
+test('the first visit chooses a car before the drive starts, and later visits start at once', async () => {
   const { garage, find, viewer, clock, fullscreen, acts, saved, calls, named, made, studio } = openGarage();
   const panel = find('driveReplay'), summary = panel.querySelector('summary');
   const pressed = { preventDefault() {} };
   assert.equal(garage.paintId, null);
 
-  summary.onclick(pressed);
+  await summary.onclick(pressed);
   assert.deepEqual(calls[0], ['output paused']);
   // The garage opens in the page. Filling the window is asked for with a button of its own.
   assert.deepEqual([fullscreen.staying, fullscreen.open], [true, false]);
@@ -145,15 +145,15 @@ test('the first visit chooses a car before the drive starts, and later visits st
   assert.equal(panel.open, false);
   assert.equal(clock.paused, true);
 
-  summary.onclick(pressed);
+  await summary.onclick(pressed);
   assert.equal(viewer.garage.choosing(), false);
   assert.deepEqual(acts.slice(-1), ['walk']);
   assert.equal(find('replayPlay').clicks, 2);
 });
 
-test('leaving while a car is being chosen puts back the car that was there', () => {
+test('leaving while a car is being chosen puts back the car that was there', async () => {
   const { garage, find, viewer, calls, made } = openGarage();
-  find('driveReplay').querySelector('summary').onclick({ preventDefault() {} });
+  await find('driveReplay').querySelector('summary').onclick({ preventDefault() {} });
   const model = made.find(node => node.id === 'garageModel');
   model.value = 'yaris';
   model.onchange();

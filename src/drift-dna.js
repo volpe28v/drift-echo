@@ -25,6 +25,8 @@ const replayClock = $('replayClock');
 // Let the media timeline wrap both the picture and the original audio together.
 replayClock.loop = true;
 let replayClockUrl = null;
+// The video, car and tilt whose drive the garage is ready to show.
+let replayReady = null;
 // The 3D replay is not announced yet: it is shown only on a device that once opened the page with `?3d` at the end of
 // its address, and `?3d=off` hides it there again. The cuts from the car's cameras do not depend on it.
 const replayUnlocked = (() => {
@@ -70,6 +72,7 @@ const garage = createGarageScreen({
   find: $, viewer: driveReplayViewer, clock: replayClock, fullscreen: garageScreen,
   save: choice => saveReplayChoice(choice), makeMovie: settings => makeReplayVideo(settings), isExporting: () => isExporting(),
   source: () => ({ url: replayClockUrl, start: outputSourceStart }), pauseOutput: () => outputVideo.pause(),
+  prepare: () => prepareGarage(),
 });
 const replayFilename = 'drift-echo-3d.mp4';
 let replayVideo = null, replayVideoSource = null, replayMaking = false, outputSourceStart = 0;
@@ -863,6 +866,8 @@ function ready() {
   $('file').disabled = isExporting();
   $('analyze').disabled = !selectable || !selectedCar;
   $('analyze').hidden = !canSelectCar() || !selectedCar;
+  // The garage is entered from the car that was chosen, as the other thing to do with it.
+  $('driveReplay').hidden = !replayUnlocked || $('analyze').hidden;
   $('shiftTab').disabled = $('shiftCars').disabled = $('shiftSize').disabled = $('shiftCamera').disabled = isExporting();
   garage.syncCarTabs();
   setUiText($('analyzeLabel'), $('visualMode').value === 'shift' ? 'shiftMake' : outputUrl ? 'remake' : 'create');
@@ -1539,6 +1544,7 @@ function resetOutput() {
   replayClock.load();
   URL.revokeObjectURL(replayClockUrl);
   replayClockUrl = null;
+  replayReady = null;
   forgetReplayVideo();
   outputSourceStart = 0;
   preparedMp4 = null;
@@ -1578,7 +1584,9 @@ function showOutputPreview() {
   syncOutputDiagnostics();
 }
 
-function configureReplay(direct) {
+// `direct` gives the drive to the replay whether or not the garage is unlocked. `clock` also gives it the sound of the
+// original video to play on, which the garage needs and a movie made straight from the drive does not.
+function configureReplay(direct, clock = !direct) {
   let loadCourse;
   if (driveTrack?.samples.length > 1) {
     const { samples } = driveTrack;
@@ -1616,7 +1624,10 @@ function configureReplay(direct) {
     };
     const original = file ?? $('file').files[0];
     if (direct || (replayUnlocked && original)) {
-      if (!direct) replayClock.src = replayClockUrl = URL.createObjectURL(original);
+      if (clock) {
+        replayClock.src = replayClockUrl = URL.createObjectURL(original);
+        replayReady = { file: original, car, tilt: groundTiltKey() };
+      }
       driveReplayViewer.setCourse(loadCourse, background, replaySmokeSettings(), loadLivery);
     }
   }
@@ -2985,7 +2996,8 @@ function shiftEffectSettings(fitted) {
 }
 
 // Direct creation uses automatic settings. Custom cuts stay in the garage.
-async function makeShiftEffect(file) {
+// Follow the car through the video, for the drive alone: nothing is drawn or encoded.
+async function readDriveForReplay(file) {
   v.pause();
   const rate = 30;
   const session = await DriftAudio.openFrameExport(file, null, rate);
@@ -3001,6 +3013,18 @@ async function makeShiftEffect(file) {
   if (!driveTrack.replayCourse || driveTrack.samples.length < 2) {
     throw Object.assign(new Error('No replay course'), {shiftReason:'replayUnavailable'});
   }
+}
+
+// The garage's own way in: the preparation of a video, and then the drive, without making the video.
+// Tells whether there is a drive to show.
+async function prepareGarage() {
+  const file = activeEdit?.file ?? $('file').files[0];
+  if (replayReady && replayReady.file === file && replayReady.car === selectedCar && replayReady.tilt === groundTiltKey()) return true;
+  return await makeFromVideo(true) === true;
+}
+
+async function makeShiftEffect(file) {
+  await readDriveForReplay(file);
   try {
     configureReplay(true);
     showWorkProgress('replayReadingColor');
@@ -3018,7 +3042,10 @@ async function makeShiftEffect(file) {
   }
 }
 
-$('analyze').onclick = async () => {
+$('analyze').onclick = () => makeFromVideo();
+
+// Prepare the video and make it, or with `garageOnly` prepare it and read the drive for the garage.
+async function makeFromVideo(garageOnly = false) {
   if (!canSelectCar() || selectionGesture || $('analyze').disabled) return;
   const fileInput = $('file');
   const originalFile = activeEdit?.file ?? fileInput.files[0];
@@ -3056,7 +3083,10 @@ $('analyze').onclick = async () => {
       selectionPath = await backtrackSelection(selectedCar, backgroundFrame);
     }
     workTiming.add('earlier', began);
-    if ($('visualMode').value === 'shift') {
+    if (garageOnly) {
+      await readDriveForReplay(originalFile);
+      configureReplay(true, true);
+    } else if ($('visualMode').value === 'shift') {
       await makeShiftEffect(originalFile);
     } else {
       await loadCardWordmark();
@@ -3071,7 +3101,7 @@ $('analyze').onclick = async () => {
     console.error(error);
     resetOutput();
     finishedPhase = 'failed';
-    state($('visualMode').value === 'shift' ? error.shiftReason ?? 'replayShiftFailed' : 'exportFailed');
+    state(garageOnly || $('visualMode').value === 'shift' ? error.shiftReason ?? 'replayShiftFailed' : 'exportFailed');
     setUiText($('progress'), '');
   } finally {
     $('analysisProgress').hidden = true;
@@ -3102,6 +3132,7 @@ $('analyze').onclick = async () => {
     ready();
     draw();
   }
-};
+  return finishedPhase !== 'failed';
+}
 connectLanguageControl($('uiLanguage'));
 })();

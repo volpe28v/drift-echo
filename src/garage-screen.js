@@ -58,8 +58,10 @@ function drawCarTab(canvas, model) {
 
 // `find` looks up the page's controls by id. `fullscreen` keeps the stage in the page or fills the window with it, and `clock` is the media
 // the drive plays on. `save` keeps choices with the edit, `makeMovie` exports one, and `source` tells the address of
-// the original video and where the drive starts in it.
-function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, isExporting, source, pauseOutput, sheet = document }) {
+// the original video and where the drive starts in it. `prepare` reads the drive from the video when that is still to
+// do, and tells whether there is one to show.
+function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, isExporting, source, pauseOutput,
+  prepare = async () => true, sheet = document }) {
   const panel = find('driveReplay'), stage = find('replayStage'), canvas = find('replayCanvas');
   const type = find('replayCarType'), real = find('replayRealColor');
 
@@ -344,9 +346,17 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   find('garageLeave').onclick = leave;
   const tip = node('div', stage, 'gTip', 'garageHelp');
 
-  let timer;
-  function enter() {
+  let timer, waiting = false;
+  async function enter() {
+    if (waiting) return;
     pauseOutput();
+    // The door is under the car that was chosen. Its drive is read first, which takes a while the first time.
+    waiting = true;
+    try {
+      if (!(await prepare())) return;
+    } finally {
+      waiting = false;
+    }
     entering = true;
     panel.open = true;
     panel.ontoggle();
@@ -405,7 +415,7 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   panel.querySelector('summary').onclick = event => {
     event.preventDefault();
     if (panel.open) leave();
-    else enter();
+    else return enter();
   };
   stage.addEventListener('pointerdown', event => {
     tip.hidden = true;

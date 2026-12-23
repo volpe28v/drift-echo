@@ -971,6 +971,8 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
           placed = { view: shot };
         } else if (!options.compare && shot === 'monitor') {
           placed = replayBroadcastAt(course, shots ??= planReplayShots(course), time, roomNow());
+        } else if (!options.compare && shot === 'sofa') {
+          placed = replaySofaAt(course, time, roomNow(), { yaw: 0, pitch: 0 });
         } else if (!options.compare && (shot === 'drone' || shot === 'chase')) {
           placed = replayDroneAt(course, time, roomNow(), {
             yaw: -.85, pitch: 1.06, distance: 5.4, chase: shot === 'chase' ? 1 : 0,
@@ -1037,7 +1039,6 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       course = orbit = renderedAt = shots = tours = walk = drone = standing = prompt = undefined;
       if (!sizeChosen) setCarSize(null);
       panel.open = false;
-      panel.hidden = !load;
       status.dataset.message = '';
       setUiText(status, '');
       rotationComparison.hidden = true;
