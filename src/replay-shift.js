@@ -19,51 +19,84 @@ function replayShiftAt(course, time) {
     orbit: ease((progress - .27) / .46) };
 }
 
-// One take for the whole 3D part: the lens that circles the car also drops in low behind it where it slid the furthest,
-// and climbs to look down on the course at another time. `slides` is how far the car slid at each point of the course.
-function planShiftTour(course, slides = []) {
-  const start = Math.max(0, course.points[0].t), span = Math.min(course.duration, course.points.at(-1).t) - start;
-  // Both moves stay within the stretch that is fully 3D.
-  let low = start + span * .5, deepest = 0;
-  for (const [i, { t }] of course.points.entries()) {
-    const progress = (t - start) / span, slide = Math.abs(slides[i] ?? 0);
-    if (progress >= .4 && progress <= .6 && slide > deepest) {
-      deepest = slide;
-      low = t;
-    }
-  }
-  const half = Math.max(.7, Math.min(2.8, span * .07));
-  const high = start + span * ((low - start) / span < .5 ? .62 : .38);
-  // Behind the car is where it came from, not where its nose points, and is followed without ever turning back.
-  const rate = 30, lead = .5, from = low - half - lead, behind = [];
-  for (let i = 0; i <= Math.ceil((half + lead) * 2 * rate); i++) {
-    const time = from + i / rate, a = replayPoseAt(course, time - lead), b = replayPoseAt(course, time + lead);
-    const last = behind.at(-1);
-    let yaw = Math.hypot(b.x - a.x, b.z - a.z) > .05 ? Math.atan2(b.z - a.z, b.x - a.x) : last ?? replayPoseAt(course, time).heading;
-    if (last !== undefined) yaw = last + Math.atan2(Math.sin(yaw - last), Math.cos(yaw - last));
-    behind.push(yaw);
-  }
-  const smooth = behind.map((_, i) => {
-    const near = behind.slice(Math.max(0, i - 12), i + 13);
-    return near.reduce((sum, yaw) => sum + yaw, 0) / near.length;
-  });
-  // Start from the turn of the circling lens that is nearest, so that it swings the short way round.
-  const circling = -Math.PI / 2 + 2 * Math.PI * replayShiftAt(course, low).orbit;
-  const middle = smooth[Math.round((half + lead) * rate)];
-  const turns = Math.round((circling - middle) / (2 * Math.PI)) * 2 * Math.PI;
-  return { low, high, half, from, rate, behind: smooth.map(yaw => yaw + turns) };
-}
+// The views of the one take, in the order the lens passes through them. `turn` is how far round from straight behind the
+// car the lens looks, `aim` the point of the car it looks at (along and across, in car lengths), and `first` the order
+// in which they are kept when the drive is too short for all of them. The view from above keeps the circling lens's
+// own heading, so that the floor does not spin under it.
+const shiftTourViews = [
+  { name: 'chase', first: 0, turn: 0, pitch: .24, distance: 2.4, aim: [0, 0] },
+  { name: 'tyre', first: 4, turn: .55, pitch: .2, distance: .85, aim: [-.3, -.2] },
+  { name: 'beside', first: 3, turn: Math.PI / 2, pitch: .1, distance: 1.25, aim: [0, 0] },
+  { name: 'front', first: 2, turn: Math.PI, pitch: .13, distance: 2.1, aim: [.1, 0] },
+  { name: 'above', first: 1, pitch: 1.45, distance: 9, aim: [0, 0] },
+];
 
-// How far into each move of the tour the lens is at `time`, and the way it faces from behind the car.
-function replayTourAt(plan, time) {
-  const part = (center, half) => {
-    const t = Math.max(0, Math.min(1, 1.5 * (1 - Math.abs(time - center) / half)));
+// One take for the whole 3D part: the lens that circles the car also chases it, closes on a rear tyre, runs beside it,
+// meets it head on and climbs to look down on the course. The view from the front, or the chase when the drive is too
+// short for that, falls where the car slid the furthest. `slides` is how far it slid at each point of the course.
+function planShiftTour(course, slides = []) {
+  const first = Math.max(0, course.points[0].t), whole = Math.min(course.duration, course.points.at(-1).t) - first;
+  const start = first + whole * .3, span = whole * .4, rate = 30;
+  const kept = shiftTourViews.filter(view => view.first < Math.max(1, Math.floor(span / 3.5)));
+  const step = span / (kept.length + 1);
+  let deepest = 0, at = start + span / 2;
+  for (const [i, { t }] of course.points.entries()) {
+    const slide = Math.abs(slides[i] ?? 0);
+    if (t >= start && t <= start + span && slide > deepest) [deepest, at] = [slide, t];
+  }
+  const star = kept.findIndex(view => view.name === (kept.length > 2 ? 'front' : 'chase'));
+  const slot = Math.max(0, Math.min(kept.length - 1, Math.round((at - start) / step) - 1));
+  const order = kept.map((_, i) => kept[(i + star - slot + kept.length * 2) % kept.length]);
+  const stops = [null, ...order, null];
+  // The way the car goes, which is not where its nose points, followed without ever turning back.
+  const count = Math.ceil(span * rate), lead = .5, going = [];
+  for (let i = 0; i <= count; i++) {
+    const time = start + i / rate, a = replayPoseAt(course, time - lead), b = replayPoseAt(course, time + lead);
+    const last = going.at(-1);
+    let yaw = Math.hypot(b.x - a.x, b.z - a.z) > .05 ? Math.atan2(b.z - a.z, b.x - a.x) : last ?? replayPoseAt(course, time).heading;
+    if (last !== undefined) yaw = last + replayTurn(yaw - last);
+    going.push(yaw);
+  }
+  const ease = value => {
+    const t = Math.max(0, Math.min(1, value));
     return t * t * (3 - 2 * t);
   };
-  const at = Math.max(0, Math.min(plan.behind.length - 1, (time - plan.from) * plan.rate)), i = Math.floor(at);
-  const next = plan.behind[Math.min(plan.behind.length - 1, i + 1)];
-  // The climb is the longer way, so it is given longer.
-  return { low: part(plan.low, plan.half), high: part(plan.high, plan.half * 1.7), behind: plan.behind[i] + (next - plan.behind[i]) * (at - i) };
+  const frames = [];
+  let swing = 0;
+  for (let i = 0; i <= count; i++) {
+    const time = start + i / rate, place = Math.min(stops.length - 1 - 1e-9, (time - start) / step), k = Math.floor(place);
+    const from = stops[k], to = stops[k + 1];
+    // Each view is held, then left for the next. The climb and the descent are the long way, so they are given longer.
+    const slow = from?.name === 'above' || to?.name === 'above' ? .85 : .55;
+    const share = ease((place - k - (1 - slow) / 2) / slow);
+    const blend = pick => pick(from) + (pick(to) - pick(from)) * share;
+    const follow = blend(view => view?.turn === undefined ? 0 : 1);
+    const turn = blend(view => view?.turn ?? (view === from ? to : from)?.turn ?? 0);
+    const near = going.slice(Math.max(0, i - 12), i + 13);
+    const wanted = near.reduce((sum, yaw) => sum + yaw, 0) / near.length + turn
+      - (-Math.PI / 2 + 2 * Math.PI * replayShiftAt(course, time).orbit);
+    // While the lens is all the car's or all its own, any whole turn is the same view: take the nearest. In between,
+    // keep to the one it set out on, so that it swings the short way round and never whips.
+    swing = follow === 0 || follow === 1 ? replayTurn(wanted) : swing + replayTurn(wanted - swing);
+    frames.push([follow * swing, blend(view => view ? 1 : 0), blend(view => view?.pitch ?? 0), blend(view => view?.distance ?? 0),
+      blend(view => view?.aim[0] ?? 0), blend(view => view?.aim[1] ?? 0)]);
+  }
+  return { start, step, rate, order: order.map(view => view.name), frames };
+}
+
+// The shortest way round to an angle.
+function replayTurn(angle) {
+  return Math.atan2(Math.sin(angle), Math.cos(angle));
+}
+
+// Where the tour has the lens at `time`: how far it has turned from the circling lens, how much of the view is the
+// tour's (`weight`), and that view's pitch, distance and aim. Outside the tour it is the circling lens alone.
+function replayTourAt(plan, time) {
+  const at = (time - plan.start) * plan.rate, i = Math.floor(at);
+  if (!(at >= 0 && i < plan.frames.length - 1)) return { turn: 0, weight: 0, pitch: 0, distance: 0, aim: [0, 0] };
+  const a = plan.frames[i], b = plan.frames[i + 1], part = at - i;
+  const [, weight, pitch, distance, along, across] = a.map((value, n) => value + (b[n] - value) * part);
+  return { turn: a[0] + replayTurn(b[0] - a[0]) * part, weight, pitch, distance, aim: [along, across] };
 }
 
 // Recover the original ground plane in camera space. The two in-plane axes
@@ -90,26 +123,26 @@ function replaySourceCamera(course, width, height) {
 
 function replayShiftCamera(course, time, width, height, shift, size) {
   const { lift, orbit, tour } = shift;
-  const low = tour?.low ?? 0, high = tour?.high ?? 0;
+  const weight = tour?.weight ?? 0, [along, across] = tour?.aim ?? [0, 0];
   const pose = replayPoseAt(course, time);
   // Smooth only the camera target. Leave the garage's corrected trajectory intact.
-  let x = 0, z = 0, weight = 0;
+  let x = 0, z = 0, total = 0;
   for (let i = -4; i <= 4; i++) {
     const point = replayPoseAt(course, time + i / 30);
     if (point.gap) continue;
-    const w = 5 - Math.abs(i);
-    x += point.x*w;
-    z += point.z*w;
-    weight += w;
+    const w = 5 - Math.abs(i), cos = Math.cos(point.heading), sin = Math.sin(point.heading);
+    // The tour may look at a part of the car, a rear tyre say, in place of its middle.
+    x += (point.x + weight * size * (along * cos - across * sin)) * w;
+    z += (point.z + weight * size * (along * sin + across * cos)) * w;
+    total += w;
   }
-  x = weight ? x/weight : pose.x;
-  z = weight ? z/weight : pose.z;
-  const circling = -Math.PI / 2 + 2 * Math.PI * orbit;
-  const yaw = circling + low * (tour ? tour.behind - circling : 0);
+  x = total ? x/total : pose.x;
+  z = total ? z/total : pose.z;
+  const yaw = -Math.PI / 2 + 2 * Math.PI * orbit + (tour?.turn ?? 0);
   const around = 1.25 - .76 * lift, away = 4.8 - 1.9 * lift;
-  const pitch = around + low * (.24 - around) + high * (1.4 - around);
+  const pitch = around + weight * ((tour?.pitch ?? 0) - around);
   const focal = groundFocalLength(width, height);
-  const distance = (away + low * (2.4 - away) + high * (11 - away)) * Math.max(.8, size) * Math.max(1, height / width);
+  const distance = (away + weight * ((tour?.distance ?? 0) - away)) * Math.max(.8, size) * Math.max(1, height / width);
   const radius = distance * Math.cos(pitch);
   const view = aimedReplayCamera(pose, x - radius * Math.cos(yaw), .12*size + distance*Math.sin(pitch),
     z - radius*Math.sin(yaw), yaw, pitch, 0, focal);

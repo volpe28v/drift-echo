@@ -143,45 +143,54 @@ test('the 3D car stays laid over the footage while it plays, and is never export
   assert.equal(exported.at(-1).compare, false);
 });
 
-test('the tour is one take: it drops in low behind the car at its deepest slide and climbs high at another time', () => {
+test('the tour is one take through the chase, the side, the front and the view from above', () => {
   // Two laps of a circle in 40 seconds, sliding the most at 22 seconds.
   const points = Array.from({ length: 401 }, (_, i) => {
     const t = i / 10, turn = t * Math.PI / 10;
     return { t, x: 3 * Math.cos(turn), z: 3 * Math.sin(turn), heading: turn + Math.PI / 2 };
   });
   const lap = { ...course, points, duration: 40 };
-  const slides = points.map(({ t }) => t === 22 ? 60 : t === 4 ? 80 : 20);
-  const plan = api.planShiftTour(lap, slides);
-  // The deeper slide at 4 seconds is passed over, because the footage is still showing there.
-  assert.equal(plan.low, 22);
-  assert.ok(Math.abs(plan.high - 40 * .38) < 1e-9);
-  // A drive that never slid gets it in the middle.
-  assert.equal(api.planShiftTour(lap, points.map(() => null)).low, 20);
+  const slidingAt = peak => points.map(({ t }) => t === peak ? 60 : t === 4 ? 80 : 20);
+  const plan = api.planShiftTour(lap, slidingAt(22)), views = (...given) => Array.from(api.planShiftTour(...given).order);
+  // The take runs from 12 to 28 seconds, which is room for four views. The deeper slide at 4 seconds is passed over,
+  // because the footage is still showing there, and the car is met head on at the one at 22.
+  assert.deepEqual(views(lap, slidingAt(22)), ['chase', 'beside', 'front', 'above']);
+  assert.deepEqual(views(lap, slidingAt(18)), ['beside', 'front', 'above', 'chase']);
+  // A drive that never slid is met in the middle, a short one is only chased, and a long one also gets the tyre.
+  assert.deepEqual(views(lap, points.map(() => null)), views(lap, slidingAt(22)));
+  assert.deepEqual(views({ ...lap, points: points.slice(0, 101), duration: 10 }), ['chase']);
+  const long = points.map(point => ({ ...point, t: point.t * 2 }));
+  assert.deepEqual(views({ ...lap, points: long, duration: 80 }).sort(),
+    ['above', 'beside', 'chase', 'front', 'tyre']);
 
   const eyeAt = (time, toured = true) => {
     const shift = api.replayShiftAt(lap, time);
     if (toured) shift.tour = api.replayTourAt(plan, time);
     return api.replayShiftCamera(lap, time, 640, 360, shift, 1);
   };
-  const usual = eyeAt(22, false), low = eyeAt(22), high = eyeAt(plan.high);
-  assert.ok(low.eyeHeight < usual.eyeHeight * .5, `${low.eyeHeight} under ${usual.eyeHeight}`);
-  assert.ok(high.eyeHeight > eyeAt(plan.high, false).eyeHeight * 2);
-  // Low, the lens sits behind the car on the way it came and looks the way it goes.
-  const car = points[220], travel = car.heading;
-  const back = [low.eyeX - car.x, low.eyeZ - car.z];
-  assert.ok(back[0] * Math.cos(travel) + back[1] * Math.sin(travel) < -1.5);
-  assert.ok(Math.abs(back[0] * -Math.sin(travel) + back[1] * Math.cos(travel)) < .4);
-  // Away from both moves it is the circling lens, untouched.
-  for (const time of [8, 10, 25, 26, 30]) {
+  // Where the lens is from the car: ahead of it on the way it goes, and to its side.
+  const from = time => {
+    const eye = eyeAt(time), turn = time * Math.PI / 10, travel = turn + Math.PI / 2;
+    const back = [eye.eyeX - 3 * Math.cos(turn), eye.eyeZ - 3 * Math.sin(turn)];
+    return { ahead: back[0] * Math.cos(travel) + back[1] * Math.sin(travel),
+      aside: back[0] * -Math.sin(travel) + back[1] * Math.cos(travel), height: eye.eyeHeight };
+  };
+  const [chase, beside, front, above] = [15.2, 18.4, 21.6, 24.8].map(from);
+  assert.ok(chase.ahead < -1.5 && Math.abs(chase.aside) < .4, JSON.stringify(chase));
+  assert.ok(Math.abs(beside.aside) > .9 && Math.abs(beside.ahead) < .4 && beside.height < .4, JSON.stringify(beside));
+  assert.ok(front.ahead > 1.5 && Math.abs(front.aside) < .4 && front.height < .6, JSON.stringify(front));
+  assert.ok(above.height > 8, JSON.stringify(above));
+  // Before and after the take it is the circling lens, untouched.
+  for (const time of [5, 11.9, 28.1, 35]) {
     const [a, b] = [eyeAt(time), eyeAt(time, false)];
     assert.deepEqual([a.eyeX, a.eyeHeight, a.eyeZ], [b.eyeX, b.eyeHeight, b.eyeZ]);
   }
-  // Nothing in the take jumps: from one frame to the next the lens moves a little.
+  // Nothing in the take jumps: even climbing, the lens moves a third of a car length from one frame to the next.
   let last = eyeAt(0), furthest = 0;
   for (let frame = 1; frame <= 1200; frame++) {
     const now = eyeAt(frame / 30);
     furthest = Math.max(furthest, Math.hypot(now.eyeX - last.eyeX, now.eyeHeight - last.eyeHeight, now.eyeZ - last.eyeZ));
     last = now;
   }
-  assert.ok(furthest < .2, String(furthest));
+  assert.ok(furthest < .35, String(furthest));
 });
