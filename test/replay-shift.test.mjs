@@ -109,7 +109,8 @@ function openShiftEditor() {
     uiText: key => key, bindUiText(_element, render) { render(); }, setUiText(element, key) { element.textContent = key; },
     formatTimelineTime: String, requestAnimationFrame(next) { frame = next; return 1; }, cancelAnimationFrame() { frame = undefined; },
   });
-  const editor = create({ stage: {}, node, button, viewer, close() {}, exportMovie: settings => exported.push(settings), sizeInput: { value: '100' } });
+  const editor = create({ stage: {}, node, button, viewer, close() {}, exportMovie: settings => exported.push(settings), sizeInput: { value: '100' },
+    backdropInput: made.garage = { value: 'loft', onchange({ target }) { this.chosen = target.value; } } });
   return { editor, made, drawn, exported, step() { const next = frame; frame = undefined; next?.(); } };
 }
 
@@ -160,10 +161,15 @@ test('one studio makes both kinds of movie, each from as many 3D cameras as are 
   // The only camera cannot be taken away.
   assert.equal(parts(lines[0]).at(-1).hidden, true);
 
-  // Each camera added is a cut, and the picture goes to the middle of its shot.
+  // Each camera added is a cut. A movie that is playing plays on, and a still one goes to the middle of the new shot.
   made.shiftAddCamera.onclick();
   const [, menu, remove] = parts(lines[1]);
-  assert.deepEqual([shown(), made.video.currentTime, remove.hidden], [2, 4, false]);
+  assert.deepEqual([shown(), made.video.paused, made.video.currentTime, remove.hidden], [2, false, 0, false]);
+  assert.deepEqual(Array.from(drawn.at(-1).cameras), ['orbit', 'orbit']);
+  remove.onclick();
+  made.video.pause();
+  made.shiftAddCamera.onclick();
+  assert.deepEqual([shown(), made.video.currentTime], [2, 4]);
   menu.value = 'monitor';
   menu.onchange();
   assert.deepEqual(Array.from(drawn.at(-1).cameras), ['orbit', 'monitor']);
@@ -179,8 +185,16 @@ test('one studio makes both kinds of movie, each from as many 3D cameras as are 
   assert.deepEqual([made.shiftMake.disabled, made.shiftKindSolid.disabled, made.video.src], [false, false, 'blob:drive']);
 
   // 3D alone has no footage to lay the car over, is in the garage, and shares the whole drive among its cameras.
+  assert.equal(made.shiftScene.parentElement.hidden, true);
   made.shiftKindSolid.onclick();
   assert.equal(made.shiftCompare.hidden, true);
+  // The garage it runs in is the garage's own choice, changed from here and drawn at once.
+  const scene = made.all.find(node => node.parentElement === made.shiftScene.parentElement && node.tag === 'select');
+  assert.deepEqual([made.shiftScene.parentElement.hidden, scene.value], [false, 'loft']);
+  const shownBefore = drawn.length;
+  scene.value = 'wood';
+  scene.onchange();
+  assert.deepEqual([made.garage.value, made.garage.chosen, drawn.length], ['wood', 'wood', shownBefore + 1]);
   assert.deepEqual([drawn.at(-1).footage, drawn.at(-1).surroundings], [false, undefined]);
   parts(lines[1])[0].onclick();
   assert.equal(made.video.currentTime, 7.5);

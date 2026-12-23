@@ -174,6 +174,7 @@ const uiStrings = {
   shiftOrbit: ["回り込み（ゆっくり1周）", "Orbit (one slow lap)"],
   shiftTour: ["ドローン（遠景・近景・追尾）", "Drone (far, near, chase)"],
   shiftKindSolid: ["3Dのみ", "3D only"],
+  shiftScene: ["ガレージ", "Garage"],
   shiftAddCamera: ["＋ カメラを追加", "+ Add a camera"],
   shiftRemoveCamera: ["このカメラを外す", "Remove this camera"],
   shiftCameraNumber: ["{0}番目のカメラ", "Camera {0}"],

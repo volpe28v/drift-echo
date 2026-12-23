@@ -267,7 +267,7 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   // Every movie is made in the studio, which the one button opens: of the view, or of the footage turning into 3D.
   node('strong', pages.save, '', 'garageSave');
   const editor = createShiftEditor({
-    stage, node, button, viewer, sizeInput: find('replayCarSize'),
+    stage, node, button, viewer, sizeInput: find('replayCarSize'), backdropInput: find('replayBackdrop'),
     close(resume) {
       saving.append(...made);
       if (!panel.open) return;

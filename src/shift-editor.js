@@ -3,7 +3,7 @@
 // The movie is watched here first, made with the one button, and saved from `done`.
 // A local media clock decodes only the frame on screen. No encoder or frame
 // history is allocated until the user explicitly starts the export.
-function createShiftEditor({stage, node, button, viewer, close, exportMovie, sizeInput}) {
+function createShiftEditor({stage, node, button, viewer, close, exportMovie, sizeInput, backdropInput}) {
   const root = node('section', stage, 'shiftEditor');
   root.hidden = true;
   const screen = node('div', root, 'shiftScreen');
@@ -48,6 +48,17 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
     });
   }
   const done = node('div', controls, 'shiftDone');
+  // 3D alone runs in the garage, which can be changed from here. It is the garage's own choice, kept with the edit.
+  const sceneLine = node('label', controls, 'shiftRow shiftScene');
+  node('span', sceneLine, '', 'shiftScene');
+  const scene = node('select', sceneLine, '');
+  const scenes = { loft: 'replayGarageLoft', mono: 'replayGarageMono', day: 'replayGarageDay', wood: 'replayGarageWood', video: 'replayBackdropVideo' };
+  for (const [name, key] of Object.entries(scenes)) node('option', scene, '', key).value = name;
+  scene.onchange = () => {
+    backdropInput.value = scene.value;
+    backdropInput.onchange?.({ target: backdropInput });
+    refresh();
+  };
   const transport = node('div', root, 'shiftTransport');
   const play = button(transport, '', 'replayPlay', toggle);
   const seek = node('input', transport, '');
@@ -101,14 +112,16 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
   const add = button(controls, 'shiftAdd', 'shiftAddCamera', () => {
     cameras.push('orbit');
     arrange();
-    inspect(cameras.length - 1);
+    // A movie that is playing plays on, and comes to the new camera in its turn. A still one goes to it.
+    if (video.paused) inspect(cameras.length - 1);
+    else refresh();
   });
   node('p', controls, 'shiftHint', 'shiftCamerasHint');
   let source, offset, comparing, smoky, frame, last, resume, kind = 'shift', making = false, cameras = ['orbit'];
   // While a movie is made the picture rests on its last frame, and nothing here can be changed.
   function busy(on) {
     making = on;
-    for (const control of [make, play, seek, size, compare, smoke, add, ...Object.values(kinds),
+    for (const control of [make, play, seek, size, compare, smoke, add, scene, ...Object.values(kinds),
       ...lines.flatMap(({ menu, remove }) => [menu, remove])]) control.disabled = on;
   }
   const footage = () => kind === 'shift';
@@ -117,6 +130,8 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
     for (const [name, tab] of Object.entries(kinds)) tab.setAttribute('aria-pressed', String(kind === name));
     // Laying the 3D car over the footage needs the footage.
     compare.hidden = !footage();
+    sceneLine.hidden = footage();
+    scene.value = backdropInput.value;
     lines.forEach(({ line, menu, remove }, i) => {
       line.hidden = i >= cameras.length;
       if (i < cameras.length) menu.value = cameras[i];

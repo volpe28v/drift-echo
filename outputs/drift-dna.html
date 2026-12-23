@@ -786,6 +786,8 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 .shiftTransport { padding:8px 12px; }
 .shiftRow:first-child { padding-bottom:9px; border-bottom:1px solid #ffffff26; margin-bottom:9px; }
 .shiftTabs { gap:6px; margin-bottom:10px; }
+.shiftScene { margin-bottom:6px; }
+.shiftScene select { flex:1; }
 .shiftTabs button { flex:1; }
 #replayStage .shiftEditor .shiftHint { margin:6px 0; color:#d9dde2; line-height:1.6; }
 .shiftDone { display:grid; gap:6px; }
@@ -1585,6 +1587,7 @@ const uiStrings = {
   shiftOrbit: ["回り込み（ゆっくり1周）", "Orbit (one slow lap)"],
   shiftTour: ["ドローン（遠景・近景・追尾）", "Drone (far, near, chase)"],
   shiftKindSolid: ["3Dのみ", "3D only"],
+  shiftScene: ["ガレージ", "Garage"],
   shiftAddCamera: ["＋ カメラを追加", "+ Add a camera"],
   shiftRemoveCamera: ["このカメラを外す", "Remove this camera"],
   shiftCameraNumber: ["{0}番目のカメラ", "Camera {0}"],
@@ -9624,7 +9627,7 @@ function replaySteerAt(course, time) {
 // The movie is watched here first, made with the one button, and saved from `done`.
 // A local media clock decodes only the frame on screen. No encoder or frame
 // history is allocated until the user explicitly starts the export.
-function createShiftEditor({stage, node, button, viewer, close, exportMovie, sizeInput}) {
+function createShiftEditor({stage, node, button, viewer, close, exportMovie, sizeInput, backdropInput}) {
   const root = node('section', stage, 'shiftEditor');
   root.hidden = true;
   const screen = node('div', root, 'shiftScreen');
@@ -9669,6 +9672,17 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
     });
   }
   const done = node('div', controls, 'shiftDone');
+  // 3D alone runs in the garage, which can be changed from here. It is the garage's own choice, kept with the edit.
+  const sceneLine = node('label', controls, 'shiftRow shiftScene');
+  node('span', sceneLine, '', 'shiftScene');
+  const scene = node('select', sceneLine, '');
+  const scenes = { loft: 'replayGarageLoft', mono: 'replayGarageMono', day: 'replayGarageDay', wood: 'replayGarageWood', video: 'replayBackdropVideo' };
+  for (const [name, key] of Object.entries(scenes)) node('option', scene, '', key).value = name;
+  scene.onchange = () => {
+    backdropInput.value = scene.value;
+    backdropInput.onchange?.({ target: backdropInput });
+    refresh();
+  };
   const transport = node('div', root, 'shiftTransport');
   const play = button(transport, '', 'replayPlay', toggle);
   const seek = node('input', transport, '');
@@ -9722,14 +9736,16 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
   const add = button(controls, 'shiftAdd', 'shiftAddCamera', () => {
     cameras.push('orbit');
     arrange();
-    inspect(cameras.length - 1);
+    // A movie that is playing plays on, and comes to the new camera in its turn. A still one goes to it.
+    if (video.paused) inspect(cameras.length - 1);
+    else refresh();
   });
   node('p', controls, 'shiftHint', 'shiftCamerasHint');
   let source, offset, comparing, smoky, frame, last, resume, kind = 'shift', making = false, cameras = ['orbit'];
   // While a movie is made the picture rests on its last frame, and nothing here can be changed.
   function busy(on) {
     making = on;
-    for (const control of [make, play, seek, size, compare, smoke, add, ...Object.values(kinds),
+    for (const control of [make, play, seek, size, compare, smoke, add, scene, ...Object.values(kinds),
       ...lines.flatMap(({ menu, remove }) => [menu, remove])]) control.disabled = on;
   }
   const footage = () => kind === 'shift';
@@ -9738,6 +9754,8 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
     for (const [name, tab] of Object.entries(kinds)) tab.setAttribute('aria-pressed', String(kind === name));
     // Laying the 3D car over the footage needs the footage.
     compare.hidden = !footage();
+    sceneLine.hidden = footage();
+    scene.value = backdropInput.value;
     lines.forEach(({ line, menu, remove }, i) => {
       line.hidden = i >= cameras.length;
       if (i < cameras.length) menu.value = cameras[i];
@@ -12654,7 +12672,7 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   // Every movie is made in the studio, which the one button opens: of the view, or of the footage turning into 3D.
   node('strong', pages.save, '', 'garageSave');
   const editor = createShiftEditor({
-    stage, node, button, viewer, sizeInput: find('replayCarSize'),
+    stage, node, button, viewer, sizeInput: find('replayCarSize'), backdropInput: find('replayBackdrop'),
     close(resume) {
       saving.append(...made);
       if (!panel.open) return;

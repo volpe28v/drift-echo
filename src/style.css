@@ -767,6 +767,8 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 .shiftTransport { padding:8px 12px; }
 .shiftRow:first-child { padding-bottom:9px; border-bottom:1px solid #ffffff26; margin-bottom:9px; }
 .shiftTabs { gap:6px; margin-bottom:10px; }
+.shiftScene { margin-bottom:6px; }
+.shiftScene select { flex:1; }
 .shiftTabs button { flex:1; }
 #replayStage .shiftEditor .shiftHint { margin:6px 0; color:#d9dde2; line-height:1.6; }
 .shiftDone { display:grid; gap:6px; }
