@@ -23,7 +23,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   // Where the rider has turned to look, relative to the seat. It swings back once released.
   const look = { yaw: 0, pitch: 0 };
   let returning = false, relaxedAt;
-  let spot = 'sofa', shots, tour, walk, stick, steppedAt;
+  let spot = 'sofa', shots, tours, walk, stick, steppedAt;
   // The drone's place around the car. `chase` runs from 0 to 1 as it comes down behind the car, on its way `toward` either.
   let drone;
   // The camera that stands in the room, and the button drawn over the picture for what can be done from here.
@@ -938,23 +938,33 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       // One take from the camera that filmed it, in the video's own surroundings, so that the place never changes.
       return { scale, tour: true, surroundings: 'video' };
     },
-    shiftTime(index) { return replayShiftShotTime(course, index); },
-    shiftShot(time) { return replayShiftShot(course, time); },
+    shiftTime(index, count, footage) { return replayShiftShotTime(course, index, count, footage); },
+    shiftShot(time, count, footage) { return replayShiftShot(course, time, count, footage); },
     drawShiftTo(target, time, original, options = {}) {
-      if (!course || !original) return null;
+      // `footage: false` leaves the original video out: the whole movie is 3D, in the garage.
+      const solid = options.footage === false;
+      if (!course || (!original && !solid)) return null;
       const { width, height } = target.canvas;
-      const shift = replayShiftAt(course, time);
+      const shift = solid ? replaySolidAt(course, time) : replayShiftAt(course, time);
       const pose = replayPoseAt(course, time);
       const scale = options.scale ?? Number(carSize.value) / 100;
       const puffs = options.compare || options.smoke === false ? null :
         (shiftSmoke ??= smoke && !smokeSettings?.dust ? smoke : createReplaySmoke(course, {
           amount: smokeSettings?.amount || 1, startAngle: smokeSettings?.startAngle ?? 14, dust: false,
         }));
+      // One camera for each shot. "tour" is the drone's one take.
+      const count = options.cameras?.length || 3, index = replayShiftShot(course, time, count, !solid);
+      const shot = options.tour ? 'tour' : options.cameras?.[index];
       if (options.compare) Object.assign(shift, { mix: .5, lift: 0, orbit: 0 });
-      else if (options.tour) shift.tour = replayTourAt(tour ??= planShiftTour(course, driveSlides(course)), time);
-      if (pose.gap) shift.mix = 0;
+      else if (shot === 'tour') {
+        // As the only camera between the footage it leaves the circling lens and comes back. Otherwise it is cut to.
+        const part = options.tour || (count === 1 && !solid) ? null
+          : { ...replayShiftShotSpan(course, index, count, !solid), solid };
+        const key = part ? `${part.start} ${part.span} ${solid}` : '';
+        shift.tour = replayTourAt((tours ??= {})[key] ??= planShiftTour(course, driveSlides(course), part), time);
+      }
+      if (pose.gap && !solid) shift.mix = 0;
       if (shift.mix) {
-        const shot = options.tour ? undefined : options.cameras?.[replayShiftShot(course, time)];
         const mounted = !options.compare && Object.hasOwn(replayShiftSeats, shot);
         let placed;
         if (mounted) {
@@ -966,7 +976,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
             yaw: -.85, pitch: 1.06, distance: 5.4, chase: shot === 'chase' ? 1 : 0,
           });
         }
-        const filmed = (!placed || options.surroundings === 'video') && background?.p
+        const filmed = !solid && (!placed || options.surroundings === 'video') && background?.p
           ? (shiftBackdrop ??= createReplayBackdrop(background)) : null;
         const paint = options.compare ? shiftComparePaint : bodyPaint;
         drawDriveReplay(target, paint ? { ...course, paint } : course, time,
@@ -974,7 +984,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
             shift: placed ? null : shift, orbit: placed, floor, car, carScale: scale,
             look: mounted ? { yaw: 0, pitch: 0 } : null,
             smoke: shift.mix === 1 ? puffs : null, lights: false, flown: true,
-            backdrop: filmed ?? (placed ? backdrop : null),
+            backdrop: filmed ?? (placed || solid ? backdrop : null),
           });
       }
       if (shift.mix < 1) {
@@ -1024,7 +1034,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       shiftBackdrop = shiftSmoke = undefined;
       background = sourceBackground;
       loadCourse = load;
-      course = orbit = renderedAt = shots = tour = walk = drone = standing = prompt = undefined;
+      course = orbit = renderedAt = shots = tours = walk = drone = standing = prompt = undefined;
       if (!sizeChosen) setCarSize(null);
       panel.open = false;
       panel.hidden = !load;

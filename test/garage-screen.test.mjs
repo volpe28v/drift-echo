@@ -23,6 +23,7 @@ function createNode(made = []) {
 
 function openGarage() {
   const made = [], found = {}, acts = [], saved = [], paints = [], calls = [];
+  let studio;
   const find = id => found[id] ??= createNode(made);
   const viewer = {
     act: name => acts.push(name), attach(garage) { this.garage = garage; },
@@ -34,7 +35,7 @@ function openGarage() {
     stay(on) { this.staying = on; } };
   const context = {
     setUiText(element, key) { element.textContent = key; }, bindUiText(_element, render) { render(); }, uiText: key => key,
-    createShiftEditor: () => ({ open() {}, dismiss() { calls.push(['dismiss']); } }),
+    createShiftEditor: given => studio = { ...given, done: createNode(made), open() { calls.push(['studio']); }, dismiss() { calls.push(['dismiss']); } },
     getComputedStyle: () => ({ transform: 'none' }), setTimeout: () => 1, clearTimeout() {}, replayCarTypes: {},
   };
   const api = runInNewContext(readPageScripts('garage-screen.js') +
@@ -48,7 +49,7 @@ function openGarage() {
     sheet: { createElement: () => createNode(made) },
   });
   const named = name => made.find(node => node.className.split(' ').includes(name));
-  return { api, garage, find, viewer, clock, fullscreen, acts, saved, paints, calls, named, made };
+  return { api, garage, find, viewer, clock, fullscreen, acts, saved, paints, calls, named, made, studio };
 }
 
 test('a paint is five shades of one color, and only known paints are restored', () => {
@@ -79,7 +80,7 @@ test('a swipe along the picture changes the car, also where the picture is shown
 });
 
 test('the first visit chooses a car before the drive starts, and later visits start at once', () => {
-  const { garage, find, viewer, clock, fullscreen, acts, saved, calls, named, made } = openGarage();
+  const { garage, find, viewer, clock, fullscreen, acts, saved, calls, named, made, studio } = openGarage();
   const panel = find('driveReplay'), summary = panel.querySelector('summary');
   const pressed = { preventDefault() {} };
   assert.equal(garage.paintId, null);
@@ -122,13 +123,20 @@ test('the first visit chooses a car before the drive starts, and later visits st
   assert.equal(focusCar.hidden, false);
 
   // Making a movie is offered under the picture, and from the tray while that is open.
-  const dock = find('replayDock'), status = find('replaySaveStatus'), tray = made.find(node => node.className === 'gPage save');
-  assert.equal(dock.children.at(-1), status);
+  const dock = find('replayDock'), saving = panel.querySelector('.replaySaving'), tray = made.find(node => node.className === 'gPage save');
+  assert.equal(dock.children.at(-1), saving);
   named('gMap').onclick();
   made.find(node => node.dataset.place === 'save').onclick();
-  assert.equal(tray.children.at(-1), status);
+  assert.equal(tray.children.at(-1), saving);
   named('garageClose').onclick();
-  assert.equal(dock.children.at(-1), status);
+  assert.equal(dock.children.at(-1), saving);
+  // The one button opens the studio, which shows how the movie is going and the button to save it until it is closed.
+  const status = find('replaySaveStatus');
+  find('replayShift').onclick();
+  assert.deepEqual(calls.at(-1), ['studio']);
+  assert.deepEqual(studio.done.children, [find('replaySave'), status]);
+  studio.close(false);
+  assert.equal(saving.children.at(-1), status);
 
   // Leaving also gives the window back, when it was filled.
   fullscreen.enter();

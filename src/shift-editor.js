@@ -1,3 +1,6 @@
+// Where every movie of the garage is made. A tab chooses the kind: the footage turning into 3D and back, or 3D alone.
+// Then come the 3D cameras, as many as wanted: one is a single take, and each one more is a cut to it.
+// The movie is watched here first, made with the one button, and saved from `done`.
 // A local media clock decodes only the frame on screen. No encoder or frame
 // history is allocated until the user explicitly starts the export.
 function createShiftEditor({stage, node, button, viewer, close, exportMovie, sizeInput}) {
@@ -14,12 +17,37 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
   const controls = node('div', root, 'shiftControls');
   const header = node('div', controls, 'shiftRow');
   button(header, '', 'shiftBack', () => leave(true));
-  button(header, 'shiftExport', 'shiftMake', () => {
-    const settings = options();
-    settings.compare = false;
-    leave(false);
-    exportMovie(settings);
+  const make = button(header, 'shiftExport', 'shiftMake', async () => {
+    const settings = { ...options(), compare: false };
+    // The movie is made from the footage too. Give up this copy of it until then: a phone has room for one.
+    const at = video.currentTime;
+    video.pause();
+    busy(true);
+    video.removeAttribute('src');
+    video.load();
+    try {
+      await exportMovie(settings);
+    } finally {
+      busy(false);
+      if (!root.hidden) {
+        video.src = source;
+        video.load();
+        video.currentTime = at;
+      }
+    }
   });
+  const tabs = node('div', controls, 'shiftRow shiftTabs');
+  const kinds = { shift: 'shiftKindShift', solid: 'shiftKindSolid' };
+  for (const [name, key] of Object.entries(kinds)) {
+    kinds[name] = button(tabs, '', key, () => {
+      if (kind === name) return;
+      kind = name;
+      comparing = false;
+      arrange();
+      refresh();
+    });
+  }
+  const done = node('div', controls, 'shiftDone');
   const transport = node('div', root, 'shiftTransport');
   const play = button(transport, '', 'replayPlay', toggle);
   const seek = node('input', transport, '');
@@ -30,7 +58,7 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
   // The 3D car laid over the footage from the footage's own camera. It keeps playing, to show how the two cars move.
   const compare = button(sizeLine, '', 'shiftCompare', () => {
     comparing = !comparing;
-    if (comparing && video.paused && time() < .05) jump(viewer.shiftTime(1));
+    if (comparing && video.paused && time() < .05) jump(viewer.shiftTime(1, 3, true));
     refresh();
   });
   const percent = node('output', sizeLine, '');
@@ -41,26 +69,72 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
   const smoke = button(row, '', 'shiftSmoke', () => { smoky = !smoky; refresh(); });
   button(row, '', 'shiftReset', () => { size.value = sizeInput.value; refresh(); });
   node('strong', controls, '', 'shiftCameras');
-  const menus = ['shiftFirst','shiftMiddle','shiftLast'].map((key, i) => {
+  // A line for each camera there can be. The ones not in use are kept out of sight.
+  const limit = 6;
+  const outside = { orbit:'shiftOrbit', tour:'shiftTour', monitor:'shiftMonitor' };
+  const lines = Array.from({ length: limit }, (_, i) => {
     const line = node('div', controls, 'shiftShot');
-    button(line, '', key, () => inspect(i));
+    const number = button(line, '', null, () => inspect(i));
+    number.textContent = String(i + 1);
     const menu = node('select', line, '');
-    bindUiText(menu, () => menu.setAttribute('aria-label', uiText(key)));
-    const outside = { orbit:'shiftOrbit', monitor:'shiftMonitor', drone:'replayDrone', chase:'shiftChase' };
-    for (const [title, cameras] of [['shiftOutside', outside], ['replayOnboard', replayShiftSeats]]) {
+    bindUiText(menu, () => menu.setAttribute('aria-label', uiText('shiftCameraNumber', i + 1)));
+    for (const [title, names] of [['shiftOutside', outside], ['replayOnboard', replayShiftSeats]]) {
       const group = node('optgroup', menu, '');
       bindUiText(group, () => { group.label = uiText(title); });
-      for (const [name, label] of Object.entries(cameras)) {
+      for (const [name, label] of Object.entries(names)) {
         node('option', group, '', label).value = name;
       }
     }
-    menu.onchange = () => inspect(i);
-    return menu;
+    menu.onchange = () => {
+      cameras[i] = menu.value;
+      inspect(i);
+    };
+    const remove = button(line, 'shiftRemove', null, () => {
+      cameras.splice(i, 1);
+      arrange();
+      refresh();
+    });
+    remove.textContent = '×';
+    bindUiText(remove, () => remove.setAttribute('aria-label', uiText('shiftRemoveCamera')));
+    return { line, menu, remove };
   });
-  let source, offset, comparing, smoky, frame, last, resume;
+  const add = button(controls, 'shiftAdd', 'shiftAddCamera', () => {
+    cameras.push('orbit');
+    arrange();
+    inspect(cameras.length - 1);
+  });
+  node('p', controls, 'shiftHint', 'shiftCamerasHint');
+  let source, offset, comparing, smoky, frame, last, resume, kind = 'shift', making = false, cameras = ['orbit'];
+  // While a movie is made the picture rests on its last frame, and nothing here can be changed.
+  function busy(on) {
+    making = on;
+    for (const control of [make, play, seek, size, compare, smoke, add, ...Object.values(kinds),
+      ...lines.flatMap(({ menu, remove }) => [menu, remove])]) control.disabled = on;
+  }
+  const footage = () => kind === 'shift';
+  // The picture has the shape of the movie that will be made: the footage's own, or a wide one for 3D alone.
+  function arrange() {
+    for (const [name, tab] of Object.entries(kinds)) tab.setAttribute('aria-pressed', String(kind === name));
+    // Laying the 3D car over the footage needs the footage.
+    compare.hidden = !footage();
+    lines.forEach(({ line, menu, remove }, i) => {
+      line.hidden = i >= cameras.length;
+      if (i < cameras.length) menu.value = cameras[i];
+      remove.hidden = cameras.length < 2;
+    });
+    add.hidden = cameras.length >= limit;
+    const factor = Math.min(1, 768 / Math.max(video.videoWidth, video.videoHeight));
+    const [width, height] = footage() ? [Math.round(video.videoWidth * factor), Math.round(video.videoHeight * factor)] : [768, 432];
+    if (!(width > 0 && height > 0) || (canvas.width === width && canvas.height === height)) return;
+    canvas.width = width;
+    canvas.height = height;
+    // In the page the picture is given a place of that shape.
+    screen.style?.setProperty('--shape', String(width / height));
+  }
   const time = () => Math.max(0, Math.min(viewer.duration, video.currentTime - offset));
-  const options = () => ({ scale: Number(size.value)/100, smoke: smoky, compare: comparing,
-    cameras: menus.map(menu => menu.value) });
+  // Between the footage, every camera keeps the floor the video filmed. Alone, the 3D is in the garage.
+  const options = () => ({ scale: Number(size.value)/100, smoke: smoky, compare: comparing && footage(),
+    cameras: [...cameras], footage: footage(), surroundings: footage() ? 'video' : undefined });
 
   function refresh() {
     if (root.hidden) return;
@@ -70,11 +144,12 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
     const at = time();
     seek.value = at;
     clock.textContent = formatTimelineTime(at);
-    const shot = comparing ? -1 : viewer.shiftShot(at);
-    menus.forEach((menu, i) => menu.parentElement.classList.toggle('current', i === shot));
-    if (video.readyState < 2 || video.seeking) return;
-    const result = viewer.drawShiftTo(ctx, at, video, options());
-    const message = result?.gap ? 'replayMissingPosition' : comparing ? 'shiftMatching' : null;
+    const shot = comparing ? -1 : viewer.shiftShot(at, cameras.length, footage());
+    lines.forEach(({ line }, i) => line.classList.toggle('current', i === shot));
+    if (making || video.readyState < 2 || video.seeking) return;
+    const settings = options();
+    const result = viewer.drawShiftTo(ctx, at, video, settings);
+    const message = result?.gap && footage() ? 'replayMissingPosition' : settings.compare ? 'shiftMatching' : null;
     note.hidden = !message;
     if (message && note.dataset.key !== message) { note.dataset.key = message; setUiText(note, message); }
     last = at;
@@ -91,27 +166,21 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
   function inspect(i) {
     comparing = false;
     video.pause();
-    jump(viewer.shiftTime(i));
+    jump(viewer.shiftTime(i, cameras.length, footage()));
   }
   function toggle() {
     if (!video.paused) return video.pause();
     refresh();
     video.play().catch(() => { if (!root.hidden) { note.hidden=false; setUiText(note,'replayPlayFailed'); } });
   }
-  video.onloadedmetadata = () => {
-    const factor = Math.min(1, 768 / Math.max(video.videoWidth,video.videoHeight));
-    canvas.width = Math.round(video.videoWidth*factor);
-    canvas.height = Math.round(video.videoHeight*factor);
-    // In the page the picture is given a place of the footage's own shape.
-    screen.style.setProperty('--shape', String(canvas.width / canvas.height));
-  };
+  video.onloadedmetadata = arrange;
   video.onloadeddata = video.onseeked = refresh;
   video.onerror = () => { if (!root.hidden) { note.hidden = false; setUiText(note,'replayShiftFailed'); } };
   video.onplay = () => { setUiText(play,'replayPause'); cancelAnimationFrame(frame); tick(); };
   video.onpause = () => { setUiText(play,'replayPlay'); cancelAnimationFrame(frame); refresh(); };
   seek.oninput = () => { video.pause(); jump(Number(seek.value)); };
   size.oninput = () => {
-    if (!comparing && viewer.shiftShot(time()) < 0) {
+    if (footage() && !comparing && viewer.shiftShot(time(), cameras.length, true) < 0) {
       video.pause();
       comparing = true;
     }
@@ -129,13 +198,15 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
   }
   return {
     dismiss: () => leave(false),
+    // Where the button to save the movie and the word on how it is going are shown while this is open.
+    done,
     open(url, start, playing) {
       if (!url || !viewer.duration) return;
       if (url !== source) {
         source = url;
         size.value = sizeInput.value;
         smoky = true;
-        menus.forEach(menu => menu.value = 'orbit');
+        cameras = ['orbit'];
       }
       offset = start;
       resume = playing;
@@ -143,6 +214,8 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
       last = -1;
       seek.max = viewer.duration;
       root.hidden = false;
+      busy(false);
+      arrange();
       note.hidden = true;
       delete note.dataset.key;
       video.src = url;

@@ -534,13 +534,13 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 #driveReplay:has(.choosingCar) .garageDock { display: none; }
 .garageDock .replaySaving { flex-direction: row; margin-top: 0; }
 .garageDock .replaySaving button { flex: 1 1 220px; }
+.replaySaving .status { flex: 1 1 100%; }
 @media (max-width: 700px) and (orientation: portrait) {
   .replayStage { aspect-ratio: 1; }
 }
 .replayStage.replayFull .garageTray { overscroll-behavior: contain; }
 .replaySaving { margin-top: 12px; gap: 8px; }
 .replaySaving { flex-direction: column; align-items: stretch; }
-#replayStage .garageTray #replayShift { border-color: #ffca7699; color: #ffda9c; background: #ffca7614; }
 #replayStage .garageTray .replaySaving button:disabled { opacity: .48; }
 .replayStage.replayFull {
   position: fixed;
@@ -766,6 +766,14 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 .shiftRow,.shiftTransport,.shiftShot { display:flex; align-items:center; gap:8px; justify-content:space-between; }
 .shiftTransport { padding:8px 12px; }
 .shiftRow:first-child { padding-bottom:9px; border-bottom:1px solid #ffffff26; margin-bottom:9px; }
+.shiftTabs { gap:6px; margin-bottom:10px; }
+.shiftTabs button { flex:1; }
+#replayStage .shiftEditor .shiftHint { margin:6px 0; color:#d9dde2; line-height:1.6; }
+.shiftDone { display:grid; gap:6px; }
+.shiftDone:not(:empty) { margin-bottom:10px; }
+#replayStage .shiftDone .status { margin:0; color:#ffda9c; }
+#replayStage .shiftEditor #replaySave { color:#211b13; background:#ffca76; }
+#replayStage .shiftEditor button:disabled { opacity:.48; }
 #replayStage .shiftEditor :is(button,select) {
   min-height:35px; min-width:0; padding:5px 10px; font-size:13px; font-weight:600;
   color:white; background:#30363e; border:1px solid #ffffff21; border-radius:9px; white-space:nowrap;
@@ -775,7 +783,8 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 .shiftTransport button,.shiftTransport output { flex:none; }
 .shiftShot { margin:5px 0; }
 .shiftShot select { flex:1; }
-#replayStage .shiftShot.current button { border-color:#ffca76; color:#ffca76; }
+#replayStage .shiftShot.current button:first-child { border-color:#ffca76; color:#ffca76; }
+#replayStage .shiftEditor .shiftAdd { width:100%; margin-top:4px; }
 #replayStage .shiftControls option { color:white; background:#30363e; }
 
 /* In the page the editor takes the garage's place, and is as tall as it needs: nothing has to fill the window. */
@@ -790,8 +799,9 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
   #replayStage:not(.replayFull) .shiftEditor:not([hidden]) { grid-template-columns:minmax(0,1fr); grid-template-rows:none; padding-bottom:12px; }
   #replayStage:not(.replayFull) .shiftControls { display:contents; }
   #replayStage:not(.replayFull) .shiftControls > * { order:1; margin-inline:12px; }
-  #replayStage:not(.replayFull) .shiftEditor .shiftControls > input { width:calc(100% - 24px); margin-inline:12px; }
+  #replayStage:not(.replayFull) .shiftEditor .shiftControls > :is(input,.shiftAdd) { width:calc(100% - 24px); margin-inline:12px; }
   #replayStage:not(.replayFull) .shiftControls > .shiftRow:first-child { order:-1; margin:0; padding:8px 12px; border:0; }
+  #replayStage:not(.replayFull) .shiftControls > .shiftTabs { order:-1; margin:0 12px 8px; }
   #replayStage:not(.replayFull) .shiftControls > .shiftRow:not(:first-child) { margin-block:4px; }
   #replayStage:not(.replayFull) .shiftScreen { position:sticky; top:0; z-index:2; max-height:46vh; max-height:46dvh; border-radius:0; }
 }

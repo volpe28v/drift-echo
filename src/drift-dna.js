@@ -72,28 +72,30 @@ const garage = createGarageScreen({
   source: () => ({ url: replayClockUrl, start: outputSourceStart }), pauseOutput: () => outputVideo.pause(),
 });
 const replayFilename = 'drift-echo-3d.mp4';
-let replayVideo = null, replayVideoSource = null, outputSourceStart = 0;
+let replayVideo = null, replayVideoSource = null, replayMaking = false, outputSourceStart = 0;
 
 function forgetReplayVideo() {
   replayVideo = replayVideoSource = null;
   $('replaySave').hidden = true;
-  $('replayMake').disabled = $('replayShift').disabled = false;
+  replayMaking = false;
   setUiText($('replaySaveStatus'), '');
 }
 
 // The view, the car and the garage as they are shown now, from the start of the drive to its end, with the video's sound.
 // The motor comes close wherever the view rides in the car.
 async function makeReplayVideo(shift = false, previewCanvas = null) {
-  const make = $('replayMake'), status = $('replaySaveStatus');
+  const status = $('replaySaveStatus');
   const original = activeEdit?.file ?? $('file').files[0], rate = 30, length = driveReplayViewer.duration;
-  if (make.disabled || !original || !length) return;
+  if (replayMaking || !original || !length) return;
   forgetReplayVideo();
   replayVideoSource = original;
-  make.disabled = $('replayShift').disabled = true;
+  replayMaking = true;
   outputVideo.pause();
   replayClock.pause();
   const canvas = document.createElement('canvas');
-  const ratio = shift && v.videoWidth && v.videoHeight ? v.videoWidth / v.videoHeight : 16 / 9;
+  // A movie that shows the footage is read from it frame by frame and has its shape.
+  const filmed = Boolean(shift) && shift.footage !== false;
+  const ratio = filmed && v.videoWidth && v.videoHeight ? v.videoWidth / v.videoHeight : 16 / 9;
   const longEdge = Math.max(ratio, 1/ratio);
   const shortSide = Math.min(720, 2 * Math.round(640 / longEdge));
   const longSide = Math.min(1280, 2 * Math.round(shortSide * longEdge / 2));
@@ -105,7 +107,7 @@ async function makeReplayVideo(shift = false, previewCanvas = null) {
   let session, iterator, source, intro;
   try {
     await loadCardWordmark();
-    session = shift ? await DriftAudio.openFrameExport(original, canvas, rate, 8000000)
+    session = filmed ? await DriftAudio.openFrameExport(original, canvas, rate, 8000000)
       : await DriftAudio.openCanvasExport(canvas, rate);
     if (!session) throw new Error('This browser cannot encode the video');
     const ctx = canvas.getContext('2d'), frames = Math.max(1, Math.ceil(length * rate - .000001));
@@ -122,7 +124,7 @@ async function makeReplayVideo(shift = false, previewCanvas = null) {
     if (previewCanvas) keepOutputPoster(intro, canvas);
     await appendIntro(canvas, intro, animate);
     const driveStart = written / rate;
-    if (shift) iterator = session.frames(frames);
+    if (filmed) iterator = session.frames(frames);
     // Only the main editor displays the encoder canvas. Keep garage exports unpaced.
     const pacePreview = previewCanvas && createFramePacer(rate, { catchUp: false });
     const inside = [];
@@ -135,7 +137,7 @@ async function makeReplayVideo(shift = false, previewCanvas = null) {
       }
       if (pacePreview) await pacePreview();
       const drawn = replayVideoSource === original && (shift
-        ? driveReplayViewer.drawShiftTo(ctx, index / rate, source, shift)
+        ? driveReplayViewer.drawShiftTo(ctx, index / rate, source ?? null, shift)
         : driveReplayViewer.drawTo(ctx, index / rate));
       if (!drawn) throw new Error('The replay was closed');
       if (shown) {
@@ -168,7 +170,7 @@ async function makeReplayVideo(shift = false, previewCanvas = null) {
     if (previewCanvas) return { video, driveStart };
     try {
       video = await DriftAudio.addOriginalAudio(
-        video, original, driveStart, length, shift ? session.sourceStart : outputSourceStart, replayCabinCuts(inside, rate)) ?? video;
+        video, original, driveStart, length, filmed ? session.sourceStart : outputSourceStart, replayCabinCuts(inside, rate)) ?? video;
     } catch (error) {
       console.warn('Sound could not be added to the 3D video:', error);
       message = 'replayMadeSilent';
@@ -188,10 +190,9 @@ async function makeReplayVideo(shift = false, previewCanvas = null) {
     if (source) releaseCanvas(source);
     releaseCanvas(intro?.card);
     releaseCanvas(canvas);
-    if (replayVideoSource === original) make.disabled = $('replayShift').disabled = false;
+    if (replayVideoSource === original) replayMaking = false;
   }
 }
-$('replayMake').onclick = () => makeReplayVideo();
 
 $('replaySave').onclick = async () => {
   if (!replayVideo) return;

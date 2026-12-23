@@ -34,20 +34,24 @@ const shiftTourViews = [
 // One take for the whole 3D part: the lens that circles the car also chases it, closes on a rear tyre, runs beside it,
 // meets it head on and climbs to look down on the course. The view from the front, or the chase when the drive is too
 // short for that, falls where the car slid the furthest. `slides` is how far it slid at each point of the course.
-function planShiftTour(course, slides = []) {
+// By itself the take leaves the circling lens and comes back to it, between the footage. As one `shot` among others
+// it is cut into and out of, so it runs from its first view to its last over the shot's `start` and `span`; `solid`
+// says the movie has no footage.
+function planShiftTour(course, slides = [], shot = null) {
   const first = Math.max(0, course.points[0].t), whole = Math.min(course.duration, course.points.at(-1).t) - first;
-  const start = first + whole * .3, span = whole * .4, rate = 30;
+  const start = shot?.start ?? first + whole * .3, span = shot?.span ?? whole * .4, rate = 30;
   const kept = shiftTourViews.filter(view => view.first < Math.max(1, Math.floor(span / 3.5)));
-  const step = span / (kept.length + 1);
+  const step = span / (shot ? Math.max(1, kept.length - 1) : kept.length + 1);
   let deepest = 0, at = start + span / 2;
   for (const [i, { t }] of course.points.entries()) {
     const slide = Math.abs(slides[i] ?? 0);
     if (t >= start && t <= start + span && slide > deepest) [deepest, at] = [slide, t];
   }
   const star = kept.findIndex(view => view.name === (kept.length > 2 ? 'front' : 'chase'));
-  const slot = Math.max(0, Math.min(kept.length - 1, Math.round((at - start) / step) - 1));
+  const slot = Math.max(0, Math.min(kept.length - 1, Math.round((at - start) / step) - (shot ? 0 : 1)));
   const order = kept.map((_, i) => kept[(i + star - slot + kept.length * 2) % kept.length]);
-  const stops = [null, ...order, null];
+  const stops = !shot ? [null, ...order, null] : order.length > 1 ? order : [order[0], order[0]];
+  const circling = shot?.solid ? replaySolidAt : replayShiftAt;
   // The way the car goes, which is not where its nose points, followed without ever turning back.
   const count = Math.ceil(span * rate), lead = .5, going = [];
   for (let i = 0; i <= count; i++) {
@@ -74,7 +78,7 @@ function planShiftTour(course, slides = []) {
     const turn = blend(view => view?.turn ?? (view === from ? to : from)?.turn ?? 0);
     const near = going.slice(Math.max(0, i - 12), i + 13);
     const wanted = near.reduce((sum, yaw) => sum + yaw, 0) / near.length + turn
-      - (-Math.PI / 2 + 2 * Math.PI * replayShiftAt(course, time).orbit);
+      - (-Math.PI / 2 + 2 * Math.PI * circling(course, time).orbit);
     // While the lens is all the car's or all its own, any whole turn is the same view: take the nearest. In between,
     // keep to the one it set out on, so that it swings the short way round and never whips.
     swing = follow === 0 || follow === 1 ? replayTurn(wanted) : swing + replayTurn(wanted - swing);
@@ -155,20 +159,34 @@ function replayShiftCamera(course, time, width, height, shift, size) {
   return { ...view, camera };
 }
 
-// Only cut away while fully in 3D. The approach and return always use the
-// original calibrated camera. Divide the middle third into three equal shots.
-function replayShiftShot(course, time) {
+// The 3D part is divided evenly among as many shots as there are cameras. Between the footage it is the middle third,
+// because the approach and the return always use the original calibrated camera. Without footage it is the whole drive.
+function replayShiftShot(course, time, count = 3, footage = true) {
   const start = Math.max(0, course.points[0].t);
   const span = Math.min(course.duration, course.points.at(-1).t) - start;
+  const [from, part] = footage ? [.33, .34] : [0, 1];
   const progress = (time - start) / span;
-  if (!(progress >= .33 && progress <= .67)) return -1;
-  return Math.min(2, Math.floor((progress - .33) * 3 / .34));
+  if (!(progress >= from && progress <= from + part)) return -1;
+  return Math.min(count - 1, Math.floor((progress - from) * count / part));
 }
 
-function replayShiftShotTime(course, index) {
+// When a shot starts, and how long it is.
+function replayShiftShotSpan(course, index, count = 3, footage = true) {
   const start = Math.max(0, course.points[0].t);
   const span = Math.min(course.duration, course.points.at(-1).t) - start;
-  return start + span * (.33 + (index + .5) * .34 / 3);
+  const [from, part] = footage ? [.33, .34] : [0, 1];
+  return { start: start + span * (from + index * part / count), span: span * part / count };
+}
+
+function replayShiftShotTime(course, index, count = 3, footage = true) {
+  const { start, span } = replayShiftShotSpan(course, index, count, footage);
+  return start + span / 2;
+}
+
+// A movie without the footage is in 3D from its first frame, and the lens circles the car once over the whole drive.
+function replaySolidAt(course, time) {
+  const start = Math.max(0, course.points[0].t), end = Math.min(course.duration, course.points.at(-1).t);
+  return { mix: 1, lift: 1, orbit: Math.max(0, Math.min(1, (time - start) / Math.max(.001, end - start))) };
 }
 
 // At a dissolve the filmed and synthetic cars share one smoke pass. Drawing

@@ -553,13 +553,13 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 #driveReplay:has(.choosingCar) .garageDock { display: none; }
 .garageDock .replaySaving { flex-direction: row; margin-top: 0; }
 .garageDock .replaySaving button { flex: 1 1 220px; }
+.replaySaving .status { flex: 1 1 100%; }
 @media (max-width: 700px) and (orientation: portrait) {
   .replayStage { aspect-ratio: 1; }
 }
 .replayStage.replayFull .garageTray { overscroll-behavior: contain; }
 .replaySaving { margin-top: 12px; gap: 8px; }
 .replaySaving { flex-direction: column; align-items: stretch; }
-#replayStage .garageTray #replayShift { border-color: #ffca7699; color: #ffda9c; background: #ffca7614; }
 #replayStage .garageTray .replaySaving button:disabled { opacity: .48; }
 .replayStage.replayFull {
   position: fixed;
@@ -785,6 +785,14 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 .shiftRow,.shiftTransport,.shiftShot { display:flex; align-items:center; gap:8px; justify-content:space-between; }
 .shiftTransport { padding:8px 12px; }
 .shiftRow:first-child { padding-bottom:9px; border-bottom:1px solid #ffffff26; margin-bottom:9px; }
+.shiftTabs { gap:6px; margin-bottom:10px; }
+.shiftTabs button { flex:1; }
+#replayStage .shiftEditor .shiftHint { margin:6px 0; color:#d9dde2; line-height:1.6; }
+.shiftDone { display:grid; gap:6px; }
+.shiftDone:not(:empty) { margin-bottom:10px; }
+#replayStage .shiftDone .status { margin:0; color:#ffda9c; }
+#replayStage .shiftEditor #replaySave { color:#211b13; background:#ffca76; }
+#replayStage .shiftEditor button:disabled { opacity:.48; }
 #replayStage .shiftEditor :is(button,select) {
   min-height:35px; min-width:0; padding:5px 10px; font-size:13px; font-weight:600;
   color:white; background:#30363e; border:1px solid #ffffff21; border-radius:9px; white-space:nowrap;
@@ -794,7 +802,8 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 .shiftTransport button,.shiftTransport output { flex:none; }
 .shiftShot { margin:5px 0; }
 .shiftShot select { flex:1; }
-#replayStage .shiftShot.current button { border-color:#ffca76; color:#ffca76; }
+#replayStage .shiftShot.current button:first-child { border-color:#ffca76; color:#ffca76; }
+#replayStage .shiftEditor .shiftAdd { width:100%; margin-top:4px; }
 #replayStage .shiftControls option { color:white; background:#30363e; }
 
 /* In the page the editor takes the garage's place, and is as tall as it needs: nothing has to fill the window. */
@@ -809,8 +818,9 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
   #replayStage:not(.replayFull) .shiftEditor:not([hidden]) { grid-template-columns:minmax(0,1fr); grid-template-rows:none; padding-bottom:12px; }
   #replayStage:not(.replayFull) .shiftControls { display:contents; }
   #replayStage:not(.replayFull) .shiftControls > * { order:1; margin-inline:12px; }
-  #replayStage:not(.replayFull) .shiftEditor .shiftControls > input { width:calc(100% - 24px); margin-inline:12px; }
+  #replayStage:not(.replayFull) .shiftEditor .shiftControls > :is(input,.shiftAdd) { width:calc(100% - 24px); margin-inline:12px; }
   #replayStage:not(.replayFull) .shiftControls > .shiftRow:first-child { order:-1; margin:0; padding:8px 12px; border:0; }
+  #replayStage:not(.replayFull) .shiftControls > .shiftTabs { order:-1; margin:0 12px 8px; }
   #replayStage:not(.replayFull) .shiftControls > .shiftRow:not(:first-child) { margin-block:4px; }
   #replayStage:not(.replayFull) .shiftScreen { position:sticky; top:0; z-index:2; max-height:46vh; max-height:46dvh; border-radius:0; }
 }
@@ -1109,11 +1119,10 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
     <div class="replayCarLook"><label class="replayCarType"><span data-i18n="replayBackdrop">背景</span><select id="replayBackdrop"><option value="loft" selected data-i18n="replayGarageLoft">コンクリートのガレージ（暖色）</option><option value="mono" data-i18n="replayGarageMono">コンクリートのガレージ（黒）</option><option value="day" data-i18n="replayGarageDay">コンクリートのガレージ（朝）</option><option value="wood" data-i18n="replayGarageWood">木造のガレージ</option><option value="video" data-i18n="replayBackdropVideo">動画の色</option></select></label></div>
     <div id="replayDock" class="garageDock">
     <div class="row replaySaving">
-      <button id="replayMake" type="button" data-i18n="replayMake">この視点で動画を作る</button>
-      <button id="replayShift" type="button" data-i18n="replayShift">実写 → 3D → 実写をプレビュー</button>
+      <button id="replayShift" type="button" data-i18n="replayShift">動画を作る</button>
       <button id="replaySave" type="button" class="primary" data-i18n="replaySave" hidden>3D動画を保存</button>
+      <p id="replaySaveStatus" class="status" role="status"></p>
     </div>
-    <p id="replaySaveStatus" class="status" role="status"></p>
     </div>
     <p id="replayStatus" class="status" role="status"></p>
   </div>
@@ -1560,26 +1569,29 @@ const uiStrings = {
   shiftCameraTour: ["1カットで回り込む", "One take around the car"],
   shiftCameraCuts: ["中継のカット割り", "Broadcast cuts"],
   shiftSizeBy: ["自動の {0}%", "{0}% of auto"],
-  replayShift: ["実写 → 3D → 実写をプレビュー", "Preview · Original → 3D → Original"],
+  replayShift: ["動画を作る", "Make a video"],
+  shiftKindShift: ["実写 → 3D → 実写", "Original → 3D → Original"],
   shiftBack: ["戻る", "Back"],
-  shiftMake: ["動画を作る", "Export"],
+  shiftMake: ["動画を作る", "Make it"],
   shiftCompare: ["実写と重ねる", "Overlay on footage"],
   shiftMatching: ["実写と3Dを重ねて表示中", "Original + 3D overlay"],
   shiftSmoke: ["白煙", "Smoke"],
   shiftReset: ["サイズを戻す", "Reset size"],
   shiftCameras: ["3Dカメラ", "3D cameras"],
-  shiftFirst: ["前半", "Early"],
-  shiftMiddle: ["中盤", "Mid"],
-  shiftLast: ["後半", "Late"],
   shiftOutside: ["外から撮影", "External cameras"],
   shiftCockpit: ["コックピット", "Cockpit"],
   shiftBonnet: ["ボンネット", "Bonnet"],
   shiftRear: ["後方視点", "Rear view"],
-  shiftOrbit: ["周回", "Orbit"],
+  shiftOrbit: ["回り込み（ゆっくり1周）", "Orbit (one slow lap)"],
+  shiftTour: ["ドローン（遠景・近景・追尾）", "Drone (far, near, chase)"],
+  shiftKindSolid: ["3Dのみ", "3D only"],
+  shiftAddCamera: ["＋ カメラを追加", "+ Add a camera"],
+  shiftRemoveCamera: ["このカメラを外す", "Remove this camera"],
+  shiftCameraNumber: ["{0}番目のカメラ", "Camera {0}"],
+  shiftCamerasHint: ["カメラが1つなら1カットです。足すと、3Dの区間を等分して切り替わります。", "One camera is a single take. Each one you add shares the 3D part evenly."],
   shiftMonitor: ["モニター放送", "Broadcast"],
   shiftChase: ["ドローン追走", "Drone chase"],
   replayShiftFailed: ["実写との合成ができませんでした。MP4またはMOVの元動画と対応ブラウザが必要です。", "Could not combine the footage. Use an MP4 or MOV source and a supported browser."],
-  replayMake: ["この視点で動画を作る", "Make a video of this view"],
   replayMaking: ["3D動画を作成中 {0}%", "Making the 3D video {0}%"],
   replayMade: ["3D動画ができました。", "The 3D video is ready."],
   replayMadeSilent: ["3D動画ができました（音声なし）。", "The 3D video is ready (without sound)."],
@@ -9607,6 +9619,9 @@ function replaySteerAt(course, time) {
   return Math.max(-limit, Math.min(limit, angle)) * Math.min(1, Math.hypot(vx, vz) / .6);
 }
 
+// Where every movie of the garage is made. A tab chooses the kind: the footage turning into 3D and back, or 3D alone.
+// Then come the 3D cameras, as many as wanted: one is a single take, and each one more is a cut to it.
+// The movie is watched here first, made with the one button, and saved from `done`.
 // A local media clock decodes only the frame on screen. No encoder or frame
 // history is allocated until the user explicitly starts the export.
 function createShiftEditor({stage, node, button, viewer, close, exportMovie, sizeInput}) {
@@ -9623,12 +9638,37 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
   const controls = node('div', root, 'shiftControls');
   const header = node('div', controls, 'shiftRow');
   button(header, '', 'shiftBack', () => leave(true));
-  button(header, 'shiftExport', 'shiftMake', () => {
-    const settings = options();
-    settings.compare = false;
-    leave(false);
-    exportMovie(settings);
+  const make = button(header, 'shiftExport', 'shiftMake', async () => {
+    const settings = { ...options(), compare: false };
+    // The movie is made from the footage too. Give up this copy of it until then: a phone has room for one.
+    const at = video.currentTime;
+    video.pause();
+    busy(true);
+    video.removeAttribute('src');
+    video.load();
+    try {
+      await exportMovie(settings);
+    } finally {
+      busy(false);
+      if (!root.hidden) {
+        video.src = source;
+        video.load();
+        video.currentTime = at;
+      }
+    }
   });
+  const tabs = node('div', controls, 'shiftRow shiftTabs');
+  const kinds = { shift: 'shiftKindShift', solid: 'shiftKindSolid' };
+  for (const [name, key] of Object.entries(kinds)) {
+    kinds[name] = button(tabs, '', key, () => {
+      if (kind === name) return;
+      kind = name;
+      comparing = false;
+      arrange();
+      refresh();
+    });
+  }
+  const done = node('div', controls, 'shiftDone');
   const transport = node('div', root, 'shiftTransport');
   const play = button(transport, '', 'replayPlay', toggle);
   const seek = node('input', transport, '');
@@ -9639,7 +9679,7 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
   // The 3D car laid over the footage from the footage's own camera. It keeps playing, to show how the two cars move.
   const compare = button(sizeLine, '', 'shiftCompare', () => {
     comparing = !comparing;
-    if (comparing && video.paused && time() < .05) jump(viewer.shiftTime(1));
+    if (comparing && video.paused && time() < .05) jump(viewer.shiftTime(1, 3, true));
     refresh();
   });
   const percent = node('output', sizeLine, '');
@@ -9650,26 +9690,72 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
   const smoke = button(row, '', 'shiftSmoke', () => { smoky = !smoky; refresh(); });
   button(row, '', 'shiftReset', () => { size.value = sizeInput.value; refresh(); });
   node('strong', controls, '', 'shiftCameras');
-  const menus = ['shiftFirst','shiftMiddle','shiftLast'].map((key, i) => {
+  // A line for each camera there can be. The ones not in use are kept out of sight.
+  const limit = 6;
+  const outside = { orbit:'shiftOrbit', tour:'shiftTour', monitor:'shiftMonitor' };
+  const lines = Array.from({ length: limit }, (_, i) => {
     const line = node('div', controls, 'shiftShot');
-    button(line, '', key, () => inspect(i));
+    const number = button(line, '', null, () => inspect(i));
+    number.textContent = String(i + 1);
     const menu = node('select', line, '');
-    bindUiText(menu, () => menu.setAttribute('aria-label', uiText(key)));
-    const outside = { orbit:'shiftOrbit', monitor:'shiftMonitor', drone:'replayDrone', chase:'shiftChase' };
-    for (const [title, cameras] of [['shiftOutside', outside], ['replayOnboard', replayShiftSeats]]) {
+    bindUiText(menu, () => menu.setAttribute('aria-label', uiText('shiftCameraNumber', i + 1)));
+    for (const [title, names] of [['shiftOutside', outside], ['replayOnboard', replayShiftSeats]]) {
       const group = node('optgroup', menu, '');
       bindUiText(group, () => { group.label = uiText(title); });
-      for (const [name, label] of Object.entries(cameras)) {
+      for (const [name, label] of Object.entries(names)) {
         node('option', group, '', label).value = name;
       }
     }
-    menu.onchange = () => inspect(i);
-    return menu;
+    menu.onchange = () => {
+      cameras[i] = menu.value;
+      inspect(i);
+    };
+    const remove = button(line, 'shiftRemove', null, () => {
+      cameras.splice(i, 1);
+      arrange();
+      refresh();
+    });
+    remove.textContent = '×';
+    bindUiText(remove, () => remove.setAttribute('aria-label', uiText('shiftRemoveCamera')));
+    return { line, menu, remove };
   });
-  let source, offset, comparing, smoky, frame, last, resume;
+  const add = button(controls, 'shiftAdd', 'shiftAddCamera', () => {
+    cameras.push('orbit');
+    arrange();
+    inspect(cameras.length - 1);
+  });
+  node('p', controls, 'shiftHint', 'shiftCamerasHint');
+  let source, offset, comparing, smoky, frame, last, resume, kind = 'shift', making = false, cameras = ['orbit'];
+  // While a movie is made the picture rests on its last frame, and nothing here can be changed.
+  function busy(on) {
+    making = on;
+    for (const control of [make, play, seek, size, compare, smoke, add, ...Object.values(kinds),
+      ...lines.flatMap(({ menu, remove }) => [menu, remove])]) control.disabled = on;
+  }
+  const footage = () => kind === 'shift';
+  // The picture has the shape of the movie that will be made: the footage's own, or a wide one for 3D alone.
+  function arrange() {
+    for (const [name, tab] of Object.entries(kinds)) tab.setAttribute('aria-pressed', String(kind === name));
+    // Laying the 3D car over the footage needs the footage.
+    compare.hidden = !footage();
+    lines.forEach(({ line, menu, remove }, i) => {
+      line.hidden = i >= cameras.length;
+      if (i < cameras.length) menu.value = cameras[i];
+      remove.hidden = cameras.length < 2;
+    });
+    add.hidden = cameras.length >= limit;
+    const factor = Math.min(1, 768 / Math.max(video.videoWidth, video.videoHeight));
+    const [width, height] = footage() ? [Math.round(video.videoWidth * factor), Math.round(video.videoHeight * factor)] : [768, 432];
+    if (!(width > 0 && height > 0) || (canvas.width === width && canvas.height === height)) return;
+    canvas.width = width;
+    canvas.height = height;
+    // In the page the picture is given a place of that shape.
+    screen.style?.setProperty('--shape', String(width / height));
+  }
   const time = () => Math.max(0, Math.min(viewer.duration, video.currentTime - offset));
-  const options = () => ({ scale: Number(size.value)/100, smoke: smoky, compare: comparing,
-    cameras: menus.map(menu => menu.value) });
+  // Between the footage, every camera keeps the floor the video filmed. Alone, the 3D is in the garage.
+  const options = () => ({ scale: Number(size.value)/100, smoke: smoky, compare: comparing && footage(),
+    cameras: [...cameras], footage: footage(), surroundings: footage() ? 'video' : undefined });
 
   function refresh() {
     if (root.hidden) return;
@@ -9679,11 +9765,12 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
     const at = time();
     seek.value = at;
     clock.textContent = formatTimelineTime(at);
-    const shot = comparing ? -1 : viewer.shiftShot(at);
-    menus.forEach((menu, i) => menu.parentElement.classList.toggle('current', i === shot));
-    if (video.readyState < 2 || video.seeking) return;
-    const result = viewer.drawShiftTo(ctx, at, video, options());
-    const message = result?.gap ? 'replayMissingPosition' : comparing ? 'shiftMatching' : null;
+    const shot = comparing ? -1 : viewer.shiftShot(at, cameras.length, footage());
+    lines.forEach(({ line }, i) => line.classList.toggle('current', i === shot));
+    if (making || video.readyState < 2 || video.seeking) return;
+    const settings = options();
+    const result = viewer.drawShiftTo(ctx, at, video, settings);
+    const message = result?.gap && footage() ? 'replayMissingPosition' : settings.compare ? 'shiftMatching' : null;
     note.hidden = !message;
     if (message && note.dataset.key !== message) { note.dataset.key = message; setUiText(note, message); }
     last = at;
@@ -9700,27 +9787,21 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
   function inspect(i) {
     comparing = false;
     video.pause();
-    jump(viewer.shiftTime(i));
+    jump(viewer.shiftTime(i, cameras.length, footage()));
   }
   function toggle() {
     if (!video.paused) return video.pause();
     refresh();
     video.play().catch(() => { if (!root.hidden) { note.hidden=false; setUiText(note,'replayPlayFailed'); } });
   }
-  video.onloadedmetadata = () => {
-    const factor = Math.min(1, 768 / Math.max(video.videoWidth,video.videoHeight));
-    canvas.width = Math.round(video.videoWidth*factor);
-    canvas.height = Math.round(video.videoHeight*factor);
-    // In the page the picture is given a place of the footage's own shape.
-    screen.style.setProperty('--shape', String(canvas.width / canvas.height));
-  };
+  video.onloadedmetadata = arrange;
   video.onloadeddata = video.onseeked = refresh;
   video.onerror = () => { if (!root.hidden) { note.hidden = false; setUiText(note,'replayShiftFailed'); } };
   video.onplay = () => { setUiText(play,'replayPause'); cancelAnimationFrame(frame); tick(); };
   video.onpause = () => { setUiText(play,'replayPlay'); cancelAnimationFrame(frame); refresh(); };
   seek.oninput = () => { video.pause(); jump(Number(seek.value)); };
   size.oninput = () => {
-    if (!comparing && viewer.shiftShot(time()) < 0) {
+    if (footage() && !comparing && viewer.shiftShot(time(), cameras.length, true) < 0) {
       video.pause();
       comparing = true;
     }
@@ -9738,13 +9819,15 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
   }
   return {
     dismiss: () => leave(false),
+    // Where the button to save the movie and the word on how it is going are shown while this is open.
+    done,
     open(url, start, playing) {
       if (!url || !viewer.duration) return;
       if (url !== source) {
         source = url;
         size.value = sizeInput.value;
         smoky = true;
-        menus.forEach(menu => menu.value = 'orbit');
+        cameras = ['orbit'];
       }
       offset = start;
       resume = playing;
@@ -9752,6 +9835,8 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
       last = -1;
       seek.max = viewer.duration;
       root.hidden = false;
+      busy(false);
+      arrange();
       note.hidden = true;
       delete note.dataset.key;
       video.src = url;
@@ -9799,20 +9884,24 @@ const shiftTourViews = [
 // One take for the whole 3D part: the lens that circles the car also chases it, closes on a rear tyre, runs beside it,
 // meets it head on and climbs to look down on the course. The view from the front, or the chase when the drive is too
 // short for that, falls where the car slid the furthest. `slides` is how far it slid at each point of the course.
-function planShiftTour(course, slides = []) {
+// By itself the take leaves the circling lens and comes back to it, between the footage. As one `shot` among others
+// it is cut into and out of, so it runs from its first view to its last over the shot's `start` and `span`; `solid`
+// says the movie has no footage.
+function planShiftTour(course, slides = [], shot = null) {
   const first = Math.max(0, course.points[0].t), whole = Math.min(course.duration, course.points.at(-1).t) - first;
-  const start = first + whole * .3, span = whole * .4, rate = 30;
+  const start = shot?.start ?? first + whole * .3, span = shot?.span ?? whole * .4, rate = 30;
   const kept = shiftTourViews.filter(view => view.first < Math.max(1, Math.floor(span / 3.5)));
-  const step = span / (kept.length + 1);
+  const step = span / (shot ? Math.max(1, kept.length - 1) : kept.length + 1);
   let deepest = 0, at = start + span / 2;
   for (const [i, { t }] of course.points.entries()) {
     const slide = Math.abs(slides[i] ?? 0);
     if (t >= start && t <= start + span && slide > deepest) [deepest, at] = [slide, t];
   }
   const star = kept.findIndex(view => view.name === (kept.length > 2 ? 'front' : 'chase'));
-  const slot = Math.max(0, Math.min(kept.length - 1, Math.round((at - start) / step) - 1));
+  const slot = Math.max(0, Math.min(kept.length - 1, Math.round((at - start) / step) - (shot ? 0 : 1)));
   const order = kept.map((_, i) => kept[(i + star - slot + kept.length * 2) % kept.length]);
-  const stops = [null, ...order, null];
+  const stops = !shot ? [null, ...order, null] : order.length > 1 ? order : [order[0], order[0]];
+  const circling = shot?.solid ? replaySolidAt : replayShiftAt;
   // The way the car goes, which is not where its nose points, followed without ever turning back.
   const count = Math.ceil(span * rate), lead = .5, going = [];
   for (let i = 0; i <= count; i++) {
@@ -9839,7 +9928,7 @@ function planShiftTour(course, slides = []) {
     const turn = blend(view => view?.turn ?? (view === from ? to : from)?.turn ?? 0);
     const near = going.slice(Math.max(0, i - 12), i + 13);
     const wanted = near.reduce((sum, yaw) => sum + yaw, 0) / near.length + turn
-      - (-Math.PI / 2 + 2 * Math.PI * replayShiftAt(course, time).orbit);
+      - (-Math.PI / 2 + 2 * Math.PI * circling(course, time).orbit);
     // While the lens is all the car's or all its own, any whole turn is the same view: take the nearest. In between,
     // keep to the one it set out on, so that it swings the short way round and never whips.
     swing = follow === 0 || follow === 1 ? replayTurn(wanted) : swing + replayTurn(wanted - swing);
@@ -9920,20 +10009,34 @@ function replayShiftCamera(course, time, width, height, shift, size) {
   return { ...view, camera };
 }
 
-// Only cut away while fully in 3D. The approach and return always use the
-// original calibrated camera. Divide the middle third into three equal shots.
-function replayShiftShot(course, time) {
+// The 3D part is divided evenly among as many shots as there are cameras. Between the footage it is the middle third,
+// because the approach and the return always use the original calibrated camera. Without footage it is the whole drive.
+function replayShiftShot(course, time, count = 3, footage = true) {
   const start = Math.max(0, course.points[0].t);
   const span = Math.min(course.duration, course.points.at(-1).t) - start;
+  const [from, part] = footage ? [.33, .34] : [0, 1];
   const progress = (time - start) / span;
-  if (!(progress >= .33 && progress <= .67)) return -1;
-  return Math.min(2, Math.floor((progress - .33) * 3 / .34));
+  if (!(progress >= from && progress <= from + part)) return -1;
+  return Math.min(count - 1, Math.floor((progress - from) * count / part));
 }
 
-function replayShiftShotTime(course, index) {
+// When a shot starts, and how long it is.
+function replayShiftShotSpan(course, index, count = 3, footage = true) {
   const start = Math.max(0, course.points[0].t);
   const span = Math.min(course.duration, course.points.at(-1).t) - start;
-  return start + span * (.33 + (index + .5) * .34 / 3);
+  const [from, part] = footage ? [.33, .34] : [0, 1];
+  return { start: start + span * (from + index * part / count), span: span * part / count };
+}
+
+function replayShiftShotTime(course, index, count = 3, footage = true) {
+  const { start, span } = replayShiftShotSpan(course, index, count, footage);
+  return start + span / 2;
+}
+
+// A movie without the footage is in 3D from its first frame, and the lens circles the car once over the whole drive.
+function replaySolidAt(course, time) {
+  const start = Math.max(0, course.points[0].t), end = Math.min(course.duration, course.points.at(-1).t);
+  return { mix: 1, lift: 1, orbit: Math.max(0, Math.min(1, (time - start) / Math.max(.001, end - start))) };
 }
 
 // At a dissolve the filmed and synthetic cars share one smoke pass. Drawing
@@ -10736,7 +10839,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   // Where the rider has turned to look, relative to the seat. It swings back once released.
   const look = { yaw: 0, pitch: 0 };
   let returning = false, relaxedAt;
-  let spot = 'sofa', shots, tour, walk, stick, steppedAt;
+  let spot = 'sofa', shots, tours, walk, stick, steppedAt;
   // The drone's place around the car. `chase` runs from 0 to 1 as it comes down behind the car, on its way `toward` either.
   let drone;
   // The camera that stands in the room, and the button drawn over the picture for what can be done from here.
@@ -11651,23 +11754,33 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       // One take from the camera that filmed it, in the video's own surroundings, so that the place never changes.
       return { scale, tour: true, surroundings: 'video' };
     },
-    shiftTime(index) { return replayShiftShotTime(course, index); },
-    shiftShot(time) { return replayShiftShot(course, time); },
+    shiftTime(index, count, footage) { return replayShiftShotTime(course, index, count, footage); },
+    shiftShot(time, count, footage) { return replayShiftShot(course, time, count, footage); },
     drawShiftTo(target, time, original, options = {}) {
-      if (!course || !original) return null;
+      // `footage: false` leaves the original video out: the whole movie is 3D, in the garage.
+      const solid = options.footage === false;
+      if (!course || (!original && !solid)) return null;
       const { width, height } = target.canvas;
-      const shift = replayShiftAt(course, time);
+      const shift = solid ? replaySolidAt(course, time) : replayShiftAt(course, time);
       const pose = replayPoseAt(course, time);
       const scale = options.scale ?? Number(carSize.value) / 100;
       const puffs = options.compare || options.smoke === false ? null :
         (shiftSmoke ??= smoke && !smokeSettings?.dust ? smoke : createReplaySmoke(course, {
           amount: smokeSettings?.amount || 1, startAngle: smokeSettings?.startAngle ?? 14, dust: false,
         }));
+      // One camera for each shot. "tour" is the drone's one take.
+      const count = options.cameras?.length || 3, index = replayShiftShot(course, time, count, !solid);
+      const shot = options.tour ? 'tour' : options.cameras?.[index];
       if (options.compare) Object.assign(shift, { mix: .5, lift: 0, orbit: 0 });
-      else if (options.tour) shift.tour = replayTourAt(tour ??= planShiftTour(course, driveSlides(course)), time);
-      if (pose.gap) shift.mix = 0;
+      else if (shot === 'tour') {
+        // As the only camera between the footage it leaves the circling lens and comes back. Otherwise it is cut to.
+        const part = options.tour || (count === 1 && !solid) ? null
+          : { ...replayShiftShotSpan(course, index, count, !solid), solid };
+        const key = part ? `${part.start} ${part.span} ${solid}` : '';
+        shift.tour = replayTourAt((tours ??= {})[key] ??= planShiftTour(course, driveSlides(course), part), time);
+      }
+      if (pose.gap && !solid) shift.mix = 0;
       if (shift.mix) {
-        const shot = options.tour ? undefined : options.cameras?.[replayShiftShot(course, time)];
         const mounted = !options.compare && Object.hasOwn(replayShiftSeats, shot);
         let placed;
         if (mounted) {
@@ -11679,7 +11792,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
             yaw: -.85, pitch: 1.06, distance: 5.4, chase: shot === 'chase' ? 1 : 0,
           });
         }
-        const filmed = (!placed || options.surroundings === 'video') && background?.p
+        const filmed = !solid && (!placed || options.surroundings === 'video') && background?.p
           ? (shiftBackdrop ??= createReplayBackdrop(background)) : null;
         const paint = options.compare ? shiftComparePaint : bodyPaint;
         drawDriveReplay(target, paint ? { ...course, paint } : course, time,
@@ -11687,7 +11800,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
             shift: placed ? null : shift, orbit: placed, floor, car, carScale: scale,
             look: mounted ? { yaw: 0, pitch: 0 } : null,
             smoke: shift.mix === 1 ? puffs : null, lights: false, flown: true,
-            backdrop: filmed ?? (placed ? backdrop : null),
+            backdrop: filmed ?? (placed || solid ? backdrop : null),
           });
       }
       if (shift.mix < 1) {
@@ -11737,7 +11850,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       shiftBackdrop = shiftSmoke = undefined;
       background = sourceBackground;
       loadCourse = load;
-      course = orbit = renderedAt = shots = tour = walk = drone = standing = prompt = undefined;
+      course = orbit = renderedAt = shots = tours = walk = drone = standing = prompt = undefined;
       if (!sizeChosen) setCarSize(null);
       panel.open = false;
       panel.hidden = !load;
@@ -12362,11 +12475,13 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   let active, paintId = null, entering = false, choosing = false;
 
   // Making a movie is offered under the picture, to start one at once. Filling the window, that is out of sight,
-  // so the same buttons go to the tray for as long as it is open.
-  const dock = find('replayDock'), saving = [panel.querySelector('.replaySaving'), find('replaySaveStatus')];
+  // so the same button goes to the tray for as long as it is open.
+  const dock = find('replayDock'), saving = panel.querySelector('.replaySaving');
+  // How the movie is going and the button to save it follow whoever is making it: the studio while it is open.
+  const made = [find('replaySave'), find('replaySaveStatus')];
   function show(name) {
     active = name;
-    (name === 'save' ? pages.save : dock).append(...saving);
+    (name === 'save' ? pages.save : dock).append(saving);
     if (name === 'bench') mark(benchColors, paintId ?? 'auto');
     tray.hidden = !name;
     for (const id in pages) pages[id].hidden = name !== id;
@@ -12536,11 +12651,12 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     model.focus({ preventScroll: true });
   }
 
-  // Saving: a movie of the view, or of the footage turning into 3D and back.
+  // Every movie is made in the studio, which the one button opens: of the view, or of the footage turning into 3D.
   node('strong', pages.save, '', 'garageSave');
   const editor = createShiftEditor({
     stage, node, button, viewer, sizeInput: find('replayCarSize'),
     close(resume) {
+      saving.append(...made);
       if (!panel.open) return;
       // Filling the window, the way back is the tray it was opened from. In the page its buttons are under the picture.
       show(fullscreen.open ? 'save' : null);
@@ -12553,6 +12669,7 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     const playing = !clock.paused, { url, start: driveStart } = source();
     clock.pause();
     show(null);
+    editor.done.append(...made);
     editor.open(url, driveStart, playing);
   };
 
@@ -12785,28 +12902,30 @@ const garage = createGarageScreen({
   source: () => ({ url: replayClockUrl, start: outputSourceStart }), pauseOutput: () => outputVideo.pause(),
 });
 const replayFilename = 'drift-echo-3d.mp4';
-let replayVideo = null, replayVideoSource = null, outputSourceStart = 0;
+let replayVideo = null, replayVideoSource = null, replayMaking = false, outputSourceStart = 0;
 
 function forgetReplayVideo() {
   replayVideo = replayVideoSource = null;
   $('replaySave').hidden = true;
-  $('replayMake').disabled = $('replayShift').disabled = false;
+  replayMaking = false;
   setUiText($('replaySaveStatus'), '');
 }
 
 // The view, the car and the garage as they are shown now, from the start of the drive to its end, with the video's sound.
 // The motor comes close wherever the view rides in the car.
 async function makeReplayVideo(shift = false, previewCanvas = null) {
-  const make = $('replayMake'), status = $('replaySaveStatus');
+  const status = $('replaySaveStatus');
   const original = activeEdit?.file ?? $('file').files[0], rate = 30, length = driveReplayViewer.duration;
-  if (make.disabled || !original || !length) return;
+  if (replayMaking || !original || !length) return;
   forgetReplayVideo();
   replayVideoSource = original;
-  make.disabled = $('replayShift').disabled = true;
+  replayMaking = true;
   outputVideo.pause();
   replayClock.pause();
   const canvas = document.createElement('canvas');
-  const ratio = shift && v.videoWidth && v.videoHeight ? v.videoWidth / v.videoHeight : 16 / 9;
+  // A movie that shows the footage is read from it frame by frame and has its shape.
+  const filmed = Boolean(shift) && shift.footage !== false;
+  const ratio = filmed && v.videoWidth && v.videoHeight ? v.videoWidth / v.videoHeight : 16 / 9;
   const longEdge = Math.max(ratio, 1/ratio);
   const shortSide = Math.min(720, 2 * Math.round(640 / longEdge));
   const longSide = Math.min(1280, 2 * Math.round(shortSide * longEdge / 2));
@@ -12818,7 +12937,7 @@ async function makeReplayVideo(shift = false, previewCanvas = null) {
   let session, iterator, source, intro;
   try {
     await loadCardWordmark();
-    session = shift ? await DriftAudio.openFrameExport(original, canvas, rate, 8000000)
+    session = filmed ? await DriftAudio.openFrameExport(original, canvas, rate, 8000000)
       : await DriftAudio.openCanvasExport(canvas, rate);
     if (!session) throw new Error('This browser cannot encode the video');
     const ctx = canvas.getContext('2d'), frames = Math.max(1, Math.ceil(length * rate - .000001));
@@ -12835,7 +12954,7 @@ async function makeReplayVideo(shift = false, previewCanvas = null) {
     if (previewCanvas) keepOutputPoster(intro, canvas);
     await appendIntro(canvas, intro, animate);
     const driveStart = written / rate;
-    if (shift) iterator = session.frames(frames);
+    if (filmed) iterator = session.frames(frames);
     // Only the main editor displays the encoder canvas. Keep garage exports unpaced.
     const pacePreview = previewCanvas && createFramePacer(rate, { catchUp: false });
     const inside = [];
@@ -12848,7 +12967,7 @@ async function makeReplayVideo(shift = false, previewCanvas = null) {
       }
       if (pacePreview) await pacePreview();
       const drawn = replayVideoSource === original && (shift
-        ? driveReplayViewer.drawShiftTo(ctx, index / rate, source, shift)
+        ? driveReplayViewer.drawShiftTo(ctx, index / rate, source ?? null, shift)
         : driveReplayViewer.drawTo(ctx, index / rate));
       if (!drawn) throw new Error('The replay was closed');
       if (shown) {
@@ -12881,7 +13000,7 @@ async function makeReplayVideo(shift = false, previewCanvas = null) {
     if (previewCanvas) return { video, driveStart };
     try {
       video = await DriftAudio.addOriginalAudio(
-        video, original, driveStart, length, shift ? session.sourceStart : outputSourceStart, replayCabinCuts(inside, rate)) ?? video;
+        video, original, driveStart, length, filmed ? session.sourceStart : outputSourceStart, replayCabinCuts(inside, rate)) ?? video;
     } catch (error) {
       console.warn('Sound could not be added to the 3D video:', error);
       message = 'replayMadeSilent';
@@ -12901,10 +13020,9 @@ async function makeReplayVideo(shift = false, previewCanvas = null) {
     if (source) releaseCanvas(source);
     releaseCanvas(intro?.card);
     releaseCanvas(canvas);
-    if (replayVideoSource === original) make.disabled = $('replayShift').disabled = false;
+    if (replayVideoSource === original) replayMaking = false;
   }
 }
-$('replayMake').onclick = () => makeReplayVideo();
 
 $('replaySave').onclick = async () => {
   if (!replayVideo) return;

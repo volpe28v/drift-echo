@@ -88,11 +88,13 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   let active, paintId = null, entering = false, choosing = false;
 
   // Making a movie is offered under the picture, to start one at once. Filling the window, that is out of sight,
-  // so the same buttons go to the tray for as long as it is open.
-  const dock = find('replayDock'), saving = [panel.querySelector('.replaySaving'), find('replaySaveStatus')];
+  // so the same button goes to the tray for as long as it is open.
+  const dock = find('replayDock'), saving = panel.querySelector('.replaySaving');
+  // How the movie is going and the button to save it follow whoever is making it: the studio while it is open.
+  const made = [find('replaySave'), find('replaySaveStatus')];
   function show(name) {
     active = name;
-    (name === 'save' ? pages.save : dock).append(...saving);
+    (name === 'save' ? pages.save : dock).append(saving);
     if (name === 'bench') mark(benchColors, paintId ?? 'auto');
     tray.hidden = !name;
     for (const id in pages) pages[id].hidden = name !== id;
@@ -262,11 +264,12 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     model.focus({ preventScroll: true });
   }
 
-  // Saving: a movie of the view, or of the footage turning into 3D and back.
+  // Every movie is made in the studio, which the one button opens: of the view, or of the footage turning into 3D.
   node('strong', pages.save, '', 'garageSave');
   const editor = createShiftEditor({
     stage, node, button, viewer, sizeInput: find('replayCarSize'),
     close(resume) {
+      saving.append(...made);
       if (!panel.open) return;
       // Filling the window, the way back is the tray it was opened from. In the page its buttons are under the picture.
       show(fullscreen.open ? 'save' : null);
@@ -279,6 +282,7 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     const playing = !clock.paused, { url, start: driveStart } = source();
     clock.pause();
     show(null);
+    editor.done.append(...made);
     editor.open(url, driveStart, playing);
   };
 

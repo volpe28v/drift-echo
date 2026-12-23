@@ -4,7 +4,7 @@ import { runInNewContext } from 'node:vm';
 import { readPageScripts } from '../test-support/page-scripts.mjs';
 
 const api = runInNewContext(readPageScripts('perspective.js','replay-course.js','replay-view.js','replay-shift.js') +
-  '\n({groundGuideForTilt,createGroundProjection,replaySourceCamera,replayShiftAt,replayShiftCamera,planShiftTour,replayTourAt})');
+  '\n({groundGuideForTilt,createGroundProjection,replaySourceCamera,replayShiftAt,replayShiftCamera,planShiftTour,replayTourAt,replayShiftShot,replayShiftShotTime,replaySolidAt})');
 const course = { origin:{x:320,y:180}, carLength:80, points:[{t:1,x:1,z:0,heading:0},{t:9,x:0,z:1,heading:0}], duration:10 };
 
 test('the filmed floor returns to the original pixels with and without perspective correction', () => {
@@ -98,10 +98,12 @@ function openShiftEditor() {
     };
     if (key) made[key] = element;
     if (tag === 'video') made.video = element;
+    element.name = name;
+    (made.all ??= []).push(element);
     return element;
   }
   const button = (parent, name, key, run) => Object.assign(node('button', parent, name, key), { onclick: run });
-  const viewer = { duration: 10, shiftTime: i => 3 + i, shiftShot: () => -1,
+  const viewer = { duration: 10, shiftTime: (i, count, footage) => footage ? 3 + i : (i + .5) * 10 / count, shiftShot: () => -1,
     drawShiftTo(_ctx, time, _video, options) { drawn.push({ time, ...options }); return { inside: false }; } };
   const create = runInNewContext(readPageScripts('replay-shift.js', 'shift-editor.js') + '\ncreateShiftEditor', {
     uiText: key => key, bindUiText(_element, render) { render(); }, setUiText(element, key) { element.textContent = key; },
@@ -115,6 +117,7 @@ test('the 3D car stays laid over the footage while it plays, and is never export
   const { editor, made, drawn, exported, step } = openShiftEditor();
   editor.open('blob:drive', 0, false);
   assert.equal(made.video.paused, false);
+  made.shiftKindShift.onclick();
   made.shiftCompare.onclick();
   // Turning it on leaves the video playing where it is.
   assert.equal(made.video.paused, false);
@@ -143,6 +146,56 @@ test('the 3D car stays laid over the footage while it plays, and is never export
   assert.equal(exported.at(-1).compare, false);
 });
 
+test('one studio makes both kinds of movie, each from as many 3D cameras as are chosen', async () => {
+  const { editor, made, drawn, exported } = openShiftEditor();
+  editor.open('blob:drive', 0, false);
+  const lines = made.all.filter(node => node.name === 'shiftShot');
+  const parts = line => made.all.filter(node => node.parentElement === line);
+  const shown = () => lines.filter(line => !line.hidden).length;
+  // It opens on the footage turning into 3D, with one camera that circles the car: a single take on the filmed floor.
+  assert.equal(made.shiftKindShift.attributes['aria-pressed'], 'true');
+  assert.deepEqual([shown(), made.shiftCompare.hidden], [1, false]);
+  assert.deepEqual({ ...drawn.at(-1), time: 0, cameras: Array.from(drawn.at(-1).cameras) },
+    { time: 0, scale: 1, smoke: true, compare: false, cameras: ['orbit'], footage: true, surroundings: 'video' });
+  // The only camera cannot be taken away.
+  assert.equal(parts(lines[0]).at(-1).hidden, true);
+
+  // Each camera added is a cut, and the picture goes to the middle of its shot.
+  made.shiftAddCamera.onclick();
+  const [, menu, remove] = parts(lines[1]);
+  assert.deepEqual([shown(), made.video.currentTime, remove.hidden], [2, 4, false]);
+  menu.value = 'monitor';
+  menu.onchange();
+  assert.deepEqual(Array.from(drawn.at(-1).cameras), ['orbit', 'monitor']);
+
+  // Making stops the preview and keeps the studio open, for the word on how it goes and the button to save.
+  const making = made.shiftMake.onclick();
+  assert.deepEqual(Array.from(exported.at(-1).cameras), ['orbit', 'monitor']);
+  assert.deepEqual([made.video.paused, made.shiftMake.disabled, made.shiftKindSolid.disabled, menu.disabled], [true, true, true, true]);
+  const before = drawn.length;
+  made.video.onseeked();
+  assert.equal(drawn.length, before);
+  await making;
+  assert.deepEqual([made.shiftMake.disabled, made.shiftKindSolid.disabled, made.video.src], [false, false, 'blob:drive']);
+
+  // 3D alone has no footage to lay the car over, is in the garage, and shares the whole drive among its cameras.
+  made.shiftKindSolid.onclick();
+  assert.equal(made.shiftCompare.hidden, true);
+  assert.deepEqual([drawn.at(-1).footage, drawn.at(-1).surroundings], [false, undefined]);
+  parts(lines[1])[0].onclick();
+  assert.equal(made.video.currentTime, 7.5);
+  remove.onclick();
+  assert.equal(shown(), 1);
+  await made.shiftMake.onclick();
+  assert.deepEqual([Array.from(exported.at(-1).cameras), exported.at(-1).footage], [['orbit'], false]);
+  // Up to six cameras, and the kind and the cameras are kept for the next visit.
+  for (let i = 0; i < 5; i++) made.shiftAddCamera.onclick();
+  assert.deepEqual([shown(), made.shiftAddCamera.hidden], [6, true]);
+  made.shiftBack.onclick();
+  editor.open('blob:drive', 0, false);
+  assert.deepEqual([made.shiftKindSolid.attributes['aria-pressed'], shown()], ['true', 6]);
+});
+
 test('the tour is one take through the chase, the side, the front and the view from above', () => {
   // Two laps of a circle in 40 seconds, sliding the most at 22 seconds.
   const points = Array.from({ length: 401 }, (_, i) => {
@@ -162,6 +215,12 @@ test('the tour is one take through the chase, the side, the front and the view f
   const long = points.map(point => ({ ...point, t: point.t * 2 }));
   assert.deepEqual(views({ ...lap, points: long, duration: 80 }).sort(),
     ['above', 'beside', 'chase', 'front', 'tyre']);
+
+  // Cut to as one shot among others, the take is in its first view from the first frame and in its last at the end.
+  const shot = api.planShiftTour(lap, slidingAt(22), { start: 12, span: 16 });
+  assert.equal(shot.order.length, 4);
+  assert.deepEqual([12, 28].map(time => api.replayTourAt(shot, time - 1e-6 * (time > 20)).weight > .999), [true, true]);
+  assert.equal(api.replayTourAt(plan, 12).weight, 0);
 
   const eyeAt = (time, toured = true) => {
     const shift = api.replayShiftAt(lap, time);
@@ -193,4 +252,17 @@ test('the tour is one take through the chase, the side, the front and the view f
     last = now;
   }
   assert.ok(furthest < .35, String(furthest));
+});
+
+test('the 3D part is shared evenly among the cameras: the middle third between the footage, the whole drive alone', () => {
+  const lap = { ...course, points: [{ t: 0, x: 0, z: 0 }, { t: 100, x: 1, z: 0 }], duration: 100 };
+  const shots = (count, footage) => [10, 34, 49, 51, 66, 90].map(time => api.replayShiftShot(lap, time, count, footage));
+  assert.deepEqual(shots(1, true), [-1, 0, 0, 0, 0, -1]);
+  assert.deepEqual(shots(2, true), [-1, 0, 0, 1, 1, -1]);
+  assert.deepEqual(shots(3, true), [-1, 0, 1, 1, 2, -1]);
+  assert.deepEqual(shots(2, false), [0, 0, 0, 1, 1, 1]);
+  assert.ok(Math.abs(api.replayShiftShotTime(lap, 1, 2, true) - 58.5) < 1e-9);
+  assert.equal(api.replayShiftShotTime(lap, 1, 4, false), 37.5);
+  // Alone, the 3D is there from the first frame and the lens circles once over the drive.
+  assert.deepEqual({ ...api.replaySolidAt(lap, 25) }, { mix: 1, lift: 1, orbit: .25 });
 });
