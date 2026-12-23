@@ -132,6 +132,82 @@ function replayGarageWalls(walls, wide) {
   return walls.map((_, i) => walls[(i + from - to + 4) % 4]);
 }
 
+// The pit mat a car is set up on: a dark work mat with a bay for the car, ruled edges and hazard ends.
+// It is drawn the same on the garage's floor and under the car in the pit.
+function paintReplayPitMat(c, w, h) {
+  const ink = '#ebe7dc', warm = '#ff9d2e';
+  c.save();
+  c.textAlign = 'center';
+  c.textBaseline = 'middle';
+  c.fillStyle = '#0d0f12';
+  c.fillRect(0, 0, w, h);
+  // A woven surface, lit a little in the middle.
+  c.lineWidth = 1;
+  for (let i = -h; i < w; i += 9) {
+    c.strokeStyle = '#ffffff0b';
+    c.beginPath(); c.moveTo(i, 0); c.lineTo(i + h, h); c.stroke();
+    c.strokeStyle = '#00000059';
+    c.beginPath(); c.moveTo(i + h + 4, 0); c.lineTo(i + 4, h); c.stroke();
+  }
+  const glow = c.createRadialGradient(w / 2, h / 2, 10, w / 2, h / 2, w * .55);
+  glow.addColorStop(0, '#ffffff1f');
+  glow.addColorStop(1, '#ffffff00');
+  c.fillStyle = glow;
+  c.fillRect(0, 0, w, h);
+  // Hazard stripes close the two short ends.
+  const band = 30, edge = 12;
+  for (const x of [edge, w - edge - band]) {
+    c.save();
+    c.beginPath(); c.rect(x, edge, band, h - edge * 2); c.clip();
+    c.fillStyle = warm;
+    c.fillRect(x, edge, band, h - edge * 2);
+    c.strokeStyle = '#111316';
+    c.lineWidth = 11;
+    for (let y = -band; y < h + band; y += 26) { c.beginPath(); c.moveTo(x - 4, y + band); c.lineTo(x + band + 4, y - 6); c.stroke(); }
+    c.restore();
+  }
+  c.strokeStyle = ink;
+  c.lineWidth = 3;
+  c.strokeRect(edge, edge, w - edge * 2, h - edge * 2);
+  // The bay the car stands in, with its centre lines and a rule along the near edge.
+  const bw = w * .7, bh = h * .46, bx = (w - bw) / 2, by = (h - bh) / 2 - 22;
+  c.lineWidth = 2;
+  c.setLineDash([10, 7]);
+  c.strokeStyle = '#ebe7dc9c';
+  c.strokeRect(bx, by, bw, bh);
+  c.setLineDash([]);
+  c.strokeStyle = warm;
+  c.lineWidth = 5;
+  for (const [x, y, sx, sy] of [[bx, by, 1, 1], [bx + bw, by, -1, 1], [bx, by + bh, 1, -1], [bx + bw, by + bh, -1, -1]]) {
+    c.beginPath(); c.moveTo(x + sx * 26, y); c.lineTo(x, y); c.lineTo(x, y + sy * 26); c.stroke();
+  }
+  c.strokeStyle = '#ebe7dc55';
+  c.lineWidth = 1.5;
+  c.beginPath(); c.moveTo(w / 2, by - 12); c.lineTo(w / 2, by + bh + 12); c.moveTo(bx - 12, by + bh / 2); c.lineTo(bx + bw + 12, by + bh / 2); c.stroke();
+  c.strokeStyle = ink;
+  for (let i = 0, x = edge + band + 14; x <= w - edge - band - 14; x += 11, i++) {
+    c.lineWidth = i % 5 ? 1 : 2;
+    c.beginPath(); c.moveTo(x, h - edge - 3); c.lineTo(x, h - edge - (i % 5 ? 9 : 16)); c.stroke();
+  }
+  // The name along the near edge, in front of the car, slanted like the wordmark.
+  c.save();
+  c.translate(w / 2, h - edge - 44);
+  c.transform(1, 0, -.22, 1, 0, 0);
+  c.fillStyle = ink;
+  c.font = '900 40px sans-serif';
+  c.fillText('DRIFT', -80, 0);
+  c.fillStyle = warm;
+  c.fillText('ECHO', 74, 0);
+  c.restore();
+  c.fillStyle = '#ebe7dcb8';
+  c.font = 'bold 13px sans-serif';
+  c.textAlign = 'left';
+  c.fillText('PIT  /  1:28 SETUP', edge + band + 14, edge + 16);
+  c.textAlign = 'right';
+  c.fillText('GARAGE', w - edge - band - 14, edge + 16);
+  c.restore();
+}
+
 // A home garage seen from a palm-sized car: the mat lies on its floor and everything around it is life size.
 function createReplayGarage(course, kind, antialias = true) {
   if (!Object.hasOwn(replayGarageStyles, kind)) return null;
@@ -510,22 +586,7 @@ function createReplayGarage(course, kind, antialias = true) {
         c.fillStyle = g;
         c.fillRect(0, 0, w, h);
       });
-      put('setupMat', 1500, 1520, 528, 350, (w,h) => {
-        c.fillStyle='#111215';
-        c.fillRect(0,0,w,h);
-        c.strokeStyle='#64656a';
-        c.setLineDash([4,3]);
-        c.lineWidth=1.5;
-        c.strokeRect(7,7,w-14,h-14);
-        c.translate(w/2,h/2);
-        c.transform(1,0,-.24,1,0,0);
-        c.fillStyle='#f4f4ef';
-        c.font='900 114px sans-serif';
-        c.fillText('DRIFT',-36,-48,375);
-        c.fillText('ECHO',30,42,380);
-        c.font='bold 16px sans-serif';
-        c.fillText('1:28   /   GARAGE',50,110);
-      });
+      put('setupMat', 1500, 1520, 528, 350, (w, h) => paintReplayPitMat(c, w, h));
       put('pit', 1120, 660, 900, 200, (w, h) => {
         c.fillStyle = '#2a2e33';
         c.fillRect(0, 0, w, h);
@@ -915,9 +976,10 @@ function createReplayGarage(course, kind, antialias = true) {
     };
     const [aheadX, , aheadZ] = turn([0, 0, 1]),
       facing = Math.atan2(aheadZ, aheadX);
-    // On the mat's side of the pit, so that nothing stands in the way of the first look at the car.
-    const benchX = x - .75, benchDepth = 5.39;
-    const droneAt = [x + .08, 6.95], monitorScale = K * .5;
+    // The pit mat lies at the side of the course, where a car is set down. It is flat, so the first look at the car is clear.
+    const benchX = x - .75, benchDepth = 6.8;
+    // The drone waits behind the mat, nearer the sofa.
+    const droneAt = [x + .08, 5.5], monitorScale = K * .5;
     const [standX, standZ] = floorAt(x + 1.6, 7.35),
       [rugX, rugZ] = floorAt(x + 1.6, 4.9),
       [parkX, parkZ] = floorAt(x + 3.12, 6.9),

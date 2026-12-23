@@ -1749,7 +1749,10 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
   assert.deepEqual(eyes.slice(-2).map(([shown, , , , time]) => [shown, time]), [['placed', 1], ['placed', 3]]);
   // The editor uses the same camera for paused previews and exported frames.
   // It never changes the current seat or switches the original audio.
-  for (const camera of ['cockpit', 'road', 'onboard', 'rear']) {
+  // The bonnet camera is not one of them: it shows each body's bonnet from too near.
+  viewer.drawShiftTo({ canvas }, viewer.shiftTime(0), {}, { cameras: ['onboard'], smoke: false });
+  assert.notEqual(eyes.at(-1)[0], 'onboard');
+  for (const camera of ['cockpit', 'road', 'rear']) {
     for (let i = 0; i < 3; i++) {
       const cameras = ['orbit', 'orbit', 'orbit'];
       cameras[i] = camera;
@@ -1793,7 +1796,8 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
   const fromCar = () => Math.hypot(place()[0] - carAt.x, place()[2] - carAt.z);
   const away = fromCar();
   viewer.act('ride');
-  for (const expected of ['cockpit', 'onboard', 'road', 'wheel', 'rear', 'cockpit']) {
+  // The seats come round in turn, without the camera on the bonnet.
+  for (const expected of ['cockpit', 'road', 'wheel', 'rear', 'cockpit']) {
     assert.equal(viewer.drawTo({}, 1).inside, true);
     assert.equal(eyes.at(-1)[0], expected);
     viewer.act('next');

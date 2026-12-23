@@ -8,7 +8,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     starting = undefined;
     previous?.cancel();
   }
-  let bodyPaint, shiftBackdrop, shiftSmoke;
+  let bodyPaint, shiftBackdrop, shiftSmoke, pitMat;
   // The garage screen, once it has attached itself: the replay tells it what changed and asks it for the way out.
   let host = null;
   const views = { drone: droneButton, onboard, orbit: orbitButton, watch: watchButton };
@@ -424,8 +424,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     const placed = view === 'watch' ? watchFrom(trackTime) : isFlying() ? replayDroneAt(shownCourse, trackTime, roomNow(), drone) : null;
     standing = placed && !placed.view ? placed : null;
     // A broadcast also cuts to a camera on the car, which is drawn as that seat.
-    const seatView = seat === 'bonnet' ? 'onboard' :
-      seat === 'onboard' && host ? 'cockpit' : seat;
+    const seatView = seat === 'onboard' && host ? 'cockpit' : seat;
     const shownView = placed ? placed.view ?? 'placed' : view === 'onboard' ? seatView : view;
     drawDriveReplay(target, bodyPaint ? { ...shownCourse, paint:bodyPaint } : shownCourse, trackTime, shownView, {
       meter: true,
@@ -666,7 +665,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       if (isWalking() && walk && !walk.walker.tracking) trackCar.onclick();
       return;
     }
-    if(name==='next') return selectSeat(({onboard:'bonnet',bonnet:'road',road:'wheel',wheel:'rear',rear:'onboard'})[seat]||'onboard');
+    if(name==='next') return selectSeat(({onboard:'road',road:'wheel',wheel:'rear',rear:'onboard'})[seat]||'onboard');
     // Out of a seat is down beside the car, not back where the walker stood before getting in.
     if ((name==='back' || name==='walk') && view==='onboard') return climbOut();
     if(name==='back') return isWalking()?host?.leave():walkAgain();
@@ -1062,15 +1061,36 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       bodyPaint = palette;
       paint(true);
     },
-    // `turn` is how far the car has come round on its turntable.
-    previewCar(surface, palette, turn = 0) {
+    // The car on its pit mat. `turn` is how far it has come round, and `size` its size beside the mat.
+    previewCar(surface, palette, turn = 0, size = 1) {
       const ctx = surface.getContext('2d');
       ctx.clearRect(0,0,surface.width,surface.height);
-      const yaw = 2.19, pitch = .24, focal = surface.width * 1.38;
-      const camera = aimedReplayCamera(null,-Math.cos(yaw)*1.63,.55,-Math.sin(yaw)*1.63,yaw,pitch,0,focal);
+      const yaw = 2.19, pitch = .3, focal = surface.width * 1.38;
+      const camera = aimedReplayCamera(null,-Math.cos(yaw)*2.02,.78,-Math.sin(yaw)*2.02,yaw,pitch,0,focal);
+      // The mat lies square to the camera. It is laid in strips, each nearly flat on the screen.
+      if (globalThis.document?.createElement && ctx.setTransform) {
+        if (!pitMat) {
+          pitMat = document.createElement('canvas');
+          Object.assign(pitMat, { width: 528, height: 350 });
+          paintReplayPitMat(pitMat.getContext('2d'), 528, 350);
+        }
+        const wide = .72, deep = .48, strips = 40, sh = pitMat.height / strips;
+        const at = (u, v) => {
+          const [x, y, z] = camera.camera(-u * Math.sin(yaw) + v * Math.cos(yaw), 0, u * Math.cos(yaw) + v * Math.sin(yaw));
+          return [surface.width / 2 + focal * x / z, surface.height / 2 - focal * y / z];
+        };
+        for (let i = 0; i < strips; i++) {
+          const far = deep - 2 * deep * i / strips, near = deep - 2 * deep * (i + 1) / strips;
+          const [cx, cy] = at(0, far), [rx, ry] = at(wide, far), [nx, ny] = at(0, near);
+          const a = (rx - cx) / (pitMat.width / 2), b = (ry - cy) / (pitMat.width / 2), c = (nx - cx) / sh, d = (ny - cy) / sh;
+          ctx.setTransform(a, b, c, d, cx - a * pitMat.width / 2, cy - b * pitMat.width / 2);
+          ctx.drawImage(pitMat, 0, i * sh, pitMat.width, sh, 0, 0, pitMat.width, sh + .6);
+        }
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+      }
       const color = palette ?? course.paint;
-      const cos = Math.cos(turn), sin = Math.sin(turn);
-      if (!car?.paint(ctx, ([x, y, z]) => camera.camera(x * cos - z * sin, y, x * sin + z * cos), {
+      const cos = Math.cos(turn) * size, sin = Math.sin(turn) * size;
+      if (!car?.paint(ctx, ([x, y, z]) => camera.camera(x * cos - z * sin, y * size, x * sin + z * cos), {
         focal, near:.03, reach:10, heading:turn, paint:color[4], steer:-.18, distance:0,
         open:false, hidden:false, roll:0, pitch:0, smoke:[], light:[1,1,1], lit:true,
       })) {

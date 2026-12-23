@@ -97,7 +97,6 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   function show(name) {
     active = name;
     (name === 'save' ? pages.save : dock).append(saving);
-    if (name === 'bench') mark(benchColors, paintId ?? 'auto');
     tray.hidden = !name;
     for (const id in pages) pages[id].hidden = name !== id;
     tray.scrollTop = 0;
@@ -114,7 +113,8 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   for (const [name, key] of Object.entries(places)) {
     button(grid, '', key, () => {
       show(null);
-      if (pages[name]) show(name);
+      if (name === 'bench') openPit();
+      else if (pages[name]) show(name);
       else viewer.act(name);
     }).dataset.place = name;
   }
@@ -148,14 +148,9 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   function mark(row, id) {
     for (const swatch of row.children) swatch.setAttribute('aria-pressed', String(swatch.dataset.paint === id));
   }
-  const benchColors = swatches(pages.bench, id => {
-    choosePaint(id);
-    mark(benchColors, id);
-    rememberCar();
-  });
-  pages.bench.querySelector('.replayCarLook').after(benchColors);
 
-  // Before the first drive, the car is chosen on a screen of its own.
+  // Before the first drive, the car is chosen on a screen of its own: in the pit, on its mat.
+  // The mat in the garage opens the same screen again, with the finer settings beside it.
   const setup = node('section', stage, 'garageSetup');
   setup.hidden = true;
   setup.setAttribute('role', 'dialog');
@@ -168,7 +163,8 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   preview.height = 420;
   const form = node('div', setup, 'carForm');
   node('small', form, '').textContent = 'DRIFT ECHO   /   GARAGE';
-  node('h2', form, '', 'garageChoose').id = 'garageChooseTitle';
+  const title = node('h2', form, '', 'garageChoose');
+  title.id = 'garageChooseTitle';
   const model = type.cloneNode(true);
   model.id = 'garageModel';
   model.disabled = false;
@@ -225,7 +221,7 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     refreshCar();
   };
   const colorName = node('div', form, 'paintName');
-  let draft, prior;
+  let draft, prior, pit = false, wasPlaying = false;
   const colors = swatches(form, id => {
     draft = id;
     refreshCar();
@@ -238,7 +234,10 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   notice.setAttribute('role', 'status');
   // The car turns on its stand while it is chosen, to be seen from every side.
   let turn = 0, turning = null, turnedAt, drawnAt = 0;
-  const drawCar = () => viewer.previewCar(preview, draft === 'original' ? null : garagePalette(draft), turn);
+  const sizeInput = find('replayCarSize');
+  const drawCar = () => viewer.previewCar(preview, draft === 'original' ? null : garagePalette(draft), turn, Number(sizeInput.value) / 100 || 1);
+  // The size shows beside the mat as it is changed, also where the car does not turn.
+  sizeInput.addEventListener?.('input', () => { if (!setup.hidden && draft !== 'original') drawCar(); });
   function turnCar(now) {
     turning = null;
     if (setup.hidden) return;
@@ -271,12 +270,19 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     else drawCar();
   }
   model.onchange = refreshCar;
+  // Size, lamps and the second car are set here once the garage is open.
+  const extras = node('div', form, 'pitExtras');
+  extras.append(...pages.bench.querySelectorAll('.driveReplaySize, .zoomOption:has(#replayCarLights), .zoomOption:has(#replayChaseCar)'));
   const start = button(form, 'startDrive', 'garageStart', () => {
     if (setup.hidden) return;
     choosePaint(draft);
     rememberCar();
+    const back = pit, resume = wasPlaying;
     closeSetup();
-    startDrive();
+    if (!back) return startDrive();
+    // Back where the visitor stood, with the drive running as it was.
+    canvas.focus({ preventScroll: true });
+    if (resume) clock.play().catch(() => {});
   });
   function closeSetup() {
     swipe = null;
@@ -287,22 +293,34 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     for (const child of stage.children) if (child !== setup) child.inert = false;
     stage.classList.remove('choosingCar');
     prior = null;
+    pit = false;
   }
   function cancelSetup() {
     if (!prior) return;
-    draft = 'auto';
-    viewer.setRealColor(false);
+    // Leaving from the pit keeps the car as it drove. Before the first drive nothing was chosen yet.
+    if (!pit) draft = 'auto';
+    viewer.setRealColor(pit && paintId === 'original');
     viewer.setCarType(prior);
     closeSetup();
   }
-  function pickCar() {
+  function openPit() {
+    if (choosing) return;
+    show(null);
+    wasPlaying = !clock.paused;
+    pickCar(true);
+  }
+  function pickCar(fromPit = false) {
+    pit = fromPit;
+    setup.dataset.pit = String(pit);
+    setUiText(title, pit ? 'garageBench' : 'garageChoose');
+    setUiText(start, pit ? 'garagePitDone' : 'garageStart');
     clock.pause();
     pager.hidden = model.disabled = type.disabled;
     cutout.hidden = real.disabled;
     tip.hidden = true;
     prior = model.value = type.value;
-    // The car as it was filmed is the first offer, where the video can give it.
-    draft = real.disabled ? 'auto' : 'original';
+    // The car as it was filmed is the first offer, where the video can give it. In the pit it is the car as it drives.
+    draft = pit ? (paintId === 'original' && real.disabled ? 'auto' : paintId ?? 'auto') : real.disabled ? 'auto' : 'original';
     choosing = true;
     setup.hidden = false;
     stage.classList.add('choosingCar');
@@ -439,7 +457,7 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     entering: () => entering,
     choosing: () => choosing,
     leave,
-    openBench: () => show('bench'),
+    openBench: () => openPit(),
     viewChanged(view, spot) {
       seat.hidden = view !== 'onboard';
       if (view === 'onboard') tip.hidden = true;
@@ -499,7 +517,6 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     // The checkbox for the video's own picture, which is one of the paints here.
     changeOriginal(enabled) {
       choosePaint(enabled ? 'original' : 'auto');
-      mark(benchColors, paintId);
       return rememberCar();
     },
   };

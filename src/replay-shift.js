@@ -1,8 +1,7 @@
-// Use the garage's lens names. "onboard" is the bonnet camera, distinct from the cockpit.
+// Use the garage's lens names. The bonnet camera is not offered: it shows each body's bonnet from too near.
 const replayShiftSeats = {
   cockpit: 'shiftCockpit',
   road: 'replayRoadSeat',
-  onboard: 'shiftBonnet',
   rear: 'shiftRear',
 };
 
