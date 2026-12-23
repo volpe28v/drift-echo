@@ -17,7 +17,7 @@ const replayMounts = {
 };
 
 // The seats of the car that chases, after the driver's own, and the camera of the car ahead that each is like.
-const replayChaserSeats = { tandemRoad: 'road', tandemWheel: 'wheel', tandemRear: 'rear' };
+const replayChaserSeats = { tandemCockpit: 'cockpit', tandemRoad: 'road', tandemWheel: 'wheel', tandemRear: 'rear' };
 
 // Follow the direction of travel rather than the nose, so a drifting car shows its angle.
 // The camera swings round a beat late, but only by a limited angle so a fast spin cannot leave it behind.
@@ -94,10 +94,16 @@ function replayCameraAt(course, time, view, orbit, carScale, look, width, height
     // The same cameras as on the car ahead, fixed to the one that chases it.
     const rider = replayChaserAt(course, time, carScale), mount = replayMounts[riderMount], heading = rider.heading;
     const along = mount.along * carScale, aside = mount.across * carScale;
-    const yaw = heading + (mount.back ? Math.PI : mount.turn ?? 0) + (look ? look.yaw : 0);
-    return { ...aimedReplayCamera(pose, rider.x + Math.cos(heading) * along - Math.sin(heading) * aside, mount.up * carScale,
-      rider.z + Math.sin(heading) * along + Math.cos(heading) * aside, yaw, mount.pitch + (look ? look.pitch : 0),
-      -(rider.roll ?? 0) * (replayViewLean[riderMount] ?? 0), mount.lens * Math.max(width, height * 1.1)), rider, riderMount };
+    const eyeX = rider.x + Math.cos(heading) * along - Math.sin(heading) * aside;
+    const eyeZ = rider.z + Math.sin(heading) * along + Math.cos(heading) * aside;
+    // From the driver's seat the eyes go a little way toward the car ahead.
+    const seated = riderMount === 'cockpit';
+    const toward = seated ? (mixReplayAngle(heading, Math.atan2(pose.z - eyeZ, pose.x - eyeX), 1) - heading) * .35 : 0;
+    const glance = toward + (look ? look.yaw : 0), reachable = mount.reach ?? Infinity;
+    const yaw = heading + (mount.back ? Math.PI : mount.turn ?? 0) + Math.max(-reachable, Math.min(reachable, glance));
+    const frameWidth = seated ? Math.min(width, height * 1.95) : width;
+    return { ...aimedReplayCamera(pose, eyeX, mount.up * carScale, eyeZ, yaw, mount.pitch + (look ? look.pitch : 0),
+      -(rider.roll ?? 0) * (replayViewLean[riderMount] ?? 0), mount.lens * Math.max(frameWidth, height * 1.1)), rider, riderMount };
   }
   if (view === 'placed') {
     const { eye: [x, y, z], yaw, pitch, tilt, lens } = orbit;
@@ -260,7 +266,7 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
     return car?.paint(ctx, ([along, y, across]) => camera(chaser.x + (cos * along - sin * across * breadthScale) * carScale, y * carScale,
       chaser.z + (sin * along + cos * across * breadthScale) * carScale), {
       focal, near, reach, heading: chaser.heading, paint: replayChaserPaint, steer: chaser.still ? 0 : replaySteerAt(course, chaser.at),
-      distance: (chaser.distance ?? 0) / carScale, open: Boolean(rider) && !riderMount, hidden: riderMount === 'road' || riderMount === 'rear', roll: chaser.roll ?? 0, pitch: chaser.pitch ?? 0,
+      distance: (chaser.distance ?? 0) / carScale, open: Boolean(rider) && (!riderMount || riderMount === 'cockpit'), hidden: riderMount === 'road' || riderMount === 'rear', roll: chaser.roll ?? 0, pitch: chaser.pitch ?? 0,
       smoke: [], light: garage ? garage.lightAt(chaser.x, chaser.z) : [1, 1, 1], lit: lights && !rider && !chaser.still,
     });
   }
@@ -268,6 +274,12 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
   const chaserBeyond = chaser && !rider && camera(chaser.x, 0, chaser.z)[2] > camera(pose.x, 0, pose.z)[2];
   function interior() {
     if (view === 'cockpit') paintCockpit(ctx, carPoint, focal, carScale, course, time);
+    // The driver's seat of the car that chases: the same cabin, around its own place and steering.
+    if (riderMount === 'cockpit') {
+      const cos = Math.cos(chaser.heading), sin = Math.sin(chaser.heading);
+      paintCockpit(ctx, ([along, y, across]) => camera(chaser.x + (cos * along - sin * across) * carScale, y * carScale,
+        chaser.z + (sin * along + cos * across) * carScale), focal, carScale, course, chaser.at);
+    }
   }
   if (chaserBeyond) paintChaser();
   if (car?.paint(ctx, ([along, y, across]) => carPoint([along, y, across * breadthScale]), {
@@ -387,12 +399,12 @@ function paintReplayScreenFrame(ctx, width, height) {
 // over the road: the needle is the angle of the slide, as the revs would be, and the speed is written under it.
 function paintReplayMeter(ctx, { slip, kmh }, inset = 0) {
   const { width, height } = ctx.canvas, r = Math.min(width, height) * .2;
-  const from = Math.PI * .62, sweep = Math.PI * 1.42, most = 90, red = 60;
+  const from = Math.PI * .62, sweep = Math.PI * 1.42, most = 100, red = 60;
   const at = degrees => from + sweep * Math.min(1, Math.max(0, degrees / most));
   const ink = '#f4f6f8', warm = '#ffd23c', hot = '#ff3b2a';
   ctx.save();
   // Seen on a screen, the dial keeps inside its rim.
-  ctx.translate(width - r * 1.2 - inset, height - r * 1.1 - inset);
+  ctx.translate(width - r * 1.2 - inset, height - r * 1.24 - inset);
   // A soft shade keeps the marks readable over a pale floor.
   const shade = ctx.createRadialGradient(0, 0, r * .2, 0, 0, r * 1.35);
   shade.addColorStop(0, '#0000007a');
@@ -430,20 +442,21 @@ function paintReplayMeter(ctx, { slip, kmh }, inset = 0) {
   ctx.lineTo(Math.cos(needle) * r * .9, Math.sin(needle) * r * .9);
   ctx.stroke();
   ctx.fillStyle = ink;
-  ctx.font = `italic 800 ${r * .27}px system-ui, sans-serif`;
-  ctx.fillText('DRIFT', r * .5, r * .26);
+  ctx.font = `italic 800 ${r * .2}px system-ui, sans-serif`;
+  ctx.fillText('DRIFT', r * .5, r * .25);
+  ctx.fillText('METER', r * .5, r * .45);
   // The dial is for the slip angle, so its number is the large one in the open corner. The speed rides above it.
   ctx.textAlign = 'right';
   ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = slip >= red ? hot : warm;
   ctx.font = `italic 800 ${r * .26}px system-ui, sans-serif`;
-  ctx.fillText('°', r * 1.08, r * .8);
+  ctx.fillText('°', r * 1.08, r * .94);
   const unit = ctx.measureText('°').width;
   ctx.font = `italic 800 ${r * .46}px system-ui, sans-serif`;
-  ctx.fillText(String(Math.round(slip)), r * 1.06 - unit, r * .96);
+  ctx.fillText(String(Math.round(slip)), r * 1.06 - unit, r * 1.1);
   ctx.fillStyle = ink;
   ctx.font = `italic 800 ${r * .18}px system-ui, sans-serif`;
-  ctx.fillText(`${kmh.toFixed(0)} km/h`, r * 1.08, r * .59);
+  ctx.fillText(`${kmh.toFixed(0)} km/h`, r * 1.08, r * .71);
   ctx.restore();
 }
 

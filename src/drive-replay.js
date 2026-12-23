@@ -451,7 +451,8 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     const placed = view === 'watch' ? watchFrom(trackTime) : isFlying() ? replayDroneAt(shownCourse, trackTime, roomNow(), drone) : null;
     standing = placed && !placed.view ? placed : null;
     // A broadcast also cuts to a camera on the car, which is drawn as that seat.
-    const seatView = seat === 'onboard' && host ? 'cockpit' : seat;
+    // In the garage the first seat of each car is its driver's, with the cabin around it.
+    const seatView = host ? ({ onboard: 'cockpit', tandem: 'tandemCockpit' })[seat] ?? seat : seat;
     const shownView = placed ? placed.view ?? 'placed' : view === 'onboard' ? seatView : view;
     const options = {
       // On the monitor the dial keeps clear of the screen's rim. A number is how far in.
@@ -477,7 +478,8 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   function feedScreen(shownCar, trackTime, options) {
     if (!host || !backdrop?.showOnScreen || onScreen() || isFlying() || view === 'orbit') return;
     const now = performance.now();
-    if (trackTime === fedTime || now - fedAt < 160) return;
+    // Fifteen pictures a second, with a little slack so that a frame that comes a moment early still counts.
+    if (trackTime === fedTime || now - fedAt < 1000 / 15 - 4) return;
     fedAt = now;
     fedTime = trackTime;
     if (!feed) {
