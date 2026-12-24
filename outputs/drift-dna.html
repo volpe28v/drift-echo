@@ -13318,46 +13318,46 @@ function analyzeDrive(course, step = 1 / 30) {
     angle.push(raw[i] === null || !found ? null : total / found);
   }
 
-  // What stands out of the whole drive.
+  // What stands out of the drive, told again at every sample for the drive up to there: the numbers can then be
+  // shown growing as the drive runs. The last telling is that of the whole drive.
   let peak = 0, peakAt = 0, sum = 0, drifting = 0, followed = 0, top = 0, side = 0, lastAt = null;
-  const switches = [];
+  const switches = [], sofar = [];
   let run = null, hold = null;
+  const tell = () => ({
+    peak, peakAt, top, mean: drifting ? sum / drifting : 0, share: followed ? drifting / followed : 0,
+    hold: hold && { from: hold.from, seconds: hold.to - hold.from, mean: hold.sum / hold.count, side: hold.side },
+    switches: switches.length,
+  });
   for (let i = 0; i < count; i++) {
-    const a = angle[i];
-    if (a === null) {
-      run = null;
-      continue;
+    const a = angle[i], size = Math.abs(a ?? 0);
+    if (a !== null) {
+      followed++;
+      if (speed[i] > top) top = speed[i];
+      if (size > peak) [peak, peakAt] = [size, times[i]];
     }
-    followed++;
-    if (speed[i] > top) top = speed[i];
-    const size = Math.abs(a);
-    if (size > peak) [peak, peakAt] = [size, times[i]];
-    if (size < analysisDriftFrom) {
-      run = null;
-      continue;
+    if (a === null || size < analysisDriftFrom) run = null;
+    else {
+      drifting++;
+      sum += size;
+      const now = Math.sign(a);
+      // From one side to the other: when it went through, and how long that took from drift to drift.
+      if (side && now !== side) switches.push({ t: (lastAt + times[i]) / 2, took: times[i] - lastAt, to: now });
+      if (!run || run.side !== now) run = { side: now, from: times[i], to: times[i], sum: 0, count: 0 };
+      run.to = times[i];
+      run.sum += size;
+      run.count++;
+      if (!hold || run.to - run.from > hold.to - hold.from) hold = run;
+      side = now;
+      lastAt = times[i];
     }
-    drifting++;
-    sum += size;
-    const now = Math.sign(a);
-    // From one side to the other: when it went through, and how long that took from drift to drift.
-    if (side && now !== side) switches.push({ t: (lastAt + times[i]) / 2, took: times[i] - lastAt, to: now });
-    if (!run || run.side !== now) run = { side: now, from: times[i], to: times[i], sum: 0, count: 0 };
-    run.to = times[i];
-    run.sum += size;
-    run.count++;
-    if (!hold || run.to - run.from > hold.to - hold.from) hold = run;
-    side = now;
-    lastAt = times[i];
+    sofar.push(tell());
   }
   const known = values => values.filter(value => value !== null);
   const xs = known(x), zs = known(z);
   return {
-    duration: course.duration, step, times, x, z, heading, travel, angle, speed, switches,
+    duration: course.duration, step, times, x, z, heading, travel, angle, speed, switches, sofar,
     bounds: xs.length ? { left: Math.min(...xs), right: Math.max(...xs), far: Math.min(...zs), close: Math.max(...zs) } : null,
-    stats: {
-      peak, peakAt, top, mean: drifting ? sum / drifting : 0, share: followed ? drifting / followed : 0,
-      hold: hold && { from: hold.from, seconds: hold.to - hold.from, mean: hold.sum / hold.count, side: hold.side },
-    },
+    stats: tell(),
   };
 }
 
@@ -14097,9 +14097,10 @@ function createAnalysisScreen({ stage, node, button, viewer, clock, source, turn
   const seconds = time => `${Math.floor(time / 60)}:${(time % 60).toFixed(1).padStart(4, '0')}`;
   const driveTime = () => Math.max(0, Math.min(data.duration, clock.currentTime - driveStart()));
 
-  function showStats() {
-    const { stats } = data, side = value => value > 0 ? 'R' : 'L';
-    peak(Math.round(stats.peak), '°', analysisAngleColor(stats.peak), stats.peak / 90, seconds(stats.peakAt));
+  // The numbers of the drive up to the moment shown: they grow as it runs, and at its end are those of the whole drive.
+  function showStats(stats) {
+    const side = value => value > 0 ? 'R' : 'L';
+    peak(Math.round(stats.peak), '°', analysisAngleColor(stats.peak), stats.peak / 90, stats.peak ? seconds(stats.peakAt) : '');
     mean(Math.round(stats.mean), '°', analysisAngleColor(stats.mean), stats.mean / 90);
     share(Math.round(stats.share * 100), '%', '#35d3ae', stats.share);
     if (stats.hold) {
@@ -14107,8 +14108,8 @@ function createAnalysisScreen({ stage, node, button, viewer, clock, source, turn
         `${side(stats.hold.side)} ${Math.round(stats.hold.mean)}°`);
     } else hold('–', '', '#66727d', 0);
     // A change of side every three seconds fills the bar.
-    switched(data.switches.length, '', '#7fb2ff', data.switches.length / Math.max(1, data.duration / 3));
-    top(Math.round(stats.top), 'km/h', '#ffb347', 1);
+    switched(stats.switches, '', '#7fb2ff', stats.switches / Math.max(1, data.duration / 3));
+    top(Math.round(stats.top), 'km/h', '#ffb347', stats.top / Math.max(1, data.stats.top));
   }
 
   function paint() {
@@ -14145,6 +14146,7 @@ function createAnalysisScreen({ stage, node, button, viewer, clock, source, turn
     if (state === shown) return;
     shown = state;
     const index = analysisIndexAt(data, time), angle = data.angle[index], speed = data.speed[index];
+    showStats(data.sofar[index]);
     // The seat is a second picture of the whole scene: small, and a few times a second while the drive runs.
     if (seated && (clock.paused || now - seatAt > 1000 / 15 - 4)) {
       seatAt = now;
@@ -14243,7 +14245,6 @@ function createAnalysisScreen({ stage, node, button, viewer, clock, source, turn
         footage.dataset.url = url;
         footage.src = url;
       }
-      showStats();
       sized = '';
       shown = null;
       screen.hidden = false;

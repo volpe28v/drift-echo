@@ -2434,3 +2434,31 @@ test('laps over each other give the drive that is the driver\'s own, and where t
   // One lap alone has nothing to lie over.
   assert.equal(overlayDriveLaps(data, { ...laps, laps: laps.laps.slice(0, 1) }), null);
 });
+
+test('the numbers of a drive are told for every moment of it, and grow to those of the whole drive', () => {
+  const { analyzeDrive } = runInNewContext(source + '\n({ analyzeDrive })');
+  // Four seconds straight, then 30 degrees to the right for three, then 50 to the left for two.
+  const points = [];
+  for (let i = 0; i <= 9 * 30; i++) {
+    const t = i / 30, slide = t < 4 ? 0 : t < 7 ? 30 : -50;
+    points.push({ t, x: t * 2, z: 0, travel: 0, heading: slide * Math.PI / 180, distance: t * 2, roll: 0, pitch: 0 });
+  }
+  const data = analyzeDrive({ points, duration: 9, carScale: 1, lengthMm: 155 }), at = time => data.sofar[Math.round(time * 30)];
+  assert.equal(data.sofar.length, data.times.length);
+  // Before the first drift there is nothing to tell.
+  assert.equal(at(3).peak < 10, true);
+  assert.equal(at(3).share, 0);
+  assert.equal(at(3).hold, null);
+  assert.equal(at(3).switches, 0);
+  // In the first drift its angle is the largest, and the hold grows with it.
+  assert.ok(Math.abs(at(6).peak - 30) < 1 && Math.abs(at(6).mean - 30) < 1);
+  assert.ok(at(6).hold.seconds > 1.5 && at(6).hold.seconds < 2.2);
+  assert.ok(at(6).share > .2 && at(6).share < .4);
+  assert.equal(at(6).switches, 0);
+  // After the change of side the deeper angle leads, and the change is counted.
+  assert.ok(Math.abs(at(8.5).peak - 50) < 1);
+  assert.equal(at(8.5).switches, 1);
+  // The last telling is the whole drive's.
+  assert.equal(JSON.stringify(data.sofar.at(-1)), JSON.stringify(data.stats));
+  assert.equal(data.stats.switches, data.switches.length);
+});
