@@ -915,6 +915,12 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
 .shiftReel i { display:block; height:100%; width:calc(var(--done,0) * 100%); background:linear-gradient(90deg,#ffca76,#ffd23f); box-shadow:0 0 12px #ffd23f; }
 .shiftReel::after { content:""; position:absolute; inset:0; background:var(--cuts,none); mix-blend-mode:difference; }
 @media (prefers-reduced-motion:reduce) { .shiftRec::before, .shiftSlate::after { animation:none; } }
+/* The same viewfinder lies over the picture while a video is made outside the garage. Its reel is marked where the drawing starts. */
+.makeSlate { z-index:3; font-family:system-ui,sans-serif; }
+.makeSlate .shiftReel { --cuts:linear-gradient(90deg,#0000 49.6%,#fff 49.6% 50.4%,#0000 50.4%); }
+.videoBox:has(.makeSlate:not([hidden])) ~ .analysisProgress :is(.workProgressTrack, .workProgressStages, #analysisProgressPercent) {
+  position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%);
+}
 .shiftControls { grid-area:1/2/3/3; padding:10px 12px; background:#191e23; overflow:auto; overscroll-behavior:contain; }
 .shiftControls strong { color:#ffcb7c; display:block; margin:12px 0 4px; }
 .shiftRow,.shiftTransport,.shiftShot { display:flex; align-items:center; gap:8px; justify-content:space-between; }

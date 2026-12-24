@@ -130,7 +130,7 @@ async function makeReplayVideo(shift = false, previewCanvas = null, progress = n
     const driveStart = written / rate;
     if (filmed) iterator = session.frames(frames);
     // Only the main editor displays the encoder canvas. Keep garage exports unpaced.
-    const pacePreview = previewCanvas && createFramePacer(rate, { catchUp: false });
+    const pacePreview = previewCanvas && !fastDrawing && createFramePacer(rate, { catchUp: false });
     const inside = [];
     let shownPercent = -1;
     for (let index = 0; index < frames; index++) {
@@ -163,7 +163,7 @@ async function makeReplayVideo(shift = false, previewCanvas = null, progress = n
       if (percent !== shownPercent) {
         shownPercent = percent;
         if (previewCanvas) {
-          showWorkProgress('drawingEffects', percent, 'draw');
+          showWorkProgress('drawingEffects', percent, 'draw', 0, 100, index / rate);
           $('drawingEffect').hidden = true;
         } else setUiText(status, 'replayMaking', percent);
         await new Promise(resolve => setTimeout(resolve, 0));
@@ -1660,6 +1660,13 @@ function showOutputPreview() {
   outputPoster = '';
   outputVideo.src = outputUrl;
   $('outputPreview').hidden = false;
+  // The finished video starts by itself. Where the browser lets no sound start without a touch, it starts silent,
+  // and the sound is one touch away in the video's own controls.
+  outputVideo.muted = false;
+  outputVideo.play?.()?.catch(() => {
+    outputVideo.muted = true;
+    outputVideo.play().catch(() => { outputVideo.muted = false; });
+  });
   const loadCourse = configureReplay(false);
   updateOutputDiagnostics = liveTimeline?.mountReplay($('outputDiagnostics'), paintOutputDirections, setOutputDirectionsVisible, loadCourse);
   syncOutputDiagnostics();
@@ -1985,7 +1992,7 @@ $('stopMake').onclick = () => {
   setUiText($('stopMake'), 'stoppingMake');
 };
 
-function showWorkProgress(message, value = null, stage = 'prepare', from = 0, to = 100) {
+function showWorkProgress(message, value = null, stage = 'prepare', from = 0, to = 100, at = null) {
   leaveIfStopped();
   // On the way into the garage its door shows the preparation, with nothing about drawing a video.
   if (!$('garageLoading').hidden && stage === 'prepare') {
@@ -1995,6 +2002,8 @@ function showWorkProgress(message, value = null, stage = 'prepare', from = 0, to
     setUiText($('garageLoadingStep'), message);
   }
   const panel = $('analysisProgress');
+  // Over the picture is the viewfinder of the garage: one count for the whole making, and the time being drawn.
+  const slate = $('makeSlate');
   if (stage !== workStage) {
     if (stage === 'prepare') workProgressPosition = 0;
     const visibleStage = stage === 'finish' ? 'draw' : stage;
@@ -2003,6 +2012,9 @@ function showWorkProgress(message, value = null, stage = 'prepare', from = 0, to
       else $(id).removeAttribute('aria-current');
     }
     panel.setAttribute('data-stage', stage);
+    // Each step of the making flashes the viewfinder, as a cut does in the garage.
+    slate.dataset.cut = slate.dataset.cut === '1' ? '0' : '1';
+    setUiText($('makeSlateStep'), stage === 'finish' ? 'shiftFinishing' : stage === 'draw' ? 'render' : 'prepare');
     workStage = stage;
     if (stage === 'prepare' && preparationPreview) draw();
   }
@@ -2013,12 +2025,20 @@ function showWorkProgress(message, value = null, stage = 'prepare', from = 0, to
     : stage === 'draw' ? 100 + (value ?? 0) : 200;
   workProgressPosition = Math.max(workProgressPosition, position);
   bar.value = workProgressPosition;
+  $('makeSlateCount').textContent = String(Math.floor(workProgressPosition / 2));
+  $('makeSlateFill').style.setProperty('--done', String(workProgressPosition / 200));
+  $('makeSlateCode').textContent = at === null ? '' : formatTimelineTime(at);
+  slate.hidden = false;
   bindUiText(bar, () => bar.setAttribute('aria-valuetext', value === null ? uiText(message) : `${uiText(message)} ${value}%`));
   percent.hidden = value === null;
   if (value !== null) percent.textContent = `${value}%`;
-  $('drawingEffect').hidden = stage !== 'draw';
+  $('drawingEffect').hidden = fastDrawing || stage !== 'draw';
   panel.hidden = false;
 }
+
+// A trial, opened with ?fast: a video is drawn as fast as the device can, not at the speed of the video.
+// The picture then moves too fast to change the effect by, so that choice is put away.
+const fastDrawing = /[?&]fast\b/.test(globalThis.location?.search ?? '');
 
 // Opened with ?timing, the page shows where the time of making a video went, to find what is slow on a phone.
 const workTiming = {
@@ -2396,7 +2416,7 @@ async function exportFrameByFrame(originalFile) {
     const progress = $('progress');
     const analysis = await getDriveAnalysis(originalFile, session, frameCount, rate);
     let trackDriveFrame = createAnalyzedDriveReplay(analysis);
-    const paceFrame = createFramePacer(rate);
+    const paceFrame = fastDrawing ? async () => {} : createFramePacer(rate);
     const timeline = startLiveCameraTimeline(driveTrack?.replayCourse);
     // The cuts are decided here, so a later change would not reach this video.
     $('onboardCuts').disabled = $('onboardWipe').disabled = true;
@@ -2409,7 +2429,8 @@ async function exportFrameByFrame(originalFile) {
       for (const { start, end } of cutaway?.cuts ?? []) cutaway.paint(ctx, (start + end) / 2, () => {});
       cutaway?.paintWipe(ctx, 1);
     }
-    const renderer = createDriveFrameRenderer(timeline, cutaway, rate);
+    // Drawn fast, the picture on the page is refreshed ten times for each second of the video.
+    const renderer = createDriveFrameRenderer(timeline, cutaway, fastDrawing ? 10 : rate);
     let outputIndex = 0;
     const animate = async (duration, _fps, paint) => {
       const frames = Math.ceil(duration * rate / 1000);
@@ -2456,7 +2477,7 @@ async function exportFrameByFrame(originalFile) {
       lap('write');
       index++;
       if (time >= nextProgressAt) {
-        showWorkProgress('drawingEffects', Math.round(index / frameCount * 100), 'draw');
+        showWorkProgress('drawingEffects', Math.round(index / frameCount * 100), 'draw', 0, 100, time);
         nextProgressAt = time + .2;
         await new Promise(resolve => setTimeout(resolve, 0));
       }
@@ -2639,7 +2660,7 @@ async function exportInRealTime(originalFile) {
             trackDriveFrame(time, v);
             lastSample = time;
             if (time >= nextProgressAt) {
-              showWorkProgress('drawingEffects', Math.round(time / v.duration * 100), 'draw');
+              showWorkProgress('drawingEffects', Math.round(time / v.duration * 100), 'draw', 0, 100, time);
               nextProgressAt = time + .2;
             }
           }
@@ -3312,6 +3333,7 @@ async function makeFromVideo(garageOnly = false) {
   } finally {
     makeStopped = false;
     $('analysisProgress').hidden = true;
+    $('makeSlate').hidden = true;
     $('drawingEffect').hidden = true;
     releaseCanvas(preparationPreview);
     preparationPreview = null;

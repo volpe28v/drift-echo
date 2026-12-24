@@ -75,6 +75,18 @@ function replayChaserAt(course, time, carScale) {
   return { ...replayPoseAt(course, at), at };
 }
 
+// What the head of a driver does that a camera bolted to the car does not: it is shaken by the road the faster the
+// car goes, and it stays partly level while the cabin rolls around it. The shake is a fixed function of the time, so
+// that a video made twice is the same video.
+function replayHeadAt(time, poseAt, scale) {
+  const before = poseAt(time - .05), after = poseAt(time + .05);
+  const speed = before.gap || after.gap ? 0 : Math.hypot(after.x - before.x, after.z - before.z) / (.1 * scale);
+  const rough = Math.min(1, speed / 4);
+  const wave = (a, b, c) => Math.sin(time * a) * .5 + Math.sin(time * b + 1.3) * .3 + Math.sin(time * c + 2.1) * .2;
+  return { up: wave(71, 113, 167) * .0022 * rough, nod: wave(59, 97, 139) * .0045 * rough,
+    tip: wave(47, 83, 151) * .004 * rough, lean: .7, glance: .6 };
+}
+
 function replayCameraAt(course, time, view, orbit, carScale, look, width, height) {
   const pose = replayPoseAt(course, time);
   if (view === 'tandem') {
@@ -98,12 +110,15 @@ function replayCameraAt(course, time, view, orbit, carScale, look, width, height
     const eyeZ = rider.z + Math.sin(heading) * along + Math.cos(heading) * aside;
     // From the driver's seat the eyes go a little way toward the car ahead.
     const seated = riderMount === 'cockpit';
-    const toward = seated ? (mixReplayAngle(heading, Math.atan2(pose.z - eyeZ, pose.x - eyeX), 1) - heading) * .35 : 0;
+    const head = seated ? replayHeadAt(time, at => replayChaserAt(course, at, carScale), carScale) : null;
+    const toward = seated ? (mixReplayAngle(heading, Math.atan2(pose.z - eyeZ, pose.x - eyeX), 1) - heading) * head.glance : 0;
     const glance = toward + (look ? look.yaw : 0), reachable = mount.reach ?? Infinity;
     const yaw = heading + (mount.back ? Math.PI : mount.turn ?? 0) + Math.max(-reachable, Math.min(reachable, glance));
     const frameWidth = seated ? Math.min(width, height * 1.95) : width;
-    return { ...aimedReplayCamera(pose, eyeX, mount.up * carScale, eyeZ, yaw, mount.pitch + (look ? look.pitch : 0),
-      -(rider.roll ?? 0) * (replayViewLean[riderMount] ?? 0), mount.lens * Math.max(frameWidth, height * 1.1)), rider, riderMount };
+    return { ...aimedReplayCamera(pose, eyeX, (mount.up + (head?.up ?? 0)) * carScale, eyeZ, yaw,
+      mount.pitch + (look ? look.pitch : 0) + (head?.nod ?? 0),
+      -(rider.roll ?? 0) * (head?.lean ?? replayViewLean[riderMount] ?? 0) + (head?.tip ?? 0),
+      mount.lens * Math.max(frameWidth, height * 1.1)), rider, riderMount };
   }
   if (view === 'placed') {
     const { eye: [x, y, z], yaw, pitch, tilt, lens } = orbit;
@@ -122,14 +137,16 @@ function replayCameraAt(course, time, view, orbit, carScale, look, width, height
   const eyeZ = free ? pose.z - Math.sin(orbit.yaw) * orbitDistance : pose.z + Math.sin(follow) * offset + Math.cos(follow) * aside;
   const ahead = mount?.back ? replayTrailAt(course, time)
     : mount && mount.turn === undefined ? pose.gaze ?? follow : follow + (mount?.turn ?? 0);
-  const glance = (mixReplayAngle(follow, ahead, 1) - follow) * (view === "cockpit" ? .35 : 1) + (mount && look ? look.yaw : 0);
+  const head = view === 'cockpit' ? replayHeadAt(time, at => replayPoseAt(course, at), carScale) : null;
+  const glance = (mixReplayAngle(follow, ahead, 1) - follow) * (head?.glance ?? 1) + (mount && look ? look.yaw : 0);
   const reachable = mount?.reach ?? Infinity;
   const yaw = free ? orbit.yaw : follow + Math.max(-reachable, Math.min(reachable, glance));
   // Preserve the bonnet framing on wide phones without affecting the chase or cutaway cameras.
   const driver = view === 'onboard' && look;
-  const eyeHeight = free ? .17 + 3.35 * Math.sin(orbit.pitch) : mount ? (driver ? .325 : mount.up) * carScale : 1.16;
-  const tilt = -(pose.roll ?? 0) * (replayViewLean[view] ?? 0);
-  const pitch = free ? orbit.pitch : mount ? mount.pitch + (look ? look.pitch : 0) : .33;
+  const eyeHeight = free ? .17 + 3.35 * Math.sin(orbit.pitch)
+    : mount ? ((driver ? .325 : mount.up) + (head?.up ?? 0)) * carScale : 1.16;
+  const tilt = -(pose.roll ?? 0) * (head?.lean ?? replayViewLean[view] ?? 0) + (head?.tip ?? 0);
+  const pitch = free ? orbit.pitch : mount ? mount.pitch + (look ? look.pitch : 0) + (head?.nod ?? 0) : .33;
   // A portrait video keeps a similar lens instead of shrinking the road into a strip.
   const frameWidth = driver || view === 'cockpit' ? Math.min(width, height * 1.95) : width;
   const focal = mount ? mount.lens * Math.max(frameWidth, height * 1.1) : width * .77;
@@ -513,12 +530,26 @@ function paintCockpit(ctx, carPoint, focal, scale, course, time, dial = replayDi
   const chrome=['#11161b','#858b93','#f8ffff','#454c52','#0e1118','#999ea3'];
   const rubber=['#06080a','#21242a','#32353a','#111317','#07080c'];
   const red=['#450e14','#bd241e','#ff5037','#810e12'];
+  // Through the glass the light outside is more than the picture holds, so it is lifted and a little washed out.
+  const glare=ctx.createLinearGradient(0,0,0,cy*2);
+  glare.addColorStop(0,'#fff1d652');
+  glare.addColorStop(.5,'#e6efff24');
+  glare.addColorStop(.8,'#e6efff00');
+  ctx.globalCompositeOperation='screen';
+  ctx.fillStyle=glare;
+  ctx.fillRect(0,0,cx*2,cy*2);
+  ctx.globalCompositeOperation='source-over';
   const shade=ctx.createLinearGradient(0,0,0,cy*2);
   shade.addColorStop(0,'#07152575');
   shade.addColorStop(.4,'#bfdafa0a');
   shade.addColorStop(1,'#00020b66');
   ctx.fillStyle=shade;
   ctx.fillRect(0,0,cx*2,cy*2);
+  // The windscreen itself: the pale top of the dash mirrored along its foot, and two streaks of light across it.
+  const glass=(rise,z)=>[.22-.16*rise,.217+.185*rise,z];
+  face('#e9e6da12',[glass(0,-.19),glass(0,.19),glass(.26,.182),glass(.26,-.182)]);
+  face('#ffffff0d',[glass(0,-.07),glass(0,-.035),glass(1,.03),glass(1,-.005)]);
+  face('#ffffff09',[glass(0,-.02),glass(0,-.008),glass(1,.057),glass(1,.045)]);
   band(black,-.45,.402,.059,.402,.32);
   band('#152236c9',.057,.404,.096,.377);
   band('#e9562699',.096,.377,.102,.372);
@@ -675,6 +706,12 @@ function paintCockpit(ctx, carPoint, focal, scale, course, time, dial = replayDi
     ctx.fillStyle='#ff4732';
     ctx.font='italic bold 5px sans-serif';
     ctx.fillText('DRIFT  /  ECHO',0,10);
+    // The display is lit, and its light spills on the dark dash around it.
+    const lit=ctx.createRadialGradient(0,0,4,0,0,58);
+    lit.addColorStop(0,'#7fe9ff3d');
+    lit.addColorStop(1,'#7fe9ff00');
+    ctx.globalCompositeOperation='lighter';
+    disc(58,lit);
   });
   // Turn the rim and its centre stripe with the estimated front axle angle.
   // The ratio of a drift car's quick rack. Full countersteer (60°) turns the rim 480°, a turn and a third.
@@ -728,5 +765,16 @@ function paintCockpit(ctx, carPoint, focal, scale, course, time, dial = replayDi
     hardware(a,.017,.0021,'#ababab',.011);
     hardware(a,.017,.0013,'#16191e',.01);
   }
+  // The cabin falls into shadow below the sills, and the lens darkens toward its corners.
+  const depth=ctx.createLinearGradient(0,cy*1.1,0,cy*2);
+  depth.addColorStop(0,'#03050800');
+  depth.addColorStop(1,'#03050894');
+  ctx.fillStyle=depth;
+  ctx.fillRect(0,cy*1.1,cx*2,cy*.9);
+  const corners=ctx.createRadialGradient(cx,cy*.92,Math.min(cx,cy)*.75,cx,cy,Math.hypot(cx,cy));
+  corners.addColorStop(0,'#00000000');
+  corners.addColorStop(1,'#000000a6');
+  ctx.fillStyle=corners;
+  ctx.fillRect(0,0,cx*2,cy*2);
   ctx.restore();
 }
