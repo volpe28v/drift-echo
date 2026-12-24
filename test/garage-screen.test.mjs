@@ -220,3 +220,28 @@ test('how to walk is told to someone on foot, and the time bar lies under the pi
   find('garageFull').onclick();
   assert.equal(find('replayFull').clicks, 1);
 });
+
+test('the 3D effect paints its car as filmed until a paint is chosen, apart from the paint of the garage', () => {
+  const { garage, find, paints } = openGarage();
+  const row = find('shiftPaints'), swatch = name => row.children.find(child => child.dataset.paint === name);
+  assert.equal(garage.shiftPaint, 'original');
+  assert.equal(Object.keys(garage.shiftPaintSettings()).length, 0);
+  assert.equal(swatch('original').attributes['aria-pressed'], 'true');
+  const before = paints.length;
+  swatch('red').onclick();
+  assert.equal(garage.shiftPaint, 'red');
+  const chosen = garage.shiftPaintSettings();
+  assert.equal(chosen.plain, true);
+  assert.equal(chosen.paint[1], 'rgb(213, 36, 41)');
+  // The color like the video's own is the course's: no paint is given, and the filmed picture is left off.
+  swatch('auto').onclick();
+  assert.equal(garage.shiftPaintSettings().paint, null);
+  assert.equal(garage.shiftPaintSettings().plain, true);
+  assert.equal(garage.paintId, null);
+  assert.equal(paints.length, before);
+  // An edit saved before there was a choice, or with a paint not known here, is made with the filmed car.
+  garage.setShiftPaint(undefined);
+  assert.equal(garage.shiftPaint, 'original');
+  garage.setShiftPaint('pink');
+  assert.equal(garage.shiftPaint, 'original');
+});

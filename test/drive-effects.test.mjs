@@ -666,7 +666,6 @@ test('a repeat export reuses completed analysis until a tracking input changes',
 test('the progress of making a video goes from preparing to drawing to finishing', () => {
   const app = createApp();
   const title = app.element('workProgressLabel');
-  const settings = app.element('effectDetails');
   const panel = app.element('analysisProgress');
   const bar = app.element('analysisProgressBar');
   panel.setAttribute = (name, value) => { panel[name] = value; };
@@ -688,7 +687,6 @@ test('the progress of making a video goes from preparing to drawing to finishing
   assert.equal(panel['data-stage'], 'draw');
   assert.equal(bar.value, 100);
   assert.equal(app.element('visualMode').value, 'auto');
-  settings.open = false;
   app.element('strobeTab').textContent = 'ストロボ';
   app.element('strobeTab').onclick();
   assert.equal(app.element('visualMode').value, 'strobe');

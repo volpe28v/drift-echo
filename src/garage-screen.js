@@ -375,6 +375,32 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     for (const input of cars.elements) input.checked = input.value === type.value;
   }
 
+  // The effect's own paint: the car as it was filmed unless another is chosen, whatever the garage's car wears.
+  const shiftPaints = find('shiftPaints');
+  let shiftPaint = 'original';
+  function showShiftPaint() {
+    mark(shiftPaints, shiftPaint);
+    setUiText(find('shiftPaintName'), `paint_${shiftPaint}`);
+  }
+  function setShiftPaint(id) {
+    shiftPaint = knownGaragePaint(id) ?? 'original';
+    showShiftPaint();
+  }
+  for (const name of ['original', ...Object.keys(garagePaints)]) {
+    const swatch = name === 'original' ? button(shiftPaints, '', 'shiftPaintOriginal', () => setShiftPaint(name))
+      : button(shiftPaints, '', null, () => setShiftPaint(name));
+    swatch.dataset.paint = name;
+    const rgb = garagePaints[name];
+    if (name !== 'original') {
+      swatch.style.setProperty('--body-color', rgb ? `rgb(${rgb.join(',')})` : 'conic-gradient(#ffb542,#e54652,#8567df,#4cbada,#49ca96,#ffb542)');
+      bindUiText(swatch, () => {
+        swatch.title = uiText(`paint_${name}`);
+        swatch.setAttribute('aria-label', swatch.title);
+      });
+    }
+  }
+  showShiftPaint();
+
   // Time: where the drive is, and how fast it runs.
   node('strong', pages.time, '', 'garageTime');
   // Filling the window, the time is in its tray. In the page it lies under the picture, always at hand.
@@ -514,6 +540,11 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
 
   return {
     get paintId() { return paintId; },
+    // What the direct 3D effect paints its car with: nothing for the filmed car's own picture, the video's own
+    // color for `auto`, or the five shades of a chosen paint.
+    get shiftPaint() { return shiftPaint; },
+    setShiftPaint,
+    shiftPaintSettings: () => shiftPaint === 'original' ? {} : { paint: garagePalette(shiftPaint), plain: true },
     rememberCar,
     syncCarTabs,
     dismissShift: editor.dismiss,

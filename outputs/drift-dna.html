@@ -232,6 +232,9 @@ body {
 .effectValue { margin-left: auto; color: var(--soft-ink); font-size: 12px; font-weight: 500; }
 .toolDetails summary:has(.effectValue)::after { margin-left: 3px; }
 .toolContents { padding: 0 2px 8px; }
+/* The effect's settings are always open: folded away they were easy to miss. */
+.effectAdjust { border-bottom: 1px solid var(--line); }
+.adjustHead { display: flex; gap: 8px; align-items: center; min-height: 46px; margin: 0; padding: 7px 2px; color: var(--ink); font-weight: 650; }
 
 button, .fileLabel, select, input { font: inherit; }
 
@@ -979,6 +982,17 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
 #shiftCars input { position:absolute; inset:0; margin:0; opacity:0; width:100%; height:100%; cursor:pointer; }
 #shiftCars label:has(:checked) { background:#ffcf82; color:#1a1f24; }
 #shiftCars label:focus-within { outline:2px solid white; outline-offset:1px; }
+#shiftPaintLabel { display:flex; align-items:center; gap:8px; }
+#shiftPaintName { color:#c9ced4; }
+#shiftPaints { display:grid; grid-template-columns:auto repeat(7,minmax(0,1fr)); align-items:center; padding:0; border:0; margin:6px 0 10px; min-width:0; }
+#shiftPaints button { display:grid; place-items:center; min-width:0; min-height:40px; padding:0; background:none; border:none; color:inherit; cursor:pointer; touch-action:manipulation; -webkit-tap-highlight-color:transparent; }
+#shiftPaints button::before { content:""; width:clamp(22px,6vw,28px); aspect-ratio:1; border-radius:50%; background:var(--body-color); box-shadow:inset 0 2px 3px #ffffff50,inset 0 -3px 4px #0004; border:1px solid #ffffff36; }
+#shiftPaints button[data-paint=original] { padding:0 12px; margin-right:4px; white-space:nowrap; border-radius:6px; background:#343e49; font:600 13px/1.4 system-ui,sans-serif; }
+#shiftPaints button[data-paint=original]::before { content:none; }
+#shiftPaints button[data-paint=original][aria-pressed=true] { background:#ffcf82; color:#1a1f24; }
+#shiftPaints button[aria-pressed=true]::before { outline:2px solid #ffc274; outline-offset:2px; }
+#shiftPaints button:focus-visible { outline:2px solid white; outline-offset:1px; }
+#shiftPaints:disabled button { opacity:.5; cursor:default; }
 #shiftCars canvas { display:block; width:100%; max-width:90px; margin:auto; }
 </style>
 </head>
@@ -1077,13 +1091,15 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
   <button id="chaseTab" class="modeTab" type="button" role="tab" aria-controls="chaseSettings" aria-selected="false" tabindex="-1" data-i18n="chase">追走</button>
   <button id="shiftTab" class="modeTab" type="button" role="tab" aria-controls="shiftSettings" aria-selected="false" tabindex="-1">3D</button>
 </div>
-<details id="effectDetails" class="toolDetails">
-<summary><span data-i18n="adjustEffect">細かく調整</span> <span id="activeEffect" class="effectValue" data-i18n="whiteSmoke">白煙</span></summary>
+<div id="effectDetails" class="effectAdjust">
+<p class="adjustHead"><span data-i18n="adjustEffect">細かく調整</span> <span id="activeEffect" class="effectValue" data-i18n="whiteSmoke">白煙</span></p>
 <div class="toolContents">
 <input id="rate" type="hidden" value="30">
 <div id="shiftSettings" class="modeSettings hidden" role="tabpanel" aria-labelledby="shiftTab">
   <strong id="shiftCarLabel" data-i18n="replayCarType">車のタイプ</strong>
   <fieldset id="shiftCars" aria-labelledby="shiftCarLabel"></fieldset>
+  <strong id="shiftPaintLabel"><span data-i18n="shiftPaint">ボディカラー</span> <span id="shiftPaintName" class="effectValue"></span></strong>
+  <fieldset id="shiftPaints" aria-labelledby="shiftPaintLabel"></fieldset>
   <div class="setting"><label for="shiftSize" data-i18n="replayCarSize">車体サイズ</label><input id="shiftSize" type="range" min="60" max="140" value="100" step="5"><span id="shiftSizeVal" class="value" data-i18n="shiftSizeAuto">自動</span></div>
   <div class="setting"><label for="shiftCamera" data-i18n="shiftCamera">カメラワーク</label><select id="shiftCamera"><option value="tour" selected data-i18n="shiftCameraTour">1カットで回り込む</option><option value="cuts" data-i18n="shiftCameraCuts">中継のカット割り</option></select></div>
   <p data-i18n="shiftHint">車の色とサイズは動画から自動調整します。</p>
@@ -1110,7 +1126,7 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
 <label class="zoomOption"><input id="onboardCuts" type="checkbox" checked><span data-i18n="onboardCuts">車載カットを差し込む</span></label>
 <label class="zoomOption"><input id="onboardWipe" type="checkbox" checked><span data-i18n="onboardWipe">車載の映像を隅に映す</span></label>
 </div>
-</details>
+</div>
 </div>
 <button id="analyze" class="primary" type="button" aria-labelledby="analyzeLabel" aria-describedby="analyzeEffect" disabled>
   <span id="analyzeLabel" data-i18n="create">走りを描く</span>
@@ -1741,7 +1757,7 @@ const uiStrings = {
   carTab_supra: ["スープラ", "Supra"],
   carTab_silvia: ["シルビア", "Silvia"],
   carTab_yaris: ["ヤリス", "Yaris"],
-  shiftHint: ["車の色とサイズは動画から自動で合わせます。大きさが合わないときは車体サイズで調整できます。", "Color and size are matched to your video automatically. Adjust the car size if it looks off."],
+  shiftHint: ["車のサイズは動画から自動で合わせます。大きさが合わないときは車体サイズで調整できます。", "The size is matched to your video automatically. Adjust the car size if it looks off."],
   shiftSizeAuto: ["自動", "Auto"],
   shiftCamera: ["カメラワーク", "Camera work"],
   shiftCameraTour: ["1カットで回り込む", "One take around the car"],
@@ -1784,6 +1800,8 @@ const uiStrings = {
   replaySeek: ["完成動画とリプレイの再生位置", "Video and replay position"],
   replayCarSize: ["車体サイズ", "Car size"],
   replayAutoCarSize: ["自動 {0}%", "Auto {0}%"],
+  shiftPaint: ["ボディカラー", "Body color"],
+  shiftPaintOriginal: ["実車", "Filmed"],
   replayCarType: ["車のタイプ", "Car type"],
   replaySedan: ["スポーツセダン", "Sport sedan"],
   replayCorvette: ["コルベット風", "Corvette style"],
@@ -12855,7 +12873,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
 
   return {
     get duration() { return course?.duration ?? 0; },
-    async prepareShift(selection) {
+    async prepareShift(selection, filmed = true) {
       course = loadCourse();
       if (!course) return false;
       prepareModels();
@@ -12863,7 +12881,8 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       // The direct effect has its own defaults. Leave garage paint and size untouched.
       const model = carModel();
       const scale = fitShiftScale(course, selection, model) * .95;
-      car.setLivery(await readLivery(model));
+      // The filmed car's picture is read only where it is shown: reading it seeks through the video again.
+      if (filmed) car.setLivery(await readLivery(model));
       // One take from the camera that filmed it, in the video's own surroundings, so that the place never changes.
       return { scale, tour: true, surroundings: 'video' };
     },
@@ -12911,7 +12930,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
         }
         const filmed = !solid && (!placed || options.surroundings === 'video') && background?.p
           ? (shiftBackdrop ??= createReplayBackdrop(background)) : null;
-        const paint = options.compare ? shiftComparePaint : bodyPaint;
+        const paint = options.compare ? shiftComparePaint : 'paint' in options ? options.paint : bodyPaint;
         drawDriveReplay(target, paint ? { ...course, paint } : course, time,
           placed ? placed.view ?? 'placed' : 'shift', {
             shift: placed ? null : shift, orbit: placed, floor, car, carScale: scale,
@@ -12919,7 +12938,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
             smoke: shift.mix === 1 ? puffs : null, lights: false, flown: true,
             meter: true,
             // Laid over the footage, the car must not look like the car under it: its own color, without the filmed picture.
-            plain: Boolean(options.compare),
+            plain: Boolean(options.compare || options.plain),
             backdrop: filmed ?? (placed || solid ? backdrop : null),
           });
       }
@@ -13936,6 +13955,32 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     for (const input of cars.elements) input.checked = input.value === type.value;
   }
 
+  // The effect's own paint: the car as it was filmed unless another is chosen, whatever the garage's car wears.
+  const shiftPaints = find('shiftPaints');
+  let shiftPaint = 'original';
+  function showShiftPaint() {
+    mark(shiftPaints, shiftPaint);
+    setUiText(find('shiftPaintName'), `paint_${shiftPaint}`);
+  }
+  function setShiftPaint(id) {
+    shiftPaint = knownGaragePaint(id) ?? 'original';
+    showShiftPaint();
+  }
+  for (const name of ['original', ...Object.keys(garagePaints)]) {
+    const swatch = name === 'original' ? button(shiftPaints, '', 'shiftPaintOriginal', () => setShiftPaint(name))
+      : button(shiftPaints, '', null, () => setShiftPaint(name));
+    swatch.dataset.paint = name;
+    const rgb = garagePaints[name];
+    if (name !== 'original') {
+      swatch.style.setProperty('--body-color', rgb ? `rgb(${rgb.join(',')})` : 'conic-gradient(#ffb542,#e54652,#8567df,#4cbada,#49ca96,#ffb542)');
+      bindUiText(swatch, () => {
+        swatch.title = uiText(`paint_${name}`);
+        swatch.setAttribute('aria-label', swatch.title);
+      });
+    }
+  }
+  showShiftPaint();
+
   // Time: where the drive is, and how fast it runs.
   node('strong', pages.time, '', 'garageTime');
   // Filling the window, the time is in its tray. In the page it lies under the picture, always at hand.
@@ -14075,6 +14120,11 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
 
   return {
     get paintId() { return paintId; },
+    // What the direct 3D effect paints its car with: nothing for the filmed car's own picture, the video's own
+    // color for `auto`, or the five shades of a chosen paint.
+    get shiftPaint() { return shiftPaint; },
+    setShiftPaint,
+    shiftPaintSettings: () => shiftPaint === 'original' ? {} : { paint: garagePalette(shiftPaint), plain: true },
     rememberCar,
     syncCarTabs,
     dismissShift: editor.dismiss,
@@ -14884,7 +14934,6 @@ $('file').onchange = async event => {
   ready();
   setUiText($('saveStatus'), '');
   setUiText($('progress'), '');
-  $('effectDetails').open = false;
   $('empty').classList.remove('hidden');
   v.classList.add('hidden');
   state('loadingVideo');
@@ -15027,7 +15076,7 @@ function ready() {
   showPath();
   // The effect belongs to the video that is made of the car, so it waits for the car as the button does.
   $('effectOptions').hidden = $('effectDetails').hidden = !selectedCar;
-  $('shiftTab').disabled = $('shiftCars').disabled = $('shiftSize').disabled = $('shiftCamera').disabled = isExporting();
+  $('shiftTab').disabled = $('shiftCars').disabled = $('shiftPaints').disabled = $('shiftSize').disabled = $('shiftCamera').disabled = isExporting();
   garage.syncCarTabs();
   setUiText($('analyzeLabel'), $('visualMode').value === 'shift' ? 'shiftMake' : outputUrl ? 'remake' : 'create');
   $('uiLanguage').disabled = isExporting();
@@ -15669,8 +15718,6 @@ function selectVisualMode(mode) {
 for (const [index, key] of visualModes.entries()) {
   const tab = $(key + 'Tab');
   tab.onclick = () => {
-    // The 3D effect starts from a choice of car, which is among its settings.
-    if (key === 'shift') $('effectDetails').open = true;
     selectVisualMode(key);
   };
   tab.onkeydown = event => {
@@ -15727,6 +15774,7 @@ function readEditEffects() {
     replayCarLights: $('replayCarLights').checked,
     replayBackdrop: $('replayBackdrop').value,
     shiftCamera: $('shiftCamera').value,
+    shiftPaintId: garage.shiftPaint,
     sliders: Object.fromEntries(editEffectSliders.map(id => [id, $(id).value])),
   };
 }
@@ -15744,6 +15792,7 @@ function applyEditEffects(effects) {
   }
   // An edit saved before there was a choice was made with the cuts.
   $('shiftCamera').value = effects.shiftCamera ?? 'cuts';
+  garage.setShiftPaint(effects.shiftPaintId);
   $('autoZoom').checked = effects.autoZoom;
   $('onboardCuts').checked = effects.onboardCuts ?? true;
   $('onboardWipe').checked = effects.onboardWipe ?? true;
@@ -17302,7 +17351,7 @@ async function holdPreparationPreview() {
 // What the direct 3D effect is made with: the automatic fit, with the car at the slider's share of the fitted size.
 function shiftEffectSettings(fitted) {
   const cuts = $('shiftCamera').value === 'cuts';
-  return { ...fitted, scale: fitted.scale * Number($('shiftSize').value) / 100, smoke: true,
+  return { ...fitted, ...garage.shiftPaintSettings(), scale: fitted.scale * Number($('shiftSize').value) / 100, smoke: true,
     tour: !cuts, cameras: cuts ? ['monitor', 'monitor', 'monitor'] : [] };
 }
 
@@ -17369,8 +17418,9 @@ async function makeShiftEffect(file) {
   await readDriveForReplay(file);
   try {
     configureReplay(true);
-    showWorkProgress('replayReadingColor');
-    const defaults = await driveReplayViewer.prepareShift(selectedCar);
+    const filmed = garage.shiftPaint === 'original';
+    if (filmed) showWorkProgress('replayReadingColor');
+    const defaults = await driveReplayViewer.prepareShift(selectedCar, filmed);
     if (!defaults) throw new Error('3D renderer unavailable');
     const made = await makeReplayVideo(shiftEffectSettings(defaults), $('shiftRender'));
     preparedMp4 = made?.video;

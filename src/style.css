@@ -213,6 +213,9 @@ body {
 .effectValue { margin-left: auto; color: var(--soft-ink); font-size: 12px; font-weight: 500; }
 .toolDetails summary:has(.effectValue)::after { margin-left: 3px; }
 .toolContents { padding: 0 2px 8px; }
+/* The effect's settings are always open: folded away they were easy to miss. */
+.effectAdjust { border-bottom: 1px solid var(--line); }
+.adjustHead { display: flex; gap: 8px; align-items: center; min-height: 46px; margin: 0; padding: 7px 2px; color: var(--ink); font-weight: 650; }
 
 button, .fileLabel, select, input { font: inherit; }
 
@@ -960,4 +963,15 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
 #shiftCars input { position:absolute; inset:0; margin:0; opacity:0; width:100%; height:100%; cursor:pointer; }
 #shiftCars label:has(:checked) { background:#ffcf82; color:#1a1f24; }
 #shiftCars label:focus-within { outline:2px solid white; outline-offset:1px; }
+#shiftPaintLabel { display:flex; align-items:center; gap:8px; }
+#shiftPaintName { color:#c9ced4; }
+#shiftPaints { display:grid; grid-template-columns:auto repeat(7,minmax(0,1fr)); align-items:center; padding:0; border:0; margin:6px 0 10px; min-width:0; }
+#shiftPaints button { display:grid; place-items:center; min-width:0; min-height:40px; padding:0; background:none; border:none; color:inherit; cursor:pointer; touch-action:manipulation; -webkit-tap-highlight-color:transparent; }
+#shiftPaints button::before { content:""; width:clamp(22px,6vw,28px); aspect-ratio:1; border-radius:50%; background:var(--body-color); box-shadow:inset 0 2px 3px #ffffff50,inset 0 -3px 4px #0004; border:1px solid #ffffff36; }
+#shiftPaints button[data-paint=original] { padding:0 12px; margin-right:4px; white-space:nowrap; border-radius:6px; background:#343e49; font:600 13px/1.4 system-ui,sans-serif; }
+#shiftPaints button[data-paint=original]::before { content:none; }
+#shiftPaints button[data-paint=original][aria-pressed=true] { background:#ffcf82; color:#1a1f24; }
+#shiftPaints button[aria-pressed=true]::before { outline:2px solid #ffc274; outline-offset:2px; }
+#shiftPaints button:focus-visible { outline:2px solid white; outline-offset:1px; }
+#shiftPaints:disabled button { opacity:.5; cursor:default; }
 #shiftCars canvas { display:block; width:100%; max-width:90px; margin:auto; }

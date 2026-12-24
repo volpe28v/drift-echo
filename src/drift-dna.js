@@ -791,7 +791,6 @@ $('file').onchange = async event => {
   ready();
   setUiText($('saveStatus'), '');
   setUiText($('progress'), '');
-  $('effectDetails').open = false;
   $('empty').classList.remove('hidden');
   v.classList.add('hidden');
   state('loadingVideo');
@@ -934,7 +933,7 @@ function ready() {
   showPath();
   // The effect belongs to the video that is made of the car, so it waits for the car as the button does.
   $('effectOptions').hidden = $('effectDetails').hidden = !selectedCar;
-  $('shiftTab').disabled = $('shiftCars').disabled = $('shiftSize').disabled = $('shiftCamera').disabled = isExporting();
+  $('shiftTab').disabled = $('shiftCars').disabled = $('shiftPaints').disabled = $('shiftSize').disabled = $('shiftCamera').disabled = isExporting();
   garage.syncCarTabs();
   setUiText($('analyzeLabel'), $('visualMode').value === 'shift' ? 'shiftMake' : outputUrl ? 'remake' : 'create');
   $('uiLanguage').disabled = isExporting();
@@ -1576,8 +1575,6 @@ function selectVisualMode(mode) {
 for (const [index, key] of visualModes.entries()) {
   const tab = $(key + 'Tab');
   tab.onclick = () => {
-    // The 3D effect starts from a choice of car, which is among its settings.
-    if (key === 'shift') $('effectDetails').open = true;
     selectVisualMode(key);
   };
   tab.onkeydown = event => {
@@ -1634,6 +1631,7 @@ function readEditEffects() {
     replayCarLights: $('replayCarLights').checked,
     replayBackdrop: $('replayBackdrop').value,
     shiftCamera: $('shiftCamera').value,
+    shiftPaintId: garage.shiftPaint,
     sliders: Object.fromEntries(editEffectSliders.map(id => [id, $(id).value])),
   };
 }
@@ -1651,6 +1649,7 @@ function applyEditEffects(effects) {
   }
   // An edit saved before there was a choice was made with the cuts.
   $('shiftCamera').value = effects.shiftCamera ?? 'cuts';
+  garage.setShiftPaint(effects.shiftPaintId);
   $('autoZoom').checked = effects.autoZoom;
   $('onboardCuts').checked = effects.onboardCuts ?? true;
   $('onboardWipe').checked = effects.onboardWipe ?? true;
@@ -3209,7 +3208,7 @@ async function holdPreparationPreview() {
 // What the direct 3D effect is made with: the automatic fit, with the car at the slider's share of the fitted size.
 function shiftEffectSettings(fitted) {
   const cuts = $('shiftCamera').value === 'cuts';
-  return { ...fitted, scale: fitted.scale * Number($('shiftSize').value) / 100, smoke: true,
+  return { ...fitted, ...garage.shiftPaintSettings(), scale: fitted.scale * Number($('shiftSize').value) / 100, smoke: true,
     tour: !cuts, cameras: cuts ? ['monitor', 'monitor', 'monitor'] : [] };
 }
 
@@ -3276,8 +3275,9 @@ async function makeShiftEffect(file) {
   await readDriveForReplay(file);
   try {
     configureReplay(true);
-    showWorkProgress('replayReadingColor');
-    const defaults = await driveReplayViewer.prepareShift(selectedCar);
+    const filmed = garage.shiftPaint === 'original';
+    if (filmed) showWorkProgress('replayReadingColor');
+    const defaults = await driveReplayViewer.prepareShift(selectedCar, filmed);
     if (!defaults) throw new Error('3D renderer unavailable');
     const made = await makeReplayVideo(shiftEffectSettings(defaults), $('shiftRender'));
     preparedMp4 = made?.video;

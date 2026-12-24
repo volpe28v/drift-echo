@@ -1042,7 +1042,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
 
   return {
     get duration() { return course?.duration ?? 0; },
-    async prepareShift(selection) {
+    async prepareShift(selection, filmed = true) {
       course = loadCourse();
       if (!course) return false;
       prepareModels();
@@ -1050,7 +1050,8 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       // The direct effect has its own defaults. Leave garage paint and size untouched.
       const model = carModel();
       const scale = fitShiftScale(course, selection, model) * .95;
-      car.setLivery(await readLivery(model));
+      // The filmed car's picture is read only where it is shown: reading it seeks through the video again.
+      if (filmed) car.setLivery(await readLivery(model));
       // One take from the camera that filmed it, in the video's own surroundings, so that the place never changes.
       return { scale, tour: true, surroundings: 'video' };
     },
@@ -1098,7 +1099,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
         }
         const filmed = !solid && (!placed || options.surroundings === 'video') && background?.p
           ? (shiftBackdrop ??= createReplayBackdrop(background)) : null;
-        const paint = options.compare ? shiftComparePaint : bodyPaint;
+        const paint = options.compare ? shiftComparePaint : 'paint' in options ? options.paint : bodyPaint;
         drawDriveReplay(target, paint ? { ...course, paint } : course, time,
           placed ? placed.view ?? 'placed' : 'shift', {
             shift: placed ? null : shift, orbit: placed, floor, car, carScale: scale,
@@ -1106,7 +1107,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
             smoke: shift.mix === 1 ? puffs : null, lights: false, flown: true,
             meter: true,
             // Laid over the footage, the car must not look like the car under it: its own color, without the filmed picture.
-            plain: Boolean(options.compare),
+            plain: Boolean(options.compare || options.plain),
             backdrop: filmed ?? (placed || solid ? backdrop : null),
           });
       }

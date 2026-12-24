@@ -113,13 +113,15 @@
   <button id="chaseTab" class="modeTab" type="button" role="tab" aria-controls="chaseSettings" aria-selected="false" tabindex="-1" data-i18n="chase">追走</button>
   <button id="shiftTab" class="modeTab" type="button" role="tab" aria-controls="shiftSettings" aria-selected="false" tabindex="-1">3D</button>
 </div>
-<details id="effectDetails" class="toolDetails">
-<summary><span data-i18n="adjustEffect">細かく調整</span> <span id="activeEffect" class="effectValue" data-i18n="whiteSmoke">白煙</span></summary>
+<div id="effectDetails" class="effectAdjust">
+<p class="adjustHead"><span data-i18n="adjustEffect">細かく調整</span> <span id="activeEffect" class="effectValue" data-i18n="whiteSmoke">白煙</span></p>
 <div class="toolContents">
 <input id="rate" type="hidden" value="30">
 <div id="shiftSettings" class="modeSettings hidden" role="tabpanel" aria-labelledby="shiftTab">
   <strong id="shiftCarLabel" data-i18n="replayCarType">車のタイプ</strong>
   <fieldset id="shiftCars" aria-labelledby="shiftCarLabel"></fieldset>
+  <strong id="shiftPaintLabel"><span data-i18n="shiftPaint">ボディカラー</span> <span id="shiftPaintName" class="effectValue"></span></strong>
+  <fieldset id="shiftPaints" aria-labelledby="shiftPaintLabel"></fieldset>
   <div class="setting"><label for="shiftSize" data-i18n="replayCarSize">車体サイズ</label><input id="shiftSize" type="range" min="60" max="140" value="100" step="5"><span id="shiftSizeVal" class="value" data-i18n="shiftSizeAuto">自動</span></div>
   <div class="setting"><label for="shiftCamera" data-i18n="shiftCamera">カメラワーク</label><select id="shiftCamera"><option value="tour" selected data-i18n="shiftCameraTour">1カットで回り込む</option><option value="cuts" data-i18n="shiftCameraCuts">中継のカット割り</option></select></div>
   <p data-i18n="shiftHint">車の色とサイズは動画から自動調整します。</p>
@@ -146,7 +148,7 @@
 <label class="zoomOption"><input id="onboardCuts" type="checkbox" checked><span data-i18n="onboardCuts">車載カットを差し込む</span></label>
 <label class="zoomOption"><input id="onboardWipe" type="checkbox" checked><span data-i18n="onboardWipe">車載の映像を隅に映す</span></label>
 </div>
-</details>
+</div>
 </div>
 <button id="analyze" class="primary" type="button" aria-labelledby="analyzeLabel" aria-describedby="analyzeEffect" disabled>
   <span id="analyzeLabel" data-i18n="create">走りを描く</span>
