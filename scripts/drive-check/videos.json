@@ -1,0 +1,70 @@
+{
+  "shake": {
+    "file": "shake.mov",
+    "car": [
+      0.522,
+      0.709
+    ],
+    "truth": {
+      "degrees": 41,
+      "direction": null,
+      "note": "左右の傾きもある (値は未確定)",
+      "size": 1.0
+    }
+  },
+  "shirokuma": {
+    "file": "shirokuma.mov",
+    "car": [
+      0.452,
+      0.665
+    ],
+    "truth": {
+      "degrees": 26,
+      "direction": 0,
+      "size": 1.0
+    }
+  },
+  "jh": {
+    "file": "jh.MOV",
+    "car": [
+      0.305,
+      0.162
+    ],
+    "truth": {
+      "degrees": 47,
+      "direction": 23,
+      "size": 0.8
+    },
+    "real": [
+      {
+        "from": 29.6,
+        "to": 30.4,
+        "note": "実際にその場で回っている"
+      }
+    ]
+  },
+  "supra_h": {
+    "file": "supra_h.mov",
+    "car": [
+      0.348,
+      0.832
+    ],
+    "truth": {
+      "degrees": 34,
+      "direction": -96,
+      "size": 1.25
+    }
+  },
+  "supra_v": {
+    "file": "supra_v.MOV",
+    "car": [
+      0.624,
+      0.815
+    ],
+    "truth": {
+      "degrees": 64,
+      "direction": 0,
+      "size": 1.35
+    }
+  }
+}

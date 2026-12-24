@@ -2309,3 +2309,33 @@ test('a car read too roughly, or too little of it, says nothing about the tilt',
   const seen = carSpreadsInPicture([null, { x: 10, y: 20, vx: 9, vy: 4, vxy: 1 }, { x: 0, y: 0, vx: 9, vy: 4, vxy: 6 }, { x: 0, y: 0 }]);
   assert.equal(JSON.stringify(seen), '[{"x":10,"y":20,"vx":9,"vy":4,"vxy":1}]');
 });
+
+test('the 3D car takes the size at which it is as long in the picture as the car in the footage', () => {
+  const page = runInNewContext(source + '\n({ createReplayCourse, replayPoseAt, replaySourceCamera, groundFocalLength, groundGuideForTilt, createGroundProjection, readLiveryMesh, replayCarModel })', { atob });
+  const width = 1280, height = 720, guide = page.groundGuideForTilt(width, height, 45);
+  const floor = page.createGroundProjection(guide.corners, guide.ratio, guide.eye);
+  const chosen = { box: { x: 590, y: 380, w: 100, h: 40 }, shape: { length: 100, breadth: 46 }, heading: 0 };
+  const drive = outline => Array.from({ length: 60 }, (_, i) => {
+    const x = 400 + i * 8, y = 400, on = floor.toGround(x, y);
+    return { t: i / 30, x, y, trackingValid: true, replayHeading: 0, outline: outline?.(i / 30),
+      angleObservation: { x: on.x, y: on.y, length: 100, aspectRatio: 2.2, axis: 0, travel: 0 } };
+  });
+  // The drive as it comes out with no outline read, then the outline a car of 1.2 times the size would leave on it.
+  const plain = page.createReplayCourse(drive(), floor, chosen, width, height, 2);
+  const camera = page.replaySourceCamera(plain, width, height), focal = page.groundFocalLength(width, height);
+  const breadth = Math.max(.92, Math.min(1.1, plain.breadth / .43));
+  const corners = page.readLiveryMesh(page.replayCarModel).flatMap(face => face.corners);
+  const outlineOf = size => time => {
+    const pose = page.replayPoseAt(plain, time), cos = Math.cos(pose.heading), sin = Math.sin(pose.heading);
+    const across = corners.map(([along, up, side]) => {
+      const [x, , z] = camera(pose.x + size * (along * cos - side * breadth * sin), size * up, pose.z + size * (along * sin + side * breadth * cos));
+      return focal * x / z;
+    });
+    return { length: Math.max(...across) - Math.min(...across), axis: 0, aspectRatio: 2.2 };
+  };
+  assert.equal(page.createReplayCourse(drive(outlineOf(1.2)), floor, chosen, width, height, 2).carScale, 1.2);
+  assert.equal(page.createReplayCourse(drive(outlineOf(.8)), floor, chosen, width, height, 2).carScale, .8);
+  // A car too round in the picture to have a length says nothing, and the size falls back on the floor's.
+  const round = time => ({ ...outlineOf(1.2)(time), aspectRatio: 1.1 });
+  assert.equal(page.createReplayCourse(drive(round), floor, chosen, width, height, 2).carScale, plain.carScale);
+});
