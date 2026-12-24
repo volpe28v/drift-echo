@@ -109,7 +109,7 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   node('strong', map, '', 'garageMap');
   const grid = node('div', map, 'garageGrid');
   const places = { walk: 'replayWalk', sofa: 'replaySofa', monitor: 'replayPlaceMonitor', drone: 'replayDrone', ride: 'garageRide',
-    tandem: 'replayTandemSeat', orbit: 'replayOrbit', bench: 'garageBench', save: 'garageSave' };
+    tandem: 'replayTandemSeat', orbit: 'replayOrbit', bench: 'garageBench', laptop: 'garageAnalysis', save: 'garageSave' };
   for (const [name, key] of Object.entries(places)) {
     button(grid, '', key, () => {
       show(null);
@@ -478,6 +478,7 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     if (clock.paused) find('replayPlay').click();
   }
   function leave() {
+    analysis.close();
     cancelSetup();
     fullscreen.leave();
     fullscreen.stay(false);
@@ -485,8 +486,22 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     clock.pause();
   }
 
+  // The laptop beside the monitor: the drive in numbers, laid over the garage until it is closed.
+  const analysis = createAnalysisScreen({
+    stage, node, button, viewer, clock, source, turned: () => getComputedStyle(stage).transform !== 'none',
+    closed: () => {
+      viewer.sync();
+      canvas.focus({ preventScroll: true });
+    },
+  });
+
   // What the replay tells the garage as it goes.
   viewer.attach({
+    reading: () => analysis.open,
+    openAnalysis() {
+      show(null);
+      analysis.show();
+    },
     entering: () => entering,
     choosing: () => choosing,
     leave,
@@ -532,6 +547,7 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   }, true);
   panel.addEventListener('toggle', () => {
     if (panel.open) return;
+    analysis.close();
     editor.dismiss();
     cancelSetup();
     if (fullscreen.open) fullscreen.leave();

@@ -23,18 +23,19 @@ function createNode(made = []) {
 
 function openGarage() {
   const made = [], found = {}, acts = [], saved = [], paints = [], calls = [];
-  let studio;
+  let studio, reader;
   const find = id => found[id] ??= createNode(made);
   const viewer = {
     act: name => acts.push(name), attach(garage) { this.garage = garage; },
     setPaint: palette => paints.push(palette), setRealColor: on => calls.push(['real', on]),
-    setCarType: type => calls.push(['type', type]), previewCar() {},
+    setCarType: type => calls.push(['type', type]), previewCar() {}, sync: () => calls.push(['sync']),
   };
   const clock = { paused: true, playbackRate: 1, pause() { this.paused = true; calls.push(['pause']); }, play: async () => {} };
   const fullscreen = { open: false, staying: false, enter() { this.open = true; }, leave() { this.open = false; },
     stay(on) { this.staying = on; } };
   const context = {
     setUiText(element, key) { element.textContent = key; }, bindUiText(_element, render) { render(); }, uiText: key => key,
+    createAnalysisScreen: given => reader = { open: false, show() { this.open = true; calls.push(['analysis']); }, close() { if (this.open) given.closed(); this.open = false; } },
     createShiftEditor: given => studio = { ...given, done: createNode(made), open() { calls.push(['studio']); }, dismiss() { calls.push(['dismiss']); } },
     getComputedStyle: () => ({ transform: 'none' }), setTimeout: () => 1, clearTimeout() {}, replayCarTypes: {},
   };
@@ -49,7 +50,7 @@ function openGarage() {
     sheet: { createElement: () => createNode(made) },
   });
   const named = name => made.find(node => node.className.split(' ').includes(name));
-  return { api, garage, find, viewer, clock, fullscreen, acts, saved, paints, calls, named, made, studio };
+  return { api, garage, find, viewer, clock, fullscreen, acts, saved, paints, calls, named, made, studio, reader };
 }
 
 test('a paint is five shades of one color, and only known paints are restored', () => {
@@ -244,4 +245,17 @@ test('the 3D effect paints its car as filmed until a paint is chosen, apart from
   assert.equal(garage.shiftPaint, 'original');
   garage.setShiftPaint('pink');
   assert.equal(garage.shiftPaint, 'original');
+});
+
+test('the laptop opens the analysis over the garage, which is not painted under it', () => {
+  const { viewer, reader, calls, garage } = openGarage();
+  assert.equal(viewer.garage.reading(), false);
+  viewer.garage.openAnalysis();
+  assert.equal(calls.filter(([name]) => name === 'analysis').length, 1);
+  assert.equal(viewer.garage.reading(), true);
+  // Closed, the garage is painted again at once.
+  reader.close();
+  assert.equal(viewer.garage.reading(), false);
+  assert.ok(calls.some(([name]) => name === 'sync'));
+  assert.ok(garage);
 });

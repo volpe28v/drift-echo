@@ -2397,3 +2397,33 @@ test('the lines of a floor settle the tilt near the one the car points to, in a 
   assert.equal(squareLinesNear(others, W, H, 59, 0), null);
   assert.equal(squareLinesNear([...mat.slice(0, 4), ...others, ...others.map(o => line(o.x0, o.y0 + 200, o.x1, o.y1 + 200))], W, H, 59, 0), null);
 });
+
+test('the analysis tells the angle with its side, the changes from side to side and the longest hold', () => {
+  const { analyzeDrive, analysisIndexAt, analysisAngleColor } = runInNewContext(source + '\n({ analyzeDrive, analysisIndexAt, analysisAngleColor })');
+  // Along +x at two car lengths a second: grip for a second, the nose 30 degrees to the right for three,
+  // through straight to 40 degrees to the left for two, and a second that was not followed.
+  const slip = t => t < 1 ? 0 : t < 4 ? 30 : t < 4.5 ? 0 : t < 6.5 ? -40 : 0, points = [];
+  for (let i = 0; i <= 225; i++) {
+    const t = i / 30;
+    if (t > 6.9 && t < 7.4) continue;
+    points.push({ t, x: t * 2, z: 0, travel: 0, heading: slip(t) * Math.PI / 180, distance: t * 2, roll: 0, pitch: 0 });
+  }
+  const data = analyzeDrive({ points, duration: 7.5, carScale: 1, lengthMm: 155 });
+  assert.equal(data.times.length, 226);
+  const at = t => data.angle[analysisIndexAt(data, t)];
+  assert.ok(Math.abs(at(2.5) - 30) < .01 && Math.abs(at(5.5) + 40) < .01, `${at(2.5)} ${at(5.5)}`);
+  assert.equal(at(.5), 0);
+  // Not followed, there is neither an angle nor a speed, and the hold does not run through it.
+  assert.equal(at(7.15), null);
+  assert.equal(data.speed[analysisIndexAt(data, 7.15)], null);
+  assert.ok(Math.abs(data.speed[analysisIndexAt(data, 3)] - 2 * 155 * 28 * .0036) < .01);
+  assert.equal(data.switches.length, 1);
+  assert.ok(Math.abs(data.switches[0].t - 4.25) < .2 && data.switches[0].to === -1, JSON.stringify(data.switches));
+  assert.ok(Math.abs(data.stats.peak - 40) < .01);
+  assert.equal(data.stats.hold.side, 1);
+  assert.ok(Math.abs(data.stats.hold.seconds - 3) < .3, String(data.stats.hold.seconds));
+  // Drifting for five of the seven seconds that were followed, at 30 and 40 degrees.
+  assert.ok(Math.abs(data.stats.share - 5 / 7) < .06, String(data.stats.share));
+  assert.ok(data.stats.mean > 31 && data.stats.mean < 36, String(data.stats.mean));
+  assert.deepEqual([5, 20, 40, -70].map(analysisAngleColor), ['#66727d', '#35d3ae', '#ffb347', '#ff5c4f']);
+});

@@ -173,7 +173,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   }
 
   // What the one button over the picture does from here: use the thing in reach, or go back to walking.
-  const placeLabels = { bench:'garageBench', monitor: 'replayUseMonitor', drone: 'replayUseDrone', sofa: 'replayUseSofa' };
+  const placeLabels = { bench:'garageBench', laptop: 'replayUseLaptop', monitor: 'replayUseMonitor', drone: 'replayUseDrone', sofa: 'replayUseSofa' };
   function actionNow() {
     if (!course) return null;
     if (view === 'onboard') return { label: 'replayGetOut', run: climbOut };
@@ -197,6 +197,16 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   function usePlace(name) {
     destination = null;
     if(name==='bench') return host?.openBench();
+    if (name === 'laptop') {
+      // Whoever reads the laptop stands turned to it, and looks at it again once it is closed.
+      const laptop = roomNow().laptop, person = walk?.walker;
+      if (laptop?.at && person) {
+        person.tracking = false;
+        person.yaw = Math.atan2(laptop.at[2] - person.z, laptop.at[0] - person.x);
+        showTracking();
+      }
+      return host?.openAnalysis();
+    }
     if (name !== 'drone') return selectSpot(name === 'monitor' ? 'broadcast' : 'sofa');
     // Take off looking the way the person was looking.
     drone = launchDrone(walk.walker.yaw);
@@ -336,7 +346,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     prompt = action && { ...label(say(action.label), canvas.width / 2, canvas.height - 34 * points, 15 * points, true), run: action.run };
     context.restore();
   }
-  const placeNames = { monitor: 'replayPlaceMonitor', sofa: 'replayPlaceSofa' };
+  const placeNames = { monitor: 'replayPlaceMonitor', sofa: 'replayPlaceSofa', laptop: 'replayPlaceLaptop' };
 
   // Whether the touch lies on the button drawn over the picture.
   function isOnPrompt(event) {
@@ -422,7 +432,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   }
 
   function paint(force = false) {
-    if (!panel.open || !course || !context || host?.entering() || host?.choosing()) return;
+    if (!panel.open || !course || !context || host?.entering() || host?.choosing() || host?.reading?.()) return;
     const time = shownTime();
     seek.value = String(time);
     const label = formatTimelineTime(time);
@@ -783,6 +793,13 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       else if (!isWalking()) walkAgain();
       const mat = roomNow()?.bench;
       return walk && mat ? goTo(mat.x, mat.z, 'bench') : usePlace('bench');
+    }
+    if (name === 'laptop') {
+      // The laptop, too, is walked up to before it is read.
+      if (view === 'onboard') climbOut();
+      else if (!isWalking()) walkAgain();
+      const laptop = roomNow()?.laptop;
+      return walk && laptop ? goTo(laptop.x, laptop.z, 'laptop') : usePlace('laptop');
     }
     walkAgain();
     if(name!=='walk') usePlace(name);
@@ -1177,6 +1194,17 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       host = garage;
     },
     act,
+    // The drive as it is shown, for whoever reads its numbers.
+    get course() { return course; },
+    // The view from the driver's seat at a moment of the drive, drawn small for the laptop's screen.
+    drawSeatTo(target, time) {
+      if (!course || !car) return false;
+      drawDriveReplay(target, bodyPaint ? { ...course, paint: bodyPaint } : course, time, 'cockpit', {
+        floor, backdrop, car, smoke: smoke ?? roomSmoke, carScale: Number(carSize.value) / 100, lights: carLights.checked,
+        look: { yaw: 0, pitch: 0 }, meter: false,
+      });
+      return true;
+    },
     setPaint(palette) {
       bodyPaint = palette;
       paint(true);

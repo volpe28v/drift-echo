@@ -1050,6 +1050,22 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
       // Its glass shows the broadcast: a picture of its own, which is painted again as the drive goes on.
       quad('screen', [1.65, 2.925, -.085], [-1.65, 2.925, -.085], [-1.65, 1.075, -.085], [1.65, 1.075, -.085], [0, 0, -1],
         [0, 0, 1, 1], [1, 1, 1], -1);
+      // A laptop on the floor beside it, open toward the same aisle: the drive's numbers are read from it.
+      const lx = -2.9, lz = -.5, world = (a, b) => {
+        const [px, , pz] = turn([a, 0, b]);
+        return [px * monitorScale + screenX, pz * monitorScale + screenZ];
+      };
+      shadow(lx, lz, 1.9, 1.5, .6);
+      box(lx, .035, lz, 1.4, .07, .95, '#2a2e33', { gloss: .45 });
+      box(lx, .075, lz - .08, 1.2, .012, .5, '#16181b', { gloss: .2 });
+      box(lx, .52, lz + .5, 1.4, .92, .06, '#2a2e33', { gloss: .45 });
+      box(lx, .53, lz + .465, 1.26, .78, .012, [.03, .06, .07], { gloss: -1 });
+      // What its screen shows from afar: a line that rises and falls, over a base line.
+      for (const [i, high] of [.2, .42, .3, .56, .36, .5, .24].entries())
+        box(lx + .48 - i * .16, .3 + high / 2, lz + .455, .1, high, .008, [.2, .86, .7], { gloss: -1 });
+      box(lx, .26, lz + .455, 1.1, .014, .008, [1, .62, .2], { gloss: -1 });
+      const [laptopX, laptopZ] = world(lx, lz), [fromX, fromZ] = world(lx, lz - 2.2);
+      places.laptop = { x: fromX, z: fromZ, at: [laptopX, 1.25 * monitorScale, laptopZ] };
       place = sofa;
     }
     const s = L * .32;

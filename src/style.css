@@ -775,6 +775,57 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
 #driveReplay[open] .garageDock #replayShift:not(:disabled):hover { background:#ffcf82; }
 #driveReplay[open] :is(.garageBar, .garageDock, .garageClock) button:disabled { opacity:.48; }
 
+/* The laptop's screen: the drive in numbers, over the garage. */
+#replayStage.readingDrive > :not(.driveAnalysis) { visibility: hidden; }
+.driveAnalysis {
+  position:absolute; inset:0; z-index:6; display:grid; grid-template-rows:auto minmax(0,1fr); container-type:size;
+  background:#0b1014; color:#eef1f3; text-align:left; font-family:ui-sans-serif,system-ui,sans-serif;
+}
+.driveAnalysis[hidden] { display:none; }
+.anHead { display:flex; align-items:center; gap:10px; padding:6px 10px; border-bottom:1px solid #ffffff1f; }
+.anHead strong { font-size:14px; letter-spacing:.06em; }
+.anHead strong::before { content:""; display:inline-block; width:4px; height:13px; margin-right:8px; background:#ff5c4f; transform:skewX(-14deg); vertical-align:-1px; }
+.anTime { margin-left:auto; font:600 14px ui-monospace,SFMono-Regular,Menlo,monospace; color:#d5dbe0; }
+#replayStage .driveAnalysis .anHead button { min-width:40px; min-height:34px; padding:0 12px; border:1px solid #ffffff2e; border-radius:6px; background:#18212a; color:#eef1f3; font:600 13px system-ui,sans-serif; }
+.anGrid { display:grid; gap:6px; padding:6px; min-height:0; grid-template-columns:repeat(3,minmax(0,1fr)) minmax(0,1.18fr); grid-template-rows:minmax(0,1.15fr) minmax(0,1fr);
+  grid-template-areas:"footage seat line dial" "graph graph graph stats"; }
+.anPanel { position:relative; min-width:0; min-height:0; border:1px solid #ffffff1a; border-radius:6px; background:#121a21; overflow:hidden; }
+.anPanel.footage { grid-area:footage; } .anPanel.seat { grid-area:seat; } .anPanel.line { grid-area:line; }
+.anPanel.dial { grid-area:dial; } .anPanel.graph { grid-area:graph; } .anPanel.stats { grid-area:stats; }
+.anLabel { position:absolute; left:8px; top:5px; z-index:1; font-size:11px; font-weight:700; letter-spacing:.05em; color:#b9c2c9; text-shadow:0 1px 2px #000c; pointer-events:none; }
+#replayStage .anPanel :is(canvas,video) { position:absolute; inset:0; width:100%; height:100%; }
+#replayStage .anPanel video { object-fit:contain; background:#000; }
+#replayStage .anPanel.seat canvas { object-fit:cover; }
+#replayStage .anPanel.graph canvas { inset:22px 0 0; height:calc(100% - 22px); touch-action:none; cursor:ew-resize; }
+#replayStage .anPanel.line canvas { inset:18px 0 0; height:calc(100% - 18px); }
+.anReading { position:absolute; left:0; right:0; top:50%; text-align:center; line-height:1; pointer-events:none; }
+.anReading b { font:800 clamp(26px,9cqh,54px) ui-sans-serif,system-ui,sans-serif; font-style:italic; }
+.anReading i { margin-left:4px; font:700 clamp(12px,3.4cqh,18px) system-ui,sans-serif; color:#b9c2c9; }
+.anSpeed { position:absolute; left:0; right:0; bottom:7%; text-align:center; font:600 clamp(11px,3.4cqh,16px) ui-monospace,SFMono-Regular,Menlo,monospace; color:#d5dbe0; }
+.anStats { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); grid-auto-rows:minmax(0,1fr); gap:4px; height:100%; padding:5px; box-sizing:border-box; }
+.anStat { position:relative; display:grid; grid-template-columns:auto auto minmax(0,1fr); grid-template-areas:"name name name" "value unit note"; align-items:baseline; align-content:center; column-gap:3px; min-width:0; padding:1px 6px 4px; overflow:hidden; border-radius:5px;
+  background:linear-gradient(135deg,color-mix(in srgb,var(--tone,#66727d) 20%,#0e151b),#0e151b 70%); white-space:nowrap; line-height:1.1; }
+.anStat span { grid-area:name; font-size:clamp(8.5px,2.3cqh,11px); font-weight:600; letter-spacing:.02em; color:#b9c2c9; }
+.anStat b { grid-area:value; font:800 clamp(14px,4.9cqh,28px)/1 ui-sans-serif,system-ui,sans-serif; font-style:italic; font-variant-numeric:tabular-nums; color:var(--tone,#eef1f3); }
+.anStat small { grid-area:unit; font-size:clamp(8.5px,2.3cqh,11px); font-weight:700; color:#d5dbe0; }
+.anStat em { grid-area:note; justify-self:end; font:600 clamp(8.5px,2.2cqh,11px) ui-monospace,SFMono-Regular,Menlo,monospace; font-style:normal; color:#d5dbe0; }
+.anStat i { position:absolute; left:0; right:0; bottom:0; height:3px; background:#ffffff14; }
+.anStat i::before { content:""; position:absolute; inset:0; width:calc(var(--fill,0) * 100%); background:var(--tone,#66727d); box-shadow:0 0 8px var(--tone,transparent); }
+/* Upright, the panels stack: the two pictures, the line beside the dial, the graph, then the numbers. */
+@container (orientation:portrait) {
+  .anGrid { grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:minmax(0,1fr) minmax(0,1.15fr) minmax(0,1fr) auto;
+    grid-template-areas:"footage seat" "line dial" "graph graph" "stats stats"; }
+  .anStats { grid-template-columns:repeat(3,minmax(0,1fr)); grid-auto-rows:auto; height:auto; }
+  .anStat { padding:5px 7px 8px; row-gap:2px; }
+  .anStat span, .anStat small, .anStat em { font-size:10.5px; }
+  .anStat b { font-size:24px; }
+  .anReading b { font-size:clamp(26px,7cqw,48px); }
+  .anReading i, .anSpeed { font-size:13px; }
+}
+@media (max-width:700px) {
+  #replayStage:not(.replayFull) .driveAnalysis { position:fixed; z-index:1000; }
+}
+
 /* Garage entry, before the replay clock starts. */
 #replayStage.choosingCar > :not(.garageSetup) { visibility: hidden; }
 .garageSetup {
