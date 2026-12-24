@@ -1176,6 +1176,34 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       paint(true);
     },
     // The car on its pit mat. `turn` is how far it has come round, and `size` its size beside the mat.
+    // The car as the 3D effect lays it over the frame it was chosen in, before any drive is read: where the car was
+    // found, through the lens of the tilt, at the slider's share of the fitted size. Clear around the car.
+    previewShiftCar(surface, selection, projection, sourceWidth, sourceHeight, share = 1) {
+      const seen = projection ? selection?.groundRectangle : selection?.detectedRectangle;
+      if (!seen || !(seen.length > 0) || !Number.isFinite(seen.heading)) return false;
+      if (!car) car = createReplayCar(carModel());
+      const ctx = surface.getContext('2d');
+      const { width, height } = surface;
+      ctx.clearRect(0, 0, width, height);
+      const { shape, time = 0 } = selection, heading = seen.heading;
+      const still = {
+        points: [{ t: time, x: 0, z: 0, heading }], origin: { x: seen.x, y: seen.y }, carLength: seen.length, projection,
+        sourceWidth, sourceHeight, carScale: 1, breadth: Math.max(.29, Math.min(.68, shape.breadth / shape.length || .46)),
+      };
+      let camera;
+      try {
+        camera = replaySourceCamera(still, width, height);
+      } catch {
+        return false;
+      }
+      const scale = fitShiftScale(still, selection, carModel()) * .95 * share;
+      const wide = Math.max(.92, Math.min(1.1, still.breadth / .43)), cos = Math.cos(heading), sin = Math.sin(heading);
+      return Boolean(car.paint(ctx, ([along, up, across]) =>
+        camera((cos * along - sin * across * wide) * scale, up * scale, (sin * along + cos * across * wide) * scale), {
+        focal: groundFocalLength(width, height), near: .12, reach: 34, heading, paint: shiftComparePaint[2], steer: 0,
+        distance: 0, open: false, hidden: false, roll: 0, pitch: 0, smoke: [], light: [1, 1, 1], lit: false, plain: true,
+      }));
+    },
     previewCar(surface, palette, turn = 0, size = 1) {
       const ctx = surface.getContext('2d');
       ctx.clearRect(0,0,surface.width,surface.height);

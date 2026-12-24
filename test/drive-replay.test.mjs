@@ -2230,3 +2230,82 @@ test('the pit mat is walked up to, and opens once the person is there', () => {
   const reached = Math.hypot(shown().eye[0] - room.bench.x, shown().eye[2] - room.bench.z);
   assert.ok(from > 3 && reached < 1.2, `${reached} from the mat, after ${from}`);
 });
+
+// A car of one size, driven over a floor that a camera sees at a known tilt, as its pixels come out spread in the
+// picture. `rough` scatters the sizes as a small car far away is read.
+function carEndsOnTiltedFloor(degrees, direction, { count = 240, rough = 0 } = {}) {
+  const { groundGuideForTilt, createGroundProjection } = tilts;
+  const width = 1280, height = 720, guide = groundGuideForTilt(width, height, degrees, direction);
+  const floor = degrees ? createGroundProjection(guide.corners, guide.ratio) : null;
+  const at = (x, y) => floor ? floor.toImage(x, y) : { x, y };
+  const middle = floor ? floor.toGround(width / 2, height / 2) : { x: width / 2, y: height / 2 };
+  const unit = floor ? Math.hypot(floor.toGround(width / 2 + 40, height / 2).x - middle.x, floor.toGround(width / 2 + 40, height / 2).y - middle.y) : 40;
+  const ends = [];
+  for (let index = 0; index < count; index++) {
+    // Round a course that reaches over the picture, pointing every way.
+    const around = index / count * Math.PI * 2, axis = around * 3 + .4;
+    const x = middle.x + Math.cos(around) * unit * 5, y = middle.y + Math.sin(around) * unit * 2.5;
+    const noisy = (1 + rough * Math.sin(index * 12.9898)) ** 2;
+    // A body twice as long as wide, as its spread lies on the floor.
+    const long = unit ** 2 / 12 * noisy, wide = long / 4, cos = Math.cos(axis), sin = Math.sin(axis);
+    const a = long * cos * cos + wide * sin * sin, b = long * sin * sin + wide * cos * cos, c = (long - wide) * cos * sin;
+    // How the floor there lies in the picture.
+    const here = at(x, y), right = at(x + 1, y), down = at(x, y + 1);
+    if (!here || !right || !down) continue;
+    const j11 = right.x - here.x, j21 = right.y - here.y, j12 = down.x - here.x, j22 = down.y - here.y;
+    ends.push({ x: here.x, y: here.y,
+      vx: j11 * (j11 * a + j12 * c) + j12 * (j11 * c + j12 * b),
+      vy: j21 * (j21 * a + j22 * c) + j22 * (j21 * c + j22 * b),
+      vxy: j21 * (j11 * a + j12 * c) + j22 * (j11 * c + j12 * b) });
+  }
+  return { ends, width, height };
+}
+const tilts = runInNewContext(source + '\n({ groundGuideForTilt, createGroundProjection, carSpreadsInPicture, carSizeSpread, estimateTiltFromCar, carTiltDiffers })');
+
+test('the tilt of the floor is found from a car that stays one size wherever it drives', () => {
+  const { estimateTiltFromCar, carTiltDiffers, carSizeSpread } = tilts;
+  for (const [degrees, direction] of [[26, 0], [48, 0], [34, 40], [30, -120]]) {
+    const { ends, width, height } = carEndsOnTiltedFloor(degrees, direction);
+    const found = estimateTiltFromCar(ends, width, height);
+    assert.ok(Math.abs(found.degrees - degrees) <= 2, `${degrees}@${direction}: found ${found.degrees}@${found.direction}`);
+    assert.ok(Math.abs(found.direction - direction) <= 6, `${degrees}@${direction}: found ${found.degrees}@${found.direction}`);
+    assert.ok(found.spread < .02);
+    assert.equal(found.steady, true);
+    // Seen flat, the same car is far from one size, which is what the search goes by.
+    assert.ok(carSizeSpread(ends, width, height, 0) > found.spread * 3 + .02);
+    // It is worth taking over no tilt at all, and not over itself or a tilt a degree or two off.
+    assert.equal(carTiltDiffers(found, ends, width, height, 0), true);
+    assert.equal(carTiltDiffers(found, ends, width, height, found.degrees, found.direction), false);
+    assert.equal(carTiltDiffers(found, ends, width, height, found.degrees + 2, found.direction), false);
+  }
+});
+
+test('a floor seen from straight above is left without a tilt', () => {
+  const { estimateTiltFromCar, carTiltDiffers } = tilts;
+  const { ends, width, height } = carEndsOnTiltedFloor(0, 0);
+  const found = estimateTiltFromCar(ends, width, height);
+  assert.ok(found.degrees <= 3, `found ${found.degrees}`);
+  assert.equal(carTiltDiffers(found, ends, width, height, 0), false);
+});
+
+test('a car read too roughly, or too little of it, says nothing about the tilt', () => {
+  const { estimateTiltFromCar, carTiltDiffers, carSpreadsInPicture, carSizeSpread } = tilts;
+  const rough = carEndsOnTiltedFloor(55, 0, { rough: .3 });
+  const found = estimateTiltFromCar(rough.ends, rough.width, rough.height);
+  assert.ok(found.spread > .2, `spread ${found.spread}`);
+  // Its best tilt is far better than none, and still not taken: the lengths stay uneven there too.
+  assert.ok(carSizeSpread(rough.ends, rough.width, rough.height, 0) > found.spread + .05);
+  assert.ok(found.degrees >= 4);
+  assert.equal(carTiltDiffers(found, rough.ends, rough.width, rough.height, 0), false);
+  const few = carEndsOnTiltedFloor(40, 0, { count: 60 });
+  assert.equal(estimateTiltFromCar(few.ends, few.width, few.height), null);
+  assert.equal(carTiltDiffers(null, few.ends, few.width, few.height, 0), false);
+  // Two halves of a drive that point to different tilts make no answer between them.
+  const one = carEndsOnTiltedFloor(20, 0), other = carEndsOnTiltedFloor(50, 0);
+  const mixed = estimateTiltFromCar([...one.ends, ...other.ends], one.width, one.height);
+  assert.equal(mixed.steady, false);
+  assert.equal(carTiltDiffers({ ...mixed, spread: .01 }, one.ends, one.width, one.height, 0), false);
+  // Only a frame where the car was read, with pixels that spread over an area, counts.
+  const seen = carSpreadsInPicture([null, { x: 10, y: 20, vx: 9, vy: 4, vxy: 1 }, { x: 0, y: 0, vx: 9, vy: 4, vxy: 6 }, { x: 0, y: 0 }]);
+  assert.equal(JSON.stringify(seen), '[{"x":10,"y":20,"vx":9,"vy":4,"vxy":1}]');
+});

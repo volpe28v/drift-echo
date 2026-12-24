@@ -446,6 +446,7 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 #groundAnglePrompt { grid-column: 1 / -1; margin: 0 0 4px; color: #ffe691; }
 .tiltPad { grid-column: 1 / -1; justify-self: center; width: 168px; height: 168px; touch-action: none; cursor: grab; border-radius: 50%; }
 .tiltPad[aria-disabled=true] { cursor: default; }
+.tiltOffer { grid-column: 1 / -1; justify-self: center; margin: 4px 0 12px; }
 .tiltPad:focus-visible { outline: 2px solid var(--sheet); outline-offset: 2px; }
 
 .empty { width: 100%; background: #fbf4e6; }
@@ -1031,6 +1032,7 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
   <input id="groundAngle" type="range" min="0" max="75" step="1" value="0" aria-valuetext="0度（補正なし）" data-i18n-aria-valuetext="noTilt" disabled>
   <span id="groundAngleValue" class="value">0°</span>
   <canvas id="groundPad" class="tiltPad" width="336" height="336" tabindex="0" role="application" aria-label="傾ける向き" data-i18n-aria-label="tiltPad" aria-disabled="true"></canvas>
+  <button id="groundAngleFromCar" type="button" class="tiltOffer" hidden></button>
   <p id="groundAnglePrompt" role="status" hidden data-i18n="tiltHint">斜めから撮った動画は、緑の枠が車体に沿うように調整できます。</p>
 </div>
 <div class="controlSheet">
@@ -1817,6 +1819,8 @@ const uiStrings = {
   carSelected: ["車体を選択しました。", "Car selected."],
   reselectCar: ["このコマの車体をタップすると、選び直せます。", "Tap the car in this frame to select it again."],
   autoDegrees: ["{0}°（自動）", "{0}° (auto)"],
+  autoTilt: ["{0}（自動）", "{0} (auto)"],
+  tiltFromCar: ["車の大きさから見ると {0} が合いそうです。この傾きにする", "The car's size points to {0}. Use this tilt"],
   degreeText: ["{0}度", "{0} degrees"],
   autoTiltText: ["{0}、自動推定", "{0}, estimated automatically"],
   loadingSettings: ["前回の設定を読み込み中…", "Loading previous settings…"],
@@ -1845,6 +1849,7 @@ const uiStrings = {
   checkSaved: ["選択した保存先で動画を確認してください。", "Check the location you selected for the video."],
   downloadStarted: ["動画のダウンロードを開始しました。", "Video download started."],
   trackingCar: ["車体を追跡中", "Tracking the car"],
+  trackingCarAgain: ["傾きを合わせて、もう一度追跡中", "Tracking again on the corrected tilt"],
   mixingAudio: ["音声を合成中…", "Adding audio…"],
   withAudio: ["音声付きの動画を保存できます。", "Your video is ready to save with audio."],
   noSourceAudio: ["元動画に音声トラックがありません。動画を保存できます。", "Your video is ready to save. The original had no audio track."],
@@ -3565,6 +3570,307 @@ function createGroundOrientation(projection, car, startFromObservedHeading = fal
       travel: imageTravel, corners: rectangle?.corners, frame: rectangle?.frame,
       angleGeometry: { x: point.x, y: point.y, length: rectangle?.length ?? groundLength,
         aspectRatio: rectangle && rectangle.length / rectangle.breadth, axis: rectangle?.heading, travel } };
+  };
+}
+
+// The car is as big wherever it drives and whichever way it points. A tilt that is off makes it come out smaller in
+// one part of the floor than in another, so the tilt under which its size is most even is the floor's own. This needs
+// nothing of the surroundings, only a car that was read over a spread of the picture.
+//
+// Its size is taken from how its pixels are spread, not from where its outline ends: one pixel of shadow or smoke
+// moves an end, and a small car far away gave lengths that pointed to 57, 35 and 19 degrees in three thirds of one
+// drive, where the spread gives 40, 44 and 38. The car is taken as flat. Allowing for its height, as a box of its
+// proportions, made its size less even on the drives tried, and the tilt steeper than the one set by eye.
+
+// How the car's pixels are spread in the picture, for each frame where it was read: where, and their variances.
+function carSpreadsInPicture(outlines) {
+  const spreads = [];
+  for (const seen of outlines) {
+    if (!seen || !(seen.vx > 0) || !(seen.vy > 0) || !(seen.vx * seen.vy - seen.vxy ** 2 > 0)) continue;
+    spreads.push({ x: seen.x, y: seen.y, vx: seen.vx, vy: seen.vy, vxy: seen.vxy });
+  }
+  return spreads;
+}
+
+// How unevenly big the car comes out on the floor of a tilt: how far apart the middle half of its sizes lies, as a
+// share of its length. Null where the tilt leaves some of the car off the floor.
+function carSizeSpread(spreads, width, height, degrees, direction = 0) {
+  const guide = degrees > 0 ? groundGuideForTilt(width, height, degrees, direction) : null;
+  const floor = guide && createGroundProjection(guide.corners, guide.ratio);
+  if (guide && !floor) return null;
+  const sizes = [];
+  const here = {}, right = {}, down = {};
+  for (const { x, y, vx, vy, vxy } of spreads) {
+    let stretch = 1;
+    if (floor) {
+      if (!floor.toGround(x, y, here) || !floor.toGround(x + 1, y, right) || !floor.toGround(x, y + 1, down)) continue;
+      // How much of the floor one pixel covers there.
+      stretch = Math.abs((right.x - here.x) * (down.y - here.y) - (down.x - here.x) * (right.y - here.y));
+    }
+    // The area the spread covers on the floor, which stays the same however the car is turned.
+    sizes.push(Math.log((vx * vy - vxy ** 2) * stretch ** 2) / 4);
+  }
+  if (sizes.length < spreads.length * .9) return null;
+  sizes.sort((a, b) => a - b);
+  const at = share => sizes[Math.floor((sizes.length - 1) * share)];
+  return Math.exp(at(.75) - at(.25)) - 1;
+}
+
+// The tilt that makes the car's size most even, with how uneven it is there. Null without enough of the car to go by,
+// and where the answer lies at the steepest tilt there is, which is where a search with nothing to find ends up.
+// `steady` tells whether the earlier and the later half of the drive point to the same tilt by themselves: where they
+// do not, the readings were too rough and the answer is an accident of them.
+function estimateTiltFromCar(ends, width, height) {
+  const found = fitTiltToCar(ends, width, height);
+  if (!found) return null;
+  const middle = ends.length >> 1;
+  found.steady = [ends.slice(0, middle), ends.slice(middle)].every(half => {
+    const part = fitTiltToCar(half, width, height, 45);
+    if (!part || Math.abs(part.degrees - found.degrees) > 6) return false;
+    return Math.min(part.degrees, found.degrees) < 10 ||
+      Math.abs(((part.direction - found.direction) % 360 + 540) % 360 - 180) <= 15;
+  });
+  return found;
+}
+
+function fitTiltToCar(ends, width, height, least = 90) {
+  if (ends.length < least) return null;
+  const step = Math.ceil(ends.length / 400), few = ends.filter((_, index) => index % step === 0);
+  let best = null;
+  const tried = (degrees, direction) => {
+    const spread = carSizeSpread(few, width, height, degrees, direction);
+    const found = spread === null ? null : { degrees, direction: degrees ? direction : 0, spread };
+    if (found && (!best || spread < best.spread)) best = found;
+    return found;
+  };
+  tried(0, 0);
+  for (let degrees = 3; degrees <= 75; degrees += 3) {
+    for (let direction = -180; direction < 180; direction += 15) tried(degrees, direction);
+  }
+  if (!best) return null;
+  const { degrees: about, direction: toward } = best;
+  let straight = null;
+  for (let degrees = Math.max(1, about - 2); degrees <= Math.min(75, about + 2); degrees++) {
+    for (let direction = toward - 12; direction <= toward + 12; direction += 3) tried(degrees, direction);
+    const ahead = Math.abs(toward) <= 15 ? carSizeSpread(few, width, height, degrees, 0) : null;
+    if (ahead !== null && (!straight || ahead < straight.spread)) straight = { degrees, direction: 0, spread: ahead };
+  }
+  // A floor that falls straight away is what a camera held level gives. Both drives tried were a little more even ten
+  // degrees to the left, one of them set by eye to the right, so a turn needs to gain much to be taken.
+  if (straight && straight.spread <= best.spread * 1.5) best = straight;
+  if (best.degrees >= 74) return null;
+  if (best.direction <= -180) best.direction += 360;
+  else if (best.direction > 180) best.direction -= 360;
+  return best;
+}
+
+// Whether the tilt found from the car is worth taking in place of the one in use: clearly more even, and far enough off
+// that the drive would be read differently. A car read too roughly stays uneven under every tilt, and the least uneven
+// of them says nothing about the floor.
+function carTiltDiffers(found, ends, width, height, degrees, direction = 0) {
+  if (!found || found.spread > .2 || !found.steady) return false;
+  const turned = Math.abs(((found.direction - direction) % 360 + 540) % 360 - 180);
+  if (Math.abs(found.degrees - degrees) < 4 && !(Math.min(found.degrees, degrees) >= 10 && turned >= 10)) return false;
+  const step = Math.ceil(ends.length / 400);
+  const now = carSizeSpread(ends.filter((_, index) => index % step === 0), width, height, degrees, direction);
+  return now === null || (found.spread <= now * .8 && now - found.spread >= .015);
+}
+
+// A floor is full of straight lines that are square to each other where they lie: the edges of a course mat, the
+// straights printed on it, the seams of tiles and boards. Seen at a tilt they run together, and the tilt under which
+// the most of them lie along two directions at a right angle is the floor's. The lines need not meet or be whole: a mat
+// that runs out of the picture still gives its edges.
+
+// The long straight edges of a picture, as [{ x0, y0, x1, y1, length }] in its own pixels, the longest runs first found.
+function findFloorLines({ W, H, p }) {
+  if (!p?.length || Math.min(W, H) < 60) return [];
+  const luma = new Float32Array(W * H), soft = new Float32Array(W * H);
+  for (let i = 0; i < luma.length; i++) luma[i] = .3 * p[i * 4] + .59 * p[i * 4 + 1] + .11 * p[i * 4 + 2];
+  for (let y = 1; y < H - 1; y++) {
+    for (let x = 1; x < W - 1; x++) {
+      const i = y * W + x;
+      soft[i] = (luma[i - W - 1] + luma[i - W] + luma[i - W + 1] + luma[i - 1] + luma[i] + luma[i + 1] +
+        luma[i + W - 1] + luma[i + W] + luma[i + W + 1]) / 9;
+    }
+  }
+  const strength = new Float32Array(W * H), facing = new Float32Array(W * H);
+  const strengths = [];
+  for (let y = 2; y < H - 2; y++) {
+    for (let x = 2; x < W - 2; x++) {
+      const i = y * W + x;
+      const gx = soft[i - W + 1] + 2 * soft[i + 1] + soft[i + W + 1] - soft[i - W - 1] - 2 * soft[i - 1] - soft[i + W - 1];
+      const gy = soft[i + W - 1] + 2 * soft[i + W] + soft[i + W + 1] - soft[i - W - 1] - 2 * soft[i - W] - soft[i - W + 1];
+      strength[i] = Math.hypot(gx, gy);
+      // Which way the edge faces, as a turn of half a circle: a line is the same line seen from either side.
+      facing[i] = (Math.atan2(gy, gx) + Math.PI) % Math.PI;
+      strengths.push(strength[i]);
+    }
+  }
+  strengths.sort((a, b) => a - b);
+  const least = Math.max(10, strengths[Math.floor(strengths.length * .8)] ?? 0);
+  const edges = [];
+  for (let y = 2; y < H - 2; y++) {
+    for (let x = 2; x < W - 2; x++) {
+      const i = y * W + x;
+      if (strength[i] < least) continue;
+      // Only the crest of an edge, so that a soft one is not a band of lines.
+      const step = Math.round(Math.sin(facing[i])) * W + Math.round(Math.cos(facing[i]));
+      if (strength[i] >= strength[i + step] && strength[i] >= strength[i - step]) edges.push(i);
+    }
+  }
+
+  // Every edge votes for the lines through it that face as it does.
+  const turns = 360, reach = Math.ceil(Math.hypot(W, H)), span = 2 * reach + 1, loose = 6;
+  const cos = Float64Array.from({ length: turns }, (_, turn) => Math.cos(turn * Math.PI / turns));
+  const sin = Float64Array.from({ length: turns }, (_, turn) => Math.sin(turn * Math.PI / turns));
+  const votes = new Int32Array(turns * span);
+  const vote = (i, by) => {
+    const x = i % W, y = (i - x) / W, middle = Math.round(facing[i] / Math.PI * turns);
+    for (let off = -loose; off <= loose; off++) {
+      const turn = ((middle + off) % turns + turns) % turns;
+      votes[turn * span + Math.round(x * cos[turn] + y * sin[turn]) + reach] += by;
+    }
+  };
+  for (const i of edges) vote(i, 1);
+  const taken = new Uint8Array(edges.length);
+  const shortest = W * .07, gap = Math.max(5, W / 120), border = Math.max(3, W * .012);
+  const lines = [];
+  for (let round = 0; round < 70 && lines.length < 40; round++) {
+    let most = 0, at = -1;
+    for (let k = 0; k < votes.length; k++) if (votes[k] > most) { most = votes[k]; at = k; }
+    if (most < shortest * .5) break;
+    const turn = Math.floor(at / span), away = at % span - reach;
+    const along = [];
+    for (const [n, i] of edges.entries()) {
+      if (taken[n]) continue;
+      const x = i % W, y = (i - x) / W;
+      const off = Math.abs(facing[i] - turn * Math.PI / turns);
+      if (Math.abs(x * cos[turn] + y * sin[turn] - away) > 2 || Math.min(off, Math.PI - off) > .2) continue;
+      along.push([y * cos[turn] - x * sin[turn], x, y]);
+      taken[n] = 1;
+      vote(i, -1);
+    }
+    if (along.length < 2) { votes[at] = 0; continue; }
+    along.sort((a, b) => a[0] - b[0]);
+    // The longest stretch of it without a break: two edges in one line are not one edge.
+    let from = 0, first = 0, last = 0;
+    for (let k = 1; k <= along.length; k++) {
+      if (k < along.length && along[k][0] - along[k - 1][0] <= gap) continue;
+      if (along[k - 1][0] - along[from][0] > along[last][0] - along[first][0]) { first = from; last = k - 1; }
+      from = k;
+    }
+    const run = along.slice(first, last + 1), length = along[last][0] - along[first][0];
+    if (length < shortest || run.length < length * .6) continue;
+    let mx = 0, my = 0, xx = 0, xy = 0, yy = 0;
+    for (const [, x, y] of run) { mx += x; my += y; }
+    mx /= run.length; my /= run.length;
+    for (const [, x, y] of run) { xx += (x - mx) ** 2; xy += (x - mx) * (y - my); yy += (y - my) ** 2; }
+    const way = .5 * Math.atan2(2 * xy, xx - yy), ux = Math.cos(way), uy = Math.sin(way);
+    let low = Infinity, high = -Infinity;
+    for (const [, x, y] of run) {
+      const t = (x - mx) * ux + (y - my) * uy;
+      low = Math.min(low, t); high = Math.max(high, t);
+    }
+    const line = { x0: mx + ux * low, y0: my + uy * low, x1: mx + ux * high, y1: my + uy * high, length: high - low };
+    // A line along the rim of the picture itself, as black bars beside a video have, is no line of the floor.
+    const rim = (a, b, size) => (a < border && b < border) || (a > size - 1 - border && b > size - 1 - border);
+    if (!rim(line.x0, line.x1, W) && !rim(line.y0, line.y1, H)) lines.push(line);
+  }
+  return lines;
+}
+
+// How much of the lines' length lies along two directions at a right angle on the floor of a tilt, to within `within`
+// radians, with how far off those lie and which lines they are. Each direction needs two lines: one line is square
+// to anything. `alone` asks instead for the lines of one direction only, three of them at least.
+function squareFloorLines(lines, W, H, degrees, direction, within = .052, alone = false) {
+  const guide = degrees > 0 ? groundGuideForTilt(W, H, degrees, direction) : null;
+  const floor = guide && createGroundProjection(guide.corners, guide.ratio);
+  if (guide && !floor) return null;
+  let all = 0;
+  const ways = lines.map(line => {
+    all += line.length;
+    const a = floor ? floor.toGround(line.x0, line.y0, {}) : { x: line.x0, y: line.y0 };
+    const b = floor ? floor.toGround(line.x1, line.y1, {}) : { x: line.x1, y: line.y1 };
+    return a && b ? Math.atan2(b.y - a.y, b.x - a.x) : null;
+  });
+  let best = null;
+  for (const base of ways) {
+    if (base === null) continue;
+    let held = 0, miss = 0, one = 0, other = 0, beside = 0;
+    const square = [];
+    for (const [n, way] of ways.entries()) {
+      if (way === null) continue;
+      const off = ((way - base) % Math.PI + Math.PI) % Math.PI;
+      const along = Math.min(off, Math.PI - off), across = Math.abs(off - Math.PI / 2);
+      if (along >= within && (alone || across >= within)) continue;
+      if (along < within) { one++; beside += lines[n].length; }
+      else other++;
+      held += lines[n].length;
+      miss += lines[n].length * Math.min(along, across) ** 2;
+      square.push(lines[n]);
+    }
+    if ((alone ? one < 3 : one < 2 || other < 2) || (best && held <= best.held)) continue;
+    // How far the lines lie from the sides of the tilt guide, which is drawn along the way the floor falls.
+    const turn = (base % (Math.PI / 2) + Math.PI / 2) % (Math.PI / 2);
+    best = { held, score: held / all, miss: Math.sqrt(miss / held), square, thin: Math.min(beside, held - beside) / held,
+      askew: Math.min(turn, Math.PI / 2 - turn) };
+  }
+  return best;
+}
+
+// The tilt under which the picture's lines are square, with the lines it went by to show, or null where too few of
+// them agree on one.
+function estimateLineTilt(frame) {
+  const { W, H, scale } = frame;
+  const lines = findFloorLines(frame);
+  if (lines.length < 5) return null;
+  let best = null;
+  let alone = false;
+  const tried = (degrees, direction, within) => {
+    const found = squareFloorLines(lines, W, H, degrees, direction, within, alone);
+    if (!found) return;
+    // Over a range of ways to fall the same lines are square, a little steeper one way and a little flatter the other.
+    // Of those the one is taken that lays the lines along the sides of the tilt guide, as a hand setting it does: the
+    // guide then lies on the mat as the mat lies in the picture.
+    const rank = found.score - found.miss * 2 - found.askew * .15;
+    if (!best || rank > best.rank) best = { ...found, rank, degrees, direction: (degrees && direction) || 0 };
+  };
+  const search = (turned, within = .052) => {
+    best = null;
+    tried(0, 0, .1);
+    for (let degrees = 3; degrees <= 72; degrees += 3) {
+      for (let direction = -turned; direction <= turned; direction += 5) tried(degrees, direction, .1);
+    }
+    if (!best) return;
+    const { degrees: about, direction: toward } = best, spread = Math.min(turned, 8);
+    best = null;
+    for (let degrees = Math.max(0, about - 4); degrees <= Math.min(72, about + 4); degrees++) {
+      for (let direction = toward - spread; direction <= toward + spread; direction += 2) tried(degrees, degrees ? direction : 0, within);
+    }
+  };
+  search(40);
+  // Which way the floor falls is told by both directions together. Where nearly all the lines run one way, as boards
+  // do, the few across them are as likely something else: a floor they turn far to the side, as two stray lines once
+  // turned a floor of boards by 22 degrees, is taken to fall straight away instead. Without any
+  // across them that are square there, it is the tilt that lays the lines side by side. Lines that already lie so in
+  // the picture, as ones across it do, tell no tilt.
+  if (best && best.thin < .2 && Math.abs(best.direction) > 15) search(0);
+  // Seen from low down, a small bend in a line is a large one on the floor: the edge of a mat of cloth, square at 66
+  // degrees to the eye, was so only within five degrees there. So what is not found narrowly is looked for more widely.
+  if (!best || best.score < .7) {
+    search(40, .09);
+    if (best && best.thin < .2 && Math.abs(best.direction) > 15) search(0, .09);
+  }
+  if (!best || best.score < .7) {
+    alone = true;
+    search(0);
+    const flat = squareFloorLines(lines, W, H, 0, 0, .052, true);
+    if (best && flat && flat.score >= best.score - .1 && flat.miss <= best.miss + .012) best = null;
+  }
+  if (!best || best.score < .7 || best.degrees >= 71) return null;
+  return {
+    angle: best.degrees, direction: best.direction, exact: true,
+    marker: { segments: best.square.map(line => [{ x: line.x0 / scale, y: line.y0 / scale }, { x: line.x1 / scale, y: line.y1 / scale }]) },
   };
 }
 
@@ -12465,6 +12771,34 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       paint(true);
     },
     // The car on its pit mat. `turn` is how far it has come round, and `size` its size beside the mat.
+    // The car as the 3D effect lays it over the frame it was chosen in, before any drive is read: where the car was
+    // found, through the lens of the tilt, at the slider's share of the fitted size. Clear around the car.
+    previewShiftCar(surface, selection, projection, sourceWidth, sourceHeight, share = 1) {
+      const seen = projection ? selection?.groundRectangle : selection?.detectedRectangle;
+      if (!seen || !(seen.length > 0) || !Number.isFinite(seen.heading)) return false;
+      if (!car) car = createReplayCar(carModel());
+      const ctx = surface.getContext('2d');
+      const { width, height } = surface;
+      ctx.clearRect(0, 0, width, height);
+      const { shape, time = 0 } = selection, heading = seen.heading;
+      const still = {
+        points: [{ t: time, x: 0, z: 0, heading }], origin: { x: seen.x, y: seen.y }, carLength: seen.length, projection,
+        sourceWidth, sourceHeight, carScale: 1, breadth: Math.max(.29, Math.min(.68, shape.breadth / shape.length || .46)),
+      };
+      let camera;
+      try {
+        camera = replaySourceCamera(still, width, height);
+      } catch {
+        return false;
+      }
+      const scale = fitShiftScale(still, selection, carModel()) * .95 * share;
+      const wide = Math.max(.92, Math.min(1.1, still.breadth / .43)), cos = Math.cos(heading), sin = Math.sin(heading);
+      return Boolean(car.paint(ctx, ([along, up, across]) =>
+        camera((cos * along - sin * across * wide) * scale, up * scale, (sin * along + cos * across * wide) * scale), {
+        focal: groundFocalLength(width, height), near: .12, reach: 34, heading, paint: shiftComparePaint[2], steer: 0,
+        distance: 0, open: false, hidden: false, roll: 0, pitch: 0, smoke: [], light: [1, 1, 1], lit: false, plain: true,
+      }));
+    },
     previewCar(surface, palette, turn = 0, size = 1) {
       const ctx = surface.getContext('2d');
       ctx.clearRect(0,0,surface.width,surface.height);
@@ -13770,6 +14104,9 @@ let groundGuide = [];
 let groundProjection = null;
 let groundMarker = null;
 let groundAngleSet = false;
+// The tilt that the car's own size points to, from the last reading of a drive: `ends` tell how the car lay spread in
+// the picture, frame by frame, and `found` is the tilt, or null where there was too little to go by.
+let carTilt = null;
 // Which way the floor falls away in the picture, in degrees clockwise from straight up. Zero without a tilt.
 let groundDirection = 0;
 const tiltPad = createTiltPad($('groundPad'), (degrees, direction) => {
@@ -14218,6 +14555,47 @@ function draw(mediaTime, opacity = 1) {
   paintSelectionBox(roi);
 }
 
+// While the 3D effect is chosen, the car's outline is drawn at the size its slider asks for, about where the car
+// stands, so that the size is set by eye against the filmed car.
+function resizeForShift(rectangle) {
+  const share = $('visualMode').value === 'shift' ? Number($('shiftSize').value) / 100 : 1;
+  if (share === 1) return;
+  const floor = rectangle.corners ?? rectangle.frame?.slice(0, 4);
+  if (!floor) {
+    rectangle.length *= share;
+    rectangle.breadth *= share;
+    return;
+  }
+  const x = floor.reduce((sum, corner) => sum + corner.x, 0) / floor.length;
+  const y = floor.reduce((sum, corner) => sum + corner.y, 0) / floor.length;
+  const resized = corner => ({ x: x + (corner.x - x) * share, y: y + (corner.y - y) * share });
+  if (rectangle.corners) rectangle.corners = rectangle.corners.map(resized);
+  if (rectangle.frame) rectangle.frame = rectangle.frame.map(resized);
+}
+
+// While the 3D effect is chosen, its car is laid over the chosen frame at the size its slider asks for.
+let shiftCarPicture = null;
+function paintShiftCar() {
+  if ($('visualMode').value !== 'shift' || !selectedCar) return false;
+  shiftCarPicture ??= document.createElement('canvas');
+  if (shiftCarPicture.width !== ov.width || shiftCarPicture.height !== ov.height) {
+    Object.assign(shiftCarPicture, { width: ov.width, height: ov.height });
+  }
+  let drawn = false;
+  try {
+    drawn = driveReplayViewer.previewShiftCar(shiftCarPicture, selectedCar, groundProjection, v.videoWidth, v.videoHeight,
+      Number($('shiftSize').value) / 100);
+  } catch (error) {
+    console.warn('Could not draw the 3D car over the frame:', error);
+  }
+  if (!drawn) return false;
+  o.save();
+  o.globalAlpha = .62;
+  o.drawImage(shiftCarPicture, 0, 0, ov.width / devicePixelRatio, ov.height / devicePixelRatio);
+  o.restore();
+  return true;
+}
+
 function paintSelectionBox(box) {
   if (box === selectedCar?.box) {
     const corrected = selectedCar.groundRectangle;
@@ -14226,6 +14604,8 @@ function paintSelectionBox(box) {
       : raw && { ...raw, orientationCandidate: !groundProjection &&
         raw.apparentLength !== undefined };
     if (rectangle) {
+      // The outline stays as it was read, with the 3D car over it. Without a 3D car the outline shows the size.
+      if (!paintShiftCar()) resizeForShift(rectangle);
       paintTrackingRectangle(o, rectangle, ov.width / devicePixelRatio / v.videoWidth,
         ov.height / devicePixelRatio / v.videoHeight);
       return;
@@ -14284,7 +14664,12 @@ $('file').onchange = async event => {
     try {
       const frame = grabSelectionFrame();
       applyEstimatedGroundAngle(frame);
-      if (!groundAngleSet) applyEstimatedGroundAngle(grabSelectionFrame(960), undefined, true);
+      // Ahead of a marker too far off to measure well: a few pixels of green were once taken for a circle at 69 degrees.
+      if (!groundAngleSet) {
+        const wide = grabSelectionFrame(960);
+        applyGroundEstimate(estimateLineTilt(wide));
+        if (!groundAngleSet) applyEstimatedGroundAngle(wide, undefined, true);
+      }
       if (!groundAngleSet) applyGroundEstimate(estimateTileTilt(frame));
     } catch (error) {
       console.warn('Could not estimate the initial tilt:', error);
@@ -14415,6 +14800,7 @@ function ready() {
   $('uiLanguage').disabled = isExporting();
   if (!isExporting()) $('onboardCuts').disabled = $('onboardWipe').disabled = false;
   $('groundAnglePrompt').hidden = $('analyze').disabled || groundAngleSet;
+  showCarTiltAdvice();
   $('adjustOutput').hidden = !outputUrl;
   $('webm').disabled = !outputUrl || isExporting() || sharingOutputUrl === outputUrl;
   $('png').disabled = $('csv').disabled = !selectable || !driveTrack?.samples.length;
@@ -14423,9 +14809,10 @@ function ready() {
 function showGroundAngle(angle, estimated = false) {
   groundAngleEstimated = estimated;
   bindUiText($('groundAngleValue'), () => {
-    $('groundAngleValue').textContent = estimated ? uiText('autoDegrees', angle)
-      : groundDirection ? `${angle}° ${tiltDirectionText(groundDirection)}` : `${angle}°`;
+    const turned = groundDirection ? `${angle}° ${tiltDirectionText(groundDirection)}` : `${angle}°`;
+    $('groundAngleValue').textContent = !estimated ? turned : groundDirection ? uiText('autoTilt', turned) : uiText('autoDegrees', angle);
   });
+  showCarTiltAdvice();
   tiltPad.show(angle, groundDirection);
   bindUiText($('groundAngle'), () => {
     const degrees = angle ? uiText('degreeText', angle) : uiText('noTilt');
@@ -14454,8 +14841,10 @@ function applyEstimatedGroundAngle(frame, carBox, distantMarkers = false) {
 function applyGroundEstimate(estimate) {
   if (!estimate) return;
   groundMarker = estimate.marker;
-  // A shallower correction reduces distortion of the detected car rectangle.
-  setGroundAngle(Math.max(0, estimate.angle - 10), true);
+  // A flattened circle is measured too steep, and a shallower correction reduces distortion of the detected car
+  // rectangle. The lines of a floor give its tilt as it is, with the way it falls.
+  if (estimate.exact) setGroundAngle(estimate.angle, true, estimate.direction);
+  else setGroundAngle(Math.max(0, estimate.angle - 10), true);
 }
 
 $('groundAngle').oninput = () => {
@@ -15013,12 +15402,15 @@ $('strobeTime').oninput = event => {
   draw();
 };
 selectVisualMode($('visualMode').value);
+// The car over the chosen frame is the one chosen here.
+$('shiftCars').addEventListener('change', () => draw());
 
 // The 3D effect fits the car to the video by itself. Where the fit looks off, the size is set as a share of it.
 $('shiftSize').oninput = event => {
   const share = Number(event.target.value);
   if (share === 100) setUiText($('shiftSizeVal'), 'shiftSizeAuto');
   else setUiText($('shiftSizeVal'), 'shiftSizeBy', share);
+  draw();
 };
 
 const editEffectSliders = ['trailLen', 'trailDensity', 'strobeLen', 'strobeTime', 'chaseCount', 'chaseDist',
@@ -15403,7 +15795,13 @@ function createDriveTracker(interval, { analysisOnly = false, measureImageRotati
       if (corrected.corners) detectedRectangle = { corners: corrected.corners, frame: corrected.frame, orientationCandidate: true };
       else if (detected) detectedRectangle = { ...detected, orientationCandidate: false };
     }
-    const sample = { index: track.samples.length, t: time, x: center.x, y: center.y, heading, travel, speed, pathDistance, drift,
+    // The car's outline as it lies in the picture, whatever tilt the rest was read on: what the tilt itself is found from.
+    const outline = detected?.apparentLength !== undefined && Number.isFinite(detected.heading) ? {
+      x: detected.x, y: detected.y, length: detected.apparentLength, axis: toDegrees(detected.heading),
+      aspectRatio: detected.length / detected.breadth,
+      ...maskSpread(sprite, track.mask),
+    } : null;
+    const sample = { index: track.samples.length, t: time, x: center.x, y: center.y, heading, travel, speed, pathDistance, drift, outline,
       quality: car.n, vx, vy, sprite: analysisOnly ? null : sprite, frontValid, travelValid: previewTravel !== undefined,
       trackingValid, apparentLength: detected?.apparentLength, detectedRectangle, zoomValid, angleObservation };
     track.samples.push(sample);
@@ -15475,7 +15873,14 @@ const workTiming = {
   },
 };
 
-async function analyzeSourceFrames(session, frameCount, rate) {
+// How the car's pixels are spread in the picture: their variances, in the video's pixels.
+function maskSpread(sprite, mask) {
+  const { w, count, sumX, sumY, xx, xy, yy } = mask, scale = sprite.w / w;
+  return { vx: (xx - sumX ** 2 / count) / count * scale ** 2, vy: (yy - sumY ** 2 / count) / count * scale ** 2,
+    vxy: (xy - sumX * sumY / count) / count * scale ** 2 };
+}
+
+async function analyzeSourceFrames(session, frameCount, rate, step = 'trackingCar') {
   const width = Math.min(640, v.videoWidth);
   const height = Math.round(v.videoHeight * width / v.videoWidth);
   const trackFrame = createDriveTracker(1 / rate, { analysisOnly: true, measureImageRotation: true });
@@ -15483,7 +15888,7 @@ async function analyzeSourceFrames(session, frameCount, rate) {
   const patches = [];
   let index = 0, lastTimestamp;
   let nextProgressAt = performance.now();
-  showWorkProgress('trackingCar', 0, 'prepare', 50, 96);
+  showWorkProgress(step, 0, 'prepare', 50, 96);
   for await (const decoded of session.frames(frameCount, { picture: { width, height }, canvas: false })) {
     if (decoded && decoded.timestamp !== lastTimestamp) {
       lastTimestamp = decoded.timestamp;
@@ -15496,7 +15901,7 @@ async function analyzeSourceFrames(session, frameCount, rate) {
     index++;
     const now = performance.now();
     if (now >= nextProgressAt) {
-      showWorkProgress('trackingCar', Math.min(99, Math.round(index / frameCount * 100)), 'prepare', 50, 96);
+      showWorkProgress(step, Math.min(99, Math.round(index / frameCount * 100)), 'prepare', 50, 96);
       nextProgressAt = now + 100;
       // Yield for status painting, without waiting for source playback time.
       await new Promise(resolve => setTimeout(resolve, 0));
@@ -15513,8 +15918,42 @@ async function analyzeSourceFrames(session, frameCount, rate) {
   return frames;
 }
 
+function readCarTilt(frames, car) {
+  const ends = carSpreadsInPicture(Array.from(frames.values(), entry => entry.sample?.outline));
+  carTilt = { car, ends, found: estimateTiltFromCar(ends, v.videoWidth, v.videoHeight) };
+  workTiming.notes.carTilt = carTilt.found
+    ? `${carTilt.found.degrees}@${carTilt.found.direction} ${(carTilt.found.spread * 100).toFixed(1)}%` : 'none';
+}
+
+// The tilt to offer in place of the one in use, or null: nothing was read from this car, or the two agree.
+function carTiltAdvice() {
+  if (carTilt?.car !== selectedCar || !selectedCar) return null;
+  const degrees = Number($('groundAngle').value) || 0;
+  return carTiltDiffers(carTilt.found, carTilt.ends, v.videoWidth, v.videoHeight, degrees, groundDirection)
+    ? carTilt.found : null;
+}
+
+function showCarTiltAdvice() {
+  const advice = canSelectCar() ? carTiltAdvice() : null;
+  const offer = $('groundAngleFromCar');
+  offer.hidden = !advice;
+  if (!advice) return;
+  bindUiText(offer, () => {
+    const { degrees, direction } = advice;
+    offer.textContent = uiText('tiltFromCar', direction ? `${degrees}° ${tiltDirectionText(direction)}` : `${degrees}°`);
+  });
+}
+
+$('groundAngleFromCar').onclick = () => {
+  const advice = carTiltAdvice();
+  if (!advice) return;
+  setGroundAngle(advice.degrees, true, advice.direction);
+  refreshSelectedCarRectangle();
+  draw();
+};
+
 async function getDriveAnalysis(file, session, frameCount, rate) {
-  const tilt = groundTiltKey();
+  let tilt = groundTiltKey();
   const { sourceStart } = session;
   const cached = cachedDriveAnalysis;
   if (cached && cached.file === file && cached.car === selectedCar && cached.tilt === tilt &&
@@ -15527,8 +15966,21 @@ async function getDriveAnalysis(file, session, frameCount, rate) {
   const key = driveAnalysisKey(car, tilt, frameCount, rate, sourceStart);
   const previous = activeEdit?.file === file ? activeEdit.previous?.analysis : null;
   const began = performance.now();
-  const frames = previous?.version === historyAnalysisVersion && previous.key === key && previous.frames?.size
+  let frames = previous?.version === historyAnalysisVersion && previous.key === key && previous.frames?.size
     ? previous.frames : await analyzeSourceFrames(session, frameCount, rate);
+  if (frames !== previous?.frames) {
+    readCarTilt(frames, car);
+    // A tilt that nobody set by hand gives way to the one the car points to, and the drive is read again on that floor:
+    // every angle of it was measured on the floor of the tilt. A tilt set by hand is only offered the car's in its place.
+    const advice = groundAngleEstimated || !groundAngleSet ? carTiltAdvice() : null;
+    if (advice) {
+      setGroundAngle(advice.degrees, true, advice.direction);
+      refreshSelectedCarRectangle();
+      tilt = groundTiltKey();
+      workTiming.notes.tilt = `car ${tilt}`;
+      frames = await analyzeSourceFrames(session, frameCount, rate, 'trackingCarAgain');
+    }
+  }
   workTiming.add('analysis', began);
   if (frames === previous?.frames) workTiming.notes.analysis = 'kept';
   // These entries contain tracking and effect inputs without decoded images or sprites.

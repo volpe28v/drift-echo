@@ -1583,8 +1583,10 @@ test('tile seams set an initial tilt when no floor circle is visible', async () 
   await file.onchange({ target: file });
   assert.equal(app.reads(), 2);
   const slider = app.element('groundAngle');
-  assert.equal(Number(slider.value), angle - 10);
-  assert.equal(app.element('groundAngleValue').textContent, `${angle - 10}°（自動）`);
+  // The seams are lines of the floor, which are read before the tiles are: they lie square on the floor that the tilt
+  // guide itself draws at the angle whose tangent is the sine of the 55 degrees these were drawn with.
+  assert.ok(Math.abs(Number(slider.value) - 39) <= 3, slider.value);
+  assert.match(app.element('groundAngleValue').textContent, new RegExp(`^${slider.value}°( [左右]\\d+°)?（自動）$`));
   assert.equal(strokes.filter(([, , color]) => color === '#ffe691').length >= 4, true);
   const car = { x: 135, y: 115, w: 66, h: 56 };
   const prompt = app.element('groundAnglePrompt');
@@ -1594,7 +1596,8 @@ test('tile seams set an initial tilt when no floor circle is visible', async () 
   assert.equal(previewControls.hidden, false);
   slider.value = '35';
   slider.oninput();
-  assert.equal(app.element('groundAngleValue').textContent, '35°');
+  // The slider changes how steep the floor is, and keeps the way that the seams said it falls.
+  assert.match(app.element('groundAngleValue').textContent, /^35°( [左右]\d+°)?$/);
 
   app.video.pixelsForSize = (w, h) => tiles(w, h, false);
   await file.onchange({ target: file });
@@ -3561,4 +3564,87 @@ test('the 3D effect sizes the car as a share of the automatic fit, and keeps the
   app.applyEditEffects({ ...saved, sliders });
   assert.equal(size.value, '100');
   assert.equal(shown.textContent, '自動');
+});
+
+// A picture of a floor with lines on it, seen at a tilt: `floorLines` are [x0, y0, x1, y1] on the floor, in the units of
+// the tilt guide, drawn two pixels wide in a darker gray.
+function tiltedFloorPicture(perspective, W, H, degrees, direction, floorLines) {
+  const { groundGuideForTilt, createGroundProjection } = perspective;
+  const guide = groundGuideForTilt(W, H, degrees, direction);
+  const floor = createGroundProjection(guide.corners, guide.ratio);
+  const p = new Uint8ClampedArray(W * H * 4).fill(190);
+  for (const [x0, y0, x1, y1] of floorLines) {
+    for (let step = 0; step <= 4000; step++) {
+      const at = floor.toImage(x0 + (x1 - x0) * step / 4000, y0 + (y1 - y0) * step / 4000);
+      if (!at) continue;
+      for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+        const x = Math.round(at.x) + dx, y = Math.round(at.y) + dy;
+        if (x >= 0 && y >= 0 && x < W && y < H) p.fill(70, (y * W + x) * 4, (y * W + x) * 4 + 3);
+      }
+    }
+  }
+  return { W, H, scale: 1, p, floor };
+}
+
+test('a floor seen from low down gives its tilt from lines that are only roughly square', () => {
+  const perspective = runInContext(
+    perspectiveSource + '\n({ groundGuideForTilt, createGroundProjection, estimateLineTilt })', createContext({}));
+  const W = 640, H = 360, degrees = 62;
+  const { floor } = tiltedFloorPicture(perspective, W, H, degrees, 0, []);
+  const middle = floor.toGround(W / 2, H / 2), unit = floor.toGround(W / 2 + 60, H / 2).x - middle.x;
+  // The sides of a mat of cloth, each lying two degrees off on the floor, one way and the other.
+  const mat = [[-3, -2, 3, -2], [-3, 2, 3, 2], [-3, -2, -3, 2], [3, -2, 3, 2], [-1, -2, -1, 2], [1, -2, 1, 2], [-3, 0, 3, 0]].map(([x0, y0, x1, y1], index) => {
+    const turn = (index % 2 ? 2 : -2) * Math.PI / 180, cos = Math.cos(turn), sin = Math.sin(turn);
+    const mx = (x0 + x1) / 2, my = (y0 + y1) / 2, dx = (x1 - x0) / 2, dy = (y1 - y0) / 2;
+    const ex = dx * cos - dy * sin, ey = dx * sin + dy * cos;
+    return [middle.x + (mx - ex) * unit, middle.y + (my - ey) * unit, middle.x + (mx + ex) * unit, middle.y + (my + ey) * unit];
+  });
+  const found = perspective.estimateLineTilt(tiltedFloorPicture(perspective, W, H, degrees, 0, mat));
+  assert.ok(found, 'nothing found');
+  assert.ok(Math.abs(found.angle - degrees) <= 5 && Math.abs(found.direction) <= 5, `found ${found.angle}@${found.direction}`);
+});
+
+test('the lines of a floor give its tilt, also where a mat runs out of the picture', () => {
+  const perspective = runInContext(
+    perspectiveSource + '\n({ groundGuideForTilt, createGroundProjection, estimateLineTilt, findFloorLines })', createContext({}));
+  const W = 640, H = 360;
+  for (const [degrees, direction] of [[42, 0], [30, 10], [55, -8]]) {
+    // Where the middle of the picture lies on the floor, and a mat about it whose left end is out of the picture.
+    const { floor } = tiltedFloorPicture(perspective, W, H, degrees, direction, []);
+    const middle = floor.toGround(W / 2, H / 2), unit = floor.toGround(W / 2 + 60, H / 2).x - middle.x;
+    const at = (x, y) => [middle.x + x * unit, middle.y + y * unit];
+    const mat = [[-9, -2, 4, -2], [-9, 2, 4, 2], [4, -2, 4, 2], [-9, -1, 3, -1], [1, -2, 1, 2], [-2, -2, -2, 2]]
+      .map(([x0, y0, x1, y1]) => [...at(x0, y0), ...at(x1, y1)]);
+    const frame = tiltedFloorPicture(perspective, W, H, degrees, direction, mat);
+    const found = perspective.estimateLineTilt(frame);
+    assert.ok(found, `${degrees}@${direction}: nothing found`);
+    assert.ok(Math.abs(found.angle - degrees) <= 3, `${degrees}@${direction}: found ${found.angle}@${found.direction}`);
+    assert.ok(Math.abs(found.direction - direction) <= 5, `${degrees}@${direction}: found ${found.angle}@${found.direction}`);
+    assert.equal(found.exact, true);
+    assert.ok(found.marker.segments.length >= 4);
+  }
+});
+
+test('lines that all run one way leave the floor falling straight away, and lines across the picture give no tilt', () => {
+  const perspective = runInContext(
+    perspectiveSource + '\n({ groundGuideForTilt, createGroundProjection, estimateLineTilt, findFloorLines })', createContext({}));
+  const W = 640, H = 360;
+  const { floor } = tiltedFloorPicture(perspective, W, H, 35, 0, []);
+  const middle = floor.toGround(W / 2, H / 2), unit = floor.toGround(W / 2 + 60, H / 2).x - middle.x;
+  // Boards that run away from the camera, with two marks that lie askew over them.
+  const boards = [-4, -2, 0, 2, 4].map(x => [middle.x + x * unit, middle.y - 9 * unit, middle.x + x * unit, middle.y + 6 * unit]);
+  const marks = [[-1.8, -1.2, -.2, -.8], [.2, .8, 1.8, 1.2]].map(([x0, y0, x1, y1]) =>
+    [middle.x + x0 * unit, middle.y + y0 * unit, middle.x + x1 * unit, middle.y + y1 * unit]);
+  for (const drawn of [[...boards, ...marks], boards]) {
+    const found = perspective.estimateLineTilt(tiltedFloorPicture(perspective, W, H, 35, 0, drawn));
+    assert.ok(Math.abs(found.angle - 35) <= 3, `found ${found.angle}@${found.direction}`);
+    assert.equal(found.direction, 0);
+  }
+  // Lines across the picture lie side by side at any tilt, and one line askew to them is square to nothing: a straight
+  // of the course was once taken for the end of its mat.
+  const across = [-2, -1, 1, 2].map(y => [middle.x - 9 * unit, middle.y + y * unit, middle.x + 9 * unit, middle.y + y * unit]);
+  const askew = [middle.x + 1, middle.y - 1.8 * unit, middle.x + 3 * unit, middle.y - .2 * unit];
+  assert.equal(perspective.estimateLineTilt(tiltedFloorPicture(perspective, W, H, 35, 0, [...across, askew])), null);
+  assert.equal(perspective.estimateLineTilt(tiltedFloorPicture(perspective, W, H, 35, 0, across)), null);
+  assert.equal(perspective.estimateLineTilt(tiltedFloorPicture(perspective, W, H, 35, 0, [])), null);
 });
