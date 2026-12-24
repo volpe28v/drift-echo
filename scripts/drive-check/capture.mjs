@@ -79,7 +79,9 @@ const steps = peek ? `
   return JSON.stringify({ overlay: box, video: await page.evaluate(() => { const v = document.querySelector("#video"); return [v.videoWidth, v.videoHeight, v.duration]; }) });` : `
   const box = await page.locator("#overlay").boundingBox();
   await page.mouse.click(box.x + box.width * ${video.car[0]}, box.y + box.height * ${video.car[1]});
+  await page.waitForFunction(() => { const prompt = document.getElementById("groundAnglePrompt"); return prompt.hidden || !/確認/.test(prompt.textContent); }, null, { timeout: 60000 }).catch(() => {});
   await page.waitForTimeout(2500);
+  const picked = await page.evaluate(() => document.getElementById("groundAngleValue").textContent);
   const auto = await page.evaluate(() => ({ degrees: Number(document.getElementById("groundAngle").value), shown: document.getElementById("groundAngleValue").textContent }));
   ${forced ? `await page.evaluate(degrees => { const input = document.getElementById("groundAngle"); input.value = String(Math.max(1, Math.min(75, degrees)));
     __drive.arm = true; input.dispatchEvent(new Event("input", { bubbles: true })); }, ${forced[0]});` : ''}
@@ -97,7 +99,7 @@ const steps = peek ? `
     link.download = "drive.json"; document.body.append(link); link.click();
   }, data)]);
   await download.saveAs(${JSON.stringify(`${out}/captures/${tag}.json`)});
-  return JSON.stringify({ tag: ${JSON.stringify(tag)}, samples: data.samples.length, tilt: data.projection?.tilt ?? null, auto, errors: await page.evaluate(() => globalThis.__errors) });`;
+  return JSON.stringify({ tag: ${JSON.stringify(tag)}, samples: data.samples.length, tilt: data.projection?.tilt ?? null, picked, auto, errors: await page.evaluate(() => globalThis.__errors) });`;
 
 writeFileSync(`${out}/run-${tag}.js`, `async (page) => {
   const html = ${JSON.stringify(html)};

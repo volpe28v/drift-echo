@@ -656,6 +656,63 @@ function fitTiltToCar(ends, width, height, least = 90) {
   return best;
 }
 
+// What stands out from the background of a small picture, each thing as how its pixels are spread in that picture:
+// their number, their middle and their variances. `edge` marks one that runs out of the picture, whose spread is cut.
+function findMovingThings({ W, H, p }, { p: still, noise }, least = 12) {
+  const marks = new Uint8Array(W * H), queue = new Int32Array(W * H), things = [];
+  for (let i = 0, k = 0; i < marks.length; i++, k += 4) {
+    const apart = Math.abs(p[k] - still[k]) + Math.abs(p[k + 1] - still[k + 1]) + Math.abs(p[k + 2] - still[k + 2]);
+    if (apart > Math.max(54, noise[i] * 4)) marks[i] = 1;
+  }
+  for (let from = 0; from < marks.length; from++) {
+    if (marks[from] !== 1) continue;
+    let head = 0, tail = 0, sumX = 0, sumY = 0, xx = 0, yy = 0, xy = 0, edge = false;
+    queue[tail++] = from;
+    marks[from] = 2;
+    while (head < tail) {
+      const i = queue[head++], x = i % W, y = (i - x) / W;
+      sumX += x; sumY += y; xx += x * x; yy += y * y; xy += x * y;
+      if (x === 0 || y === 0 || x === W - 1 || y === H - 1) edge = true;
+      if (x > 0 && marks[i - 1] === 1) { marks[i - 1] = 2; queue[tail++] = i - 1; }
+      if (x < W - 1 && marks[i + 1] === 1) { marks[i + 1] = 2; queue[tail++] = i + 1; }
+      if (y > 0 && marks[i - W] === 1) { marks[i - W] = 2; queue[tail++] = i - W; }
+      if (y < H - 1 && marks[i + W] === 1) { marks[i + W] = 2; queue[tail++] = i + W; }
+    }
+    if (tail < least) continue;
+    const middleX = sumX / tail, middleY = sumY / tail;
+    things.push({ count: tail, edge, x: middleX + .5, y: middleY + .5, vx: xx / tail - middleX ** 2 + 1 / 12,
+      vy: yy / tail - middleY ** 2 + 1 / 12, vxy: xy / tail - middleX * middleY });
+  }
+  return things;
+}
+
+// The chosen car through small pictures of the whole drive, as carSpreadsInPicture takes it, in the video's own pixels.
+// It is followed both ways from the picture it was chosen in, `at` in that picture: the thing nearest there, and from
+// then on the largest thing within reach of where the car last was, so that a hand or another car elsewhere is left
+// alone. Null for a picture the car was not found in, or ran out of.
+function followMovingCar(pictures, background, start, at, scale) {
+  const { W, H } = pictures[0], reach = Math.max(W, H) * .25, most = W * H * .15;
+  const seen = pictures.map(() => null);
+  for (const way of [1, -1]) {
+    let last = at;
+    for (let i = way > 0 ? start : start - 1; i >= 0 && i < pictures.length; i += way) {
+      let found = null;
+      for (const thing of findMovingThings(pictures[i], background)) {
+        const away = Math.hypot(thing.x - last.x, thing.y - last.y);
+        if (thing.count > most || away > reach) continue;
+        if (!found || (i === start ? away < found.away : thing.count > found.thing.count)) found = { thing, away };
+      }
+      if (!found) continue;
+      last = found.thing;
+      if (!found.thing.edge) {
+        const { x, y, vx, vy, vxy } = found.thing;
+        seen[i] = { x: x / scale, y: y / scale, vx: vx / scale ** 2, vy: vy / scale ** 2, vxy: vxy / scale ** 2 };
+      }
+    }
+  }
+  return seen;
+}
+
 // Whether the tilt found from the car is worth taking in place of the one in use: clearly more even, and far enough off
 // that the drive would be read differently. A car read too roughly stays uneven under every tilt, and the least uneven
 // of them says nothing about the floor.
@@ -808,6 +865,32 @@ function squareFloorLines(lines, W, H, degrees, direction, within = .052, alone 
       askew: Math.min(turn, Math.PI / 2 - turn) };
   }
   return best;
+}
+
+// The tilt near a given one under which the most of the lines are square, or null where under none of them half are.
+// A room full of furniture has too many other lines for its floor's to be told from them by themselves, and the car's
+// size tells the tilt only to within some degrees: 58 to 60 on a mat that is square at 64, where the car then slipped
+// out of its box in the far corner. The car says where to look, and the lines there say where exactly.
+function squareLinesNear(lines, W, H, degrees, direction) {
+  let best = null;
+  for (let tilt = Math.max(1, degrees - 8); tilt <= Math.min(72, degrees + 8); tilt++) {
+    for (let way = direction - 20; way <= direction + 20; way += 2) {
+      const found = squareFloorLines(lines, W, H, tilt, way, .09);
+      if (!found) continue;
+      const rank = found.score - found.miss * 2 - found.askew * .15;
+      if (!best || rank > best.rank) best = { ...found, rank, degrees: tilt, direction: ((way + 180) % 360 + 360) % 360 - 180 };
+    }
+  }
+  return best && best.score >= .5 && best.square.length >= 8 ? best : null;
+}
+
+function estimateLineTiltNear(frame, degrees, direction = 0) {
+  const { W, H, scale } = frame;
+  const best = squareLinesNear(findFloorLines(frame), W, H, degrees, direction);
+  return best && {
+    angle: best.degrees, direction: best.direction, exact: true,
+    marker: { segments: best.square.map(line => [{ x: line.x0 / scale, y: line.y0 / scale }, { x: line.x1 / scale, y: line.y1 / scale }]) },
+  };
 }
 
 // The tilt under which the picture's lines are square, with the lines it went by to show, or null where too few of

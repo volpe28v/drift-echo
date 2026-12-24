@@ -269,6 +269,7 @@ const uiStrings = {
   reselectCar: ["このコマの車体をタップすると、選び直せます。", "Tap the car in this frame to select it again."],
   autoDegrees: ["{0}°（自動）", "{0}° (auto)"],
   autoTilt: ["{0}（自動）", "{0} (auto)"],
+  tiltReading: ["走りから傾きを確認しています…", "Finding the tilt from the drive…"],
   tiltFromCar: ["車の大きさから見ると {0} が合いそうです。この傾きにする", "The car's size points to {0}. Use this tilt"],
   degreeText: ["{0}度", "{0} degrees"],
   autoTiltText: ["{0}、自動推定", "{0}, estimated automatically"],

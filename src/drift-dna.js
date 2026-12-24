@@ -939,7 +939,8 @@ function ready() {
   setUiText($('analyzeLabel'), $('visualMode').value === 'shift' ? 'shiftMake' : outputUrl ? 'remake' : 'create');
   $('uiLanguage').disabled = isExporting();
   if (!isExporting()) $('onboardCuts').disabled = $('onboardWipe').disabled = false;
-  $('groundAnglePrompt').hidden = $('analyze').disabled || groundAngleSet;
+  setUiText($('groundAnglePrompt'), tiltReading ? 'tiltReading' : 'tiltHint');
+  $('groundAnglePrompt').hidden = !tiltReading && ($('analyze').disabled || groundAngleSet);
   showCarTiltAdvice();
   $('adjustOutput').hidden = !outputUrl;
   $('webm').disabled = !outputUrl || isExporting() || sharingOutputUrl === outputUrl;
@@ -1125,6 +1126,69 @@ function confirmCar(box, heading, length, shape, sprite, cropOrigin, mask, frame
   roi = selectedCar.box;
   showCarSelection();
   draw();
+  readTiltFromMotion(selectedCar);
+}
+
+// The tilt the chosen car points to, from a quick look through the whole drive: small pictures, a few a second, and in
+// each the thing that moves where the car was. It takes a second or so where reading the drive in full takes many, so
+// the tilt is there while the car is still being looked at, not only once a video is made. A floor with nothing
+// straight on it, like a course mat of curves, has no other way to a tilt before that.
+let tiltReading = null;
+// The tilt that the floor's lines settled near the car's, which the car's own is then no longer offered in place of.
+let tiltFromLines = null;
+async function readTiltFromMotion(car) {
+  const edit = activeEdit, file = edit?.file;
+  if (!file || typeof DriftAudio === 'undefined' || (groundAngleSet && !groundAngleEstimated)) return;
+  const reading = tiltReading = {};
+  const current = () => tiltReading === reading && selectedCar === car && activeEdit === edit;
+  ready();
+  let session;
+  try {
+    // Three hundred pictures at most, which is what is kept in memory at once.
+    const rate = Math.min(15, 300 / v.duration);
+    session = await DriftAudio.openFrameExport(file, null, rate);
+    if (!session || !current()) return;
+    const width = Math.min(200, v.videoWidth), height = Math.round(v.videoHeight * width / v.videoWidth);
+    const scale = width / v.videoWidth, pictures = [];
+    let index = 0, start = 0;
+    for await (const decoded of session.frames(Math.max(1, Math.floor(v.duration * rate)), { picture: { width, height }, canvas: false })) {
+      if (!current()) return;
+      const p = decoded && (decoded.picture?.p ?? decoded.canvas?.getContext('2d').getImageData(0, 0, width, height).data);
+      if (p) {
+        if (index / rate <= car.time) start = pictures.length;
+        pictures.push({ W: width, H: height, p: new Uint8ClampedArray(p), scale });
+      }
+      index++;
+    }
+    if (pictures.length < 90) return;
+    const step = Math.max(1, Math.floor(pictures.length / 15));
+    const background = combineBackgroundFrames(pictures.filter((_, i) => i % step === 0));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const at = { x: (car.box.x + car.box.w / 2) * scale, y: (car.box.y + car.box.h / 2) * scale };
+    const ends = carSpreadsInPicture(followMovingCar(pictures, background, start, at, scale));
+    const found = estimateTiltFromCar(ends, v.videoWidth, v.videoHeight);
+    if (!current() || isExporting()) return;
+    carTilt = { car, ends, found };
+    // As when the drive is read in full: a tilt nobody set by hand gives way, and one set by hand is only offered it.
+    const advice = groundAngleEstimated || !groundAngleSet ? carTiltAdvice() : null;
+    if (advice) {
+      // The car tells the tilt to within some degrees, and the lines of the floor near that tilt tell it exactly.
+      const lines = estimateLineTiltNear(grabSelectionFrame(960), advice.degrees, advice.direction);
+      if (lines) applyGroundEstimate(lines);
+      else setGroundAngle(advice.degrees, true, advice.direction);
+      tiltFromLines = lines && { degrees: lines.angle, direction: groundDirection };
+      refreshSelectedCarRectangle();
+      draw();
+    }
+  } catch (error) {
+    console.warn('Could not read the tilt from the drive:', error);
+  } finally {
+    try { await session?.close(); } catch {}
+    if (tiltReading === reading) {
+      tiltReading = null;
+      ready();
+    }
+  }
 }
 
 async function detectCarAt(tap) {
@@ -2102,6 +2166,7 @@ function readCarTilt(frames, car) {
 function carTiltAdvice() {
   if (carTilt?.car !== selectedCar || !selectedCar) return null;
   const degrees = Number($('groundAngle').value) || 0;
+  if (tiltFromLines?.degrees === degrees && tiltFromLines.direction === groundDirection) return null;
   return carTiltDiffers(carTilt.found, carTilt.ends, v.videoWidth, v.videoHeight, degrees, groundDirection)
     ? carTilt.found : null;
 }

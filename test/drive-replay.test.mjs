@@ -2339,3 +2339,61 @@ test('the 3D car takes the size at which it is as long in the picture as the car
   const round = time => ({ ...outlineOf(1.2)(time), aspectRatio: 1.1 });
   assert.equal(page.createReplayCourse(drive(round), floor, chosen, width, height, 2).carScale, plain.carScale);
 });
+
+test('the chosen car is followed through small pictures of the drive, past a larger thing that moves elsewhere', () => {
+  const { findMovingThings, followMovingCar } = runInNewContext(source + '\n({ findMovingThings, followMovingCar })');
+  const W = 80, H = 60;
+  const blank = () => ({ W, H, p: new Uint8ClampedArray(W * H * 4).fill(90) });
+  const paint = (picture, left, top, wide, tall) => {
+    for (let y = top; y < top + tall; y++) for (let x = left; x < left + wide; x++) picture.p.fill(250, (y * W + x) * 4, (y * W + x) * 4 + 3);
+    return picture;
+  };
+  const background = { p: blank().p, noise: new Uint8Array(W * H) };
+  // The car, eight by four, drives to the right along the top. A hand twice its size waves at the bottom.
+  const pictures = Array.from({ length: 12 }, (_, i) => paint(paint(blank(), 10 + i * 4, 10, 8, 4), 30 + (i % 3) * 5, 44, 14, 9));
+  const things = findMovingThings(pictures[0], background);
+  assert.equal(things.map(thing => thing.count).sort((a, b) => a - b).join(), '32,126');
+
+  const seen = followMovingCar(pictures, background, 5, { x: 34, y: 12 }, .5);
+  assert.equal(seen.length, 12);
+  for (const [i, spread] of seen.entries()) {
+    // In the video's pixels, which are half as large as the picture's here.
+    assert.ok(Math.abs(spread.x - (14 + i * 4) * 2) < 1e-6 && Math.abs(spread.y - 24) < 1e-6, `frame ${i}`);
+    assert.ok(Math.abs(spread.vx - 64 / 12 * 4) < 1e-6 && Math.abs(spread.vy - 16 / 12 * 4) < 1e-6 && Math.abs(spread.vxy) < 1e-6);
+  }
+  // A car that runs out of the picture is still followed, but its cut spread is not kept.
+  const leaving = [...pictures.slice(0, 4), paint(blank(), 0, 10, 5, 4), paint(blank(), 20, 10, 8, 4)];
+  const kept = followMovingCar(leaving, background, 0, { x: 14, y: 12 }, 1);
+  assert.equal(kept[4], null);
+  assert.ok(kept[3] && kept[5]);
+});
+
+test('the lines of a floor settle the tilt near the one the car points to, in a room of other lines', () => {
+  const { groundGuideForTilt, createGroundProjection, squareLinesNear } =
+    runInNewContext(source + '\n({ groundGuideForTilt, createGroundProjection, squareLinesNear })');
+  const W = 960, H = 540, guide = groundGuideForTilt(W, H, 64, 0), floor = createGroundProjection(guide.corners, guide.ratio);
+  const line = (x0, y0, x1, y1) => ({ x0, y0, x1, y1, length: Math.hypot(x1 - x0, y1 - y0) });
+  // A mat lying square on a floor seen at 64 degrees: its long edges and the straights across it, as they come out in
+  // the picture.
+  const middle = floor.toGround(W / 2, H * .62), unit = Math.hypot(...Object.values(floor.toGround(W / 2 + 40, H * .62)).map((v, i) => v - [middle.x, middle.y][i]));
+  const mat = [];
+  for (const step of [-3, -1.5, 0, 1.5, 3]) {
+    const along = [[-4, step], [4, step]], across = [[step, -2.2], [step, 1.6]];
+    for (const [[ax, ay], [bx, by]] of [along, across]) {
+      const a = floor.toImage(middle.x + ax * unit, middle.y + ay * unit), b = floor.toImage(middle.x + bx * unit, middle.y + by * unit);
+      mat.push(line(a.x, a.y, b.x, b.y));
+    }
+  }
+  const length = lines => lines.reduce((sum, { length }) => sum + length, 0);
+  // Furniture and shadows: lines that are square under no tilt together, a third of all there is.
+  const others = [20, 47, 74, 101, 128, 155].map((degrees, i) => {
+    const way = degrees * Math.PI / 180, reach = length(mat) / 12 / 2;
+    return line(150 + i * 130 - Math.cos(way) * reach, 60 - Math.sin(way) * reach + 60, 150 + i * 130 + Math.cos(way) * reach, 120 + Math.sin(way) * reach);
+  });
+  const found = squareLinesNear([...mat, ...others], W, H, 59, 0);
+  assert.ok(found && Math.abs(found.degrees - 64) <= 1 && Math.abs(found.direction) <= 2, JSON.stringify(found && [found.degrees, found.direction]));
+  assert.equal(found.square.length, mat.length);
+  // Too far from where the car points, the floor's own tilt is not reached, and no other is made up from the rest.
+  assert.equal(squareLinesNear(others, W, H, 59, 0), null);
+  assert.equal(squareLinesNear([...mat.slice(0, 4), ...others, ...others.map(o => line(o.x0, o.y0 + 200, o.x1, o.y1 + 200))], W, H, 59, 0), null);
+});
