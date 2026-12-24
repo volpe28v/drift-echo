@@ -68,6 +68,30 @@ replayClock.onplay = () => {
   driveReplayViewer.sync();
 };
 const garageScreen = createReplayFullscreen({ stage: $('replayStage'), button: $('replayFull'), viewer: driveReplayViewer });
+// The drive in numbers, over the finished video: the same screen as in the garage, without a seat to look out of.
+// The finished video is its clock, so its sound goes on while the numbers are read.
+function analysisNode(tag, parent, name, key) {
+  const element = document.createElement(tag);
+  element.className = name;
+  if (key) {
+    element.dataset.i18n = key;
+    setUiText(element, key);
+  }
+  parent.append(element);
+  return element;
+}
+const outputAnalysis = createAnalysisScreen({
+  stage: $('outputAnalysis'),
+  node: analysisNode,
+  button: (parent, name, key, run) => Object.assign(analysisNode('button', parent, name, key), { type: 'button', onclick: run }),
+  viewer: { get course() { return driveTrack?.replayCourse ?? null; } },
+  clock: outputVideo,
+  source: () => ({ url: outputUrl, start: outputDriveStart }),
+  turned: () => false,
+  closed: () => $('analyzeOutput').focus({ preventScroll: true }),
+});
+$('analyzeOutput').onclick = () => outputAnalysis.show();
+
 const garage = createGarageScreen({
   find: $, viewer: driveReplayViewer, clock: replayClock, fullscreen: garageScreen,
   save: choice => saveReplayChoice(choice), makeMovie: (settings, progress) => makeReplayVideo(settings, null, progress), isExporting: () => isExporting(),
@@ -209,15 +233,10 @@ $('replaySave').onclick = async () => {
   }
   download(replayVideo, replayFilename);
 };
-const outputVectors = $('outputVectors');
-const outputVectorContext = outputVectors.getContext('2d');
 let outputUrl = null;
 let outputPoster = '';
 let sharingOutputUrl = null;
-let liveTimeline = null;
-let updateOutputDiagnostics = null;
 let outputDriveStart = 0;
-let outputVectorFrame = null;
 const isExporting = () => workspacePhase === 'exporting';
 const canSelectCar = () => workspacePhase === 'ready' || workspacePhase === 'complete' || workspacePhase === 'failed';
 let selectedCar = null;
@@ -451,57 +470,12 @@ function paintTrackingRectangle(ctx, rectangle, scaleX, scaleY) {
   ctx.restore();
 }
 
-// `settled` draws the directions as the analysis left them, where it changed what was first read.
-function paintTrackingVectors(ctx, vectors, scaleX, scaleY) {
-  if (!vectors || !scaleX || !scaleY) return;
-  const x = vectors.x * scaleX, y = vectors.y * scaleY;
-  const size = Math.max(20, Math.min(110, vectors.length * Math.min(scaleX, scaleY)));
-  ctx.save();
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  function paintArrow(direction, length, color) {
-    if (!Number.isFinite(direction)) return;
-    const dx = Math.cos(direction) * scaleX, dy = Math.sin(direction) * scaleY;
-    const screenDirection = Math.atan2(dy, dx);
-    const tipX = x + Math.cos(screenDirection) * length;
-    const tipY = y + Math.sin(screenDirection) * length;
-    const head = Math.min(11, length * .43);
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    ctx.lineTo(tipX, tipY);
-    for (const side of [-1, 1]) {
-      const angle = screenDirection + side * .55;
-      ctx.moveTo(tipX, tipY);
-      ctx.lineTo(tipX - Math.cos(angle) * head, tipY - Math.sin(angle) * head);
-    }
-    ctx.lineWidth = 6;
-    ctx.strokeStyle = '#fff';
-    ctx.stroke();
-    ctx.lineWidth = 3.5;
-    ctx.strokeStyle = color;
-    ctx.stroke();
-  }
-  // The travel arrow extends past the front arrow when both point the same way.
-  paintArrow(vectors.travel, size * 1.25, '#1676d2');
-  paintArrow(vectors.front, size * .85, '#de7517');
-  ctx.restore();
-}
-
-function paintLiveVectors(crop) {
-  const diagnosis = $('cameraTimeline');
-  if (diagnosis.hidden || !diagnosis.open) return;
-  paintTrackingVectors(o, trackingVectors(driveTrack, crop),
-    ov.width / devicePixelRatio / v.videoWidth, ov.height / devicePixelRatio / v.videoHeight);
-}
-
-// `arrows` is false for a picture that is not the video, where the arrows would point at nothing.
-function drawRecordedPreview(canvas, crop, arrows = true) {
+function drawRecordedPreview(canvas, crop) {
   o.save();
   o.setTransform(1, 0, 0, 1, 0, 0);
   o.clearRect(0, 0, ov.width, ov.height);
   o.drawImage(canvas, 0, 0, ov.width, ov.height);
   o.restore();
-  if (arrows) paintLiveVectors(crop);
 }
 
 function forEachFollower(samples, time, count, delay, drawFollower) {
@@ -651,7 +625,6 @@ function draw(mediaTime, opacity = 1) {
     const time = typeof mediaTime === 'number' ? mediaTime : v.currentTime;
     const crop = zoomCropAt(time);
     paintDriveFrame(o, time, { opacity, preview: true, crop });
-    paintLiveVectors(crop);
     return;
   }
 
@@ -766,7 +739,6 @@ $('file').onchange = async event => {
   const edit = activeEdit = { file };
   workspacePhase = 'loading';
   showingOutput = false;
-  resetCameraTimeline();
   releaseAnalysisImages();
   driveTrack = null;
   releaseSelectedCar(selectedCar);
@@ -1680,15 +1652,11 @@ function resetOutput() {
   outputSourceStart = 0;
   preparedMp4 = null;
   outputPoster = '';
-  updateOutputDiagnostics = null;
-  setOutputDirectionsVisible(false);
-  releaseCanvas(outputVectors);
   outputDriveStart = 0;
-  const diagnostics = $('outputDiagnostics');
-  for (const canvas of diagnostics.querySelectorAll('canvas')) releaseCanvas(canvas);
-  diagnostics.replaceChildren();
   $('outputPreview').hidden = true;
   setUiText($('outputPreviewStatus'), '');
+  outputAnalysis.close();
+  $('analyzeOutput').hidden = true;
   if (!outputUrl) return;
   const previousUrl = outputUrl;
   outputUrl = null;
@@ -1714,6 +1682,7 @@ function showOutputPreview() {
   outputPoster = '';
   outputVideo.src = outputUrl;
   $('outputPreview').hidden = false;
+  $('analyzeOutput').hidden = !driveTrack?.replayCourse;
   // The finished video starts by itself. Where the browser lets no sound start without a touch, it starts silent,
   // and the sound is one touch away in the video's own controls.
   outputVideo.muted = false;
@@ -1721,9 +1690,7 @@ function showOutputPreview() {
     outputVideo.muted = true;
     outputVideo.play().catch(() => { outputVideo.muted = false; });
   });
-  const loadCourse = configureReplay(false);
-  updateOutputDiagnostics = liveTimeline?.mountReplay($('outputDiagnostics'), paintOutputDirections, setOutputDirectionsVisible, loadCourse);
-  syncOutputDiagnostics();
+  configureReplay(false);
 }
 
 // `direct` gives the drive to the replay whether or not the garage is unlocked. `clock` also gives it the sound of the
@@ -1776,56 +1743,7 @@ function configureReplay(direct, clock = !direct) {
   return loadCourse;
 }
 
-function syncOutputDiagnostics() {
-  updateOutputDiagnostics?.(outputVideo.currentTime - outputDriveStart);
-}
-
-function paintOutputDirections(directions) {
-  const { width, height } = outputVideo.getBoundingClientRect();
-  if (!width || !height || !outputVideo.videoWidth || !outputVideo.videoHeight) return;
-  const pixelWidth = Math.round(width * devicePixelRatio), pixelHeight = Math.round(height * devicePixelRatio);
-  if (outputVectors.width !== pixelWidth || outputVectors.height !== pixelHeight) {
-    outputVectors.width = pixelWidth;
-    outputVectors.height = pixelHeight;
-  }
-  outputVectorContext.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
-  outputVectorContext.clearRect(0, 0, width, height);
-  paintTrackingVectors(outputVectorContext, directions, width / outputVideo.videoWidth, height / outputVideo.videoHeight);
-}
-
-function queueOutputVectorFrame() {
-  if (outputVectors.hidden || outputVideo.paused || outputVectorFrame !== null || !outputVideo.requestVideoFrameCallback) return;
-  outputVectorFrame = outputVideo.requestVideoFrameCallback((_now, { mediaTime }) => {
-    outputVectorFrame = null;
-    updateOutputDiagnostics?.(mediaTime - outputDriveStart);
-    queueOutputVectorFrame();
-  });
-}
-
-function cancelOutputVectorFrame() {
-  if (outputVectorFrame === null) return;
-  outputVideo.cancelVideoFrameCallback(outputVectorFrame);
-  outputVectorFrame = null;
-}
-
-function setOutputDirectionsVisible(visible) {
-  outputVectors.hidden = !visible;
-  if (visible) {
-    syncOutputDiagnostics();
-    queueOutputVectorFrame();
-  } else {
-    cancelOutputVectorFrame();
-  }
-}
-
-outputVideo.onloadedmetadata = outputVideo.ontimeupdate =
-  outputVideo.onseeking = outputVideo.onseeked = outputVideo.onended = syncOutputDiagnostics;
-outputVideo.onplay = () => {
-  replayClock.pause();
-  queueOutputVectorFrame();
-};
-outputVideo.onpause = cancelOutputVectorFrame;
-new ResizeObserver(syncOutputDiagnostics).observe(outputVideo);
+outputVideo.onplay = () => replayClock.pause();
 
 outputVideo.onerror = () => {
   if (outputUrl && outputVideo.error) {
@@ -1839,7 +1757,6 @@ function showCompletedVideo() {
   if (!outputUrl) return;
   showingOutput = true;
   ready();
-  syncOutputDiagnostics();
   $('outputPreview').focus({ preventScroll: true });
   scrollToPreview($('outputPreview'));
 }
@@ -2360,30 +2277,14 @@ async function completeVideoExport(originalFile, driveStart, sourceStart = 0, cu
   return message;
 }
 
-function resetCameraTimeline() {
-  liveTimeline = null;
-  const section = $('cameraTimeline');
-  section.hidden = true;
-  section.open = false;
-  section.classList.remove('has-tracking-cursor');
-  const trackingPanel = section.querySelector('.trackingTimeline');
-  trackingPanel.hidden = true;
-  section.querySelector('.driveSummary').hidden = true;
-  for (const canvas of section.querySelectorAll('canvas')) releaseCanvas(canvas);
-}
-
-// `course` is the 3D course of the drive about to be drawn, when it has one.
-function startLiveCameraTimeline(course = null) {
-  const section = $('cameraTimeline');
-  section.hidden = false;
+// The picture being drawn is brought into the window when drawing starts.
+function bringPreviewIntoView() {
   const preview = $('box');
   const { top, bottom } = preview.getBoundingClientRect();
   if (top < 0 || bottom > window.innerHeight) scrollToPreview(preview, 'instant');
-  liveTimeline = createCameraTimeline(section, v.duration, course);
-  return liveTimeline;
 }
 
-function createDriveFrameRenderer(timeline = null, cutaway = null, previewRate = 15) {
+function createDriveFrameRenderer(cutaway = null, previewRate = 15) {
   const labelWidths = new Map();
   const maxChaseDelay = Number($('chaseCount').max) * Number($('chaseDist').max) / 10;
   // The live preview can render just behind the frame being written.
@@ -2408,7 +2309,7 @@ function createDriveFrameRenderer(timeline = null, cutaway = null, previewRate =
     },
 
     paintRecording(ctx, { time, crop, previewDue }, { source = v, copyPreview, introElapsed }) {
-      // A cut from the car's cameras takes the place of the video, and the arrows over the video go with it.
+      // A cut from the car's cameras takes the place of the video.
       // In the corner the video is shown whole, so where the car is on the course can be seen from inside it.
       const paintVideo = (target, whole = false) => paintDriveFrame(target, time, { source, crop: whole ? null : crop });
       const cut = Boolean(cutaway?.paint(ctx, time, paintVideo));
@@ -2419,12 +2320,11 @@ function createDriveFrameRenderer(timeline = null, cutaway = null, previewRate =
       const previewPainted = copyPreview && previewDue;
       if (previewPainted) {
         // The recorded title and mode label stay off the live preview.
-        drawRecordedPreview(ctx.canvas, crop, !cut);
+        drawRecordedPreview(ctx.canvas, crop);
         nextPreviewAt = time + 1 / previewRate;
       }
       paintIntroOverlay(ctx, introElapsed);
       if (!introOverlay) paintModeLabel(ctx, labelWidths);
-      timeline?.record(time, crop, driveTrack, !cut);
       return previewPainted;
     },
 
@@ -2451,7 +2351,7 @@ async function exportFrameByFrame(originalFile) {
     const progress = $('progress');
     const analysis = await getDriveAnalysis(originalFile, session, frameCount, rate);
     let trackDriveFrame = createAnalyzedDriveReplay(analysis);
-    const timeline = startLiveCameraTimeline(driveTrack?.replayCourse);
+    bringPreviewIntoView();
     // The cuts are decided here, so a later change would not reach this video.
     $('onboardCuts').disabled = $('onboardWipe').disabled = true;
     if ($('onboardCuts').checked || $('onboardWipe').checked) {
@@ -2464,7 +2364,7 @@ async function exportFrameByFrame(originalFile) {
       cutaway?.paintWipe(ctx, 1);
     }
     // A video is drawn as fast as the device can. The picture on the page is refreshed ten times for each second of it.
-    const renderer = createDriveFrameRenderer(timeline, cutaway, 10);
+    const renderer = createDriveFrameRenderer(cutaway, 10);
     let outputIndex = 0;
     const animate = async (duration, _fps, paint) => {
       const frames = Math.ceil(duration * rate / 1000);
@@ -2519,7 +2419,6 @@ async function exportFrameByFrame(originalFile) {
     workTiming.notes.frames = frameCount;
     const finishBegan = performance.now();
     showWorkProgress('finishingVideo', null, 'finish');
-    timeline.finish();
     trackDriveFrame = null;
 
     releaseIntroOverlay();
@@ -2555,7 +2454,6 @@ async function analyzeAndExport(originalFile) {
     console.warn('Frame export failed, falling back to real-time recording:', error);
     workTiming.notes.failed = String(error?.message ?? error).slice(0, 80);
     preparedMp4 = null;
-    resetCameraTimeline();
     releaseAnalysisImages({ keepBackground: true });
     driveTrack = null;
   }
@@ -2640,8 +2538,8 @@ async function exportInRealTime(originalFile) {
   let driveStart;
   let lastSample = -Infinity;
   let nextProgressAt = 0;
-  const timeline = startLiveCameraTimeline(driveTrack?.replayCourse);
-  const renderer = createDriveFrameRenderer(timeline);
+  bringPreviewIntoView();
+  const renderer = createDriveFrameRenderer();
   let lastExportSlot = -1;
   let animationFrame;
   let removeListeners = () => {};
@@ -2710,8 +2608,6 @@ async function exportInRealTime(originalFile) {
               introOverlay.start = now;
             }
             previewPainted = renderer.paintRecording(exporter.ctx, frame, { copyPreview: Boolean(crop) });
-          } else if (!exporter && shouldTrack) {
-            timeline.record(time, crop, driveTrack);
           }
           if (!previewPainted && previewDue &&
               (shouldTrack || isStrobeSelected() || isAutoSelected() || crop || zoomChanged)) {
@@ -2730,7 +2626,6 @@ async function exportInRealTime(originalFile) {
     removeListeners();
     showWorkProgress('finishingVideo', null, 'finish');
     trackDriveFrame = null;
-    timeline.finish();
 
     let message = 'unsupportedExport';
     if (exporter) {
@@ -3302,7 +3197,6 @@ async function makeFromVideo(garageOnly = false) {
 
   setUiText($('progress'), '');
   setUiText($('saveStatus'), '');
-  resetCameraTimeline();
   resetOutput();
   releaseIntroOverlay();
   driveTrack = null;
@@ -3388,7 +3282,6 @@ async function makeFromVideo(garageOnly = false) {
       setUiText($('progress'), '');
       showCompletedVideo();
     } else {
-      resetCameraTimeline();
     }
     ready();
     draw();

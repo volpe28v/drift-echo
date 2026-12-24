@@ -999,7 +999,8 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
     const droneAt = [x + .95, 6.2], monitorScale = K * .5;
     const [standX, standZ] = floorAt(x + 1.6, 7.35),
       [rugX, rugZ] = floorAt(x + 1.6, 4.9),
-      [parkX, parkZ] = floorAt(x + 3.12, 6.9),
+      // The second car waits on the floor beside the pit mat, on the side away from the drone.
+      [parkX, parkZ] = floorAt(benchX - mw - .62, benchDepth),
       [droneX, droneZ] = floorAt(...droneAt),
       [screenX, screenZ] = floorAt(x + 4.1, 5.45),
       [viewerX, viewerZ] = floorAt(x + 3.12, 5.73);

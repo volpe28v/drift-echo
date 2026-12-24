@@ -6,8 +6,8 @@ import { pageScripts, readPageScripts } from '../test-support/page-scripts.mjs';
 // Every script of the page but the one that runs the page itself. The texts are left out too, so that a label reads as
 // its name here.
 const source = readPageScripts(...pageScripts.filter(name => !['i18n.js', 'drift-dna.js'].includes(name)));
-const { replayDroneAt, summarizeDrive, driveSlides, paintDriveLine, createReplayCourse, replayPoseAt, replayImageArrows, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, replayLamps, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut, replayWipeBox, chooseWipeCorner, mixReplayWipeBox, replayRoomAround, planReplayShots, replayBroadcastAt, replaySofaAt, createReplayWalker, replayChaserAt, aimedReplayCamera, replayGarageWalls, replayGarageStyles } = runInNewContext(
-  source + '\n({ replayDroneAt, summarizeDrive, driveSlides, paintDriveLine, createReplayCourse, replayPoseAt, replayImageArrows, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, replayLamps, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut, replayWipeBox, chooseWipeCorner, mixReplayWipeBox, replayRoomAround, planReplayShots, replayBroadcastAt, replaySofaAt, createReplayWalker, replayChaserAt, aimedReplayCamera, replayGarageWalls, replayGarageStyles });',
+const { replayDroneAt, summarizeDrive, driveSlides, createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, replayLamps, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut, replayWipeBox, chooseWipeCorner, mixReplayWipeBox, replayRoomAround, planReplayShots, replayBroadcastAt, replaySofaAt, createReplayWalker, replayChaserAt, aimedReplayCamera, replayGarageWalls, replayGarageStyles } = runInNewContext(
+  source + '\n({ replayDroneAt, summarizeDrive, driveSlides, createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, replayLamps, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut, replayWipeBox, chooseWipeCorner, mixReplayWipeBox, replayRoomAround, planReplayShots, replayBroadcastAt, replaySofaAt, createReplayWalker, replayChaserAt, aimedReplayCamera, replayGarageWalls, replayGarageStyles });',
 );
 const car = { box: { x: 0, y: 0, w: 20, h: 10 }, shape: { length: 20, breadth: 10 }, heading: 0 };
 
@@ -1934,73 +1934,6 @@ test('a car that stands still is not drifting, whichever way it points', () => {
   assert.ok(numbers.share > .97, `share ${numbers.share}`);
 });
 
-test('the line of a drive fits its canvas, is darker where the car slid further, and puts the drifts on top', () => {
-  const course = slidingDrive(3, t => t < 1 ? 0 : t < 2 ? 20 : 60);
-  const strokes = [];
-  let from;
-  const canvas = { width: 0, height: 0, getContext: () => ctx };
-  const ctx = { clearRect() {}, beginPath() {}, fill() {}, moveTo(x, y) { from = [x, y]; },
-    lineTo(x, y) { strokes.push({ from, to: [x, y], ink: ctx.strokeStyle }); }, stroke() {} };
-  const locate = paintDriveLine(canvas, course, driveSlides(course));
-  assert.ok(canvas.width > 0 && canvas.height >= canvas.width * .3);
-  for (const { from: [x, y], to } of strokes) {
-    assert.ok(x >= 0 && x <= canvas.width && y >= 0 && y <= canvas.height && to[0] <= canvas.width);
-  }
-  const brightness = ink => ink.match(/\d+/g).reduce((sum, value) => sum + Number(value), 0);
-  const inkAt = x => strokes.find(stroke => stroke.from[0] <= x && stroke.to[0] >= x).ink;
-  const [start, end] = [strokes[0].from[0], Math.max(...strokes.map(stroke => stroke.to[0]))];
-  const at = share => inkAt(start + (end - start) * share);
-  assert.ok(brightness(at(.1)) > brightness(at(.5)) && brightness(at(.5)) > brightness(at(.9)));
-  // Every stretch without a drift is drawn before the first with one.
-  const firstDrift = strokes.findIndex(stroke => stroke.ink !== strokes[0].ink);
-  assert.ok(strokes.slice(firstDrift).every(stroke => brightness(stroke.ink) < brightness(strokes[0].ink)));
-  // The car is halfway along at half time, and nowhere at a time it was not followed.
-  const car = locate(1.5);
-  assert.ok(Math.abs(car.x * canvas.width - (start + end) / 2) < 2 && car.y > 0 && car.y < 1);
-  assert.equal(locate(9), null);
-  // The car points 20 degrees off the way it moves there, which is along the picture.
-  assert.ok(Math.abs(car.front - 20 * Math.PI / 180) < 1e-9 && car.travel === 0);
-  const parked = slidingDrive(3, () => 20, () => true);
-  assert.equal(paintDriveLine(canvas, parked, driveSlides(parked))(1.5).travel, null);
-  // Drawn as the drive goes, the whole course is sketched first, and each stretch is inked once the car has driven it.
-  strokes.length = 0;
-  const follow = paintDriveLine(canvas, course, driveSlides(course), true);
-  const sketched = strokes.length;
-  assert.ok(sketched > 0 && strokes.every(stroke => stroke.ink === strokes[0].ink));
-  follow(1.5);
-  const half = strokes.length - sketched;
-  assert.ok(Math.abs(half - sketched / 2) <= 1);
-  assert.ok(strokes.slice(sketched).every(stroke => stroke.to[0] <= (start + end) / 2 + 2 && stroke.ink !== strokes[0].ink));
-  follow(1.5);
-  assert.equal(strokes.length - sketched, half);
-  follow(3);
-  assert.equal(strokes.length, 2 * sketched);
-});
-
-test('the arrows over the video point the way the car of the 3D course points and moves', () => {
-  // The picture is the floor seen with x stretched threefold and y twofold, so a direction on the floor turns with it.
-  const course = { ...slidingDrive(2, () => 30), origin: { x: 6, y: 4 }, carLength: 2,
-    projection: { toImage: (x, y) => ({ x: x / 3, y: y / 2 }) } };
-  const pose = replayPoseAt(course, 1.01);
-  const inPicture = angle => Math.atan2(Math.sin(angle) / 2, Math.cos(angle) / 3);
-  const arrows = replayImageArrows(course, 1.01);
-  assert.ok(Math.abs(arrows.front - inPicture(pose.heading)) < 1e-9);
-  assert.ok(Math.abs(arrows.travel - inPicture(pose.travel)) < 1e-9);
-  assert.ok(Math.abs(arrows.front - arrows.travel) > .2);
-  // The arrows start at the car, and are sized by how long the car looks in the picture.
-  assert.ok(Math.abs(arrows.x - (6 + pose.x * 2) / 3) < 1e-9 && Math.abs(arrows.y - 4 / 2) < 1e-9);
-  assert.ok(Math.abs(arrows.length - 2 * Math.hypot(Math.cos(pose.heading) / 3, Math.sin(pose.heading) / 2)) < 1e-9);
-  // Without a projection the floor is the picture.
-  const flat = replayImageArrows({ ...course, projection: null }, 1.01);
-  assert.ok(Math.abs(flat.front - pose.heading) < 1e-9);
-  // A car that stands still moves no way, and a car that was lost points no way.
-  const parked = { ...course, points: course.points.map(point => ({ ...point, stopped: true })) };
-  assert.equal(replayImageArrows(parked, 1.01).travel, null);
-  assert.ok(Number.isFinite(replayImageArrows(parked, 1.01).front));
-  assert.equal(replayImageArrows(course, 9), null);
-  assert.equal(replayImageArrows(course, undefined), null);
-});
-
 test('cockpit and CSV use 1:28 scale speed in km/h', () => {
   const kmh = runInNewContext(source + '\nreplayScaleKmh');
   assert.equal(kmh(0), 0);
@@ -2462,4 +2395,42 @@ test('the laps of a drive are the times between coming through one place again, 
   const straight = { points: Array.from({ length: 200 }, (_, i) => ({ t: i / 30, x: i / 15, z: 0, travel: 0, heading: 0, distance: i / 15, roll: 0, pitch: 0 })),
     duration: 199 / 30, carScale: 1, lengthMm: 155 };
   assert.equal(findDriveLaps(analyzeDrive(straight)), null);
+});
+
+test('laps over each other give the drive that is the driver\'s own, and where the laps differ from it', () => {
+  const { analyzeDrive, findDriveLaps, overlayDriveLaps, analysisPlaceAt, analysisGhostAt } =
+    runInNewContext(source + '\n({ analyzeDrive, findDriveLaps, overlayDriveLaps, analysisPlaceAt, analysisGhostAt })');
+  // Four seconds round a circle, four times. The nose is 30 degrees in, but for a quarter of the third lap 54.
+  const points = [];
+  for (let i = 0; i <= 17 * 30; i++) {
+    const t = i / 30, turn = t / 4 * Math.PI * 2, lap = Math.floor(t / 4), part = t / 4 - lap;
+    const deep = lap === 2 && part > .4 && part < .65 ? 54 : 30;
+    points.push({ t, x: Math.cos(turn) * 3, z: Math.sin(turn) * 3, travel: turn + Math.PI / 2, heading: turn + Math.PI / 2 + deep * Math.PI / 180,
+      distance: t, roll: 0, pitch: 0 });
+  }
+  const data = analyzeDrive({ points, duration: 17, carScale: 1, lengthMm: 155 }), laps = findDriveLaps(data);
+  const overlay = overlayDriveLaps(data, laps);
+  assert.equal(overlay.laps.length, laps.laps.length);
+  assert.ok(overlay.laps.length >= 3);
+  // Every lap is found all the way round, and each place is passed a lap's time after the lap before passed it.
+  for (const lap of overlay.laps) assert.equal(lap.t.filter(time => time === null).length, 0);
+  assert.ok(Math.abs(overlay.laps[1].t[100] - overlay.laps[0].t[100] - 4) < .08);
+  // The one place where a lap went deeper is the place that is pointed at, in that lap.
+  assert.ok(overlay.spots.length >= 1);
+  const spot = overlay.spots[0], when = overlay.laps[spot.lap].t[spot.at], part = when / 4 - Math.floor(when / 4);
+  assert.equal(Math.floor(when / 4), 2, `lap of ${when}`);
+  assert.ok(part > .38 && part < .67, `part ${part}`);
+  assert.ok(spot.degrees > 6, String(spot.degrees));
+  // Elsewhere the laps agree, and their mean is the 30 degrees they all hold.
+  const calm = overlay.spread.angle.filter(value => value < .5).length;
+  assert.ok(calm > overlay.count * .6, `${calm} calm places`);
+  assert.ok(Math.abs(overlay.mean.angle[10] - 30) < 1);
+  // A moment is at its place of the course, and the ghost is the lap before at the same time into the lap.
+  const now = laps.laps[1].from + 1;
+  assert.ok(Math.abs(analysisPlaceAt(overlay, laps, now) - overlay.count / 4) < 4);
+  assert.ok(Math.abs(analysisGhostAt(laps, now) - (laps.laps[0].from + 1)) < 1e-9);
+  assert.equal(analysisGhostAt(laps, laps.laps[0].from + 1), null);
+  assert.equal(analysisPlaceAt(overlay, laps, laps.passes[0] - .2), -1);
+  // One lap alone has nothing to lie over.
+  assert.equal(overlayDriveLaps(data, { ...laps, laps: laps.laps.slice(0, 1) }), null);
 });

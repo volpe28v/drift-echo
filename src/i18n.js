@@ -66,26 +66,6 @@ const uiStrings = {
   autoZoom: ["自動拡大", "Auto zoom"],
   onboardCuts: ["車載カットを差し込む", "Insert onboard shots"],
   onboardWipe: ["車載の映像を隅に映す", "Show the onboard view in a corner"],
-  analysis: ["走行の分析", "Driving analysis"],
-  drivePeak: ["最大ドリフト角", "Largest drift angle"],
-  drivePeakValue: ["{0}°", "{0}°"],
-  driveShare: ["ドリフトしていた時間", "Time spent drifting"],
-  driveShareValue: ["{0}%", "{0}%"],
-  driveLongest: ["最長のドリフト", "Longest drift"],
-  driveLongestValue: ["{0}秒", "{0} s"],
-  driveSwitches: ["切り返し", "Transitions"],
-  driveSwitchesValue: ["{0}回", "{0}"],
-  driveLine: ["走行ライン", "Driving line"],
-  driveLineKey: ["濃いほどドリフト角が大きい", "Darker where the drift angle is larger"],
-  driveLineAlt: ["真上から見た走行ライン", "The driving line seen from above"],
-  driftAngle: ["ドリフト角", "Drift angle"],
-  vectorLegend: ["動画に重ねる矢印の凡例", "Legend of the arrows over the video"],
-  heading: ["前方", "Car heading"],
-  travel: ["進行方向", "Direction of travel"],
-  trackingLegend: ["車体の検出状況", "Car detection status"],
-  positionTracked: ["位置あり", "Position tracked"],
-  bodyOnly: ["車体のみ", "Body only"],
-  notTracked: ["未検出", "Not detected"],
   videoAlt: ["完成した動画", "Finished video"],
   videoReady: ["完成動画", "Finished video"],
   save: ["動画を保存", "Save video"],
@@ -119,6 +99,7 @@ const uiStrings = {
   replayUseLaptop: ["分析を見る", "Read the analysis"],
   replayPlaceLaptop: ["分析", "Analysis"],
   analysisTitle: ["走りの分析", "Drive analysis"],
+  analysisOpen: ["走りを分析", "Analyze the drive"],
   analysisFootage: ["実写", "Footage"],
   analysisSeat: ["車載", "Onboard"],
   analysisLine: ["走行ライン", "Line"],
@@ -131,6 +112,8 @@ const uiStrings = {
   analysisSwitches: ["振り返し", "Transitions"],
   analysisTop: ["最高速度", "Top speed"],
   analysisByLap: ["周回", "Laps"],
+  analysisOwn: ["自分の走り（周の平均）", "Your own (mean of laps)"],
+  analysisSpot: ["周ごとの差が大きい場所", "Where the laps differ most"],
   analysisWay: ["進行方向", "Travel"],
   analysisNose: ["車の向き", "Heading"],
   analysisClose: ["閉じる", "Close"],
@@ -338,13 +321,19 @@ const uiStrings = {
   stoppingMake: ["中断中…", "Stopping…"],
   makeStopped: ["作成を中断しました。設定を変えて、もう一度作れます。", "Stopped. Change the settings and make it again."],
   exportFailed: ["書き出しに失敗しました。もう一度お試しください。", "Export failed. Please try again."],
-  angleScale: ["−{0}°〜+{0}°", "−{0}° to +{0}°"],
-  angleReading: ["{0}　角度 {1}", "{0} · Angle {1}"],
 };
 
 let uiLanguage = 'ja';
 const liveUiText = new WeakMap();
 const uiMessages = new WeakMap();
+
+// A time as the page writes it: minutes, seconds and tenths.
+function formatTimelineTime(seconds) {
+  const tenths = Math.round(seconds * 10);
+  const minutes = Math.floor(tenths / 600);
+  const withinMinute = ((tenths % 600) / 10).toFixed(1).padStart(4, '0');
+  return `${minutes}:${withinMinute}`;
+}
 
 function uiText(key, ...values) {
   if (!key) return '';

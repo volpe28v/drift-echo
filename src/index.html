@@ -267,51 +267,6 @@
   </div>
 </details>
 </div>
-<div class="diagnostics">
-<details id="cameraTimeline" class="cameraTimeline" hidden>
-  <summary data-i18n="analysis">走行の分析</summary>
-  <div class="driveSummary" hidden>
-    <dl class="driveNumbers">
-      <div><dt data-i18n="drivePeak">最大ドリフト角</dt><dd class="drivePeak"></dd></div>
-      <div><dt data-i18n="driveShare">ドリフトしていた時間</dt><dd class="driveShare"></dd></div>
-      <div><dt data-i18n="driveLongest">最長のドリフト</dt><dd class="driveLongest"></dd></div>
-      <div><dt data-i18n="driveSwitches">切り返し</dt><dd class="driveSwitches"></dd></div>
-    </dl>
-    <div class="anglePlotLabel">
-      <span data-i18n="driveLine">走行ライン</span>
-      <span class="anglePlotKey driveLineKey" data-i18n="driveLineKey">濃いほどドリフト角が大きい</span>
-    </div>
-    <div class="driveLineFrame">
-      <canvas class="driveLinePlot" role="img" aria-label="真上から見た走行ライン" data-i18n-aria-label="driveLineAlt"></canvas>
-      <span class="driveLineArrow driveLineTravel" hidden></span>
-      <span class="driveLineArrow driveLineFront" hidden></span>
-      <span class="driveLineDot" hidden></span>
-    </div>
-  </div>
-  <div class="trackingTimeline" hidden>
-    <div class="anglePlotLabel">
-      <span data-i18n="driftAngle">ドリフト角</span>
-      <span class="anglePlotKey trackingTime"></span>
-    </div>
-    <div class="trackingCar">
-      <div class="trackingPlots">
-        <div class="trackingPlotArea"><canvas class="anglePlot" aria-hidden="true"></canvas></div>
-        <div class="trackingPlotArea"><canvas class="detectionPlot" aria-hidden="true"></canvas></div>
-      </div>
-      <p class="trackingValue"></p>
-    </div>
-    <ul class="cameraTimelineLegend trackingLegend" aria-label="車体の検出状況" data-i18n-aria-label="trackingLegend">
-      <li class="positionDetected" data-i18n="positionTracked">位置あり</li>
-      <li class="bodyDetected" data-i18n="bodyOnly">車体のみ</li>
-      <li class="notDetected" data-i18n="notTracked">未検出</li>
-    </ul>
-  </div>
-  <ul class="cameraTimelineLegend vectorLegend" aria-label="動画に重ねる矢印の凡例" data-i18n-aria-label="vectorLegend">
-    <li class="frontVector" data-i18n="heading">前方</li>
-    <li class="travelVector" data-i18n="travel">進行方向</li>
-  </ul>
-</details>
-</div>
 </div>
 </section>
 <section id="outputView" aria-labelledby="outputHeading" hidden>
@@ -319,7 +274,6 @@
 <div id="outputPreview" tabindex="-1" hidden>
   <div class="videoBox"><div class="outputMedia">
     <video id="outputVideo" controls playsinline preload="metadata" aria-label="完成した動画" data-i18n-aria-label="videoAlt"></video>
-    <canvas id="outputVectors" aria-hidden="true" hidden></canvas>
   </div></div>
 </div>
 <pre id="workTiming" class="workTiming" hidden></pre>
@@ -329,11 +283,11 @@
   <div id="outputPreviewStatus" class="status" role="status"></div>
 <div class="row saveActions">
   <button id="webm" type="button" class="primary" disabled data-i18n="save">動画を保存</button>
+  <button id="analyzeOutput" type="button" hidden data-i18n="analysisOpen">走りを分析</button>
   <button id="adjustOutput" type="button" hidden data-i18n="readjust">設定を調整して作り直す</button>
   <span hidden><button id="csv" disabled>CSV</button><button id="png" disabled>PNG</button></span>
 </div>
 <div id="saveStatus" class="status" role="status"></div>
-<div id="outputDiagnostics"></div>
 </div>
 </section>
 </div>
@@ -387,4 +341,5 @@
   </details>
 </section>
 </main>
-<script src="i18n.js"></script><script src="video-source.js"></script><script src="car-selection.js"></script><script src="car-tracking.js"></script><script src="car-sprite.js"></script><script src="perspective.js"></script><script src="tilt-pad.js"></script><script src="auto-director.js"></script><script src="drift-analysis.js"></script><script src="car-rotation.js"></script><script src="camera-timeline.js"></script><script src="intro-card.js"></script><script src="edit-history.js"></script><script src="replay-floor.js"></script><script src="replay-car-model.js"></script><script src="replay-car-types.js"></script><script src="replay-livery.js"></script><script src="replay-car.js"></script><script src="replay-garage.js"></script><script src="replay-smoke.js"></script><script src="replay-watch.js"></script><script src="replay-course.js"></script><script src="shift-editor.js"></script><script src="replay-shift.js"></script><script src="replay-view.js"></script><script src="drive-summary.js"></script><script src="drive-replay.js"></script><script src="replay-fullscreen.js"></script><script src="replay-cuts.js"></script><script src="replay-sound.js"></script><script src="drive-analysis.js"></script><script src="garage-screen.js"></script><script src="drift-dna.js"></script></body></html>
+<div id="outputAnalysis" class="analysisStage"></div>
+<script src="i18n.js"></script><script src="video-source.js"></script><script src="car-selection.js"></script><script src="car-tracking.js"></script><script src="car-sprite.js"></script><script src="perspective.js"></script><script src="tilt-pad.js"></script><script src="auto-director.js"></script><script src="drift-analysis.js"></script><script src="car-rotation.js"></script><script src="intro-card.js"></script><script src="edit-history.js"></script><script src="replay-floor.js"></script><script src="replay-car-model.js"></script><script src="replay-car-types.js"></script><script src="replay-livery.js"></script><script src="replay-car.js"></script><script src="replay-garage.js"></script><script src="replay-smoke.js"></script><script src="replay-watch.js"></script><script src="replay-course.js"></script><script src="shift-editor.js"></script><script src="replay-shift.js"></script><script src="replay-view.js"></script><script src="drive-summary.js"></script><script src="drive-replay.js"></script><script src="replay-fullscreen.js"></script><script src="replay-cuts.js"></script><script src="replay-sound.js"></script><script src="drive-analysis.js"></script><script src="garage-screen.js"></script><script src="drift-dna.js"></script></body></html>

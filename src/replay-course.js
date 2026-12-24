@@ -986,29 +986,6 @@ function replayPoseAt(course, time) {
     heading: mixReplayAngle(from.heading, to.heading, weight), stopped: from.stopped && to.stopped, gap: false };
 }
 
-// The arrows that show the car of a course over the picture the course was read from: where the car is, how long it looks
-// there, and the ways it points and moves. A car that stands still moves no way, and a car that was lost has no arrows.
-function replayImageArrows(course, time) {
-  if (!Number.isFinite(time)) return null;
-  const pose = replayPoseAt(course, time);
-  if (pose.gap) return null;
-  const { origin, carLength, projection } = course;
-  const x = origin.x + pose.x * carLength, y = origin.y + pose.z * carLength;
-  const inPicture = (reach, angle) => {
-    const tipX = x + Math.cos(angle) * reach, tipY = y + Math.sin(angle) * reach;
-    return projection ? projection.toImage(tipX, tipY) : { x: tipX, y: tipY };
-  };
-  const centre = inPicture(0, 0);
-  if (!centre) return null;
-  const direction = angle => {
-    const tip = Number.isFinite(angle) ? inPicture(carLength / 4, angle) : null;
-    return tip ? Math.atan2(tip.y - centre.y, tip.x - centre.x) : null;
-  };
-  const nose = inPicture(carLength / 2, pose.heading), tail = inPicture(-carLength / 2, pose.heading);
-  return { x: centre.x, y: centre.y, length: nose && tail ? Math.hypot(nose.x - tail.x, nose.y - tail.y) : carLength,
-    front: direction(pose.heading), travel: pose.stopped ? null : direction(pose.travel) };
-}
-
 // Scale speed for a 1:28 RC car. Convert millimetres per second to km/h.
 function replayScaleKmh(lengthsPerSecond, lengthMm = 155) {
   return lengthsPerSecond * lengthMm * 28 * .0036;
