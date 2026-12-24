@@ -1059,11 +1059,9 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
       box(lx, .035, lz, 1.4, .07, .95, '#2a2e33', { gloss: .45 });
       box(lx, .075, lz - .08, 1.2, .012, .5, '#16181b', { gloss: .2 });
       box(lx, .52, lz + .5, 1.4, .92, .06, '#2a2e33', { gloss: .45 });
-      box(lx, .53, lz + .465, 1.26, .78, .012, [.03, .06, .07], { gloss: -1 });
-      // What its screen shows from afar: a line that rises and falls, over a base line.
-      for (const [i, high] of [.2, .42, .3, .56, .36, .5, .24].entries())
-        box(lx + .48 - i * .16, .3 + high / 2, lz + .455, .1, high, .008, [.2, .86, .7], { gloss: -1 });
-      box(lx, .26, lz + .455, 1.1, .014, .008, [1, .62, .2], { gloss: -1 });
+      // Its screen shows the line of the drive as the car goes along it: a picture of its own, painted again and again.
+      quad('laptop', [lx + .63, .92, lz + .466], [lx - .63, .92, lz + .466], [lx - .63, .14, lz + .466], [lx + .63, .14, lz + .466],
+        [0, 0, -1], [0, 0, 1, 1], [1, 1, 1], -1);
       const [laptopX, laptopZ] = world(lx, lz), [fromX, fromZ] = world(lx, lz - 2.2);
       places.laptop = { x: fromX, z: fromZ, at: [laptopX, 1.25 * monitorScale, laptopZ] };
       place = sofa;
@@ -1461,6 +1459,10 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
     c.fillStyle = '#1b2a33';
     c.fillRect(0, 0, 240, 135);
   });
+  pictures.laptop = garagePicture(240, 150, c => {
+    c.fillStyle = '#0b1014';
+    c.fillRect(0, 0, 240, 150);
+  });
   // Positions and picture coordinates stay exact, while normals and colors fit in a byte each.
   const stride = 28,
     values = 12;
@@ -1615,13 +1617,14 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
       gl.depthMask(false);
       draw('shadow', 2);
       gl.depthMask(true);
-      for (const name of ['pine', 'concrete', 'ceil', 'oak', 'plain', 'art', 'screen']) draw(name, 0, flown && name === 'plain' ? droneRange : null);
+      for (const name of ['pine', 'concrete', 'ceil', 'oak', 'plain', 'art', 'screen', 'laptop']) draw(name, 0, flown && name === 'plain' ? droneRange : null);
       ctx.drawImage(canvas, 0, 0);
     },
     // Puts a new picture on the monitor's glass. It is as large as the first one.
-    showOnScreen(picture) {
-      if (!parts.screen || gl.isContextLost()) return;
-      gl.bindTexture(gl.TEXTURE_2D, parts.screen.texture);
+    // `name` is the screen it goes on: the monitor's, or the laptop's.
+    showOnScreen(picture, name = 'screen') {
+      if (!parts[name] || gl.isContextLost()) return;
+      gl.bindTexture(gl.TEXTURE_2D, parts[name].texture);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, picture);
     },
     dispose: release,

@@ -473,7 +473,10 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       parked: parkedNow(), flown: isFlying(),
     };
     const shownCar = bodyPaint ? { ...shownCourse, paint:bodyPaint } : shownCourse;
-    if (target === context) feedScreen(shownCar, trackTime, options);
+    if (target === context) {
+      feedScreen(shownCar, trackTime, options);
+      feedLaptop(trackTime);
+    }
     const between = glideFrom(shownCourse, trackTime, shownView, options);
     if (between) drawDriveReplay(target, shownCar, trackTime, 'placed', { ...options, orbit: between, look: null });
     else drawDriveReplay(target, shownCar, trackTime, shownView, options);
@@ -510,6 +513,22 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     pen.textBaseline = 'middle';
     pen.fillText('LIVE', 22, 14.5);
     backdrop.showOnScreen(feed);
+  }
+  // The laptop beside it shows the drive in small: its line with the car on it, the angle and the whole drive's
+  // graph. That is a small flat picture, painted a few times a second.
+  let lapFeed, lapData, lapFedAt = 0, lapFedTime;
+  const lapKept = {};
+  function feedLaptop(trackTime) {
+    if (!host || !backdrop?.showOnScreen || typeof analyzeDrive !== 'function') return;
+    const now = performance.now();
+    if (trackTime === lapFedTime || now - lapFedAt < 1000 / 12 - 4) return;
+    lapFedAt = now;
+    lapFedTime = trackTime;
+    if (lapData?.course !== course) lapData = { course, data: analyzeDrive(course) };
+    const make = (width, height) => Object.assign(document.createElement('canvas'), { width, height });
+    lapFeed ??= make(240, 150);
+    paintAnalysisGlance(lapFeed.getContext('2d'), lapData.data, Math.max(0, Math.min(course.duration, trackTime)), lapKept, make);
+    backdrop.showOnScreen(lapFeed, 'laptop');
   }
   // Up close in front of the monitor, where its screen fills the picture.
   function screenEye() {

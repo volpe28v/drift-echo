@@ -2086,7 +2086,7 @@ test('the gauges of the chasing car read its own run, not the run of the car ahe
 // A viewer shown in the garage, with a clock of the test's own: frames are drawn when asked for, and time passes with them.
 function garageViewer() {
   let pendingFrame, clock = 1000;
-  const drawn = [], fed = [], framed = [], opened = [], texts = [];
+  const drawn = [], fed = [], onLaptop = [], framed = [], opened = [], texts = [];
   const course = createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3), around = replayRoomAround(course);
   const [standX, standZ] = around.stand;
   const room = { ...around,
@@ -2096,12 +2096,12 @@ function garageViewer() {
   const context = blankSurface({ fillText: text => texts.push(text) });
   const viewerFactory = runInNewContext(source + `
     createReplayFloor = () => ({ dispose() {}, covers: () => false });
-    createReplayGarage = () => ({ room, showOnScreen: picture => fed.push(picture), dispose() {} });
+    createReplayGarage = () => ({ room, showOnScreen: (picture, name = 'screen') => (name === 'screen' ? fed : onLaptop).push(picture), dispose() {} });
     createReplayCar = () => null;
     paintReplayScreenFrame = () => framed.push(drawn.length);
     drawDriveReplay = (target, _course, time, view, options) => drawn.push({ onPicture: target === context, time, view,
       eye: options.orbit?.eye?.slice(), meter: options.meter, flown: options.flown });
-    createDriveReplayViewer`, { room, fed, framed, drawn, context, performance: { now: () => clock }, matchMedia: () => ({ matches: false }),
+    createDriveReplayViewer`, { room, fed, onLaptop, framed, drawn, context, performance: { now: () => clock }, matchMedia: () => ({ matches: false }),
     document: { createElement: () => ({ getContext: () => blankSurface() }) }, bindUiText() {}, formatTimelineTime: String,
     requestAnimationFrame(callback) { pendingFrame = callback; return 1; }, cancelAnimationFrame() { pendingFrame = undefined; },
     setUiText(element, key) { element.textContent = key; } });
@@ -2128,7 +2128,7 @@ function garageViewer() {
     return ran;
   };
   const shown = () => drawn.findLast(({ onPicture }) => onPicture);
-  return { viewer, course, room, video, canvas, controls, drawn, fed, framed, opened, texts, run, shown, waiting: () => Boolean(pendingFrame) };
+  return { viewer, course, room, video, canvas, controls, drawn, fed, onLaptop, framed, opened, texts, run, shown, waiting: () => Boolean(pendingFrame) };
 }
 
 test('in the garage the eye moves over to another place, and the picture comes to rest once it is there', () => {
@@ -2154,16 +2154,19 @@ test('in the garage the eye moves over to another place, and the picture comes t
 });
 
 test('the monitor in the garage shows the broadcast a few times a second, and frames it for someone who goes up to it', () => {
-  const { viewer, video, canvas, drawn, fed, framed, run, shown } = garageViewer();
+  const { viewer, video, canvas, drawn, fed, onLaptop, framed, run, shown } = garageViewer();
   viewer.act('walk');
   run(40);
-  const before = fed.length;
+  const before = fed.length, laptopBefore = onLaptop.length;
   // A second of walking, drawn every 20 milliseconds while the video moves on.
   canvas.onkeydown({ key: 'w', preventDefault() {} });
   run(50, 20, () => { video.currentTime += .002; });
   canvas.onkeyup({ key: 'w', preventDefault() {} });
   const live = fed.length - before;
   assert.ok(live >= 9 && live <= 15, `${live} pictures on the monitor in a second`);
+  // The laptop beside it shows the line of the drive, a little less often.
+  const lines = onLaptop.length - laptopBefore;
+  assert.ok(lines >= 6 && lines <= 13, `${lines} pictures on the laptop in a second`);
   // Its picture is a small one of its own, with the dial, and without the drone left out.
   const feed = drawn.findLast(({ onPicture }) => !onPicture);
   assert.deepEqual([feed.meter, feed.flown], [true, false]);
@@ -2426,4 +2429,37 @@ test('the analysis tells the angle with its side, the changes from side to side 
   assert.ok(Math.abs(data.stats.share - 5 / 7) < .06, String(data.stats.share));
   assert.ok(data.stats.mean > 31 && data.stats.mean < 36, String(data.stats.mean));
   assert.deepEqual([5, 20, 40, -70].map(analysisAngleColor), ['#66727d', '#35d3ae', '#ffb347', '#ff5c4f']);
+});
+
+test('the laps of a drive are the times between coming through one place again, and a drive that never returns has none', () => {
+  const { analyzeDrive, findDriveLaps, analysisLapAt, analysisLapColor } =
+    runInNewContext(source + '\n({ analyzeDrive, findDriveLaps, analysisLapAt, analysisLapColor })');
+  // Round a circle of three car lengths, once in four seconds, for thirteen seconds: three whole laps and a bit.
+  const round = (seconds, period) => {
+    const points = [];
+    for (let i = 0; i <= seconds * 30; i++) {
+      const t = i / 30, turn = t / period * Math.PI * 2;
+      points.push({ t, x: Math.cos(turn) * 3, z: Math.sin(turn) * 3, travel: turn + Math.PI / 2, heading: turn + Math.PI / 2 + .5,
+        distance: t, roll: 0, pitch: 0 });
+    }
+    return { points, duration: seconds, carScale: 1, lengthMm: 155 };
+  };
+  const laps = findDriveLaps(analyzeDrive(round(13, 4)));
+  assert.equal(laps.laps.length, 3);
+  for (const lap of laps.laps) assert.ok(Math.abs(lap.seconds - 4) < .05, String(lap.seconds));
+  assert.equal(analysisLapAt(laps, laps.passes[0] - .1), -1);
+  assert.equal(analysisLapAt(laps, laps.passes[1] + .1), 1);
+  assert.equal(analysisLapAt(laps, laps.passes[3] + .1), -1);
+  // A few laps each have a color. Before the line is first crossed the car is on no lap.
+  assert.notEqual(analysisLapColor(laps, 0, 0), analysisLapColor(laps, 1, 0));
+  assert.equal(analysisLapColor(laps, -1, 0), '#66727d');
+  // Many laps are told apart by the one that is being driven.
+  const many = findDriveLaps(analyzeDrive(round(20, 3)));
+  assert.equal(many.laps.length, 6);
+  assert.notEqual(analysisLapColor(many, 2, 2), analysisLapColor(many, 3, 2));
+  assert.equal(analysisLapColor(many, 3, 2), analysisLapColor(many, 4, 2));
+  // Straight ahead, nothing is passed twice.
+  const straight = { points: Array.from({ length: 200 }, (_, i) => ({ t: i / 30, x: i / 15, z: 0, travel: 0, heading: 0, distance: i / 15, roll: 0, pitch: 0 })),
+    duration: 199 / 30, carScale: 1, lengthMm: 155 };
+  assert.equal(findDriveLaps(analyzeDrive(straight)), null);
 });

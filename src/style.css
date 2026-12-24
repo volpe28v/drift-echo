@@ -797,7 +797,13 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
 #replayStage .anPanel video { object-fit:contain; background:#000; }
 #replayStage .anPanel.seat canvas { object-fit:cover; }
 #replayStage .anPanel.graph canvas { inset:22px 0 0; height:calc(100% - 22px); touch-action:none; cursor:ew-resize; }
-#replayStage .anPanel.line canvas { inset:18px 0 0; height:calc(100% - 18px); }
+#replayStage .anPanel.line canvas { inset:20px 0 18px; height:calc(100% - 38px); }
+#replayStage .driveAnalysis .anLaps { position:absolute; right:5px; top:3px; z-index:1; min-height:24px; padding:0 9px; border:1px solid #ffffff2e; border-radius:12px; background:#18212a; color:#b9c2c9; font:700 11px system-ui,sans-serif; }
+#replayStage .driveAnalysis .anLaps[aria-pressed=true] { background:#35d3ae; border-color:#35d3ae; color:#0b1014; }
+.anLaps[hidden] { display:none; }
+.anLegend { position:absolute; left:8px; bottom:5px; z-index:1; display:flex; align-items:center; gap:5px; font-size:10px; font-weight:600; color:#b9c2c9; pointer-events:none; }
+.anLegend i { width:12px; height:3px; border-radius:2px; }
+.anLegend span + i { margin-left:5px; }
 .anReading { position:absolute; left:0; right:0; top:50%; text-align:center; line-height:1; pointer-events:none; }
 .anReading b { font:800 clamp(26px,9cqh,54px) ui-sans-serif,system-ui,sans-serif; font-style:italic; }
 .anReading i { margin-left:4px; font:700 clamp(12px,3.4cqh,18px) system-ui,sans-serif; color:#b9c2c9; }
