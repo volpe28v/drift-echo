@@ -129,8 +129,6 @@ async function makeReplayVideo(shift = false, previewCanvas = null, progress = n
     await appendIntro(canvas, intro, animate);
     const driveStart = written / rate;
     if (filmed) iterator = session.frames(frames);
-    // Only the main editor displays the encoder canvas. Keep garage exports unpaced.
-    const pacePreview = previewCanvas && !fastDrawing && createFramePacer(rate, { catchUp: false });
     const inside = [];
     let shownPercent = -1;
     for (let index = 0; index < frames; index++) {
@@ -139,7 +137,6 @@ async function makeReplayVideo(shift = false, previewCanvas = null, progress = n
         source = value?.canvas ?? source;
         if (done || !source) throw new Error('Missing source frame');
       }
-      if (pacePreview) await pacePreview();
       const drawn = replayVideoSource === original && (shift
         ? driveReplayViewer.drawShiftTo(ctx, index / rate, source ?? null, shift)
         : driveReplayViewer.drawTo(ctx, index / rate));
@@ -164,7 +161,6 @@ async function makeReplayVideo(shift = false, previewCanvas = null, progress = n
         shownPercent = percent;
         if (previewCanvas) {
           showWorkProgress('drawingEffects', percent, 'draw', 0, 100, index / rate);
-          $('drawingEffect').hidden = true;
         } else setUiText(status, 'replayMaking', percent);
         await new Promise(resolve => setTimeout(resolve, 0));
       }
@@ -1506,7 +1502,6 @@ function selectVisualMode(mode) {
     const selected = key === mode;
     const tab = $(key + 'Tab');
     tab.setAttribute('aria-selected', String(selected));
-    if (key !== 'shift') $(key + 'QuickEffect').setAttribute('aria-pressed', String(selected));
     tab.tabIndex = selected ? 0 : -1;
     $(key + 'Settings').classList.toggle('hidden', !selected);
   }
@@ -1515,10 +1510,6 @@ function selectVisualMode(mode) {
 }
 
 for (const [index, key] of visualModes.entries()) {
-  if (key !== 'shift') $(key + 'QuickEffect').onclick = () => {
-    $('effectDetails').open = true;
-    selectVisualMode(key);
-  };
   const tab = $(key + 'Tab');
   tab.onclick = () => {
     // The 3D effect starts from a choice of car, which is among its settings.
@@ -2032,13 +2023,8 @@ function showWorkProgress(message, value = null, stage = 'prepare', from = 0, to
   bindUiText(bar, () => bar.setAttribute('aria-valuetext', value === null ? uiText(message) : `${uiText(message)} ${value}%`));
   percent.hidden = value === null;
   if (value !== null) percent.textContent = `${value}%`;
-  $('drawingEffect').hidden = fastDrawing || stage !== 'draw';
   panel.hidden = false;
 }
-
-// A trial, opened with ?fast: a video is drawn as fast as the device can, not at the speed of the video.
-// The picture then moves too fast to change the effect by, so that choice is put away.
-const fastDrawing = /[?&]fast\b/.test(globalThis.location?.search ?? '');
 
 // Opened with ?timing, the page shows where the time of making a video went, to find what is slow on a phone.
 const workTiming = {
@@ -2054,7 +2040,7 @@ const workTiming = {
     panel.textContent = [
       Object.entries(this.notes).map(([name, value]) => `${name} ${value}`).join(' / '),
       Object.entries(this.ms).map(([name, value]) => `${name} ${Math.round(value)}ms`).join(' / '),
-      `ms per frame: ${['read', 'wait', 'track', 'paint', 'write', 'draw'].map(each).filter(Boolean).join(' / ')}`,
+      `ms per frame: ${['read', 'track', 'paint', 'write', 'draw'].map(each).filter(Boolean).join(' / ')}`,
     ].join('\n');
     panel.hidden = false;
   },
@@ -2310,21 +2296,6 @@ async function completeVideoExport(originalFile, driveStart, sourceStart = 0, cu
   return message;
 }
 
-// Draw at the speed of the video so that effects can be switched at the right moment.
-function createFramePacer(rate, { catchUp = true } = {}) {
-  const interval = 1000 / rate;
-  let due, startedAt = -Infinity;
-  return async () => {
-    const now = performance.now();
-    // A late 3D frame starts a new interval, so slow shots never cause a burst afterwards.
-    if (due === undefined || now - due > (catchUp ? 500 : 0)) due = now;
-    const next = Math.max(due, startedAt + interval * .6);
-    if (next > now) await new Promise(resolve => setTimeout(resolve, next - now));
-    startedAt = performance.now();
-    due += interval;
-  };
-}
-
 function resetCameraTimeline() {
   liveTimeline = null;
   const section = $('cameraTimeline');
@@ -2416,7 +2387,6 @@ async function exportFrameByFrame(originalFile) {
     const progress = $('progress');
     const analysis = await getDriveAnalysis(originalFile, session, frameCount, rate);
     let trackDriveFrame = createAnalyzedDriveReplay(analysis);
-    const paceFrame = fastDrawing ? async () => {} : createFramePacer(rate);
     const timeline = startLiveCameraTimeline(driveTrack?.replayCourse);
     // The cuts are decided here, so a later change would not reach this video.
     $('onboardCuts').disabled = $('onboardWipe').disabled = true;
@@ -2429,8 +2399,8 @@ async function exportFrameByFrame(originalFile) {
       for (const { start, end } of cutaway?.cuts ?? []) cutaway.paint(ctx, (start + end) / 2, () => {});
       cutaway?.paintWipe(ctx, 1);
     }
-    // Drawn fast, the picture on the page is refreshed ten times for each second of the video.
-    const renderer = createDriveFrameRenderer(timeline, cutaway, fastDrawing ? 10 : rate);
+    // A video is drawn as fast as the device can. The picture on the page is refreshed ten times for each second of it.
+    const renderer = createDriveFrameRenderer(timeline, cutaway, 10);
     let outputIndex = 0;
     const animate = async (duration, _fps, paint) => {
       const frames = Math.ceil(duration * rate / 1000);
@@ -2459,8 +2429,6 @@ async function exportFrameByFrame(originalFile) {
     for await (const sample of session.frames(frameCount, { picture: small })) {
       if (index >= frameCount) break;
       lap('read');
-      await paceFrame();
-      lap('wait');
       const time = index / rate;
       if (sample) {
         source = sample.canvas;
@@ -3334,7 +3302,6 @@ async function makeFromVideo(garageOnly = false) {
     makeStopped = false;
     $('analysisProgress').hidden = true;
     $('makeSlate').hidden = true;
-    $('drawingEffect').hidden = true;
     releaseCanvas(preparationPreview);
     preparationPreview = null;
     selectionPath = [];

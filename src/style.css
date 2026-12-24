@@ -393,26 +393,6 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
   .analysisProgress progress::-webkit-progress-value { transition: none; }
   .analysisProgress progress::-moz-progress-bar { transition: none; }
 }
-.drawingEffect {
-  margin-top: 8px;
-  font-size: 12px;
-}
-.drawingEffectButtons {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 4px;
-  margin-top: 4px;
-}
-.drawingEffectButtons button {
-  min-height: 44px;
-  padding: 4px 2px;
-  font-size: 13px;
-}
-.drawingEffectButtons button[aria-pressed="true"] {
-  border-color: var(--ink);
-  background: var(--ink);
-  color: var(--sheet);
-}
 .sourceSeek {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;

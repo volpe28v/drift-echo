@@ -13,7 +13,6 @@ const uiStrings = {
   stepTap: ["車体をタップ", "Tap the car"],
   prepare: ["準備", "Prepare"],
   render: ["描画", "Render"],
-  liveEffects: ["描画中も演出を変えられます", "You can switch effects while rendering"],
   smoke: ["煙", "Smoke"],
   trail: ["残像", "Trail"],
   strobe: ["ストロボ", "Strobe"],

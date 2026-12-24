@@ -265,7 +265,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
           exportInRealTime = previousFallback;
         }
       },
-      updateCameraWork, zoomCropAt, createDriveFrameRenderer, createFramePacer, drawFollowers, drawStrobe,
+      updateCameraWork, zoomCropAt, createDriveFrameRenderer, drawFollowers, drawStrobe,
       startLiveCameraTimeline, resetCameraTimeline, replayUnlocked, shiftEffectSettings,
       groundTilt: () => ({ key: groundTiltKey(), direction: groundDirection }),
       appendIntro, appendEndCard,
@@ -542,7 +542,6 @@ test('fast analysis skips duplicate decoded frames and replays corrected observa
     async *frames(count, dimensions) {
       assert.equal(progress.hidden, false);
       assert.equal(app.element('workProgressLabel').textContent, '車体を追跡中');
-      assert.equal(app.element('drawingEffect').hidden, true);
       assert.equal(progressBar.value, 50);
       assert.equal(count, frameCount);
       assert.equal(dimensions.canvas, false);
@@ -664,16 +663,15 @@ test('a repeat export reuses completed analysis until a tracking input changes',
   assert.equal(passes, 7);
 });
 
-test('drawing effect buttons open the matching settings and stay in sync with the tabs', () => {
+test('the progress of making a video goes from preparing to drawing to finishing', () => {
   const app = createApp();
-  const drawingControls = app.element('drawingEffect');
   const title = app.element('workProgressLabel');
   const settings = app.element('effectDetails');
   const panel = app.element('analysisProgress');
   const bar = app.element('analysisProgressBar');
   panel.setAttribute = (name, value) => { panel[name] = value; };
   const attributes = {};
-  for (const id of ['strobeQuickEffect', 'strobeTab', 'chaseQuickEffect', 'chaseTab']) {
+  for (const id of ['strobeTab', 'chaseTab']) {
     app.element(id).setAttribute = (name, value) => { attributes[id] = value; };
   }
   assert.equal(app.element('analyzeEffect').textContent, '白煙で作成');
@@ -681,34 +679,27 @@ test('drawing effect buttons open the matching settings and stay in sync with th
   assert.equal(title.textContent, '背景を準備中');
   assert.equal(bar.value, 15);
   assert.equal(panel['data-stage'], 'prepare');
-  assert.equal(drawingControls.hidden, true);
   app.showWorkProgress('trackingCar', 0, 'prepare', 50, 96);
   assert.equal(bar.value, 50);
   app.showWorkProgress('creatingVideo');
   assert.equal(bar.value, 50);
 
   app.showWorkProgress('drawingEffects', 0, 'draw');
-  assert.equal(drawingControls.hidden, false);
   assert.equal(panel['data-stage'], 'draw');
   assert.equal(bar.value, 100);
   assert.equal(app.element('visualMode').value, 'auto');
   settings.open = false;
   app.element('strobeTab').textContent = 'ストロボ';
-  app.element('strobeQuickEffect').onclick();
-  assert.equal(settings.open, true);
+  app.element('strobeTab').onclick();
   assert.equal(app.element('visualMode').value, 'strobe');
-  assert.equal(attributes.strobeQuickEffect, 'true');
   assert.equal(attributes.strobeTab, 'true');
   assert.equal(app.element('strobeTab').tabIndex, 0);
   assert.equal(app.element('analyzeEffect').textContent, 'ストロボで作成');
   app.element('chaseTab').onclick();
-  assert.equal(attributes.chaseQuickEffect, 'true');
   assert.equal(attributes.chaseTab, 'true');
-  assert.equal(attributes.strobeQuickEffect, 'false');
   assert.equal(attributes.strobeTab, 'false');
 
   app.showWorkProgress('finishingVideo', null, 'finish');
-  assert.equal(drawingControls.hidden, true);
   assert.equal(app.element('analysisProgressPercent').hidden, true);
   assert.equal(panel['data-stage'], 'finish');
   assert.equal(bar.value, 200);
@@ -3117,39 +3108,6 @@ test('switching exporters after a failure disposes the first attempt and preserv
   });
   assert.ok(fellBack);
   assert.equal(warnings.length, 1);
-});
-
-test('drawing catches up with the video after a slow frame without rushing', async () => {
-  const pace = createApp().createFramePacer(20);
-  const starts = [];
-  for (let i = 0; i < 12; i++) {
-    await pace();
-    starts.push(performance.now() - (starts.origin ??= performance.now()));
-    if (i === 2) await new Promise(resolve => setTimeout(resolve, 130));
-  }
-  // The last frame is back on the clock of the video, and no frame was hurried past.
-  assert.ok(Math.abs(starts.at(-1) - 11 * 50) < 25, `last frame at ${starts.at(-1)}`);
-  for (let i = 1; i < starts.length; i++) assert.ok(starts[i] - starts[i - 1] >= 25);
-});
-
-test('direct 3D preview runs at 1x and never races to recover a slow frame', async () => {
-  let now = 0;
-  const clock = {
-    performance: { now: () => now },
-    setTimeout(callback, delay) { now += delay; callback(); },
-  };
-  const pace = createApp({ clock }).createFramePacer(30, { catchUp: false });
-  await pace();
-  for (let frame = 1; frame <= 120; frame++) {
-    now += 5; // Fast render and encode.
-    await pace();
-    assert.ok(Math.abs(now - frame * 1000 / 30) < .001);
-  }
-  now += 150;
-  await pace();
-  const late = now;
-  await pace();
-  assert.ok(Math.abs(now - late - 1000 / 30) < .001);
 });
 
 test('the live preview can follow every drawn frame', () => {
