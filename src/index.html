@@ -51,6 +51,7 @@
   <div class="analysisProgressLabel">
     <label id="workProgressLabel" for="analysisProgressBar" aria-live="polite"></label>
     <span id="analysisProgressPercent" aria-hidden="true">0%</span>
+    <button id="stopMake" type="button" class="stopMake" data-i18n="stopMake">中断</button>
   </div>
   <div class="workProgressTrack">
     <progress id="analysisProgressBar" max="200" value="0"></progress>
@@ -100,17 +101,13 @@
 </div>
 <div id="progress" class="status" role="status"></div>
 <div id="editorActions" hidden>
+<div id="pathSwitch" class="pathSwitch" role="tablist" aria-label="走りの楽しみ方" data-i18n-aria-label="pathChoice" hidden>
+  <button id="pathMovieTab" type="button" role="tab" aria-selected="true" data-i18n="pathMovie">動画にする</button>
+  <button id="pathGarageTab" type="button" role="tab" aria-selected="false" data-i18n="replayTitle">ガレージで見る</button>
+</div>
 <div class="makeGroup">
-<p class="pathTitle"><small>MOVIE</small><strong data-i18n="pathMovie">動画にする</strong><span data-i18n="pathMovieHint">演出を付けて、保存できる動画に</span></p>
-<button id="analyze" class="primary" type="button" aria-labelledby="analyzeLabel" aria-describedby="analyzeEffect" disabled>
-  <span id="analyzeLabel" data-i18n="create">走りを描く</span>
-  <span id="analyzeEffect" class="analyzeEffect" data-i18n="defaultEffect">白煙で作成</span>
-</button>
-<div class="editorOptions">
-<details id="effectDetails" class="toolDetails">
-<summary><span data-i18n="changeEffect">演出を変える</span> <span id="activeEffect" class="effectValue" data-i18n="whiteSmoke">白煙</span></summary>
-<div class="toolContents">
-<input id="rate" type="hidden" value="30">
+<div id="effectOptions" class="editorOptions">
+<p class="effectPick" data-i18n="pickEffect">演出を選ぶ</p>
 <div class="modeTabs" role="tablist" aria-label="表示モード" data-i18n-aria-label="effectModes">
   <button id="autoTab" class="modeTab" type="button" role="tab" aria-controls="autoSettings" aria-selected="true" data-i18n="smoke">煙</button>
   <button id="trailTab" class="modeTab" type="button" role="tab" aria-controls="trailSettings" aria-selected="false" tabindex="-1" data-i18n="trail">残像</button>
@@ -118,6 +115,10 @@
   <button id="chaseTab" class="modeTab" type="button" role="tab" aria-controls="chaseSettings" aria-selected="false" tabindex="-1" data-i18n="chase">追走</button>
   <button id="shiftTab" class="modeTab" type="button" role="tab" aria-controls="shiftSettings" aria-selected="false" tabindex="-1">3D</button>
 </div>
+<details id="effectDetails" class="toolDetails">
+<summary><span data-i18n="adjustEffect">細かく調整</span> <span id="activeEffect" class="effectValue" data-i18n="whiteSmoke">白煙</span></summary>
+<div class="toolContents">
+<input id="rate" type="hidden" value="30">
 <div id="shiftSettings" class="modeSettings hidden" role="tabpanel" aria-labelledby="shiftTab">
   <strong id="shiftCarLabel" data-i18n="replayCarType">車のタイプ</strong>
   <fieldset id="shiftCars" aria-labelledby="shiftCarLabel"></fieldset>
@@ -149,6 +150,10 @@
 </div>
 </details>
 </div>
+<button id="analyze" class="primary" type="button" aria-labelledby="analyzeLabel" aria-describedby="analyzeEffect" disabled>
+  <span id="analyzeLabel" data-i18n="create">走りを描く</span>
+  <span id="analyzeEffect" class="analyzeEffect" data-i18n="defaultEffect">白煙で作成</span>
+</button>
 </div>
 <details id="driveReplay" class="driveReplay toolDetails" hidden>
   <summary class="garageEntry">
@@ -187,10 +192,18 @@
       </g>
       <path fill="url(#bayFade)" d="M119 0h31v84h-31z"/>
     </svg>
-    <span class="garageLabel"><small>GARAGE</small><span data-i18n="replayTitle">ガレージで見る</span><span class="garageHint" data-i18n="pathGarageHint">3D の走りを、歩いて・乗って・撮る</span></span>
-    <svg class="garageArrow" aria-hidden="true" viewBox="0 0 28 24">
-      <path stroke="currentColor" fill="none" stroke-width="2" d="M1 12h24M16 3l9 9-9 9"/>
-    </svg>
+    <span class="garageLabel"><small>GARAGE</small><span data-i18n="garageLead">3D の走りを、ガレージで</span>
+      <span class="garagePoints">
+        <span><b data-i18n="garagePointWalk">歩いて</b><span data-i18n="garagePointWalkHint">コースの周りを歩いて眺める</span></span>
+        <span><b data-i18n="garagePointRide">乗って</b><span data-i18n="garagePointRideHint">運転席・追走車・ドローンから</span></span>
+        <span><b data-i18n="garagePointFilm">撮る</b><span data-i18n="garagePointFilmHint">カメラを選んで 3D の動画に</span></span>
+      </span>
+      <span class="garageEnter"><span data-i18n="garageStepIn">ガレージに入る</span>
+        <svg class="garageArrow" aria-hidden="true" viewBox="0 0 28 24">
+          <path stroke="currentColor" fill="none" stroke-width="2" d="M1 12h24M16 3l9 9-9 9"/>
+        </svg>
+      </span>
+    </span>
   </summary>
   <audio id="replayClock" preload="auto"></audio>
   <div class="driveReplayBody">

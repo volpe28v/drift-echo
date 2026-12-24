@@ -16,7 +16,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   const seatButtons = { onboard: driverSeat, road: roadSeat, wheel: wheelSeat, rear: rearSeat, tandem: tandemSeat };
   const headingModes = { before: original, points: corrected };
   let stage = { full: false, turned: false };
-  let loadCourse, course, context, frame, renderedAt, playLabel, background, floor, backdrop, car, smokeSettings, smoke;
+  let loadCourse, course, context, frame, renderedAt, playLabel, background, floor, backdrop, car, smokeSettings, smoke, roomSmokeSettings, roomSmoke;
   let sizeChosen = false;
   let readLivery, livery;
   let view = 'watch', seat = 'onboard', orbit, pointer, headingMode = 'points';
@@ -458,7 +458,8 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       // On the monitor the dial keeps clear of the screen's rim. A number is how far in.
       meter: target === context && onScreen() ? Math.min(canvas.width, canvas.height) * .06 : true,
       orbit: placed?.view ? undefined : placed ?? orbit, look: placed?.view ? null : look,
-      floor, backdrop, car, smoke, carScale: Number(carSize.value) / 100, lights: carLights.checked, chased: isChased(),
+      // A video keeps to its effect's own smoke. Only the garage's own picture has smoke whatever the effect.
+      floor, backdrop, car, smoke: smoke ?? (target === context ? roomSmoke : undefined), carScale: Number(carSize.value) / 100, lights: carLights.checked, chased: isChased(),
       parked: parkedNow(), flown: isFlying(),
     };
     const shownCar = bodyPaint ? { ...shownCourse, paint:bodyPaint } : shownCourse;
@@ -795,6 +796,9 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     if (smokeSettings && !smoke) {
       smoke = createReplaySmoke(course, smokeSettings);
     }
+    // The garage has smoke whichever effect the video is made with: what it shows is the drive, not the effect.
+    // Only what is drawn into a video keeps to the effect's own smoke.
+    if (!smoke && roomSmokeSettings && !roomSmoke) roomSmoke = createReplaySmoke(course, roomSmokeSettings);
   }
 
   panel.ontoggle = () => {
@@ -1137,7 +1141,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       stage = shown;
       fitCanvas();
     },
-    setCourse(load, sourceBackground, smokeEffect = null, loadLivery = null) {
+    setCourse(load, sourceBackground, smokeEffect = null, loadLivery = null, roomSmokeEffect = null) {
       cancelStart();
       stopDrawing();
       started = 0;
@@ -1145,8 +1149,9 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       floor?.dispose();
       car?.dispose();
       backdrop?.dispose?.();
-      floor = backdrop = car = smoke = undefined;
+      floor = backdrop = car = smoke = roomSmoke = undefined;
       smokeSettings = smokeEffect;
+      roomSmokeSettings = roomSmokeEffect;
       readLivery = loadLivery;
       livery = undefined;
       setUiText(realColorStatus, '');

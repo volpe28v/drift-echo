@@ -257,6 +257,19 @@ let workStage;
 let workProgressPosition = 0;
 const smokeTextures = new Map();
 
+// With the garage unlocked, the chosen car has two ways to go, and a switch shows one of them at a time. Without it
+// there is only the video, and no switch.
+let pathChoice = 'movie';
+function showPath() {
+  const both = !$('driveReplay').hidden, garagePath = both && pathChoice === 'garage';
+  $('pathSwitch').hidden = !both;
+  $('editorActions').classList.toggle('garagePath', garagePath);
+  $('pathMovieTab').setAttribute?.('aria-selected', String(!garagePath));
+  $('pathGarageTab').setAttribute?.('aria-selected', String(garagePath));
+}
+$('pathMovieTab').onclick = () => { pathChoice = 'movie'; showPath(); };
+$('pathGarageTab').onclick = () => { pathChoice = 'garage'; showPath(); };
+
 function isAutoSelected() {
   return $('visualMode').value === 'auto';
 }
@@ -922,8 +935,9 @@ function ready() {
   $('analyze').hidden = !canSelectCar() || !selectedCar;
   // The garage is entered from the car that was chosen, as the other thing to do with it.
   $('driveReplay').hidden = !replayUnlocked || $('analyze').hidden;
+  showPath();
   // The effect belongs to the video that is made of the car, so it waits for the car as the button does.
-  $('effectDetails').hidden = !selectedCar;
+  $('effectOptions').hidden = $('effectDetails').hidden = !selectedCar;
   $('shiftTab').disabled = $('shiftCars').disabled = $('shiftSize').disabled = $('shiftCamera').disabled = isExporting();
   garage.syncCarTabs();
   setUiText($('analyzeLabel'), $('visualMode').value === 'shift' ? 'shiftMake' : outputUrl ? 'remake' : 'create');
@@ -1506,7 +1520,11 @@ for (const [index, key] of visualModes.entries()) {
     selectVisualMode(key);
   };
   const tab = $(key + 'Tab');
-  tab.onclick = () => selectVisualMode(key);
+  tab.onclick = () => {
+    // The 3D effect starts from a choice of car, which is among its settings.
+    if (key === 'shift') $('effectDetails').open = true;
+    selectVisualMode(key);
+  };
   tab.onkeydown = event => {
     let target;
     if (event.key === 'Home') target = visualModes[0];
@@ -1628,8 +1646,12 @@ function resetOutput() {
 }
 
 function replaySmokeSettings() {
-  return isAutoSelected()
-    ? { amount: smokeAmount, startAngle: smokeStartAngle, dust: smokeColor.value === 'dust' } : null;
+  return isAutoSelected() ? garageSmokeSettings() : null;
+}
+
+// The smoke of the garage, which does not wait for the smoke effect to be the one chosen.
+function garageSmokeSettings() {
+  return { amount: smokeAmount, startAngle: smokeStartAngle, dust: smokeColor.value === 'dust' };
 }
 
 function showOutputPreview() {
@@ -1687,7 +1709,7 @@ function configureReplay(direct, clock = !direct) {
         replayClock.src = replayClockUrl = URL.createObjectURL(original);
         replayReady = { file: original, car, tilt: groundTiltKey() };
       }
-      driveReplayViewer.setCourse(loadCourse, background, replaySmokeSettings(), loadLivery);
+      driveReplayViewer.setCourse(loadCourse, background, replaySmokeSettings(), loadLivery, garageSmokeSettings());
     }
   }
   return loadCourse;
@@ -1949,7 +1971,22 @@ function createDriveTracker(interval, { analysisOnly = false, measureImageRotati
 
 const workStages = { prepare: 'workStagePrepare', draw: 'workStageDraw' };
 
+// A video that is being made is given up from here: every step of the work reports how far it is, and the report
+// is where it learns that it was stopped.
+let makeStopped = false;
+function leaveIfStopped() {
+  if (!makeStopped) return;
+  throw Object.assign(new Error('The video was stopped'), { stopped: true });
+}
+$('stopMake').onclick = () => {
+  if (!isExporting() || makeStopped) return;
+  makeStopped = true;
+  $('stopMake').disabled = true;
+  setUiText($('stopMake'), 'stoppingMake');
+};
+
 function showWorkProgress(message, value = null, stage = 'prepare', from = 0, to = 100) {
+  leaveIfStopped();
   // On the way into the garage its door shows the preparation, with nothing about drawing a video.
   if (!$('garageLoading').hidden && stage === 'prepare') {
     const door = $('garageLoadingBar');
@@ -2461,6 +2498,7 @@ async function analyzeAndExport(originalFile) {
   try {
     if (await exportFrameByFrame(originalFile)) return;
   } catch (error) {
+    if (error?.stopped) throw error;
     console.warn('Frame export failed, falling back to real-time recording:', error);
     workTiming.notes.failed = String(error?.message ?? error).slice(0, 80);
     preparedMp4 = null;
@@ -3143,22 +3181,30 @@ async function readDriveForReplay(file) {
 
 // The garage's own way in: the preparation of a video, and then the drive, without making the video.
 // Tells whether there is a drive to show.
+// How long the walk through the door takes, which the page's style animates.
+const garageEnterTime = 1300;
 async function prepareGarage() {
   const file = activeEdit?.file ?? $('file').files[0];
-  if (replayReady && replayReady.file === file && replayReady.car === selectedCar && replayReady.tilt === groundTiltKey()) return true;
-  const door = $('garageLoading');
+  // The garage is always entered through its door, also when the drive was read before and nothing is waited for.
+  const prepared = Boolean(replayReady && replayReady.file === file && replayReady.car === selectedCar &&
+    replayReady.tilt === groundTiltKey());
+  const door = $('garageLoading'), wait = time => new Promise(resolve => setTimeout(resolve, time));
   $('garageLoadingBar').value = 0;
+  $('garageLoadingBar').hidden = prepared;
+  door.classList.remove('entering', 'opening');
   door.style.setProperty('--open', 0);
-  setUiText($('garageLoadingStep'), 'preparingVideo');
+  setUiText($('garageLoadingStep'), prepared ? '' : 'preparingVideo');
   door.hidden = false;
   let ready = false;
   try {
-    ready = await makeFromVideo(true) === true;
+    if (prepared) await wait(450);
+    ready = prepared || await makeFromVideo(true) === true;
     if (ready) {
-      // The shutter finishes rising, and the way in is through the light behind it.
+      // The shutter rises the rest of the way, and the way in is through the light behind it.
       $('garageLoadingBar').value = 100;
+      door.classList.add('opening');
       door.style.setProperty('--open', 1);
-      await new Promise(resolve => setTimeout(resolve, 380));
+      await wait(760);
     }
     return ready;
   } finally {
@@ -3166,8 +3212,8 @@ async function prepareGarage() {
       door.classList.add('entering');
       setTimeout(() => {
         door.hidden = true;
-        door.classList.remove('entering');
-      }, 700);
+        door.classList.remove('entering', 'opening');
+      }, garageEnterTime);
     } else door.hidden = true;
   }
 }
@@ -3208,9 +3254,12 @@ async function makeFromVideo(garageOnly = false) {
   driveTrack = null;
   workStage = undefined;
   workspacePhase = 'exporting';
+  makeStopped = false;
+  $('stopMake').disabled = false;
+  setUiText($('stopMake'), 'stopMake');
   ready();
   clearPendingVideoFrames();
-  let finishedPhase = 'ready';
+  let finishedPhase = 'ready', stopped = false;
   try {
     state('');
     showWorkProgress('preparingVideo');
@@ -3242,17 +3291,26 @@ async function makeFromVideo(garageOnly = false) {
       await analyzeAndExport(originalFile);
     }
     workTiming.show();
+    // A step that went on without its sound, or was nearly done, is stopped all the same.
+    leaveIfStopped();
     if (preparedMp4) {
       finishedPhase = 'complete';
       rememberFinishedEdit(originalFile);
     }
   } catch (error) {
-    console.error(error);
+    stopped = makeStopped;
+    if (!stopped) console.error(error);
     resetOutput();
+    if (stopped) {
+      state('makeStopped');
+      setUiText($('progress'), '');
+    } else {
     finishedPhase = 'failed';
     state(garageOnly || $('visualMode').value === 'shift' ? error.shiftReason ?? 'replayShiftFailed' : 'exportFailed');
     setUiText($('progress'), '');
+    }
   } finally {
+    makeStopped = false;
     $('analysisProgress').hidden = true;
     $('drawingEffect').hidden = true;
     releaseCanvas(preparationPreview);
@@ -3281,7 +3339,7 @@ async function makeFromVideo(garageOnly = false) {
     ready();
     draw();
   }
-  return finishedPhase !== 'failed';
+  return finishedPhase !== 'failed' && !stopped;
 }
 connectLanguageControl($('uiLanguage'));
 })();

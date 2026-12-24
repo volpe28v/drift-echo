@@ -299,14 +299,24 @@ test('the tour is one take through the chase, the side, the front and the view f
   assert.ok(furthest < .35, String(furthest));
 });
 
-test('the 3D part is shared evenly among the cameras: the middle third between the footage, the whole drive alone', () => {
+test('the 3D part is shared evenly among the cameras: the middle between the footage, the whole drive alone', () => {
   const lap = { ...course, points: [{ t: 0, x: 0, z: 0 }, { t: 100, x: 1, z: 0 }], duration: 100 };
   const shots = (count, footage) => [10, 34, 49, 51, 66, 90].map(time => api.replayShiftShot(lap, time, count, footage));
   assert.deepEqual(shots(1, true), [-1, 0, 0, 0, 0, -1]);
   assert.deepEqual(shots(2, true), [-1, 0, 0, 1, 1, -1]);
   assert.deepEqual(shots(3, true), [-1, 0, 1, 1, 2, -1]);
   assert.deepEqual(shots(2, false), [0, 0, 0, 1, 1, 1]);
-  assert.ok(Math.abs(api.replayShiftShotTime(lap, 1, 2, true) - 58.5) < 1e-9);
+  // A long drive turns to 3D as soon as one of 40 seconds does, and back as late: the car is in 3D from about five
+  // seconds in until about five from the end, and the cameras share all that lies between.
+  assert.ok(Math.abs(api.replayShiftShotTime(lap, 1, 2, true) - 68.4) < 1e-9);
+  assert.deepEqual([3, 7, 93, 97].map(time => api.replayShiftAt(lap, time).mix), [0, 1, 1, 0]);
+  assert.deepEqual([13, 14, 86, 87].map(time => api.replayShiftShot(lap, time, 1, true)), [-1, 0, 0, -1]);
+  for (let time = 0; time <= 100; time += .25) {
+    const shift = api.replayShiftAt(lap, time);
+    if (shift.lift > 0) assert.equal(shift.mix, 1);
+    if (shift.lift < 1) assert.equal(api.replayShiftShot(lap, time, 3, true), -1);
+  }
+  assert.ok(Math.abs(api.replayShiftAt(lap, 50).orbit - .5) < 1e-9);
   assert.equal(api.replayShiftShotTime(lap, 1, 4, false), 37.5);
   // Alone, the 3D is there from the first frame and the lens circles once over the drive.
   assert.deepEqual({ ...api.replaySolidAt(lap, 25) }, { mix: 1, lift: 1, orbit: .25 });

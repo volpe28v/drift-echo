@@ -5,17 +5,26 @@ const replayShiftSeats = {
   rear: 'shiftRear',
 };
 
+// The footage gives way to the 3D car, and comes back, as a share of the drive: up to this many seconds of it. A longer
+// drive keeps to the clock of one this long, so that the car turns to 3D about five seconds in, and not after a tenth
+// of however long the video is. What a longer drive gains goes to the 3D part.
+const replayShiftPace = 40;
+function replayShiftClock(course) {
+  const start = Math.max(0, course.points[0].t), end = Math.min(course.duration, course.points.at(-1).t);
+  const span = Math.max(.001, end - start);
+  return { start, end, span, pace: Math.min(span, replayShiftPace) };
+}
+
 // Keep the lens still through both dissolves. Move only after the real car is gone.
 function replayShiftAt(course, time) {
-  const start = Math.max(0, course.points[0].t), end = Math.min(course.duration, course.points.at(-1).t);
-  const progress = (time - start) / Math.max(.001, end - start);
-  const edge = Math.min(progress, 1 - progress);
+  const { start, end, span, pace } = replayShiftClock(course);
+  const edge = Math.min(time - start, end - time) / pace;
   const ease = value => {
     const t = Math.max(0, Math.min(1, value));
     return t * t * (3 - 2 * t);
   };
   return { mix: ease((edge - .09) / .065), lift: ease((edge - .17) / .16),
-    orbit: ease((progress - .27) / .46) };
+    orbit: ease((time - start - .27 * pace) / (span - .54 * pace)) };
 }
 
 // The views of the one take, in the order the lens passes through them. `turn` is how far round from straight behind the
@@ -37,8 +46,8 @@ const shiftTourViews = [
 // it is cut into and out of, so it runs from its first view to its last over the shot's `start` and `span`; `solid`
 // says the movie has no footage.
 function planShiftTour(course, slides = [], shot = null) {
-  const first = Math.max(0, course.points[0].t), whole = Math.min(course.duration, course.points.at(-1).t) - first;
-  const start = shot?.start ?? first + whole * .3, span = shot?.span ?? whole * .4, rate = 30;
+  const { start: first, span: whole, pace } = replayShiftClock(course);
+  const start = shot?.start ?? first + pace * .3, span = shot?.span ?? whole - pace * .6, rate = 30;
   const kept = shiftTourViews.filter(view => view.first < Math.max(1, Math.floor(span / 3.5)));
   const step = span / (shot ? Math.max(1, kept.length - 1) : kept.length + 1);
   let deepest = 0, at = start + span / 2;
@@ -158,23 +167,24 @@ function replayShiftCamera(course, time, width, height, shift, size) {
   return { ...view, camera };
 }
 
-// The 3D part is divided evenly among as many shots as there are cameras. Between the footage it is the middle third,
-// because the approach and the return always use the original calibrated camera. Without footage it is the whole drive.
+// The 3D part is divided evenly among as many shots as there are cameras. Between the footage it is the middle of the
+// drive, a third of a short one, because the approach and the return always use the original calibrated camera.
+// Without footage it is the whole drive.
+function replayShiftShots(course, footage) {
+  const { start, span, pace } = replayShiftClock(course);
+  return footage ? { from: start + pace * .33, part: span - pace * .66 } : { from: start, part: span };
+}
+
 function replayShiftShot(course, time, count = 3, footage = true) {
-  const start = Math.max(0, course.points[0].t);
-  const span = Math.min(course.duration, course.points.at(-1).t) - start;
-  const [from, part] = footage ? [.33, .34] : [0, 1];
-  const progress = (time - start) / span;
-  if (!(progress >= from && progress <= from + part)) return -1;
-  return Math.min(count - 1, Math.floor((progress - from) * count / part));
+  const { from, part } = replayShiftShots(course, footage);
+  if (!(time >= from && time <= from + part)) return -1;
+  return Math.min(count - 1, Math.floor((time - from) * count / part));
 }
 
 // When a shot starts, and how long it is.
 function replayShiftShotSpan(course, index, count = 3, footage = true) {
-  const start = Math.max(0, course.points[0].t);
-  const span = Math.min(course.duration, course.points.at(-1).t) - start;
-  const [from, part] = footage ? [.33, .34] : [0, 1];
-  return { start: start + span * (from + index * part / count), span: span * part / count };
+  const { from, part } = replayShiftShots(course, footage);
+  return { start: from + index * part / count, span: part / count };
 }
 
 function replayShiftShotTime(course, index, count = 3, footage = true) {

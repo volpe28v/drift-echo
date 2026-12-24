@@ -139,34 +139,38 @@ body {
 .uploadActions p { margin: 0; text-align: center; }
 .uploadActions #uploadPrivacy { font-size: 12px; }
 .editorOptions, .saveActions { margin-top: 10px; }
-/* With the garage unlocked, the chosen car has two ways to go, shown as equals: a video with its effect, or the garage.
-   The effect has no part in the garage, so it stays inside the video's card. */
-.pathTitle { display:none; }
-.garageHint { display:none; }
-#editorActions:has(#driveReplay:not([hidden])) .makeGroup {
-  padding: 12px 12px 2px; border: 1px solid var(--line); border-radius: 14px; background: #fffdf6;
+/* The effect is chosen first and the video made last, in the order they are done. */
+.editorOptions[hidden] { display: none; }
+.effectPick { margin: 0 2px; color: var(--ink); font-weight: 650; }
+.editorOptions .modeTabs { margin: 8px 0 2px; }
+.editorOptions + #analyze { margin-top: 12px; }
+/* With the garage unlocked, the chosen car has two ways to go. A switch shows one at a time, so each has the sheet to
+   itself: the video with its effect, or the garage. */
+.pathSwitch { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; margin-bottom: 16px; border-radius: 12px; background: #e6dfcf; }
+.pathSwitch[hidden] { display: none; }
+.pathSwitch button {
+  min-height: 48px; padding: 0 8px; border: 0; border-radius: 9px; background: transparent; color: var(--ink);
+  font: 600 15px/1.3 system-ui, sans-serif; box-shadow: none;
 }
-#editorActions:has(#driveReplay:not([hidden])) .makeGroup .toolDetails { border-bottom: 0; }
-#editorActions:has(#driveReplay:not([hidden])) .pathTitle {
-  display:grid; grid-template-columns:auto 1fr; align-items:baseline; column-gap:10px; margin:0 2px 10px; color:var(--ink);
+.pathSwitch button[aria-selected="true"] { background: #fffdf6; font-weight: 800; box-shadow: 0 1px 3px #30251f33; }
+.pathSwitch #pathGarageTab[aria-selected="true"] { background: #101419; color: #ffb35c; }
+#editorActions.garagePath .makeGroup { display: none; }
+#editorActions:not(.garagePath) #driveReplay:not([open]) { display: none; }
+#driveReplay:not([open]) .garageEntry { display: flex; flex-direction: column; align-items: stretch; gap: 0; padding: 0; border-radius: 16px; }
+#driveReplay:not([open]) .garageDoor { max-width: none; height: clamp(120px, 34vw, 190px); }
+#driveReplay:not([open]) .garageLabel { gap: 10px; padding: 16px; }
+.garagePoints { display: grid; gap: 6px; color: #d7dade; font: 500 13px/1.5 system-ui, sans-serif; }
+.garagePoints > span { display: grid; grid-template-columns: 4.6em 1fr; gap: 8px; }
+.garagePoints b { color: #ffb35c; font-weight: 700; }
+.garageEnter {
+  display: flex; align-items: center; justify-content: center; gap: 12px; min-height: 56px; margin-top: 6px;
+  border-radius: 10px; background: #ffb35c; color: #101419; font: 800 16px/1.3 system-ui, sans-serif;
 }
-.pathTitle small { grid-column:1 / -1; color:var(--stamp); font:700 11px/1.6 monospace; letter-spacing:.16em; }
-.pathTitle strong { font:800 clamp(16px,4.6vw,21px)/1.3 system-ui,sans-serif; }
-.pathTitle span { color:var(--soft-ink); font-size:12px; }
-#editorActions:has(#driveReplay:not([hidden])) #driveReplay:not([open]) { margin-top: 12px; }
-#driveReplay .garageEntry { border-radius:14px; }
-#driveReplay .garageHint { display:block; color:#c9cdd1; font:500 12px/1.4 system-ui,sans-serif; }
+.garageEnter .garageArrow { color: inherit; }
 @media (min-width: 760px) {
-  #editorActions:not([hidden]):has(#driveReplay:not([hidden]):not([open])) {
-    display:grid; grid-template-columns:1fr 1fr; gap:14px; align-items:stretch;
-  }
-  #editorActions:has(#driveReplay:not([hidden])) #driveReplay:not([open]) { margin-top:0; display:grid; }
-  #driveReplay:not([open]) .garageEntry {
-    grid-template-columns:1fr auto; grid-template-rows:minmax(96px,1fr) auto; justify-content:stretch; gap:0 12px;
-    padding:0 18px 0 0; height:100%;
-  }
-  #driveReplay:not([open]) .garageDoor { grid-column:1 / -1; max-width:none; height:100%; min-height:96px; }
-  #driveReplay:not([open]) .garageLabel { padding:12px 0 14px 16px; }
+  #driveReplay:not([open]) .garageEntry { flex-direction: row; }
+  #driveReplay:not([open]) .garageDoor { flex: 0 0 44%; width: 44%; height: auto; min-height: 230px; }
+  #driveReplay:not([open]) .garageLabel { flex: 1; align-content: center; padding: 22px 24px; }
 }
 #analyze {
   width: 100%;
@@ -359,10 +363,13 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 .analysisProgressLabel {
   display: flex;
   justify-content: space-between;
+  align-items: center;
   gap: 8px;
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
+.analysisProgressLabel label { margin-right: auto; }
+.stopMake { min-height: 36px; padding: 0 14px; margin-left: 6px; border-radius: 99px; font-size: 13px; font-weight: 700; }
 .workProgressTrack {
   position: relative;
   margin-top: 5px;
@@ -687,7 +694,7 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 }
 .workTiming{margin:8px 0;padding:8px;font:12px/1.5 ui-monospace,monospace;white-space:pre-wrap;word-break:break-word;color:#e8e4da;background:#fff1;border-radius:6px}
 
-#driveReplay { margin: 8px 0 0; padding: 0; border: 0; }
+#driveReplay { margin: 0; padding: 0; border: 0; }
 #driveReplay .garageEntry {
   display: grid;
   grid-template-columns: minmax(0, 164px) auto 24px;
@@ -766,9 +773,25 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 .garageLoading progress::-webkit-progress-value { background:#ffc274; transition:width .3s; }
 .garageLoading progress::-moz-progress-bar { background:#ffc274; }
 
-.garageLoading.entering { pointer-events:none; transform-origin:50% 44%; animation:garageEnter .7s ease-in forwards; }
-@keyframes garageEnter { 55% { opacity:1; } to { opacity:0; transform:scale(3.2); } }
-@media (prefers-reduced-motion: reduce) { .garageLoading.entering { animation:none; opacity:0; } }
+/* Going in: the shutter rises the rest of the way, then the door comes closer until its light fills the screen, and
+   the garage is there when the light fades. */
+.garageLoading.opening .garageGate i { transition:transform .7s cubic-bezier(.3,0,.2,1); }
+.garageLoading.opening .garageGate { box-shadow:0 26px 60px -10px #ffb65ccc; transition:box-shadow .7s; }
+.garageLoading progress[hidden] { display:block; visibility:hidden; }
+.garageLoading.entering { pointer-events:none; animation:garageEnter 1.3s ease-in forwards; }
+.garageLoading.entering > :not(.garageGate) { opacity:0; transition:opacity .2s; }
+.garageLoading.entering .garageGate { transform-origin:50% 78%; animation:garageWalkIn 1.3s cubic-bezier(.55,0,.85,.45) forwards; }
+.garageLoading.entering::after {
+  content:""; position:absolute; inset:0; background:radial-gradient(ellipse at 50% 55%,#fff3dc 0%,#ffcf8f 45%,#ffb65c 100%);
+  opacity:0; animation:garageLight 1.3s ease-in forwards;
+}
+@keyframes garageWalkIn { to { transform:scale(14); } }
+@keyframes garageLight { 45% { opacity:0; } 78% { opacity:1; } to { opacity:1; } }
+@keyframes garageEnter { 78% { opacity:1; } to { opacity:0; } }
+@media (prefers-reduced-motion: reduce) {
+  .garageLoading.entering, .garageLoading.entering .garageGate, .garageLoading.entering::after { animation:none; }
+  .garageLoading.entering { opacity:0; transition:opacity .3s; }
+}
 
 /* Nothing of the page that makes videos stays around the garage. */
 body:has(#driveReplay[open]) :is(.masthead, .localNote, .releaseHistory) { display:none; }
@@ -1006,6 +1029,7 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
   <div class="analysisProgressLabel">
     <label id="workProgressLabel" for="analysisProgressBar" aria-live="polite"></label>
     <span id="analysisProgressPercent" aria-hidden="true">0%</span>
+    <button id="stopMake" type="button" class="stopMake" data-i18n="stopMake">中断</button>
   </div>
   <div class="workProgressTrack">
     <progress id="analysisProgressBar" max="200" value="0"></progress>
@@ -1055,17 +1079,13 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
 </div>
 <div id="progress" class="status" role="status"></div>
 <div id="editorActions" hidden>
+<div id="pathSwitch" class="pathSwitch" role="tablist" aria-label="走りの楽しみ方" data-i18n-aria-label="pathChoice" hidden>
+  <button id="pathMovieTab" type="button" role="tab" aria-selected="true" data-i18n="pathMovie">動画にする</button>
+  <button id="pathGarageTab" type="button" role="tab" aria-selected="false" data-i18n="replayTitle">ガレージで見る</button>
+</div>
 <div class="makeGroup">
-<p class="pathTitle"><small>MOVIE</small><strong data-i18n="pathMovie">動画にする</strong><span data-i18n="pathMovieHint">演出を付けて、保存できる動画に</span></p>
-<button id="analyze" class="primary" type="button" aria-labelledby="analyzeLabel" aria-describedby="analyzeEffect" disabled>
-  <span id="analyzeLabel" data-i18n="create">走りを描く</span>
-  <span id="analyzeEffect" class="analyzeEffect" data-i18n="defaultEffect">白煙で作成</span>
-</button>
-<div class="editorOptions">
-<details id="effectDetails" class="toolDetails">
-<summary><span data-i18n="changeEffect">演出を変える</span> <span id="activeEffect" class="effectValue" data-i18n="whiteSmoke">白煙</span></summary>
-<div class="toolContents">
-<input id="rate" type="hidden" value="30">
+<div id="effectOptions" class="editorOptions">
+<p class="effectPick" data-i18n="pickEffect">演出を選ぶ</p>
 <div class="modeTabs" role="tablist" aria-label="表示モード" data-i18n-aria-label="effectModes">
   <button id="autoTab" class="modeTab" type="button" role="tab" aria-controls="autoSettings" aria-selected="true" data-i18n="smoke">煙</button>
   <button id="trailTab" class="modeTab" type="button" role="tab" aria-controls="trailSettings" aria-selected="false" tabindex="-1" data-i18n="trail">残像</button>
@@ -1073,6 +1093,10 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
   <button id="chaseTab" class="modeTab" type="button" role="tab" aria-controls="chaseSettings" aria-selected="false" tabindex="-1" data-i18n="chase">追走</button>
   <button id="shiftTab" class="modeTab" type="button" role="tab" aria-controls="shiftSettings" aria-selected="false" tabindex="-1">3D</button>
 </div>
+<details id="effectDetails" class="toolDetails">
+<summary><span data-i18n="adjustEffect">細かく調整</span> <span id="activeEffect" class="effectValue" data-i18n="whiteSmoke">白煙</span></summary>
+<div class="toolContents">
+<input id="rate" type="hidden" value="30">
 <div id="shiftSettings" class="modeSettings hidden" role="tabpanel" aria-labelledby="shiftTab">
   <strong id="shiftCarLabel" data-i18n="replayCarType">車のタイプ</strong>
   <fieldset id="shiftCars" aria-labelledby="shiftCarLabel"></fieldset>
@@ -1104,6 +1128,10 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
 </div>
 </details>
 </div>
+<button id="analyze" class="primary" type="button" aria-labelledby="analyzeLabel" aria-describedby="analyzeEffect" disabled>
+  <span id="analyzeLabel" data-i18n="create">走りを描く</span>
+  <span id="analyzeEffect" class="analyzeEffect" data-i18n="defaultEffect">白煙で作成</span>
+</button>
 </div>
 <details id="driveReplay" class="driveReplay toolDetails" hidden>
   <summary class="garageEntry">
@@ -1142,10 +1170,18 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
       </g>
       <path fill="url(#bayFade)" d="M119 0h31v84h-31z"/>
     </svg>
-    <span class="garageLabel"><small>GARAGE</small><span data-i18n="replayTitle">ガレージで見る</span><span class="garageHint" data-i18n="pathGarageHint">3D の走りを、歩いて・乗って・撮る</span></span>
-    <svg class="garageArrow" aria-hidden="true" viewBox="0 0 28 24">
-      <path stroke="currentColor" fill="none" stroke-width="2" d="M1 12h24M16 3l9 9-9 9"/>
-    </svg>
+    <span class="garageLabel"><small>GARAGE</small><span data-i18n="garageLead">3D の走りを、ガレージで</span>
+      <span class="garagePoints">
+        <span><b data-i18n="garagePointWalk">歩いて</b><span data-i18n="garagePointWalkHint">コースの周りを歩いて眺める</span></span>
+        <span><b data-i18n="garagePointRide">乗って</b><span data-i18n="garagePointRideHint">運転席・追走車・ドローンから</span></span>
+        <span><b data-i18n="garagePointFilm">撮る</b><span data-i18n="garagePointFilmHint">カメラを選んで 3D の動画に</span></span>
+      </span>
+      <span class="garageEnter"><span data-i18n="garageStepIn">ガレージに入る</span>
+        <svg class="garageArrow" aria-hidden="true" viewBox="0 0 28 24">
+          <path stroke="currentColor" fill="none" stroke-width="2" d="M1 12h24M16 3l9 9-9 9"/>
+        </svg>
+      </span>
+    </span>
   </summary>
   <audio id="replayClock" preload="auto"></audio>
   <div class="driveReplayBody">
@@ -1595,7 +1631,8 @@ const uiStrings = {
   dust: ["砂ぼこり", "Dust"],
   createWith: ["{0}で作成", "Create with {0}"],
   defaultEffect: ["白煙で作成", "Create with white smoke"],
-  changeEffect: ["演出を変える", "Change effect"],
+  pickEffect: ["演出を選ぶ", "Choose an effect"],
+  adjustEffect: ["細かく調整", "Fine-tune"],
   effectModes: ["表示モード", "Effects"],
   trailLength: ["残像の長さ", "Trail length"],
   trailDensity: ["残像の密度", "Trail density"],
@@ -1649,8 +1686,15 @@ const uiStrings = {
   save: ["動画を保存", "Save video"],
   replayTitle: ["ガレージで見る", "Watch in the garage"],
   pathMovie: ["動画にする", "Make a video"],
-  pathMovieHint: ["演出を付けて、保存できる動画に", "With effects, ready to save"],
-  pathGarageHint: ["3D の走りを、歩いて・乗って・撮る", "Walk around, ride and film the drive in 3D"],
+  pathChoice: ["走りの楽しみ方", "What to do with the drive"],
+  garageLead: ["3D の走りを、ガレージで", "The drive in 3D, in the garage"],
+  garagePointWalk: ["歩いて", "Walk"],
+  garagePointWalkHint: ["コースの周りを歩いて眺める", "Stroll around the course"],
+  garagePointRide: ["乗って", "Ride"],
+  garagePointRideHint: ["運転席・追走車・ドローンから", "From the driver's seat, a chasing car or a drone"],
+  garagePointFilm: ["撮る", "Film"],
+  garagePointFilmHint: ["カメラを選んで 3D の動画に", "Pick cameras for a 3D video"],
+  garageStepIn: ["ガレージに入る", "Enter the garage"],
   garageChoose: ["車を選ぶ", "Choose your car"],
   garagePitDone: ["走行に戻る", "Back to the drive"],
   garageStart: ["走行スタート", "Start drive"],
@@ -1861,6 +1905,9 @@ const uiStrings = {
   preparingBackground: ["背景を準備中", "Preparing background"],
   checkingEarlierFrames: ["選んだコマより前の車体を確認中", "Tracking the car before the selected frame"],
   preparingVideo: ["動画を準備中…", "Preparing video…"],
+  stopMake: ["中断", "Stop"],
+  stoppingMake: ["中断中…", "Stopping…"],
+  makeStopped: ["作成を中断しました。設定を変えて、もう一度作れます。", "Stopped. Change the settings and make it again."],
   exportFailed: ["書き出しに失敗しました。もう一度お試しください。", "Export failed. Please try again."],
   angleScale: ["−{0}°〜+{0}°", "−{0}° to +{0}°"],
   angleReading: ["{0}　角度 {1}", "{0} · Angle {1}"],
@@ -10493,17 +10540,26 @@ const replayShiftSeats = {
   rear: 'shiftRear',
 };
 
+// The footage gives way to the 3D car, and comes back, as a share of the drive: up to this many seconds of it. A longer
+// drive keeps to the clock of one this long, so that the car turns to 3D about five seconds in, and not after a tenth
+// of however long the video is. What a longer drive gains goes to the 3D part.
+const replayShiftPace = 40;
+function replayShiftClock(course) {
+  const start = Math.max(0, course.points[0].t), end = Math.min(course.duration, course.points.at(-1).t);
+  const span = Math.max(.001, end - start);
+  return { start, end, span, pace: Math.min(span, replayShiftPace) };
+}
+
 // Keep the lens still through both dissolves. Move only after the real car is gone.
 function replayShiftAt(course, time) {
-  const start = Math.max(0, course.points[0].t), end = Math.min(course.duration, course.points.at(-1).t);
-  const progress = (time - start) / Math.max(.001, end - start);
-  const edge = Math.min(progress, 1 - progress);
+  const { start, end, span, pace } = replayShiftClock(course);
+  const edge = Math.min(time - start, end - time) / pace;
   const ease = value => {
     const t = Math.max(0, Math.min(1, value));
     return t * t * (3 - 2 * t);
   };
   return { mix: ease((edge - .09) / .065), lift: ease((edge - .17) / .16),
-    orbit: ease((progress - .27) / .46) };
+    orbit: ease((time - start - .27 * pace) / (span - .54 * pace)) };
 }
 
 // The views of the one take, in the order the lens passes through them. `turn` is how far round from straight behind the
@@ -10525,8 +10581,8 @@ const shiftTourViews = [
 // it is cut into and out of, so it runs from its first view to its last over the shot's `start` and `span`; `solid`
 // says the movie has no footage.
 function planShiftTour(course, slides = [], shot = null) {
-  const first = Math.max(0, course.points[0].t), whole = Math.min(course.duration, course.points.at(-1).t) - first;
-  const start = shot?.start ?? first + whole * .3, span = shot?.span ?? whole * .4, rate = 30;
+  const { start: first, span: whole, pace } = replayShiftClock(course);
+  const start = shot?.start ?? first + pace * .3, span = shot?.span ?? whole - pace * .6, rate = 30;
   const kept = shiftTourViews.filter(view => view.first < Math.max(1, Math.floor(span / 3.5)));
   const step = span / (shot ? Math.max(1, kept.length - 1) : kept.length + 1);
   let deepest = 0, at = start + span / 2;
@@ -10646,23 +10702,24 @@ function replayShiftCamera(course, time, width, height, shift, size) {
   return { ...view, camera };
 }
 
-// The 3D part is divided evenly among as many shots as there are cameras. Between the footage it is the middle third,
-// because the approach and the return always use the original calibrated camera. Without footage it is the whole drive.
+// The 3D part is divided evenly among as many shots as there are cameras. Between the footage it is the middle of the
+// drive, a third of a short one, because the approach and the return always use the original calibrated camera.
+// Without footage it is the whole drive.
+function replayShiftShots(course, footage) {
+  const { start, span, pace } = replayShiftClock(course);
+  return footage ? { from: start + pace * .33, part: span - pace * .66 } : { from: start, part: span };
+}
+
 function replayShiftShot(course, time, count = 3, footage = true) {
-  const start = Math.max(0, course.points[0].t);
-  const span = Math.min(course.duration, course.points.at(-1).t) - start;
-  const [from, part] = footage ? [.33, .34] : [0, 1];
-  const progress = (time - start) / span;
-  if (!(progress >= from && progress <= from + part)) return -1;
-  return Math.min(count - 1, Math.floor((progress - from) * count / part));
+  const { from, part } = replayShiftShots(course, footage);
+  if (!(time >= from && time <= from + part)) return -1;
+  return Math.min(count - 1, Math.floor((time - from) * count / part));
 }
 
 // When a shot starts, and how long it is.
 function replayShiftShotSpan(course, index, count = 3, footage = true) {
-  const start = Math.max(0, course.points[0].t);
-  const span = Math.min(course.duration, course.points.at(-1).t) - start;
-  const [from, part] = footage ? [.33, .34] : [0, 1];
-  return { start: start + span * (from + index * part / count), span: span * part / count };
+  const { from, part } = replayShiftShots(course, footage);
+  return { start: from + index * part / count, span: part / count };
 }
 
 function replayShiftShotTime(course, index, count = 3, footage = true) {
@@ -11611,7 +11668,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   const seatButtons = { onboard: driverSeat, road: roadSeat, wheel: wheelSeat, rear: rearSeat, tandem: tandemSeat };
   const headingModes = { before: original, points: corrected };
   let stage = { full: false, turned: false };
-  let loadCourse, course, context, frame, renderedAt, playLabel, background, floor, backdrop, car, smokeSettings, smoke;
+  let loadCourse, course, context, frame, renderedAt, playLabel, background, floor, backdrop, car, smokeSettings, smoke, roomSmokeSettings, roomSmoke;
   let sizeChosen = false;
   let readLivery, livery;
   let view = 'watch', seat = 'onboard', orbit, pointer, headingMode = 'points';
@@ -12053,7 +12110,8 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       // On the monitor the dial keeps clear of the screen's rim. A number is how far in.
       meter: target === context && onScreen() ? Math.min(canvas.width, canvas.height) * .06 : true,
       orbit: placed?.view ? undefined : placed ?? orbit, look: placed?.view ? null : look,
-      floor, backdrop, car, smoke, carScale: Number(carSize.value) / 100, lights: carLights.checked, chased: isChased(),
+      // A video keeps to its effect's own smoke. Only the garage's own picture has smoke whatever the effect.
+      floor, backdrop, car, smoke: smoke ?? (target === context ? roomSmoke : undefined), carScale: Number(carSize.value) / 100, lights: carLights.checked, chased: isChased(),
       parked: parkedNow(), flown: isFlying(),
     };
     const shownCar = bodyPaint ? { ...shownCourse, paint:bodyPaint } : shownCourse;
@@ -12390,6 +12448,9 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     if (smokeSettings && !smoke) {
       smoke = createReplaySmoke(course, smokeSettings);
     }
+    // The garage has smoke whichever effect the video is made with: what it shows is the drive, not the effect.
+    // Only what is drawn into a video keeps to the effect's own smoke.
+    if (!smoke && roomSmokeSettings && !roomSmoke) roomSmoke = createReplaySmoke(course, roomSmokeSettings);
   }
 
   panel.ontoggle = () => {
@@ -12732,7 +12793,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       stage = shown;
       fitCanvas();
     },
-    setCourse(load, sourceBackground, smokeEffect = null, loadLivery = null) {
+    setCourse(load, sourceBackground, smokeEffect = null, loadLivery = null, roomSmokeEffect = null) {
       cancelStart();
       stopDrawing();
       started = 0;
@@ -12740,8 +12801,9 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       floor?.dispose();
       car?.dispose();
       backdrop?.dispose?.();
-      floor = backdrop = car = smoke = undefined;
+      floor = backdrop = car = smoke = roomSmoke = undefined;
       smokeSettings = smokeEffect;
+      roomSmokeSettings = roomSmokeEffect;
       readLivery = loadLivery;
       livery = undefined;
       setUiText(realColorStatus, '');
@@ -14127,6 +14189,19 @@ let workStage;
 let workProgressPosition = 0;
 const smokeTextures = new Map();
 
+// With the garage unlocked, the chosen car has two ways to go, and a switch shows one of them at a time. Without it
+// there is only the video, and no switch.
+let pathChoice = 'movie';
+function showPath() {
+  const both = !$('driveReplay').hidden, garagePath = both && pathChoice === 'garage';
+  $('pathSwitch').hidden = !both;
+  $('editorActions').classList.toggle('garagePath', garagePath);
+  $('pathMovieTab').setAttribute?.('aria-selected', String(!garagePath));
+  $('pathGarageTab').setAttribute?.('aria-selected', String(garagePath));
+}
+$('pathMovieTab').onclick = () => { pathChoice = 'movie'; showPath(); };
+$('pathGarageTab').onclick = () => { pathChoice = 'garage'; showPath(); };
+
 function isAutoSelected() {
   return $('visualMode').value === 'auto';
 }
@@ -14792,8 +14867,9 @@ function ready() {
   $('analyze').hidden = !canSelectCar() || !selectedCar;
   // The garage is entered from the car that was chosen, as the other thing to do with it.
   $('driveReplay').hidden = !replayUnlocked || $('analyze').hidden;
+  showPath();
   // The effect belongs to the video that is made of the car, so it waits for the car as the button does.
-  $('effectDetails').hidden = !selectedCar;
+  $('effectOptions').hidden = $('effectDetails').hidden = !selectedCar;
   $('shiftTab').disabled = $('shiftCars').disabled = $('shiftSize').disabled = $('shiftCamera').disabled = isExporting();
   garage.syncCarTabs();
   setUiText($('analyzeLabel'), $('visualMode').value === 'shift' ? 'shiftMake' : outputUrl ? 'remake' : 'create');
@@ -15376,7 +15452,11 @@ for (const [index, key] of visualModes.entries()) {
     selectVisualMode(key);
   };
   const tab = $(key + 'Tab');
-  tab.onclick = () => selectVisualMode(key);
+  tab.onclick = () => {
+    // The 3D effect starts from a choice of car, which is among its settings.
+    if (key === 'shift') $('effectDetails').open = true;
+    selectVisualMode(key);
+  };
   tab.onkeydown = event => {
     let target;
     if (event.key === 'Home') target = visualModes[0];
@@ -15498,8 +15578,12 @@ function resetOutput() {
 }
 
 function replaySmokeSettings() {
-  return isAutoSelected()
-    ? { amount: smokeAmount, startAngle: smokeStartAngle, dust: smokeColor.value === 'dust' } : null;
+  return isAutoSelected() ? garageSmokeSettings() : null;
+}
+
+// The smoke of the garage, which does not wait for the smoke effect to be the one chosen.
+function garageSmokeSettings() {
+  return { amount: smokeAmount, startAngle: smokeStartAngle, dust: smokeColor.value === 'dust' };
 }
 
 function showOutputPreview() {
@@ -15557,7 +15641,7 @@ function configureReplay(direct, clock = !direct) {
         replayClock.src = replayClockUrl = URL.createObjectURL(original);
         replayReady = { file: original, car, tilt: groundTiltKey() };
       }
-      driveReplayViewer.setCourse(loadCourse, background, replaySmokeSettings(), loadLivery);
+      driveReplayViewer.setCourse(loadCourse, background, replaySmokeSettings(), loadLivery, garageSmokeSettings());
     }
   }
   return loadCourse;
@@ -15819,7 +15903,22 @@ function createDriveTracker(interval, { analysisOnly = false, measureImageRotati
 
 const workStages = { prepare: 'workStagePrepare', draw: 'workStageDraw' };
 
+// A video that is being made is given up from here: every step of the work reports how far it is, and the report
+// is where it learns that it was stopped.
+let makeStopped = false;
+function leaveIfStopped() {
+  if (!makeStopped) return;
+  throw Object.assign(new Error('The video was stopped'), { stopped: true });
+}
+$('stopMake').onclick = () => {
+  if (!isExporting() || makeStopped) return;
+  makeStopped = true;
+  $('stopMake').disabled = true;
+  setUiText($('stopMake'), 'stoppingMake');
+};
+
 function showWorkProgress(message, value = null, stage = 'prepare', from = 0, to = 100) {
+  leaveIfStopped();
   // On the way into the garage its door shows the preparation, with nothing about drawing a video.
   if (!$('garageLoading').hidden && stage === 'prepare') {
     const door = $('garageLoadingBar');
@@ -16331,6 +16430,7 @@ async function analyzeAndExport(originalFile) {
   try {
     if (await exportFrameByFrame(originalFile)) return;
   } catch (error) {
+    if (error?.stopped) throw error;
     console.warn('Frame export failed, falling back to real-time recording:', error);
     workTiming.notes.failed = String(error?.message ?? error).slice(0, 80);
     preparedMp4 = null;
@@ -17013,22 +17113,30 @@ async function readDriveForReplay(file) {
 
 // The garage's own way in: the preparation of a video, and then the drive, without making the video.
 // Tells whether there is a drive to show.
+// How long the walk through the door takes, which the page's style animates.
+const garageEnterTime = 1300;
 async function prepareGarage() {
   const file = activeEdit?.file ?? $('file').files[0];
-  if (replayReady && replayReady.file === file && replayReady.car === selectedCar && replayReady.tilt === groundTiltKey()) return true;
-  const door = $('garageLoading');
+  // The garage is always entered through its door, also when the drive was read before and nothing is waited for.
+  const prepared = Boolean(replayReady && replayReady.file === file && replayReady.car === selectedCar &&
+    replayReady.tilt === groundTiltKey());
+  const door = $('garageLoading'), wait = time => new Promise(resolve => setTimeout(resolve, time));
   $('garageLoadingBar').value = 0;
+  $('garageLoadingBar').hidden = prepared;
+  door.classList.remove('entering', 'opening');
   door.style.setProperty('--open', 0);
-  setUiText($('garageLoadingStep'), 'preparingVideo');
+  setUiText($('garageLoadingStep'), prepared ? '' : 'preparingVideo');
   door.hidden = false;
   let ready = false;
   try {
-    ready = await makeFromVideo(true) === true;
+    if (prepared) await wait(450);
+    ready = prepared || await makeFromVideo(true) === true;
     if (ready) {
-      // The shutter finishes rising, and the way in is through the light behind it.
+      // The shutter rises the rest of the way, and the way in is through the light behind it.
       $('garageLoadingBar').value = 100;
+      door.classList.add('opening');
       door.style.setProperty('--open', 1);
-      await new Promise(resolve => setTimeout(resolve, 380));
+      await wait(760);
     }
     return ready;
   } finally {
@@ -17036,8 +17144,8 @@ async function prepareGarage() {
       door.classList.add('entering');
       setTimeout(() => {
         door.hidden = true;
-        door.classList.remove('entering');
-      }, 700);
+        door.classList.remove('entering', 'opening');
+      }, garageEnterTime);
     } else door.hidden = true;
   }
 }
@@ -17078,9 +17186,12 @@ async function makeFromVideo(garageOnly = false) {
   driveTrack = null;
   workStage = undefined;
   workspacePhase = 'exporting';
+  makeStopped = false;
+  $('stopMake').disabled = false;
+  setUiText($('stopMake'), 'stopMake');
   ready();
   clearPendingVideoFrames();
-  let finishedPhase = 'ready';
+  let finishedPhase = 'ready', stopped = false;
   try {
     state('');
     showWorkProgress('preparingVideo');
@@ -17112,17 +17223,26 @@ async function makeFromVideo(garageOnly = false) {
       await analyzeAndExport(originalFile);
     }
     workTiming.show();
+    // A step that went on without its sound, or was nearly done, is stopped all the same.
+    leaveIfStopped();
     if (preparedMp4) {
       finishedPhase = 'complete';
       rememberFinishedEdit(originalFile);
     }
   } catch (error) {
-    console.error(error);
+    stopped = makeStopped;
+    if (!stopped) console.error(error);
     resetOutput();
+    if (stopped) {
+      state('makeStopped');
+      setUiText($('progress'), '');
+    } else {
     finishedPhase = 'failed';
     state(garageOnly || $('visualMode').value === 'shift' ? error.shiftReason ?? 'replayShiftFailed' : 'exportFailed');
     setUiText($('progress'), '');
+    }
   } finally {
+    makeStopped = false;
     $('analysisProgress').hidden = true;
     $('drawingEffect').hidden = true;
     releaseCanvas(preparationPreview);
@@ -17151,7 +17271,7 @@ async function makeFromVideo(garageOnly = false) {
     ready();
     draw();
   }
-  return finishedPhase !== 'failed';
+  return finishedPhase !== 'failed' && !stopped;
 }
 connectLanguageControl($('uiLanguage'));
 })();
