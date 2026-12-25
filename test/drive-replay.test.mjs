@@ -2334,6 +2334,29 @@ test('the lines of a floor settle the tilt near the one the car points to, in a 
   assert.equal(squareLinesNear([...mat.slice(0, 4), ...others, ...others.map(o => line(o.x0, o.y0 + 200, o.x1, o.y1 + 200))], W, H, 59, 0), null);
 });
 
+test('the longest hold is one drift: a valley in the angle parts two, and a dip does not', () => {
+  const { analyzeDrive } = runInNewContext(source + '\n({ analyzeDrive })');
+  // Always to the right. `slip` gives the angle through the nine seconds.
+  const hold = slip => {
+    const points = [];
+    for (let i = 0; i <= 270; i++) {
+      const t = i / 30;
+      points.push({ t, x: t * 2, z: 0, travel: 0, heading: slip(t) * Math.PI / 180, distance: t * 2, roll: 0, pitch: 0 });
+    }
+    return analyzeDrive({ points, duration: 9, carScale: 1, lengthMm: 155 }).stats.hold;
+  };
+  const between = (t, from, to, low, high) => low + (high - low) * (.5 - .5 * Math.cos((t - from) / (to - from) * Math.PI));
+  // Up to 80 degrees, down to 25 at four seconds and up to 80 again, to nothing at eight: two drifts, of which the
+  // second, three and a half seconds from the valley, is the longer.
+  const parted = hold(t => t < 1 ? 0 : t < 2 ? between(t, 1, 2, 0, 80) : t < 4 ? between(t, 2, 4, 80, 25)
+    : t < 6 ? between(t, 4, 6, 25, 80) : t < 8 ? between(t, 6, 8, 80, 0) : 0);
+  assert.ok(Math.abs(parted.from - 4) < .2 && Math.abs(parted.seconds - 3.7) < .4, JSON.stringify(parted));
+  // Down to 55 only, the angle is still held: one drift of nearly seven seconds.
+  const whole = hold(t => t < 1 ? 0 : t < 2 ? between(t, 1, 2, 0, 80) : t < 4 ? between(t, 2, 4, 80, 55)
+    : t < 6 ? between(t, 4, 6, 55, 80) : t < 8 ? between(t, 6, 8, 80, 0) : 0);
+  assert.ok(whole.from < 1.5 && whole.seconds > 6, JSON.stringify(whole));
+});
+
 test('the analysis tells the angle with its side, the changes from side to side and the longest hold', () => {
   const { analyzeDrive, analysisIndexAt, analysisAngleColor } = runInNewContext(source + '\n({ analyzeDrive, analysisIndexAt, analysisAngleColor })');
   // Along +x at two car lengths a second: grip for a second, the nose 30 degrees to the right for three,
@@ -2395,6 +2418,36 @@ test('the laps of a drive are the times between coming through one place again, 
   const straight = { points: Array.from({ length: 200 }, (_, i) => ({ t: i / 30, x: i / 15, z: 0, travel: 0, heading: 0, distance: i / 15, roll: 0, pitch: 0 })),
     duration: 199 / 30, carScale: 1, lengthMm: 155 };
   assert.equal(findDriveLaps(analyzeDrive(straight)), null);
+});
+
+test('a free drive that comes through one place again and again has no laps, and a course with one lap gone wrong has', () => {
+  const { analyzeDrive, findDriveLaps } = runInNewContext(source + '\n({ analyzeDrive, findDriveLaps })');
+  // Loops through one place, each going the same way through it in about the same time: `loops` gives the size of
+  // each, the side it turns to and how far it is turned as a whole.
+  const drive = loops => {
+    const points = [];
+    let t = 0;
+    for (const [size, side, turned] of loops) {
+      const count = 170, place = i => {
+        const a = i / count * Math.PI * 2, x = Math.sin(a) * size, z = side * (1 - Math.cos(a)) * size;
+        return [x * Math.cos(turned) - z * Math.sin(turned), x * Math.sin(turned) + z * Math.cos(turned)];
+      };
+      for (let i = 0; i < count; i++) {
+        const [x, z] = place(i), [nextX, nextZ] = place(i + 1), heading = Math.atan2(nextZ - z, nextX - x);
+        points.push({ t, x, z, travel: heading, heading, distance: t, roll: 0, pitch: 0 });
+        t += 1 / 30;
+      }
+    }
+    return { points, duration: t, carScale: 1, lengthMm: 155 };
+  };
+  // Wandering: every loop of another size, to another side.
+  assert.equal(findDriveLaps(analyzeDrive(drive([[4, 1, 0], [6.5, -1, .4], [3, 1, -.5], [5.5, -1, -.2], [7, 1, .5], [3.5, -1, .1]]))), null);
+  // One course, driven five times.
+  assert.equal(findDriveLaps(analyzeDrive(drive(Array(6).fill([5, 1, 0])))).laps.length, 5);
+  // One of them run wide to the other side is still a drive of laps. With it gone, the line is put where the
+  // laps that are left come through.
+  const slipped = findDriveLaps(analyzeDrive(drive([[5, 1, 0], [5, 1, 0], [5, 1, 0], [6.5, -1, .4], [5, 1, 0], [5, 1, 0], [5, 1, 0]])));
+  assert.ok(slipped && slipped.laps.length >= 4, String(slipped?.laps.length));
 });
 
 test('laps over each other give the drive that is the driver\'s own, and where the laps differ from it', () => {

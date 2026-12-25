@@ -12723,9 +12723,9 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
           placed ? placed.view ?? 'placed' : 'shift', {
             shift: placed ? null : shift, orbit: placed, floor, car, carScale: scale,
             look: mounted ? { yaw: 0, pitch: 0 } : null,
-            // The lamps as they are set in the garage, once the car is all drawn: over the footage they would light a
-            // floor that is not there.
-            smoke: shift.mix === 1 ? puffs : null, lights: carLights.checked && shift.mix === 1 && !options.compare, flown: true,
+            // The lamps as they are set in the garage, in a video that is 3D alone. Where the footage leads into the
+            // 3D they stay off: the car that was filmed had none, and would seem another car as it changes.
+            smoke: shift.mix === 1 ? puffs : null, lights: carLights.checked && solid && !options.compare, flown: true,
             meter: true,
             // Laid over the footage, the car must not look like the car under it: its own color, without the filmed picture.
             plain: Boolean(options.compare || options.plain),
@@ -13440,6 +13440,8 @@ const analysisDriftFrom = 10;
 // was not followed.
 const analysisPeakHeld = .4;
 
+// How many degrees the angle must rise again out of a valley for the valley to part two drifts.
+const analysisHoldRise = 8;
 function analyzeDrive(course, step = 1 / 30) {
   const count = Math.max(2, Math.round(course.duration / step) + 1), scale = course.carScale || 1;
   const times = [], x = [], z = [], heading = [], travel = [], angle = [], speed = [];
@@ -13481,12 +13483,30 @@ function analyzeDrive(course, step = 1 / 30) {
   let topAt = 0;
   let peak = 0, peakAt = 0, most = 0, kept = 0, keptSide = 0, sum = 0, drifting = 0, followed = 0, top = 0, side = 0, lastAt = null;
   const switches = [], sofar = [];
-  let run = null, hold = null;
-  const tell = () => ({
-    peak, peakAt, most, top, topAt, mean: drifting ? sum / drifting : 0, share: followed ? drifting / followed : 0,
-    hold: hold && { from: hold.from, seconds: hold.to - hold.from, mean: hold.sum / hold.count, side: hold.side },
-    switches: switches.length,
-  });
+  // The longest hold is one drift: to one side, and without the angle falling away in it. Where the angle falls to
+  // half of what it had risen to and then rises again, the car was caught and thrown in anew, and that valley parts
+  // two drifts. `run` is the drift being driven and `done` the longest that ended.
+  let run = null, done = null;
+  const longer = (a, b) => !a ? b : !b ? a : b.to - b.from > a.to - a.from ? b : a;
+  const part = (side, from, to) => {
+    const drift = { side, from: times[from], to: times[to], at: from, sum: 0, count: 0, crest: 0, low: 0, lowAt: to };
+    for (let k = from; k <= to; k++) {
+      const size = Math.abs(angle[k]);
+      drift.sum += size;
+      drift.count++;
+      if (size > drift.crest) [drift.crest, drift.low, drift.lowAt] = [size, size, k];
+      else if (size < drift.low) [drift.low, drift.lowAt] = [size, k];
+    }
+    return drift;
+  };
+  const tell = () => {
+    const hold = longer(done, run);
+    return {
+      peak, peakAt, most, top, topAt, mean: drifting ? sum / drifting : 0, share: followed ? drifting / followed : 0,
+      hold: hold && { from: hold.from, seconds: hold.to - hold.from, mean: hold.sum / hold.count, side: hold.side },
+      switches: switches.length,
+    };
+  };
   for (let i = 0; i < count; i++) {
     const a = angle[i], size = Math.abs(a ?? 0);
     if (a !== null) {
@@ -13506,18 +13526,24 @@ function analyzeDrive(course, step = 1 / 30) {
       kept = 0;
       keptSide = 0;
     }
-    if (a === null || size < analysisDriftFrom) run = null;
-    else {
+    if (a === null || size < analysisDriftFrom) {
+      done = longer(done, run);
+      run = null;
+    } else {
       drifting++;
       sum += size;
       const now = Math.sign(a);
       // From one side to the other: when it went through, and how long that took from drift to drift.
       if (side && now !== side) switches.push({ t: (lastAt + times[i]) / 2, took: times[i] - lastAt, to: now });
-      if (!run || run.side !== now) run = { side: now, from: times[i], to: times[i], sum: 0, count: 0 };
-      run.to = times[i];
-      run.sum += size;
-      run.count++;
-      if (!hold || run.to - run.from > hold.to - hold.from) hold = run;
+      if (run && run.side !== now) {
+        done = longer(done, run);
+        run = null;
+      }
+      run = part(now, run ? run.at : i, i);
+      if (run.low <= run.crest * .5 && size >= run.low + analysisHoldRise) {
+        done = longer(done, part(now, run.at, run.lowAt));
+        run = part(now, run.lowAt, i);
+      }
       side = now;
       lastAt = times[i];
     }
@@ -13564,21 +13590,57 @@ function findDriveLaps(data) {
     }
     return found;
   };
-  let best = null;
+  const found = [];
   for (let at = 0; at < count; at += 3) {
     if (!moving[at]) continue;
     const passes = crossings(at);
     if (passes.length < 2) continue;
     const laps = passes.slice(1).map((time, i) => time - passes[i]), mean = laps.reduce((sum, lap) => sum + lap, 0) / laps.length;
     const uneven = Math.sqrt(laps.reduce((sum, lap) => sum + (lap - mean) ** 2, 0) / laps.length) / mean;
-    const rank = passes.length - uneven * 4;
-    if (!best || rank > best.rank) best = { rank, uneven, passes, gate: { x: x[at], z: z[at], way: way[at] } };
+    // Laps that differ by half are not laps of one course.
+    if (uneven <= .3) found.push({ rank: passes.length - uneven * 4, passes, gate: { x: x[at], z: z[at], way: way[at] } });
   }
-  // Laps that differ by half are not laps of one course.
-  if (!best || best.uneven > .3) return null;
+  // Coming through one place again is not yet a lap: a car that wanders an open floor does that too. The ways between
+  // the passes must be one way. The best lines are tried in turn, and the first whose laps lie on each other is taken.
+  // One lap has nothing to lie on, so it counts only in a drive that comes through no place more than twice.
+  const often = found.some(line => line.passes.length > 2);
+  found.sort((a, b) => b.rank - a.rank);
+  const best = found.filter(line => !often || line.passes.length > 2).slice(0, 12).find(line => driveLapsAlike(data, line.passes));
+  if (!best) return null;
   const laps = best.passes.slice(1).map((to, i) => ({ from: best.passes[i], to, seconds: to - best.passes[i] }));
   const fastest = laps.reduce((least, lap, i) => lap.seconds < laps[least].seconds ? i : least, 0);
   return { gate: best.gate, passes: best.passes, laps, fastest };
+}
+
+// Whether the stretches between these moments are laps of one course: each is cut into even steps of its own way, and
+// two lie on each other when their steps are, on average, no further apart than a twentieth of the way round, or a
+// little over half a car on a course that small. Most of the stretches must lie on one of them: a lap with a mistake
+// in it is still a drive of laps, and two loops of a free drive that happen to match are not.
+function driveLapsAlike(data, passes, steps = 48) {
+  const { x, z, step, times } = data;
+  const lines = [];
+  for (let k = 1; k < passes.length; k++) {
+    const points = [];
+    for (let i = Math.ceil(passes[k - 1] / step); i <= Math.min(times.length - 1, Math.floor(passes[k] / step)); i++) {
+      if (x[i] !== null) points.push([x[i], z[i]]);
+    }
+    if (points.length < 2) continue;
+    const way = [0];
+    for (let i = 1; i < points.length; i++) way.push(way[i - 1] + Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]));
+    const line = [];
+    for (let j = 0, i = 0; j < steps; j++) {
+      const at = way.at(-1) * j / (steps - 1);
+      while (i < way.length - 2 && way[i + 1] < at) i++;
+      const part = way[i + 1] > way[i] ? (at - way[i]) / (way[i + 1] - way[i]) : 0;
+      line.push([points[i][0] + (points[i + 1][0] - points[i][0]) * part, points[i][1] + (points[i + 1][1] - points[i][1]) * part]);
+    }
+    lines.push({ line, long: way.at(-1) });
+  }
+  if (lines.length < 2) return lines.length === passes.length - 1;
+  const alike = (a, b) => a.line.reduce((sum, point, j) => sum + Math.hypot(point[0] - b.line[j][0], point[1] - b.line[j][1]), 0) / steps
+    <= Math.max(.6, Math.max(a.long, b.long) * .05);
+  const most = Math.max(...lines.map(lap => lines.filter(other => other === lap || alike(lap, other)).length));
+  return most >= 2 && most >= lines.length * .6;
 }
 
 // The laps laid over each other by where on the course they are, not by when: one lap is the measure, cut into even
