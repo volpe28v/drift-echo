@@ -99,6 +99,14 @@ function drawDrivePhoto(canvas, background, samples, sourceWidth) {
   }
 }
 
+// What is written under the photo of a drive: the day it was kept, how long it is, and its widest angle.
+function drivePhotoCaption(card, language) {
+  const day = new Intl.DateTimeFormat(language === 'en' ? 'en' : 'ja', { year: 'numeric', month: 'short', day: 'numeric' });
+  const seconds = Math.round(card.duration || 0);
+  return [day.format(new Date(card.saved)), `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`,
+    Number.isFinite(card.peak) ? `${Math.round(card.peak)}°` : ''].filter(Boolean).join('   ');
+}
+
 // Where the kept drives are: one small record each for the wall, and the reading itself beside it.
 function createDriveCollection(platform) {
   let storage;

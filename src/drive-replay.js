@@ -528,7 +528,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   }
   // The laptop beside it shows the drive in small: its line with the car on it, the angle and the whole drive's
   // graph. That is a small flat picture, painted a few times a second.
-  let lapFeed, lapData, lapFedAt = 0, lapFedTime;
+  let lapFeed, lapData, lapFedAt = 0, lapFedTime, filmData;
   const lapKept = {};
   function feedLaptop(trackTime) {
     if (!host || !backdrop?.showOnScreen || typeof analyzeDrive !== 'function') return;
@@ -1132,7 +1132,17 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
         shift.tour = replayTourAt((tours ??= {})[key] ??= planShiftTour(course, driveSlides(course), part), time);
       }
       if (pose.gap && !solid) shift.mix = 0;
-      if (shift.mix) {
+      if (shift.mix && shot === 'analysis' && !options.compare && typeof paintAnalysisFrame === 'function') {
+        // The screen of the analysis as a camera of its own: the numbers of the drive with two views of it.
+        if (filmData?.course !== course) {
+          const data = analyzeDrive(course), laps = findDriveLaps(data);
+          filmData = { course, state: { data, laps, overlay: overlayDriveLaps(data, laps) }, kept: {} };
+        }
+        paintAnalysisFrame(target, width, height, filmData.state, Math.max(0, Math.min(course.duration, time)), filmData.kept,
+          (w, h) => Object.assign(document.createElement('canvas'), { width: w, height: h }),
+          { drone: (pen, at) => this.drawDroneTo(pen, at, scale), seat: (pen, at) => this.drawSeatTo(pen, at, scale) },
+          globalThis.uiText ?? (key => key));
+      } else if (shift.mix) {
         const mounted = !options.compare && Object.hasOwn(replayShiftSeats, shot);
         let placed;
         if (mounted) {
@@ -1246,22 +1256,22 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     // The drive as it is shown, for whoever reads its numbers.
     get course() { return course; },
     // The view from the driver's seat at a moment of the drive, drawn small for the laptop's screen.
-    drawSeatTo(target, time) {
+    drawSeatTo(target, time, scale = Number(carSize.value) / 100) {
       if (!course || !car) return false;
       // Without the car around it: on a screen this small the cabin would hide most of the way ahead.
       drawDriveReplay(target, bodyPaint ? { ...course, paint: bodyPaint } : course, time, 'road', {
-        floor, backdrop, car, smoke: smoke ?? roomSmoke, carScale: Number(carSize.value) / 100, lights: carLights.checked,
+        floor, backdrop, car, smoke: smoke ?? roomSmoke, carScale: scale, lights: carLights.checked,
         look: { yaw: 0, pitch: 0 }, meter: false,
       });
       return true;
     },
     // The drive seen from the drone at a moment of it: from above and to one side, where the line and the slide read
     // best. It hangs where the drone of a movie hangs.
-    drawDroneTo(target, time) {
+    drawDroneTo(target, time, scale = Number(carSize.value) / 100) {
       if (!course || !car) return false;
       const placed = replayDroneAt(course, time, roomNow(), { yaw: -.85, pitch: 1.06, distance: 5.4, chase: 0 });
       drawDriveReplay(target, bodyPaint ? { ...course, paint: bodyPaint } : course, time, 'placed', {
-        floor, backdrop, car, smoke: smoke ?? roomSmoke, carScale: Number(carSize.value) / 100, lights: carLights.checked,
+        floor, backdrop, car, smoke: smoke ?? roomSmoke, carScale: scale, lights: carLights.checked,
         chased: isChased(), parked: parkedNow(), orbit: placed, look: null, meter: false, flown: true,
       });
       return true;

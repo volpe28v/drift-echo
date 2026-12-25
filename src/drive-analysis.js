@@ -852,6 +852,167 @@ function paintAnalysisGlance(ctx, data, time, kept, make) {
   ctx.textAlign = 'left';
 }
 
+// The whole screen of the analysis as one picture, for a movie: the drone's view and the seat's, the line, the dial,
+// the graphs and the numbers so far. `state` holds the drive's numbers ({ data, laps, overlay }) and `kept` the
+// pictures it is put together from; `draw.drone` and `draw.seat` paint the two views of the scene, `text` names things.
+function paintAnalysisFrame(ctx, width, height, state, time, kept, make, draw, text) {
+  const { data, laps, overlay } = state, wide = width >= height, unit = Math.min(width, height) / 720;
+  const index = analysisIndexAt(data, time), angle = data.angle[index], speed = data.speed[index];
+  const gap = Math.round(8 * unit), head = Math.round(46 * unit), label = Math.max(9, 13 * unit);
+  const sans = 'ui-sans-serif, system-ui, sans-serif', mono = 'ui-monospace, SFMono-Regular, Menlo, monospace';
+  const clock = value => `${Math.floor(value / 60)}:${(value % 60).toFixed(1).padStart(4, '0')}`;
+  ctx.save();
+  ctx.fillStyle = '#0b1014';
+  ctx.fillRect(0, 0, width, height);
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#ff5c4f';
+  ctx.fillRect(gap * 1.5, head * .3, 4 * unit, head * .4);
+  ctx.fillStyle = '#e8ecef';
+  ctx.font = `700 ${17 * unit}px ${sans}`;
+  ctx.fillText('DRIFT ANALYSIS', gap * 1.5 + 12 * unit, head / 2);
+  ctx.textAlign = 'right';
+  ctx.font = `600 ${16 * unit}px ${mono}`;
+  ctx.fillText(`${clock(time)} / ${clock(data.duration)}`, width - gap * 1.5, head / 2);
+  // Where each panel lies, as shares of the room under the head: across for a wide picture, stacked for a tall one.
+  const room = height - head - gap, across = width - gap;
+  const at = (x, y, w, h) => [gap + across * x, head + room * y, across * w - gap, room * h - gap].map(Math.round);
+  const places = wide ? {
+    drone: at(0, 0, .25, .5), seat: at(.25, 0, .25, .5), map: at(.5, 0, .22, .5), dial: at(.72, 0, .28, .5),
+    graph: at(0, .5, .72, .5), stats: at(.72, .5, .28, .5),
+  } : {
+    drone: at(0, 0, .5, .2), seat: at(.5, 0, .5, .2), map: at(0, .2, .5, .25), dial: at(.5, .2, .5, .25),
+    graph: at(0, .45, 1, .33), stats: at(0, .78, 1, .22),
+  };
+  const round = (x, y, w, h, r) => {
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(x, y, w, h, r);
+    else ctx.rect(x, y, w, h);
+  };
+  const panel = ([x, y, w, h], name) => {
+    ctx.fillStyle = '#121a21';
+    round(x, y, w, h, 8 * unit);
+    ctx.fill();
+    if (!name) return;
+    ctx.fillStyle = '#b9c2c9';
+    ctx.textAlign = 'left';
+    ctx.font = `700 ${label}px ${sans}`;
+    ctx.fillText(name, x + 10 * unit, y + 14 * unit);
+  };
+  const sheet = (name, w, h) => {
+    w = Math.max(2, Math.round(w)), h = Math.max(2, Math.round(h));
+    if (kept[name]?.width !== w || kept[name]?.height !== h) kept[name] = make(w, h);
+    return kept[name];
+  };
+  // The two views of the scene fill their panels, with their names over them.
+  for (const name of ['drone', 'seat']) {
+    const [x, y, w, h] = places[name], picture = sheet(name, w, h);
+    draw[name](picture.getContext('2d'), time);
+    ctx.save();
+    round(x, y, w, h, 8 * unit);
+    ctx.clip();
+    ctx.drawImage(picture, x, y);
+    ctx.restore();
+    ctx.fillStyle = '#000000a0';
+    ctx.textAlign = 'left';
+    ctx.font = `700 ${label}px ${sans}`;
+    const named = text(name === 'drone' ? 'replayDrone' : 'analysisSeat');
+    ctx.fillRect(x + 6 * unit, y + 6 * unit, ctx.measureText(named).width + 10 * unit, 18 * unit);
+    ctx.fillStyle = '#f4f6f7';
+    ctx.fillText(named, x + 11 * unit, y + 15.5 * unit);
+  }
+  const top = 26 * unit, lap = overlay ? analysisLapAt(laps, time) : -1;
+  {
+    const [x, y, w, h] = places.map, picture = sheet('map', w - 8 * unit, h - top - 6 * unit);
+    panel(places.map, text('analysisLine'));
+    paintAnalysisMap(picture.getContext('2d'), picture.width, picture.height, data, index, laps, overlay, laps);
+    ctx.drawImage(picture, x + 4 * unit, y + top);
+  }
+  {
+    const [x, y, w, h] = places.dial, picture = sheet('dial', w - 8 * unit, (h - top) * .78);
+    panel(places.dial, text('analysisAngle'));
+    paintAnalysisDial(picture.getContext('2d'), picture.width, picture.height, angle);
+    ctx.drawImage(picture, x + 4 * unit, y + top);
+    const cx = x + w / 2, size = Math.min(w * .26, h * .26);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = analysisAngleColor(angle);
+    ctx.font = `italic 800 ${size}px ${sans}`;
+    const shown = angle === null ? '–' : `${Math.round(Math.abs(angle))}°`;
+    ctx.fillText(shown, cx, y + top + picture.height * .66);
+    ctx.fillStyle = '#d5dbe0';
+    ctx.font = `700 ${size * .34}px ${sans}`;
+    if (angle !== null && Math.abs(angle) >= 1) {
+      ctx.textAlign = 'left';
+      ctx.fillText(angle > 0 ? 'R' : 'L', cx + ctx.measureText(shown).width * 1.55, y + top + picture.height * .72);
+      ctx.textAlign = 'center';
+    }
+    ctx.font = `600 ${size * .32}px ${mono}`;
+    ctx.fillText(speed === null ? '– km/h' : `${Math.round(speed)} km/h`, cx, y + h - Math.max(14 * unit, (h - top) * .1));
+  }
+  {
+    const [x, y, w, h] = places.graph, inset = 8 * unit, picture = sheet('graph', w - inset * 2, h - inset * 2);
+    panel(places.graph);
+    const of = `${overlay ? lap : 'whole'}`;
+    if (kept.graphOf !== of || kept.graphData !== data) {
+      kept.graphOf = of;
+      kept.graphData = data;
+      const pen = picture.getContext('2d');
+      if (overlay) paintAnalysisOverlay(pen, picture.width, picture.height, data, laps, overlay, lap);
+      else paintAnalysisGraph(pen, picture.width, picture.height, data, laps);
+    }
+    ctx.drawImage(picture, x + inset, y + inset);
+    // The marks of the moment: where on the course the car is, over the laps, and the time, over the whole drive.
+    const now = time / data.duration * picture.width, thick = Math.max(1.5, 2 * unit);
+    ctx.fillStyle = '#f4f6f7';
+    if (overlay) {
+      const place = analysisPlaceAt(overlay, laps, time), lapped = place / (overlay.count - 1) * picture.width;
+      analysisGraphRows(picture.height).forEach(([from, tall], row) => {
+        if (row % 2) ctx.fillRect(x + inset + now - thick / 2, y + inset + from, thick, tall);
+        else if (place >= 0) ctx.fillRect(x + inset + lapped - thick / 2, y + inset + from, thick, tall);
+      });
+    } else ctx.fillRect(x + inset + now - thick / 2, y + inset, thick, picture.height);
+  }
+  {
+    // The numbers so far, a tile each: its name, the number in its own color, and a bar for how much of its scale.
+    const [x, y, w, h] = places.stats, stats = data.sofar[index], side = value => value > 0 ? 'R' : 'L';
+    const tiles = [
+      ['analysisPeak', Math.round(stats.peak), '°', analysisAngleColor(stats.peak), stats.peak / 90],
+      ['analysisMean', Math.round(stats.mean), '°', analysisAngleColor(stats.mean), stats.mean / 90],
+      ['analysisShare', Math.round(stats.share * 100), '%', '#35d3ae', stats.share],
+      stats.hold ? ['analysisHold', stats.hold.seconds.toFixed(1), 's', analysisAngleColor(stats.hold.mean),
+        stats.hold.seconds / data.duration, `${side(stats.hold.side)} ${Math.round(stats.hold.mean)}°`]
+        : ['analysisHold', '–', '', '#66727d', 0],
+      ['analysisSwitches', stats.switches, '', '#7fb2ff', stats.switches / Math.max(1, data.duration / 3)],
+      ['analysisTop', Math.round(stats.top), 'km/h', '#ffb347', stats.top / Math.max(1, data.stats.top)],
+    ];
+    const columns = wide ? 2 : 3, rows = tiles.length / columns, tw = (w - gap * (columns - 1)) / columns, th = (h - gap * (rows - 1)) / rows;
+    tiles.forEach(([name, number, of, tone, share, more = ''], i) => {
+      const tx = x + (tw + gap) * (i % columns), ty = y + (th + gap) * Math.floor(i / columns);
+      panel([tx, ty, tw, th], text(name));
+      const size = Math.min(th * .42, tw * .26);
+      ctx.fillStyle = tone;
+      ctx.textAlign = 'left';
+      ctx.font = `italic 800 ${size}px ${sans}`;
+      ctx.fillText(String(number), tx + 10 * unit, ty + th * .58);
+      const past = ctx.measureText(String(number)).width;
+      ctx.font = `700 ${size * .42}px ${sans}`;
+      ctx.fillText(of, tx + 13 * unit + past, ty + th * .64);
+      if (more) {
+        ctx.fillStyle = '#d5dbe0';
+        ctx.textAlign = 'right';
+        ctx.font = `600 ${label}px ${mono}`;
+        ctx.fillText(more, tx + tw - 10 * unit, ty + th * .64);
+      }
+      const bar = Math.max(2, 4 * unit);
+      ctx.fillStyle = '#ffffff1c';
+      ctx.fillRect(tx + 10 * unit, ty + th - bar - 8 * unit, tw - 20 * unit, bar);
+      ctx.fillStyle = tone;
+      ctx.fillRect(tx + 10 * unit, ty + th - bar - 8 * unit, (tw - 20 * unit) * Math.max(0, Math.min(1, share || 0)), bar);
+    });
+  }
+  ctx.restore();
+}
+
 // The laptop's screen, laid over the garage. `time` tells the moment of the drive, `seek` goes to one.
 function createAnalysisScreen({ stage, node, button, viewer, clock, source, turned, closed }) {
   const driveStart = () => source().start;
@@ -875,7 +1036,8 @@ function createAnalysisScreen({ stage, node, button, viewer, clock, source, turn
   const footage = node('video', footagePanel, '');
   Object.assign(footage, { muted: true, playsInline: true, preload: 'auto' });
   footage.setAttribute('playsinline', '');
-  // A drive that is shown without its video has no footage. The view from the garage's drone is shown in its place.
+  // In the garage the view from its drone is shown in place of the footage: the same picture for every drive, with
+  // its video or without.
   const live = Object.assign(node('canvas', footagePanel, 'anLive'), { width: 320, height: 180, hidden: true });
   let filmed = true, liveAt = 0, liveCost = 0;
   const seat = node('canvas', panel('seat', 'analysisSeat'), '');
@@ -1088,8 +1250,10 @@ function createAnalysisScreen({ stage, node, button, viewer, clock, source, turn
       overlay = overlayDriveLaps(data, laps);
       stacked = Boolean(overlay);
       showSpots();
-      const { url, filmed: withVideo = true } = source();
-      filmed = withVideo || typeof viewer.drawDroneTo !== 'function';
+      const { url } = source();
+      // In the garage the picture beside the seat is always the drone's. Only where there is no garage to fly in, with
+      // a finished video, is it the footage.
+      filmed = typeof viewer.drawDroneTo !== 'function';
       footage.hidden = !filmed;
       live.hidden = filmed;
       setUiText(footageName, filmed ? 'analysisFootage' : 'replayDrone');

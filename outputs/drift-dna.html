@@ -139,6 +139,12 @@ body {
 .uploadActions p { margin: 0; text-align: center; }
 .uploadActions #uploadPrivacy { font-size: 12px; }
 .keptGarage[hidden] { display: none; }
+/* The photos of the kept drives, to choose the garage to step into. */
+.keptDrives { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 8px; }
+.keptDrives > p { grid-column: 1 / -1; }
+.keptPhoto { display: grid; gap: 4px; min-width: 0; min-height: 0; padding: 5px; border: 1px solid var(--line, #0002); border-radius: 6px; background: #f4efe2; color: #22272b; font: 600 11px system-ui, sans-serif; text-align: left; }
+.keptPhoto img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 3px; }
+.keptPhoto span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .editorOptions, .saveActions { margin-top: 10px; }
 /* The effect is chosen first and the video made last, in the order they are done. */
 .editorOptions[hidden] { display: none; }
@@ -675,7 +681,6 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 #replayStage .garageTray .driveDrop[data-sure]{border-color:#e5635a;color:#ffb3ad}
 .keepNote{margin:6px 0;font-size:12px;color:#c9d0d6}
 /* A kept drive has no video to make a movie of. */
-#driveReplay.keptDrive :is(.replaySaving,[data-place=save]){display:none}
 #replayStage .garageTray .driveReplayTransport{position:static;grid-template-columns:auto 1fr auto;margin:10px 0}
 #replayStage .garageTray input{accent-color:#ffca76}
 #replayStage .garageTray p{color:#eee;font-size:13px}
@@ -1111,7 +1116,8 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
   <p data-i18n="uploadHint">カメラを固定し、車体が見えるように撮った動画がおすすめです。</p>
   <label class="fileLabel primary"><span data-i18n="chooseVideo">動画を選ぶ</span><input id="file" type="file" accept="video/mp4,video/quicktime,video/*" aria-describedby="uploadPrivacy"></label>
   <p id="uploadPrivacy" data-i18n="privacy">動画は端末内で処理されます。</p>
-  <button id="keptGarage" type="button" class="keptGarage" data-i18n="keptGarage" hidden>保存したガレージに入る</button>
+  <button id="keptGarage" type="button" class="keptGarage" data-i18n="keptGarage" aria-expanded="false" aria-controls="keptDrives" hidden>保存したガレージに入る</button>
+  <div id="keptDrives" class="keptDrives" hidden></div>
 </div>
 <div id="progress" class="status" role="status"></div>
 <div id="editorActions" hidden>
@@ -1696,6 +1702,7 @@ const uiStrings = {
   garageDrop: ["外す", "Take down"],
   garageDropSure: ["消しますか？", "Delete it?"],
   keptGarage: ["保存したガレージに入る", "Enter a kept garage"],
+  keptChoose: ["入るガレージの写真を選んでください。", "Choose the photo of the garage to step into."],
   garageLeaveKept: ["← ガレージを出る", "← Leave the garage"],
   analysisTitle: ["走りの分析", "Drive analysis"],
   analysisOpen: ["走りを分析", "Analyze the drive"],
@@ -1793,6 +1800,7 @@ const uiStrings = {
   shiftCameraNumber: ["{0}番目のカメラ", "Camera {0}"],
   shiftCamerasHint: ["カメラが1つなら1カットです。足すと、3Dの区間を等分して切り替わります。", "One camera is a single take. Each one you add shares the 3D part evenly."],
   shiftMonitor: ["モニター放送", "Broadcast"],
+  shiftAnalysis: ["分析画面", "Analysis screen"],
   shiftChase: ["ドローン追走", "Drone chase"],
   replayShiftFailed: ["実写との合成ができませんでした。MP4またはMOVの元動画と対応ブラウザが必要です。", "Could not combine the footage. Use an MP4 or MOV source and a supported browser."],
   replayMaking: ["3D動画を作成中 {0}%", "Making the 3D video {0}%"],
@@ -10257,7 +10265,7 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
   node('strong', controls, '', 'shiftCameras');
   // A line for each camera there can be. The ones not in use are kept out of sight.
   const limit = 6;
-  const outside = { orbit:'shiftOrbit', tour:'shiftTour', monitor:'shiftMonitor', sofa:'replaySofa' };
+  const outside = { orbit:'shiftOrbit', tour:'shiftTour', monitor:'shiftMonitor', sofa:'replaySofa', analysis:'shiftAnalysis' };
   const lines = Array.from({ length: limit }, (_, i) => {
     const line = node('div', controls, 'shiftShot');
     const number = button(line, '', null, () => inspect(i));
@@ -10411,7 +10419,9 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
     dismiss: () => leave(false),
     // Where the button to save the movie and the word on how it is going are shown while this is open.
     done,
-    open(url, start, playing) {
+    // `filmed` tells whether `url` is the footage. A drive shown without its video has its sound alone to keep the
+    // time by, and only the movie of 3D alone can be made of it.
+    open(url, start, playing, filmed = true) {
       if (!url || !viewer.duration) return;
       if (url !== source) {
         source = url;
@@ -10419,6 +10429,8 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
         smoky = 'white';
         cameras = ['orbit'];
       }
+      tabs.hidden = !filmed;
+      if (!filmed) kind = 'solid';
       offset = start;
       resume = playing;
       comparing = false;
@@ -12063,7 +12075,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   }
   // The laptop beside it shows the drive in small: its line with the car on it, the angle and the whole drive's
   // graph. That is a small flat picture, painted a few times a second.
-  let lapFeed, lapData, lapFedAt = 0, lapFedTime;
+  let lapFeed, lapData, lapFedAt = 0, lapFedTime, filmData;
   const lapKept = {};
   function feedLaptop(trackTime) {
     if (!host || !backdrop?.showOnScreen || typeof analyzeDrive !== 'function') return;
@@ -12667,7 +12679,17 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
         shift.tour = replayTourAt((tours ??= {})[key] ??= planShiftTour(course, driveSlides(course), part), time);
       }
       if (pose.gap && !solid) shift.mix = 0;
-      if (shift.mix) {
+      if (shift.mix && shot === 'analysis' && !options.compare && typeof paintAnalysisFrame === 'function') {
+        // The screen of the analysis as a camera of its own: the numbers of the drive with two views of it.
+        if (filmData?.course !== course) {
+          const data = analyzeDrive(course), laps = findDriveLaps(data);
+          filmData = { course, state: { data, laps, overlay: overlayDriveLaps(data, laps) }, kept: {} };
+        }
+        paintAnalysisFrame(target, width, height, filmData.state, Math.max(0, Math.min(course.duration, time)), filmData.kept,
+          (w, h) => Object.assign(document.createElement('canvas'), { width: w, height: h }),
+          { drone: (pen, at) => this.drawDroneTo(pen, at, scale), seat: (pen, at) => this.drawSeatTo(pen, at, scale) },
+          globalThis.uiText ?? (key => key));
+      } else if (shift.mix) {
         const mounted = !options.compare && Object.hasOwn(replayShiftSeats, shot);
         let placed;
         if (mounted) {
@@ -12781,22 +12803,22 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     // The drive as it is shown, for whoever reads its numbers.
     get course() { return course; },
     // The view from the driver's seat at a moment of the drive, drawn small for the laptop's screen.
-    drawSeatTo(target, time) {
+    drawSeatTo(target, time, scale = Number(carSize.value) / 100) {
       if (!course || !car) return false;
       // Without the car around it: on a screen this small the cabin would hide most of the way ahead.
       drawDriveReplay(target, bodyPaint ? { ...course, paint: bodyPaint } : course, time, 'road', {
-        floor, backdrop, car, smoke: smoke ?? roomSmoke, carScale: Number(carSize.value) / 100, lights: carLights.checked,
+        floor, backdrop, car, smoke: smoke ?? roomSmoke, carScale: scale, lights: carLights.checked,
         look: { yaw: 0, pitch: 0 }, meter: false,
       });
       return true;
     },
     // The drive seen from the drone at a moment of it: from above and to one side, where the line and the slide read
     // best. It hangs where the drone of a movie hangs.
-    drawDroneTo(target, time) {
+    drawDroneTo(target, time, scale = Number(carSize.value) / 100) {
       if (!course || !car) return false;
       const placed = replayDroneAt(course, time, roomNow(), { yaw: -.85, pitch: 1.06, distance: 5.4, chase: 0 });
       drawDriveReplay(target, bodyPaint ? { ...course, paint: bodyPaint } : course, time, 'placed', {
-        floor, backdrop, car, smoke: smoke ?? roomSmoke, carScale: Number(carSize.value) / 100, lights: carLights.checked,
+        floor, backdrop, car, smoke: smoke ?? roomSmoke, carScale: scale, lights: carLights.checked,
         chased: isChased(), parked: parkedNow(), orbit: placed, look: null, meter: false, flown: true,
       });
       return true;
@@ -14246,6 +14268,167 @@ function paintAnalysisGlance(ctx, data, time, kept, make) {
   ctx.textAlign = 'left';
 }
 
+// The whole screen of the analysis as one picture, for a movie: the drone's view and the seat's, the line, the dial,
+// the graphs and the numbers so far. `state` holds the drive's numbers ({ data, laps, overlay }) and `kept` the
+// pictures it is put together from; `draw.drone` and `draw.seat` paint the two views of the scene, `text` names things.
+function paintAnalysisFrame(ctx, width, height, state, time, kept, make, draw, text) {
+  const { data, laps, overlay } = state, wide = width >= height, unit = Math.min(width, height) / 720;
+  const index = analysisIndexAt(data, time), angle = data.angle[index], speed = data.speed[index];
+  const gap = Math.round(8 * unit), head = Math.round(46 * unit), label = Math.max(9, 13 * unit);
+  const sans = 'ui-sans-serif, system-ui, sans-serif', mono = 'ui-monospace, SFMono-Regular, Menlo, monospace';
+  const clock = value => `${Math.floor(value / 60)}:${(value % 60).toFixed(1).padStart(4, '0')}`;
+  ctx.save();
+  ctx.fillStyle = '#0b1014';
+  ctx.fillRect(0, 0, width, height);
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#ff5c4f';
+  ctx.fillRect(gap * 1.5, head * .3, 4 * unit, head * .4);
+  ctx.fillStyle = '#e8ecef';
+  ctx.font = `700 ${17 * unit}px ${sans}`;
+  ctx.fillText('DRIFT ANALYSIS', gap * 1.5 + 12 * unit, head / 2);
+  ctx.textAlign = 'right';
+  ctx.font = `600 ${16 * unit}px ${mono}`;
+  ctx.fillText(`${clock(time)} / ${clock(data.duration)}`, width - gap * 1.5, head / 2);
+  // Where each panel lies, as shares of the room under the head: across for a wide picture, stacked for a tall one.
+  const room = height - head - gap, across = width - gap;
+  const at = (x, y, w, h) => [gap + across * x, head + room * y, across * w - gap, room * h - gap].map(Math.round);
+  const places = wide ? {
+    drone: at(0, 0, .25, .5), seat: at(.25, 0, .25, .5), map: at(.5, 0, .22, .5), dial: at(.72, 0, .28, .5),
+    graph: at(0, .5, .72, .5), stats: at(.72, .5, .28, .5),
+  } : {
+    drone: at(0, 0, .5, .2), seat: at(.5, 0, .5, .2), map: at(0, .2, .5, .25), dial: at(.5, .2, .5, .25),
+    graph: at(0, .45, 1, .33), stats: at(0, .78, 1, .22),
+  };
+  const round = (x, y, w, h, r) => {
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(x, y, w, h, r);
+    else ctx.rect(x, y, w, h);
+  };
+  const panel = ([x, y, w, h], name) => {
+    ctx.fillStyle = '#121a21';
+    round(x, y, w, h, 8 * unit);
+    ctx.fill();
+    if (!name) return;
+    ctx.fillStyle = '#b9c2c9';
+    ctx.textAlign = 'left';
+    ctx.font = `700 ${label}px ${sans}`;
+    ctx.fillText(name, x + 10 * unit, y + 14 * unit);
+  };
+  const sheet = (name, w, h) => {
+    w = Math.max(2, Math.round(w)), h = Math.max(2, Math.round(h));
+    if (kept[name]?.width !== w || kept[name]?.height !== h) kept[name] = make(w, h);
+    return kept[name];
+  };
+  // The two views of the scene fill their panels, with their names over them.
+  for (const name of ['drone', 'seat']) {
+    const [x, y, w, h] = places[name], picture = sheet(name, w, h);
+    draw[name](picture.getContext('2d'), time);
+    ctx.save();
+    round(x, y, w, h, 8 * unit);
+    ctx.clip();
+    ctx.drawImage(picture, x, y);
+    ctx.restore();
+    ctx.fillStyle = '#000000a0';
+    ctx.textAlign = 'left';
+    ctx.font = `700 ${label}px ${sans}`;
+    const named = text(name === 'drone' ? 'replayDrone' : 'analysisSeat');
+    ctx.fillRect(x + 6 * unit, y + 6 * unit, ctx.measureText(named).width + 10 * unit, 18 * unit);
+    ctx.fillStyle = '#f4f6f7';
+    ctx.fillText(named, x + 11 * unit, y + 15.5 * unit);
+  }
+  const top = 26 * unit, lap = overlay ? analysisLapAt(laps, time) : -1;
+  {
+    const [x, y, w, h] = places.map, picture = sheet('map', w - 8 * unit, h - top - 6 * unit);
+    panel(places.map, text('analysisLine'));
+    paintAnalysisMap(picture.getContext('2d'), picture.width, picture.height, data, index, laps, overlay, laps);
+    ctx.drawImage(picture, x + 4 * unit, y + top);
+  }
+  {
+    const [x, y, w, h] = places.dial, picture = sheet('dial', w - 8 * unit, (h - top) * .78);
+    panel(places.dial, text('analysisAngle'));
+    paintAnalysisDial(picture.getContext('2d'), picture.width, picture.height, angle);
+    ctx.drawImage(picture, x + 4 * unit, y + top);
+    const cx = x + w / 2, size = Math.min(w * .26, h * .26);
+    ctx.textAlign = 'center';
+    ctx.fillStyle = analysisAngleColor(angle);
+    ctx.font = `italic 800 ${size}px ${sans}`;
+    const shown = angle === null ? '–' : `${Math.round(Math.abs(angle))}°`;
+    ctx.fillText(shown, cx, y + top + picture.height * .66);
+    ctx.fillStyle = '#d5dbe0';
+    ctx.font = `700 ${size * .34}px ${sans}`;
+    if (angle !== null && Math.abs(angle) >= 1) {
+      ctx.textAlign = 'left';
+      ctx.fillText(angle > 0 ? 'R' : 'L', cx + ctx.measureText(shown).width * 1.55, y + top + picture.height * .72);
+      ctx.textAlign = 'center';
+    }
+    ctx.font = `600 ${size * .32}px ${mono}`;
+    ctx.fillText(speed === null ? '– km/h' : `${Math.round(speed)} km/h`, cx, y + h - Math.max(14 * unit, (h - top) * .1));
+  }
+  {
+    const [x, y, w, h] = places.graph, inset = 8 * unit, picture = sheet('graph', w - inset * 2, h - inset * 2);
+    panel(places.graph);
+    const of = `${overlay ? lap : 'whole'}`;
+    if (kept.graphOf !== of || kept.graphData !== data) {
+      kept.graphOf = of;
+      kept.graphData = data;
+      const pen = picture.getContext('2d');
+      if (overlay) paintAnalysisOverlay(pen, picture.width, picture.height, data, laps, overlay, lap);
+      else paintAnalysisGraph(pen, picture.width, picture.height, data, laps);
+    }
+    ctx.drawImage(picture, x + inset, y + inset);
+    // The marks of the moment: where on the course the car is, over the laps, and the time, over the whole drive.
+    const now = time / data.duration * picture.width, thick = Math.max(1.5, 2 * unit);
+    ctx.fillStyle = '#f4f6f7';
+    if (overlay) {
+      const place = analysisPlaceAt(overlay, laps, time), lapped = place / (overlay.count - 1) * picture.width;
+      analysisGraphRows(picture.height).forEach(([from, tall], row) => {
+        if (row % 2) ctx.fillRect(x + inset + now - thick / 2, y + inset + from, thick, tall);
+        else if (place >= 0) ctx.fillRect(x + inset + lapped - thick / 2, y + inset + from, thick, tall);
+      });
+    } else ctx.fillRect(x + inset + now - thick / 2, y + inset, thick, picture.height);
+  }
+  {
+    // The numbers so far, a tile each: its name, the number in its own color, and a bar for how much of its scale.
+    const [x, y, w, h] = places.stats, stats = data.sofar[index], side = value => value > 0 ? 'R' : 'L';
+    const tiles = [
+      ['analysisPeak', Math.round(stats.peak), '°', analysisAngleColor(stats.peak), stats.peak / 90],
+      ['analysisMean', Math.round(stats.mean), '°', analysisAngleColor(stats.mean), stats.mean / 90],
+      ['analysisShare', Math.round(stats.share * 100), '%', '#35d3ae', stats.share],
+      stats.hold ? ['analysisHold', stats.hold.seconds.toFixed(1), 's', analysisAngleColor(stats.hold.mean),
+        stats.hold.seconds / data.duration, `${side(stats.hold.side)} ${Math.round(stats.hold.mean)}°`]
+        : ['analysisHold', '–', '', '#66727d', 0],
+      ['analysisSwitches', stats.switches, '', '#7fb2ff', stats.switches / Math.max(1, data.duration / 3)],
+      ['analysisTop', Math.round(stats.top), 'km/h', '#ffb347', stats.top / Math.max(1, data.stats.top)],
+    ];
+    const columns = wide ? 2 : 3, rows = tiles.length / columns, tw = (w - gap * (columns - 1)) / columns, th = (h - gap * (rows - 1)) / rows;
+    tiles.forEach(([name, number, of, tone, share, more = ''], i) => {
+      const tx = x + (tw + gap) * (i % columns), ty = y + (th + gap) * Math.floor(i / columns);
+      panel([tx, ty, tw, th], text(name));
+      const size = Math.min(th * .42, tw * .26);
+      ctx.fillStyle = tone;
+      ctx.textAlign = 'left';
+      ctx.font = `italic 800 ${size}px ${sans}`;
+      ctx.fillText(String(number), tx + 10 * unit, ty + th * .58);
+      const past = ctx.measureText(String(number)).width;
+      ctx.font = `700 ${size * .42}px ${sans}`;
+      ctx.fillText(of, tx + 13 * unit + past, ty + th * .64);
+      if (more) {
+        ctx.fillStyle = '#d5dbe0';
+        ctx.textAlign = 'right';
+        ctx.font = `600 ${label}px ${mono}`;
+        ctx.fillText(more, tx + tw - 10 * unit, ty + th * .64);
+      }
+      const bar = Math.max(2, 4 * unit);
+      ctx.fillStyle = '#ffffff1c';
+      ctx.fillRect(tx + 10 * unit, ty + th - bar - 8 * unit, tw - 20 * unit, bar);
+      ctx.fillStyle = tone;
+      ctx.fillRect(tx + 10 * unit, ty + th - bar - 8 * unit, (tw - 20 * unit) * Math.max(0, Math.min(1, share || 0)), bar);
+    });
+  }
+  ctx.restore();
+}
+
 // The laptop's screen, laid over the garage. `time` tells the moment of the drive, `seek` goes to one.
 function createAnalysisScreen({ stage, node, button, viewer, clock, source, turned, closed }) {
   const driveStart = () => source().start;
@@ -14269,7 +14452,8 @@ function createAnalysisScreen({ stage, node, button, viewer, clock, source, turn
   const footage = node('video', footagePanel, '');
   Object.assign(footage, { muted: true, playsInline: true, preload: 'auto' });
   footage.setAttribute('playsinline', '');
-  // A drive that is shown without its video has no footage. The view from the garage's drone is shown in its place.
+  // In the garage the view from its drone is shown in place of the footage: the same picture for every drive, with
+  // its video or without.
   const live = Object.assign(node('canvas', footagePanel, 'anLive'), { width: 320, height: 180, hidden: true });
   let filmed = true, liveAt = 0, liveCost = 0;
   const seat = node('canvas', panel('seat', 'analysisSeat'), '');
@@ -14482,8 +14666,10 @@ function createAnalysisScreen({ stage, node, button, viewer, clock, source, turn
       overlay = overlayDriveLaps(data, laps);
       stacked = Boolean(overlay);
       showSpots();
-      const { url, filmed: withVideo = true } = source();
-      filmed = withVideo || typeof viewer.drawDroneTo !== 'function';
+      const { url } = source();
+      // In the garage the picture beside the seat is always the drone's. Only where there is no garage to fly in, with
+      // a finished video, is it the footage.
+      filmed = typeof viewer.drawDroneTo !== 'function';
       footage.hidden = !filmed;
       live.hidden = filmed;
       setUiText(footageName, filmed ? 'analysisFootage' : 'replayDrone');
@@ -14602,6 +14788,14 @@ function drawDrivePhoto(canvas, background, samples, sourceWidth) {
     ctx.lineWidth = wide * width / 320;
     ctx.stroke();
   }
+}
+
+// What is written under the photo of a drive: the day it was kept, how long it is, and its widest angle.
+function drivePhotoCaption(card, language) {
+  const day = new Intl.DateTimeFormat(language === 'en' ? 'en' : 'ja', { year: 'numeric', month: 'short', day: 'numeric' });
+  const seconds = Math.round(card.duration || 0);
+  return [day.format(new Date(card.saved)), `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`,
+    Number.isFinite(card.peak) ? `${Math.round(card.peak)}°` : ''].filter(Boolean).join('   ');
 }
 
 // Where the kept drives are: one small record each for the wall, and the reading itself beside it.
@@ -14830,7 +15024,6 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     setUiText(keep, shown ? 'garageKept' : 'garageKeep');
     setUiText(keepNote, '');
     cards.replaceChildren();
-    const day = new Intl.DateTimeFormat(uiLanguage === 'en' ? 'en' : 'ja', { year: 'numeric', month: 'short', day: 'numeric' });
     for (const card of album.cards()) {
       const item = node('div', cards, 'driveCard');
       if (card.id === shown) item.setAttribute('aria-current', 'true');
@@ -14841,9 +15034,7 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
       // The drive of this garage is here already.
       open.disabled = card.id === shown;
       Object.assign(node('img', open, ''), { src: card.photo, alt: '' });
-      const seconds = Math.round(card.duration || 0);
-      node('span', open, '').textContent = [day.format(new Date(card.saved)), `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`,
-        Number.isFinite(card.peak) ? `${Math.round(card.peak)}°` : ''].filter(Boolean).join('   ');
+      node('span', open, '').textContent = drivePhotoCaption(card, uiLanguage);
       // Taking a photo down is asked twice: it cannot be undone.
       const drop = button(item, 'driveDrop', 'garageDrop', async () => {
         if (!drop.dataset.sure) {
@@ -15084,11 +15275,11 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     exportMovie: (settings, progress) => makeMovie(settings, progress),
   });
   find('replayShift').onclick = () => {
-    const playing = !clock.paused, { url, start: driveStart } = source();
+    const playing = !clock.paused, { url, start: driveStart, filmed = true } = source();
     clock.pause();
     show(null);
     editor.done.append(...made);
-    editor.open(url, driveStart, playing);
+    editor.open(url, driveStart, playing, filmed);
   };
 
   // The effect's own tabs and the garage share a single choice of car.
@@ -15400,6 +15591,8 @@ replayClock.onplay = () => {
 const driveCollection = createDriveCollection(window);
 const keptCourses = new WeakMap();
 let keptDrive = null, keptCards = [], keptSwitching = false;
+// The drives whose photo was taken down while their video was still open: they are not kept again by themselves.
+const droppedCourses = new WeakSet();
 const garageScreen = createReplayFullscreen({ stage: $('replayStage'), button: $('replayFull'), viewer: driveReplayViewer });
 // The drive in numbers, over the finished video: the same screen as in the garage, without a seat to look out of.
 // The finished video is its clock, so its sound goes on while the numbers are read.
@@ -15478,7 +15671,9 @@ function forgetReplayVideo() {
 // `progress` is told of each frame of the drive as it is made: the picture, its time, and the part that is done.
 async function makeReplayVideo(shift = false, previewCanvas = null, progress = null) {
   const status = $('replaySaveStatus');
-  const original = activeEdit?.file ?? $('file').files[0], rate = 30, length = driveReplayViewer.duration;
+  // A kept drive has no video: it stands for itself here, and its sound is the file that was kept with it.
+  const kept = keptDrive, original = kept ?? activeEdit?.file ?? $('file').files[0];
+  const rate = 30, length = driveReplayViewer.duration;
   if (replayMaking || !original || !length) return;
   forgetReplayVideo();
   replayVideoSource = original;
@@ -15487,7 +15682,7 @@ async function makeReplayVideo(shift = false, previewCanvas = null, progress = n
   replayClock.pause();
   const canvas = document.createElement('canvas');
   // A movie that shows the footage is read from it frame by frame and has its shape.
-  const filmed = Boolean(shift) && shift.footage !== false;
+  const filmed = !kept && Boolean(shift) && shift.footage !== false;
   const ratio = filmed && v.videoWidth && v.videoHeight ? v.videoWidth / v.videoHeight : 16 / 9;
   const longEdge = Math.max(ratio, 1/ratio);
   const shortSide = Math.min(720, 2 * Math.round(640 / longEdge));
@@ -15560,8 +15755,9 @@ async function makeReplayVideo(shift = false, previewCanvas = null, progress = n
     let video = await session.finish(), message = 'replayMade';
     if (previewCanvas) return { video, driveStart };
     try {
-      video = await DriftAudio.addOriginalAudio(
-        video, original, driveStart, length, filmed ? session.sourceStart : outputSourceStart, replayCabinCuts(inside, rate)) ?? video;
+      const heard = kept ? kept.sound : original;
+      if (heard) video = await DriftAudio.addOriginalAudio(
+        video, heard, driveStart, length, filmed ? session.sourceStart : outputSourceStart, replayCabinCuts(inside, rate)) ?? video;
     } catch (error) {
       console.warn('Sound could not be added to the 3D video:', error);
       message = 'replayMadeSilent';
@@ -17565,6 +17761,9 @@ function saveFinishedEdit(edit) {
 function saveReplayChoice(choice) {
   // In the garage of a kept drive the choices belong to that drive, not to the video in the page.
   if (keptDrive) return driveCollection.choose(keptDrive.id, choice).catch(error => console.warn('Could not keep the choice:', error));
+  // The photo of this video's drive on the wall leads to the garage as it is set now.
+  const keptId = keptCourses.get(driveReplayViewer.course);
+  if (keptId) driveCollection.choose(keptId, choice).catch(error => console.warn('Could not keep the choice:', error));
   const edit = activeEdit;
   const previous = edit?.finished?.effects;
   if (!previous || Object.entries(choice).every(([name, value]) => previous[name] === value)) return;
@@ -18394,13 +18593,13 @@ const introFade = 1;
 
 // What the cards draw the driven line from.
 function outputDrive() {
-  const course = driveTrack?.replayCourse;
+  const course = keptDrive ? driveReplayViewer.course : driveTrack?.replayCourse;
   const numbers = course && summarizeDrive(course);
   return numbers && { course, slides: driveSlides(course), peak: numbers.peak };
 }
 
 function createOutputIntro(canvas) {
-  return createIntroCard(canvas, selectedCar, cardWordmark, outputDrive());
+  return createIntroCard(canvas, keptDrive ? keptDrive.car : selectedCar, cardWordmark, outputDrive());
 }
 
 // The driven line for the closing card, above the wordmark. It is drawn as the card comes in.
@@ -18539,14 +18738,27 @@ async function keepShownDrive() {
   // The sound of the drive is kept with it, where the video has one that can be copied. Without it the drive is silent.
   let sound = null;
   try {
-    const file = activeEdit?.file ?? $('file').files[0];
-    sound = await (await DriftAudio.copyOriginalAudio(file, duration, outputSourceStart))?.arrayBuffer() ?? null;
+    const heard = activeEdit?.file ?? $('file').files[0];
+    sound = await (await DriftAudio.copyOriginalAudio(heard, duration, outputSourceStart))?.arrayBuffer() ?? null;
   } catch (error) {
     console.warn('The sound of the drive could not be kept:', error);
   }
+  // The car cut out of the video, for the opening card of a movie made of the kept drive.
+  let cutout = null;
+  try {
+    const sprite = car.introSprite?.canvas?.width ? car.introSprite : car.sprite;
+    const image = sprite?.canvas?.width ? await new Promise(resolve => sprite.canvas.toBlob(resolve, 'image/png')) : null;
+    if (image) cutout = { image: await image.arrayBuffer(), w: sprite.w, h: sprite.h, heading: car.heading };
+  } catch (error) {
+    console.warn('The cut-out of the car could not be kept:', error);
+  }
+  // One photo for one video: reading it again, with another tilt or car, takes the place of the photo before.
+  const file = activeEdit?.file ?? $('file').files[0];
+  const origin = file ? [file.name, file.size, file.lastModified].join('|') : null;
   const id = await driveCollection.save({
-    photo: photo.toDataURL('image/jpeg', .8), duration: course.duration, peak: analyzeDrive(course).stats.peak,
+    photo: photo.toDataURL('image/jpeg', .8), duration: course.duration, peak: analyzeDrive(course).stats.peak, origin,
   }, {
+    cutout,
     projection: guide && { corners: guide.corners, ratio: guide.ratio, eye: guide.eye }, tilt: { degrees, direction },
     car: { box: car.box, shape: car.shape, heading: car.heading,
       groundRectangle: car.groundRectangle && { usable: car.groundRectangle.usable, length: car.groundRectangle.length } },
@@ -18554,7 +18766,12 @@ async function keepShownDrive() {
     background: { p: background.p, W: background.W, H: background.H, scale: background.scale },
     liveries, effects: readEditEffects(), smoke: replaySmokeSettings(), roomSmoke: garageSmokeSettings(), sound,
   }, samples);
-  if (id) keptCourses.set(course, id);
+  if (id) {
+    keptCourses.set(course, id);
+    for (const card of keptCards) {
+      if (origin && card.origin === origin && card.id !== id) await driveCollection.remove(card.id);
+    }
+  }
   await readKeptCards();
   return id;
 }
@@ -18568,7 +18785,35 @@ async function readKeptCards() {
   }
   driveReplayViewer.setPhotos(keptCards.slice(0, savedDrivePhotos).map(card => card.photo));
   $('keptGarage').hidden = !replayUnlocked || !keptCards.length;
+  showKeptChoice(!$('keptDrives').hidden);
   return keptCards;
+}
+
+// On the first page the way into a kept garage is through its photo: they are laid out to choose from.
+function showKeptChoice(open) {
+  const wall = $('keptDrives');
+  open = open && !$('keptGarage').hidden;
+  wall.hidden = !open;
+  $('keptGarage').setAttribute('aria-expanded', String(open));
+  if (!open) {
+    if (wall.childElementCount) wall.replaceChildren();
+    return;
+  }
+  wall.replaceChildren();
+  const hint = document.createElement('p');
+  hint.dataset.i18n = 'keptChoose';
+  setUiText(hint, 'keptChoose');
+  wall.append(hint);
+  for (const card of keptCards) {
+    const photo = Object.assign(document.createElement('button'), { type: 'button', className: 'keptPhoto' });
+    photo.append(Object.assign(document.createElement('img'), { src: card.photo, alt: '' }),
+      Object.assign(document.createElement('span'), { textContent: drivePhotoCaption(card, uiLanguage) }));
+    photo.onclick = async () => {
+      if (!await openKeptDrive(card.id)) return;
+      showKeptChoice(false);
+    };
+    wall.append(photo);
+  }
 }
 
 // A kept drive takes the garage: its course is made again from what was kept, and its own sound keeps its time, or a
@@ -18578,14 +18823,29 @@ async function showKeptDrive(id) {
   const course = reading && savedDriveCourse(reading, reading.samples);
   if (!course) return false;
   const restore = keptDrive?.restore ?? { effects: readEditEffects(), sourceStart: outputSourceStart };
+  const sound = reading.sound ? new Blob([reading.sound], { type: 'audio/mp4' }) : null;
+  // The car for the opening card of its movies, where its cut-out was kept.
+  let car = null;
+  try {
+    const { image, w, h, heading } = reading.cutout ?? {};
+    const picture = image && await createImageBitmap(new Blob([image], { type: 'image/png' }));
+    if (picture) {
+      const canvas = Object.assign(document.createElement('canvas'), { width: picture.width, height: picture.height });
+      canvas.getContext('2d').drawImage(picture, 0, 0);
+      picture.close?.();
+      car = { heading, sprite: { canvas, w, h, x: 0, y: 0 } };
+    }
+  } catch (error) {
+    console.warn('The cut-out of the kept car could not be read:', error);
+  }
   garage.dismissShift();
+  forgetReplayVideo();
   replayClock.pause();
   URL.revokeObjectURL(replayClockUrl);
-  replayClock.src = replayClockUrl = URL.createObjectURL(reading.sound
-    ? new Blob([reading.sound], { type: 'audio/mp4' }) : silentDriveSound(course.duration));
+  replayClock.src = replayClockUrl = URL.createObjectURL(sound ?? silentDriveSound(course.duration));
   replayReady = null;
   outputSourceStart = 0;
-  keptDrive = { id, restore };
+  keptDrive = { id, restore, sound, car };
   applyGarageChoices({ ...defaultEditEffects, ...reading.effects });
   const liveries = reading.liveries ?? {};
   driveReplayViewer.setCourse(() => course, reading.background, reading.smoke ?? null,
@@ -18621,8 +18881,10 @@ async function openKeptDrive(id) {
 // Out of a kept drive's garage, the page has the garage of its own video again, set as it was.
 function leaveKeptDrive(always = false) {
   if (!keptDrive || (keptSwitching && !always)) return;
-  const { restore } = keptDrive;
+  const { restore, car } = keptDrive;
   keptDrive = null;
+  forgetReplayVideo();
+  releaseCanvas(car?.sprite.canvas);
   $('driveReplay').classList.remove('keptDrive');
   setUiText($('garageLeave'), 'garageLeave');
   driveReplayViewer.setCourse(null);
@@ -18640,11 +18902,13 @@ function leaveKeptDrive(always = false) {
 async function removeKeptDrive(id) {
   // The drive whose garage this is goes with its garage.
   if (keptDrive?.id === id) garage.leave();
+  const course = driveReplayViewer.course;
+  if (course && keptCourses.get(course) === id) droppedCourses.add(course);
   await driveCollection.remove(id);
   return readKeptCards();
 }
 
-$('keptGarage').onclick = () => keptCards[0] && openKeptDrive(keptCards[0].id);
+$('keptGarage').onclick = () => showKeptChoice($('keptDrives').hidden);
 readKeptCards();
 
 // Tells whether there is a drive to show.
@@ -18666,6 +18930,12 @@ async function prepareGarage() {
   try {
     if (prepared) await wait(450);
     ready = prepared || await makeFromVideo(true) === true;
+    // A drive that comes into the garage is kept by itself, once the way in is done with. Its photo can be taken down.
+    if (ready && !keptDrive) setTimeout(() => {
+      const course = driveReplayViewer.course;
+      if (!course || droppedCourses.has(course) || keptCourses.has(course) || !driveCollection.available) return;
+      keepShownDrive().catch(error => console.warn('Could not keep the drive:', error));
+    }, garageEnterTime + 1200);
     if (ready) {
       // The shutter rises the rest of the way, and the way in is through the light behind it.
       $('garageLoadingBar').value = 100;

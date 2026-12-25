@@ -145,7 +145,6 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     setUiText(keep, shown ? 'garageKept' : 'garageKeep');
     setUiText(keepNote, '');
     cards.replaceChildren();
-    const day = new Intl.DateTimeFormat(uiLanguage === 'en' ? 'en' : 'ja', { year: 'numeric', month: 'short', day: 'numeric' });
     for (const card of album.cards()) {
       const item = node('div', cards, 'driveCard');
       if (card.id === shown) item.setAttribute('aria-current', 'true');
@@ -156,9 +155,7 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
       // The drive of this garage is here already.
       open.disabled = card.id === shown;
       Object.assign(node('img', open, ''), { src: card.photo, alt: '' });
-      const seconds = Math.round(card.duration || 0);
-      node('span', open, '').textContent = [day.format(new Date(card.saved)), `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`,
-        Number.isFinite(card.peak) ? `${Math.round(card.peak)}°` : ''].filter(Boolean).join('   ');
+      node('span', open, '').textContent = drivePhotoCaption(card, uiLanguage);
       // Taking a photo down is asked twice: it cannot be undone.
       const drop = button(item, 'driveDrop', 'garageDrop', async () => {
         if (!drop.dataset.sure) {
@@ -399,11 +396,11 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     exportMovie: (settings, progress) => makeMovie(settings, progress),
   });
   find('replayShift').onclick = () => {
-    const playing = !clock.paused, { url, start: driveStart } = source();
+    const playing = !clock.paused, { url, start: driveStart, filmed = true } = source();
     clock.pause();
     show(null);
     editor.done.append(...made);
-    editor.open(url, driveStart, playing);
+    editor.open(url, driveStart, playing, filmed);
   };
 
   // The effect's own tabs and the garage share a single choice of car.

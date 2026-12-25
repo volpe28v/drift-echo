@@ -96,7 +96,8 @@
   <p data-i18n="uploadHint">カメラを固定し、車体が見えるように撮った動画がおすすめです。</p>
   <label class="fileLabel primary"><span data-i18n="chooseVideo">動画を選ぶ</span><input id="file" type="file" accept="video/mp4,video/quicktime,video/*" aria-describedby="uploadPrivacy"></label>
   <p id="uploadPrivacy" data-i18n="privacy">動画は端末内で処理されます。</p>
-  <button id="keptGarage" type="button" class="keptGarage" data-i18n="keptGarage" hidden>保存したガレージに入る</button>
+  <button id="keptGarage" type="button" class="keptGarage" data-i18n="keptGarage" aria-expanded="false" aria-controls="keptDrives" hidden>保存したガレージに入る</button>
+  <div id="keptDrives" class="keptDrives" hidden></div>
 </div>
 <div id="progress" class="status" role="status"></div>
 <div id="editorActions" hidden>

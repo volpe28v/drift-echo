@@ -40,7 +40,7 @@ function openGarage(options = {}) {
     createShiftEditor: given => studio = { ...given, done: createNode(made), open() { calls.push(['studio']); }, dismiss() { calls.push(['dismiss']); } },
     getComputedStyle: () => ({ transform: 'none' }), setTimeout: () => 1, clearTimeout() {}, replayCarTypes: {}, uiLanguage: 'en', console,
   };
-  const api = runInNewContext(readPageScripts('garage-screen.js') +
+  const api = runInNewContext(readPageScripts('drive-collection.js', 'garage-screen.js') +
     '\n({ createGarageScreen, garagePalette, knownGaragePaint, garageSwipe })', context);
   Object.assign(find('replayCarType'), { value: 'supra' });
   Object.assign(find('replayRealColor'), { checked: false });
