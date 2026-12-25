@@ -421,6 +421,15 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 .sourceSeek input:focus-visible { outline-color: var(--sheet); }
 .sourceSeek .value { min-width: 4em; color: var(--sheet); text-align: end; }
 #groundAnglePrompt { grid-column: 1 / -1; margin: 0 0 4px; color: #ffe691; }
+/* While the tilt is being read from the drive: a wheel that turns beside the words, and a bar where the slider is. */
+#groundAnglePrompt.busy { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+#groundAnglePrompt.busy::before { content: ""; flex: none; width: 14px; height: 14px; border: 2px solid rgba(255, 230, 145, .3); border-top-color: #ffe691; border-radius: 50%; animation: tiltBusy .8s linear infinite; }
+#groundAnglePrompt[hidden] { display: none; }
+@keyframes tiltBusy { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { #groundAnglePrompt.busy::before { animation-duration: 2.4s; } }
+.tiltProgress { width: 100%; min-width: 0; height: 6px; accent-color: #ffe691; }
+.tiltManual { justify-self: start; padding: 4px 12px; font-size: 12px; }
+:is(.tiltProgress, .tiltManual, .tiltPad, #groundAngle)[hidden] { display: none; }
 .tiltPad { grid-column: 1 / -1; justify-self: center; width: 168px; height: 168px; touch-action: none; cursor: grab; border-radius: 50%; }
 .tiltPad[aria-disabled=true] { cursor: default; }
 .tiltOffer { grid-column: 1 / -1; justify-self: center; margin: 4px 0 12px; }

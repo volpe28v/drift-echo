@@ -793,6 +793,7 @@ $('file').onchange = async event => {
   groundProjection = null;
   groundMarker = null;
   groundAngleSet = false;
+  tiltMissed = tiltByHand = false;
   groundDirection = 0;
   $('groundAngle').value = '0';
   showGroundAngle(0);
@@ -815,19 +816,6 @@ $('file').onchange = async event => {
   try {
     await loading;
     if (signal?.aborted || activeEdit !== edit) return;
-    try {
-      const frame = grabSelectionFrame();
-      applyEstimatedGroundAngle(frame);
-      // Ahead of a marker too far off to measure well: a few pixels of green were once taken for a circle at 69 degrees.
-      if (!groundAngleSet) {
-        const wide = grabSelectionFrame(960);
-        applyGroundEstimate(estimateLineTilt(wide));
-        if (!groundAngleSet) applyEstimatedGroundAngle(wide, undefined, true);
-      }
-      if (!groundAngleSet) applyGroundEstimate(estimateTileTilt(frame));
-    } catch (error) {
-      console.warn('Could not estimate the initial tilt:', error);
-    }
     $('studio').style.setProperty('--video-aspect', String(v.videoWidth / v.videoHeight));
     $('empty').classList.add('hidden');
     v.classList.remove('hidden');
@@ -955,8 +943,19 @@ function ready() {
   setUiText($('analyzeLabel'), $('visualMode').value === 'shift' ? 'shiftMake' : outputUrl ? 'remake' : 'create');
   $('uiLanguage').disabled = isExporting();
   if (!isExporting()) $('onboardCuts').disabled = $('onboardWipe').disabled = false;
-  setUiText($('groundAnglePrompt'), tiltReading ? 'tiltReading' : 'tiltHint');
-  $('groundAnglePrompt').hidden = !tiltReading && ($('analyze').disabled || groundAngleSet);
+  // The slider and the pad are for the tilt that could not be found: they are put away until that happens, or until
+  // they are asked for. A tilt that was set by hand keeps them out.
+  const reading = Boolean(tiltReading), setByHand = groundAngleSet && !groundAngleEstimated;
+  const byHand = !reading && (tiltByHand || setByHand || (Boolean(selectedCar) && tiltMissed));
+  $('groundAngle').hidden = $('groundPad').hidden = !byHand;
+  $('groundAngleManual').hidden = byHand || reading;
+  $('groundAngleManual').disabled = !selectable;
+  $('groundAngleManual').ariaExpanded = String(byHand);
+  $('groundAngleProgress').hidden = !reading;
+  const missed = byHand && tiltMissed && !setByHand;
+  setUiText($('groundAnglePrompt'), reading ? 'tiltReading' : missed ? 'tiltMissed' : 'tiltHint');
+  $('groundAnglePrompt').classList.toggle('busy', reading);
+  $('groundAnglePrompt').hidden = !reading && !missed && (!byHand || $('analyze').disabled || groundAngleSet);
   showCarTiltAdvice();
   $('adjustOutput').hidden = !outputUrl;
   $('webm').disabled = !outputUrl || isExporting() || sharingOutputUrl === outputUrl;
@@ -988,6 +987,24 @@ function setGroundAngle(angle, estimated = false, direction = estimated ? 0 : gr
   groundGuide = guide?.corners ?? [];
   groundProjection = guide ? createGroundProjection(guide.corners, guide.ratio, guide.eye) : null;
   showGroundAngle(angle, estimated);
+}
+
+// The tilt as the floor shows it, looked for once a car is chosen: a video that was only opened is not read yet.
+function estimateFloorTilt(frame) {
+  if (groundAngleSet) return;
+  try {
+    frame ??= grabSelectionFrame();
+    applyEstimatedGroundAngle(frame);
+    // Ahead of a marker too far off to measure well: a few pixels of green were once taken for a circle at 69 degrees.
+    if (!groundAngleSet) {
+      const wide = grabSelectionFrame(960);
+      applyGroundEstimate(estimateLineTilt(wide));
+      if (!groundAngleSet) applyEstimatedGroundAngle(wide, undefined, true);
+    }
+    if (!groundAngleSet) applyGroundEstimate(estimateTileTilt(frame));
+  } catch (error) {
+    console.warn('Could not estimate the tilt of the floor:', error);
+  }
 }
 
 function applyEstimatedGroundAngle(frame, carBox, distantMarkers = false) {
@@ -1137,6 +1154,7 @@ function confirmCar(box, heading, length, shape, sprite, cropOrigin, mask, frame
     introSprite: sprite && cropOrigin ? captureIntroSprite(v, sprite, cropOrigin.x, cropOrigin.y) : null,
     shape: { length, breadth: shape?.breadth ?? Math.min(box.w, box.h, length * .72) },
   };
+  estimateFloorTilt(frame);
   applyEstimatedGroundAngle(frame, box);
   refreshSelectedCarRectangle();
   roi = selectedCar.box;
@@ -1150,12 +1168,24 @@ function confirmCar(box, heading, length, shape, sprite, cropOrigin, mask, frame
 // the tilt is there while the car is still being looked at, not only once a video is made. A floor with nothing
 // straight on it, like a course mat of curves, has no other way to a tilt before that.
 let tiltReading = null;
+// Whether the reading ended without a tilt to trust, and whether the slider and the pad were asked for.
+let tiltMissed = false, tiltByHand = false;
+$('groundAngleManual').onclick = () => {
+  tiltByHand = true;
+  ready();
+};
 // The tilt that the floor's lines settled near the car's, which the car's own is then no longer offered in place of.
 let tiltFromLines = null;
 async function readTiltFromMotion(car) {
   const edit = activeEdit, file = edit?.file;
-  if (!file || typeof DriftAudio === 'undefined' || (groundAngleSet && !groundAngleEstimated)) return;
+  tiltMissed = false;
+  if (groundAngleSet && !groundAngleEstimated) return;
+  if (!file || typeof DriftAudio === 'undefined') {
+    tiltMissed = !groundAngleSet;
+    return ready();
+  }
   const reading = tiltReading = {};
+  $('groundAngleProgress').value = 0;
   const current = () => tiltReading === reading && selectedCar === car && activeEdit === edit;
   ready();
   let session;
@@ -1167,8 +1197,10 @@ async function readTiltFromMotion(car) {
     const width = Math.min(200, v.videoWidth), height = Math.round(v.videoHeight * width / v.videoWidth);
     const scale = width / v.videoWidth, pictures = [];
     let index = 0, start = 0;
-    for await (const decoded of session.frames(Math.max(1, Math.floor(v.duration * rate)), { picture: { width, height }, canvas: false })) {
+    const count = Math.max(1, Math.floor(v.duration * rate));
+    for await (const decoded of session.frames(count, { picture: { width, height }, canvas: false })) {
       if (!current()) return;
+      $('groundAngleProgress').value = Math.min(1, index / count);
       const p = decoded && (decoded.picture?.p ?? decoded.canvas?.getContext('2d').getImageData(0, 0, width, height).data);
       if (p) {
         if (index / rate <= car.time) start = pictures.length;
@@ -1202,6 +1234,9 @@ async function readTiltFromMotion(car) {
     try { await session?.close(); } catch {}
     if (tiltReading === reading) {
       tiltReading = null;
+      // Found is a tilt the car told steadily, or one that the floor already gave.
+      const found = carTilt?.car === car ? carTilt.found : null;
+      tiltMissed = !(found && found.steady && found.spread <= .2) && !(groundAngleSet && groundAngleEstimated);
       ready();
     }
   }

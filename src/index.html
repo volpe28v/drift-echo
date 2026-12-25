@@ -72,8 +72,10 @@
   <label for="sourceTime" data-i18n="selectFrame">車体を選ぶ位置</label>
   <input id="sourceTime" type="range" min="0" max="0" step="any" value="0" disabled>
   <span id="sourceTimeValue" class="value">0:00.0</span>
-  <label for="groundAngle" data-i18n="tilt">傾き補正（任意）</label>
+  <label for="groundAngle" data-i18n="tilt">傾き補正</label>
   <input id="groundAngle" type="range" min="0" max="75" step="1" value="0" aria-valuetext="0度（補正なし）" data-i18n-aria-valuetext="noTilt" disabled>
+  <button id="groundAngleManual" type="button" class="tiltManual" aria-controls="groundAngle groundPad" data-i18n="tiltByHand" hidden>手動で調整</button>
+  <progress id="groundAngleProgress" class="tiltProgress" max="1" value="0" hidden></progress>
   <span id="groundAngleValue" class="value">0°</span>
   <canvas id="groundPad" class="tiltPad" width="336" height="336" tabindex="0" role="application" aria-label="傾ける向き" data-i18n-aria-label="tiltPad" aria-disabled="true"></canvas>
   <button id="groundAngleFromCar" type="button" class="tiltOffer" hidden></button>

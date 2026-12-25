@@ -1347,9 +1347,12 @@ test('the largest usable floor circle sets the tilt and stays outlined during ma
   file.files = [{ name: 'track.mp4', size: 20 }];
   await file.onchange({ target: file });
   const slider = app.element('groundAngle');
+  // A video that was only opened is not read for its tilt: that waits for the car.
+  assert.equal(app.element('groundAngleValue').textContent, '0°');
+  assert.equal(app.reads(), 0);
+  app.addCar(car, shape, heading, null, null, frame);
   assert.equal(Number(slider.value), 0);
   assert.equal(app.element('groundAngleValue').textContent, '0°（自動）');
-  app.addCar(car, shape, heading, null, null, frame);
   assert.equal(app.element('groundAnglePrompt').hidden, true);
   assert.equal(app.element('sourceSeek').hidden, false);
 
@@ -1361,9 +1364,11 @@ test('the largest usable floor circle sets the tilt and stays outlined during ma
   assert.ok(Math.abs(estimate.angle - 55) <= 3);
   assert.ok(Math.abs(estimate.marker.x * scale - 244) < 2);
   await file.onchange({ target: file });
+  assert.equal(Number(slider.value), 0);
+  assert.equal(app.element('analyze').disabled, true);
+  app.addCar(car, shape, heading, null, null, frame);
   assert.equal(Number(slider.value), estimate.angle - 10);
   assert.equal(app.element('groundAngleValue').textContent, `${estimate.angle - 10}°（自動）`);
-  assert.equal(app.element('analyze').disabled, true);
   const outline = outlines.at(-1);
   assert.equal(outline.color, '#ffe691');
   assert.ok(Math.abs(outline.ellipse[0] * scale - 244) < 2);
@@ -1433,6 +1438,8 @@ test('loading a video retries at higher resolution for a distant turf circle wit
   const file = app.element('file');
   file.files = [{ name: 'distant-marker.mp4', size: 20 }];
   await file.onchange({ target: file });
+  assert.equal(app.reads(), 0);
+  app.addCar({ x: 300, y: 150, w: 66, h: 56 }, shape, heading, null);
   assert.equal(app.reads(), 2);
   const angle = Number(app.element('groundAngle').value);
   const rawAngle = estimate({ W, H, scale: 1, p: pixelsForSize(W, H) }, undefined, true).angle;
@@ -1472,6 +1479,9 @@ test('tile seams set an initial tilt when no floor circle is visible', async () 
   const file = app.element('file');
   file.files = [{ name: 'tiled-floor.mp4', size: 20 }];
   await file.onchange({ target: file });
+  assert.equal(app.reads(), 0);
+  const car = { x: 135, y: 115, w: 66, h: 56 };
+  app.addCar(car, shape, heading, null);
   assert.equal(app.reads(), 2);
   const slider = app.element('groundAngle');
   // The seams are lines of the floor, which are read before the tiles are: they lie square on the floor that the tilt
@@ -1479,11 +1489,14 @@ test('tile seams set an initial tilt when no floor circle is visible', async () 
   assert.ok(Math.abs(Number(slider.value) - 39) <= 3, slider.value);
   assert.match(app.element('groundAngleValue').textContent, new RegExp(`^${slider.value}°( [左右]\\d+°)?（自動）$`));
   assert.equal(strokes.filter(([, , color]) => color === '#ffe691').length >= 4, true);
-  const car = { x: 135, y: 115, w: 66, h: 56 };
   const prompt = app.element('groundAnglePrompt');
   const previewControls = app.element('sourceSeek');
-  app.addCar(car, shape, heading, null);
   assert.equal(prompt.hidden, true);
+  // A tilt that was found puts the slider and the pad away, behind the button that asks for them.
+  const pad = app.element('groundPad'), byHand = app.element('groundAngleManual');
+  assert.deepEqual([slider.hidden, pad.hidden, byHand.hidden], [true, true, false]);
+  byHand.onclick();
+  assert.deepEqual([slider.hidden, pad.hidden, byHand.hidden], [false, false, true]);
   assert.equal(previewControls.hidden, false);
   slider.value = '35';
   slider.oninput();
@@ -1496,7 +1509,10 @@ test('tile seams set an initial tilt when no floor circle is visible', async () 
   assert.equal(prompt.hidden, true);
   assert.equal(previewControls.hidden, false);
   assert.equal(slider.disabled, false);
+  // Opening another video puts them away again, and a tilt that could not be found brings them out.
+  assert.deepEqual([slider.hidden, pad.hidden], [true, true]);
   app.addCar(car, shape, heading, null);
+  assert.deepEqual([slider.hidden, pad.hidden, byHand.hidden], [false, false, true]);
   assert.equal(prompt.hidden, false);
   assert.equal(slider.disabled, false);
   assert.equal(app.element('analyze').disabled, false);
@@ -1683,6 +1699,8 @@ test('the selected car rectangle previews tilt changes without rereading video p
     if (this.strokeStyle === '#42dfaa') rectangles.push(path);
   };
   app.addCar({ x: 195, y: 115, w, h }, shape, heading, { x: 231, y: 144, w, h, canvas: { width: w, height: h } }, mask);
+  // Choosing the car looks at the floor for its tilt. The slider after it reads nothing.
+  const read = app.reads();
   const original = rectangles.at(-1);
   assert.equal(original.length, 4);
   const slider = app.element('groundAngle');
@@ -1695,7 +1713,7 @@ test('the selected car rectangle previews tilt changes without rereading video p
   slider.value = '0';
   slider.oninput();
   assert.deepEqual(rectangles.at(-1), original);
-  assert.equal(app.reads(), 0);
+  assert.equal(app.reads(), read);
 });
 
 test('travel uses current movement and ignores stale history after a stop or tracking gap', () => {
@@ -1720,13 +1738,14 @@ test('one car stays tracked and emits smoke with one analysis read per input fra
   const app = createApp({ autoZoom: false });
   const trackFrame = start(app);
   const track = app.track();
+  const read = app.reads();
   let smoking = false;
   for (let frame = 0; frame < 98; frame++) {
     const t = frame / 30;
     trackFrame(t, scene(frame));
     smoking ||= track.smoke.puffs.some(puff => t - puff.t < .2);
   }
-  assert.equal(app.reads(), 98);
+  assert.equal(app.reads() - read, 98);
   assert.ok(smoking);
   assert.equal(track.samples.length, 97);
   assert.ok(track.samples.every(sample => Math.abs(sample.x - carPosition(sample.t * 30)[0]) < 12));
