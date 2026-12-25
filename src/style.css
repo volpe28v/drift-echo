@@ -119,6 +119,7 @@ body {
 .previousEditActions > button { flex: 1 1 11em; }
 .uploadActions p { margin: 0; text-align: center; }
 .uploadActions #uploadPrivacy { font-size: 12px; }
+.keptGarage[hidden] { display: none; }
 .editorOptions, .saveActions { margin-top: 10px; }
 /* The effect is chosen first and the video made last, in the order they are done. */
 .editorOptions[hidden] { display: none; }
@@ -644,6 +645,18 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 .garageClose{float:right;width:44px;font-size:22px!important}
 .gPage strong{display:block;line-height:44px;color:#ffca76}
 .garageGrid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:12px 0}
+/* The photos on the wall: the drives that were kept. */
+.driveCards{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:8px;margin:10px 0}
+.driveCard{display:grid;gap:4px;min-width:0}
+#replayStage .garageTray .driveOpen{display:grid;gap:4px;padding:4px;min-width:0;border:1px solid #ffffff2e;border-radius:6px;background:#f4efe2;color:#22272b;font:600 11px system-ui,sans-serif;text-align:left}
+.driveOpen img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:3px}
+.driveOpen span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.driveCard[aria-current] .driveOpen{outline:2px solid #ffca76;opacity:1}
+#replayStage .garageTray .driveDrop{justify-self:end;min-height:26px;padding:0 9px;font-size:11px}
+#replayStage .garageTray .driveDrop[data-sure]{border-color:#e5635a;color:#ffb3ad}
+.keepNote{margin:6px 0;font-size:12px;color:#c9d0d6}
+/* A kept drive has no video to make a movie of. */
+#driveReplay.keptDrive :is(.replaySaving,[data-place=save]){display:none}
 #replayStage .garageTray .driveReplayTransport{position:static;grid-template-columns:auto 1fr auto;margin:10px 0}
 #replayStage .garageTray input{accent-color:#ffca76}
 #replayStage .garageTray p{color:#eee;font-size:13px}
@@ -729,6 +742,9 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
 .analysisStage.readingDrive { display:block; }
 .analysisStage .driveAnalysis { position:relative; inset:auto; width:100%; height:100%; }
 .anGrid.noSeat .anPanel.seat { display:none; }
+/* A drive shown without its video: the view from the garage's drone lies where the footage would. */
+.anPanel.footage :is(video,canvas)[hidden] { display:none; }
+:is(#replayStage,.analysisStage) .anPanel.footage canvas { object-fit:cover; }
 .anHead { display:flex; align-items:center; gap:10px; padding:6px 10px; border-bottom:1px solid #ffffff1f; }
 .anHead strong { font-size:14px; letter-spacing:.06em; }
 .anHead strong::before { content:""; display:inline-block; width:4px; height:13px; margin-right:8px; background:#ff5c4f; transform:skewX(-14deg); vertical-align:-1px; }

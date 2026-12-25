@@ -18,7 +18,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   let stage = { full: false, turned: false };
   let loadCourse, course, context, frame, renderedAt, playLabel, background, floor, backdrop, car, smokeSettings, smoke, roomSmokeSettings, roomSmoke;
   let sizeChosen = false;
-  let readLivery, livery;
+  let readLivery, livery, photoSheet, photosAsked;
   let view = 'watch', seat = 'onboard', orbit, pointer, headingMode = 'points';
   // Where the rider has turned to look, relative to the seat. It swings back once released.
   const look = { yaw: 0, pitch: 0 };
@@ -173,7 +173,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   }
 
   // What the one button over the picture does from here: use the thing in reach, or go back to walking.
-  const placeLabels = { bench:'garageBench', laptop: 'replayUseLaptop', monitor: 'replayUseMonitor', drone: 'replayUseDrone', sofa: 'replayUseSofa' };
+  const placeLabels = { bench:'garageBench', laptop: 'replayUseLaptop', photos: 'replayUsePhotos', monitor: 'replayUseMonitor', drone: 'replayUseDrone', sofa: 'replayUseSofa' };
   function actionNow() {
     if (!course) return null;
     if (view === 'onboard') return { label: 'replayGetOut', run: climbOut };
@@ -206,6 +206,18 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
         showTracking();
       }
       return host?.openAnalysis();
+    }
+    if (name === 'photos') {
+      // The photos hang high for someone this small: the head goes back to look at them.
+      const wall = roomNow().photos, person = walk?.walker;
+      if (wall?.at && person) {
+        const dx = wall.at[0] - person.x, dz = wall.at[2] - person.z;
+        person.tracking = false;
+        person.yaw = Math.atan2(dz, dx);
+        person.pitch = -Math.min(1.1, Math.atan2(wall.at[1] - replayWalkerEye, Math.hypot(dx, dz)));
+        showTracking();
+      }
+      return host?.openAlbum();
     }
     if (name !== 'drone') return selectSpot(name === 'monitor' ? 'broadcast' : 'sofa');
     // Take off looking the way the person was looking.
@@ -346,7 +358,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     prompt = action && { ...label(say(action.label), canvas.width / 2, canvas.height - 34 * points, 15 * points, true), run: action.run };
     context.restore();
   }
-  const placeNames = { monitor: 'replayPlaceMonitor', sofa: 'replayPlaceSofa', laptop: 'replayPlaceLaptop' };
+  const placeNames = { monitor: 'replayPlaceMonitor', sofa: 'replayPlaceSofa', laptop: 'replayPlaceLaptop', photos: 'replayPlacePhotos' };
 
   // Whether the touch lies on the button drawn over the picture.
   function isOnPrompt(event) {
@@ -731,6 +743,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   function buildBackdrop() {
     backdrop?.dispose?.();
     backdrop = floor && (createReplayGarage(course, backdropChoice.value, true, floor.covers) ?? createReplayBackdrop(background));
+    if (photoSheet) backdrop?.showOnScreen?.(photoSheet, 'photos');
   }
   function showBackdrop() {
     if (!floor) return;
@@ -813,12 +826,12 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       const mat = roomNow()?.bench;
       return walk && mat ? goTo(mat.x, mat.z, 'bench') : usePlace('bench');
     }
-    if (name === 'laptop') {
-      // The laptop, too, is walked up to before it is read.
+    if (name === 'laptop' || name === 'photos') {
+      // The laptop, too, is walked up to before it is read, and so is the wall of photos.
       if (view === 'onboard') climbOut();
       else if (!isWalking()) walkAgain();
-      const laptop = roomNow()?.laptop;
-      return walk && laptop ? goTo(laptop.x, laptop.z, 'laptop') : usePlace('laptop');
+      const there = roomNow()?.[name];
+      return walk && there ? goTo(there.x, there.z, name) : usePlace(name);
     }
     walkAgain();
     if(name!=='walk') usePlace(name);
@@ -1209,6 +1222,23 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       setView('watch');
     },
     setCarSize,
+    // The photos of the kept drives, as addresses of pictures, for the frames on the garage's wall.
+    async setPhotos(addresses) {
+      const asked = photosAsked = addresses;
+      // Bare frames are what the wall starts with.
+      if (!addresses.length && !photoSheet) return;
+      const pictures = await Promise.all(addresses.map(address => new Promise(resolve => {
+        const picture = new Image();
+        picture.onload = () => resolve(picture);
+        picture.onerror = () => resolve(null);
+        picture.src = address;
+      })));
+      if (asked !== photosAsked) return;
+      photoSheet ??= Object.assign(document.createElement('canvas'), { width: 1000, height: 280 });
+      paintGaragePhotos(photoSheet.getContext('2d'), pictures);
+      backdrop?.showOnScreen?.(photoSheet, 'photos');
+      if (course) paint(true);
+    },
     attach(garage) {
       host = garage;
     },
@@ -1222,6 +1252,17 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       drawDriveReplay(target, bodyPaint ? { ...course, paint: bodyPaint } : course, time, 'road', {
         floor, backdrop, car, smoke: smoke ?? roomSmoke, carScale: Number(carSize.value) / 100, lights: carLights.checked,
         look: { yaw: 0, pitch: 0 }, meter: false,
+      });
+      return true;
+    },
+    // The drive seen from the drone at a moment of it: from above and to one side, where the line and the slide read
+    // best. It hangs where the drone of a movie hangs.
+    drawDroneTo(target, time) {
+      if (!course || !car) return false;
+      const placed = replayDroneAt(course, time, roomNow(), { yaw: -.85, pitch: 1.06, distance: 5.4, chase: 0 });
+      drawDriveReplay(target, bodyPaint ? { ...course, paint: bodyPaint } : course, time, 'placed', {
+        floor, backdrop, car, smoke: smoke ?? roomSmoke, carScale: Number(carSize.value) / 100, lights: carLights.checked,
+        chased: isChased(), parked: parkedNow(), orbit: placed, look: null, meter: false, flown: true,
       });
       return true;
     },

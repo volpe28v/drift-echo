@@ -11,6 +11,7 @@ function createNode(made = []) {
     classList: { names: new Set(), add(name) { this.names.add(name); }, remove(name) { this.names.delete(name); }, toggle() {} },
     get childElementCount() { return this.children.length; },
     append(...added) { this.children.push(...added); },
+    replaceChildren(...added) { this.children = added; },
     after() {}, addEventListener(type, listener) { (this.listeners ??= {})[type] = listener; },
     focus() {}, click() { this.clicks = (this.clicks ?? 0) + 1; }, contains: () => false,
     setAttribute(name, value) { this.attributes[name] = value; },
@@ -21,7 +22,7 @@ function createNode(made = []) {
   return node;
 }
 
-function openGarage() {
+function openGarage(options = {}) {
   const made = [], found = {}, acts = [], saved = [], paints = [], calls = [];
   let studio, reader;
   const find = id => found[id] ??= createNode(made);
@@ -37,7 +38,7 @@ function openGarage() {
     setUiText(element, key) { element.textContent = key; }, bindUiText(_element, render) { render(); }, uiText: key => key,
     createAnalysisScreen: given => reader = { open: false, show() { this.open = true; calls.push(['analysis']); }, close() { if (this.open) given.closed(); this.open = false; } },
     createShiftEditor: given => studio = { ...given, done: createNode(made), open() { calls.push(['studio']); }, dismiss() { calls.push(['dismiss']); } },
-    getComputedStyle: () => ({ transform: 'none' }), setTimeout: () => 1, clearTimeout() {}, replayCarTypes: {},
+    getComputedStyle: () => ({ transform: 'none' }), setTimeout: () => 1, clearTimeout() {}, replayCarTypes: {}, uiLanguage: 'en', console,
   };
   const api = runInNewContext(readPageScripts('garage-screen.js') +
     '\n({ createGarageScreen, garagePalette, knownGaragePaint, garageSwipe })', context);
@@ -47,7 +48,7 @@ function openGarage() {
   const garage = api.createGarageScreen({
     find, viewer, clock, fullscreen, save: choice => saved.push({ ...choice }), makeMovie() {}, isExporting: () => false,
     source: () => ({ url: 'blob:drive', start: 0 }), pauseOutput: () => calls.push(['output paused']),
-    sheet: { createElement: () => createNode(made) },
+    sheet: { createElement: () => createNode(made) }, ...options,
   });
   const named = name => made.find(node => node.className.split(' ').includes(name));
   return { api, garage, find, viewer, clock, fullscreen, acts, saved, paints, calls, named, made, studio, reader };
@@ -258,4 +259,64 @@ test('the laptop opens the analysis over the garage, which is not painted under 
   assert.equal(viewer.garage.reading(), false);
   assert.ok(calls.some(([name]) => name === 'sync'));
   assert.ok(garage);
+});
+
+test('the photos on the wall keep the drive shown, lead into a kept one, and come down only when asked twice', async () => {
+  const kept = [{ id: 'a', photo: 'data:a', saved: 0, duration: 65.4, peak: 75.7 }], opened = [], removed = [];
+  let shown = null, left = 0;
+  const { garage, viewer, named, acts } = openGarage({
+    album: {
+      available: true, cards: () => kept, shown: () => shown, keepable: () => true,
+      keep: async () => { kept.unshift({ id: 'b', photo: 'data:b', saved: 1, duration: 12, peak: 40 }); return shown = 'b'; },
+      open: id => opened.push(id),
+      remove: async id => { removed.push(id); kept.splice(kept.findIndex(card => card.id === id), 1); },
+    },
+    left: () => left++,
+  });
+  // The wall is one of the places on the map, and is walked up to like the others.
+  const place = named('garageGrid').children.find(button => button.dataset.place === 'photos');
+  place.onclick();
+  assert.deepEqual(acts, ['photos']);
+
+  viewer.garage.openAlbum();
+  const keep = named('keepDrive'), cards = named('driveCards'), page = named('album');
+  assert.equal(page.hidden, false);
+  assert.deepEqual([keep.hidden, keep.disabled, keep.textContent], [false, false, 'garageKeep']);
+  assert.equal(cards.children.length, 1);
+  const [open] = cards.children[0].children;
+  assert.equal(open.children[0].src, 'data:a');
+  assert.match(open.children[1].textContent, /1:05 {3}76°$/);
+  open.onclick();
+  assert.deepEqual(opened, ['a']);
+  // Stepping through a photo closes the tray it was chosen in.
+  assert.equal(page.hidden, true);
+
+  viewer.garage.openAlbum();
+  await keep.onclick();
+  assert.equal(cards.children.length, 2);
+  assert.deepEqual([keep.disabled, keep.textContent], [true, 'garageKept']);
+  // The photo of the drive in this garage is marked, and leads nowhere.
+  assert.equal(cards.children[0].attributes['aria-current'], 'true');
+  assert.equal(cards.children[0].children[0].disabled, true);
+  assert.equal(cards.children[1].attributes['aria-current'], undefined);
+
+  const drop = cards.children[0].children[1];
+  await drop.onclick();
+  assert.deepEqual([removed, drop.textContent], [[], 'garageDropSure']);
+  await drop.onclick();
+  assert.deepEqual(removed, ['b']);
+  assert.equal(cards.children.length, 1);
+
+  garage.leave();
+  assert.equal(left, 1);
+});
+
+test('a garage with nowhere to keep drives has no wall of photos to go to', () => {
+  const { viewer, named } = openGarage();
+  assert.equal(named('garageGrid').children.some(button => button.dataset.place === 'photos'), false);
+  // With the map open, asking for the photos changes nothing.
+  named('gMap').onclick();
+  viewer.garage.openAlbum();
+  assert.equal(named('album').hidden, true);
+  assert.equal(named('map').hidden, false);
 });

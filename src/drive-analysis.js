@@ -871,9 +871,13 @@ function createAnalysisScreen({ stage, node, button, viewer, clock, source, turn
     return made;
   };
   // The footage plays in a video of its own, kept at the moment of the garage's clock, which only keeps the time.
-  const footage = node('video', panel('footage', 'analysisFootage'), '');
+  const footagePanel = panel('footage'), footageName = node('span', footagePanel, 'anLabel', 'analysisFootage');
+  const footage = node('video', footagePanel, '');
   Object.assign(footage, { muted: true, playsInline: true, preload: 'auto' });
   footage.setAttribute('playsinline', '');
+  // A drive that is shown without its video has no footage. The view from the garage's drone is shown in its place.
+  const live = Object.assign(node('canvas', footagePanel, 'anLive'), { width: 320, height: 180, hidden: true });
+  let filmed = true, liveAt = 0, liveCost = 0;
   const seat = node('canvas', panel('seat', 'analysisSeat'), '');
   // Where the view from the seat cannot be drawn, the footage takes the seat's place too.
   const seated = typeof viewer.drawSeatTo === 'function';
@@ -976,9 +980,11 @@ function createAnalysisScreen({ stage, node, button, viewer, clock, source, turn
       shown = null;
     }
     // The footage follows the clock: it runs while the clock runs, and is set right where it has drifted off.
-    if (Math.abs(footage.currentTime - clock.currentTime) > (clock.paused ? .02 : .25)) footage.currentTime = clock.currentTime;
-    if (footage.playbackRate !== clock.playbackRate) footage.playbackRate = clock.playbackRate;
-    if (clock.paused !== footage.paused) clock.paused ? footage.pause() : footage.play().catch(() => {});
+    if (filmed) {
+      if (Math.abs(footage.currentTime - clock.currentTime) > (clock.paused ? .02 : .25)) footage.currentTime = clock.currentTime;
+      if (footage.playbackRate !== clock.playbackRate) footage.playbackRate = clock.playbackRate;
+      if (clock.paused !== footage.paused) clock.paused ? footage.pause() : footage.play().catch(() => {});
+    }
     if (state === shown) return;
     shown = state;
     const index = analysisIndexAt(data, time), angle = data.angle[index], speed = data.speed[index];
@@ -989,6 +995,13 @@ function createAnalysisScreen({ stage, node, button, viewer, clock, source, turn
       seatAt = now;
       viewer.drawSeatTo(seat.getContext('2d'), time);
       seatCost += (performance.now() - now - seatCost) * .2;
+    }
+    // The drone's view is one more picture of the whole scene, and keeps its pace the way the seat does.
+    if (!filmed && (clock.paused || now - liveAt > 1000 / (liveCost > 12 ? 15 : 30) - 4)) {
+      liveAt = now;
+      const began = performance.now();
+      viewer.drawDroneTo(live.getContext('2d'), time);
+      liveCost += (performance.now() - began - liveCost) * .2;
     }
     paintAnalysisMap(map.getContext('2d'), map.width, map.height, data, index, laps, overlay, laps);
     paintAnalysisDial(dial.getContext('2d'), dial.width, dial.height, angle);
@@ -1075,8 +1088,13 @@ function createAnalysisScreen({ stage, node, button, viewer, clock, source, turn
       overlay = overlayDriveLaps(data, laps);
       stacked = Boolean(overlay);
       showSpots();
-      const { url } = source();
-      if (footage.dataset.url !== url) {
+      const { url, filmed: withVideo = true } = source();
+      filmed = withVideo || typeof viewer.drawDroneTo !== 'function';
+      footage.hidden = !filmed;
+      live.hidden = filmed;
+      setUiText(footageName, filmed ? 'analysisFootage' : 'replayDrone');
+      footageName.dataset.i18n = filmed ? 'analysisFootage' : 'replayDrone';
+      if (filmed && footage.dataset.url !== url) {
         footage.dataset.url = url;
         footage.src = url;
       }

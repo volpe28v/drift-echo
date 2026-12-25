@@ -67,6 +67,11 @@ replayClock.onplay = () => {
   outputVideo.pause();
   driveReplayViewer.sync();
 };
+// Drives kept on this device. `keptDrive` is the one the garage shows without its video, with what to put back once
+// it is left; `keptCards` are their photos for the wall, the newest first.
+const driveCollection = createDriveCollection(window);
+const keptCourses = new WeakMap();
+let keptDrive = null, keptCards = [], keptSwitching = false;
 const garageScreen = createReplayFullscreen({ stage: $('replayStage'), button: $('replayFull'), viewer: driveReplayViewer });
 // The drive in numbers, over the finished video: the same screen as in the garage, without a seat to look out of.
 // The finished video is its clock, so its sound goes on while the numbers are read.
@@ -113,8 +118,22 @@ $('analyzeOutput').onclick = () => outputAnalysis.show();
 const garage = createGarageScreen({
   find: $, viewer: driveReplayViewer, clock: replayClock, fullscreen: garageScreen,
   save: choice => saveReplayChoice(choice), makeMovie: (settings, progress) => makeReplayVideo(settings, null, progress), isExporting: () => isExporting(),
-  source: () => ({ url: replayClockUrl, start: outputSourceStart }), pauseOutput: () => outputVideo.pause(),
+  source: () => ({ url: replayClockUrl, start: outputSourceStart, filmed: !keptDrive }), pauseOutput: () => outputVideo.pause(),
   prepare: () => prepareGarage(),
+  album: {
+    available: driveCollection.available,
+    cards: () => keptCards,
+    shown: () => {
+      const id = keptDrive?.id ?? keptCourses.get(driveReplayViewer.course);
+      return keptCards.some(card => card.id === id) ? id : null;
+    },
+    // Only a drive read from a video in the page can be kept: a kept one already is.
+    keepable: () => !keptDrive && Boolean(driveReplayViewer.course) && driveReplayViewer.course === driveTrack?.replayCourse,
+    keep: () => keepShownDrive(),
+    open: id => openKeptDrive(id),
+    remove: id => removeKeptDrive(id),
+  },
+  left: () => leaveKeptDrive(),
 });
 const replayFilename = 'drift-echo-3d.mp4';
 let replayVideo = null, replayVideoSource = null, replayMaking = false, outputSourceStart = 0;
@@ -294,8 +313,10 @@ const smokeTextures = new Map();
 // there is only the video, and no switch.
 let pathChoice = 'movie';
 function showPath() {
-  const both = !$('driveReplay').hidden, garagePath = both && pathChoice === 'garage';
-  $('pathSwitch').hidden = !both;
+  // A kept drive is only ever seen in the garage: there is nothing to choose where no car is chosen in a video.
+  const open = !$('driveReplay').hidden, both = open && !$('analyze').hidden;
+  const garagePath = open && (keptDrive ? true : both && pathChoice === 'garage');
+  $('pathSwitch').hidden = !both || Boolean(keptDrive);
   $('editorActions').classList.toggle('garagePath', garagePath);
   $('pathMovieTab').setAttribute?.('aria-selected', String(!garagePath));
   $('pathGarageTab').setAttribute?.('aria-selected', String(garagePath));
@@ -900,7 +921,8 @@ function ready() {
   $('uploadActions').hidden = workspacePhase !== 'empty';
   const choosingHistory = workspacePhase === 'history' || workspacePhase === 'restoring';
   $('previousEdit').hidden = workspacePhase !== 'history';
-  $('editorActions').hidden = workspacePhase === 'empty' || workspacePhase === 'loading' || choosingHistory;
+  $('editorActions').hidden = !keptDrive && (workspacePhase === 'empty' || workspacePhase === 'loading' || choosingHistory);
+  $('keptGarage').hidden = !replayUnlocked || !keptCards.length;
   // What to do next, for someone who has not made a video before: gone once the video is being made.
   $('setupSteps').hidden = choosingHistory || isExporting();
   const step = workspacePhase === 'empty' ? 0 : selectedCar ? 2 : 1;
@@ -919,7 +941,7 @@ function ready() {
   $('analyze').disabled = !selectable || !selectedCar;
   $('analyze').hidden = !canSelectCar() || !selectedCar;
   // The garage is entered from the car that was chosen, as the other thing to do with it.
-  $('driveReplay').hidden = !replayUnlocked || $('analyze').hidden;
+  $('driveReplay').hidden = !replayUnlocked || ($('analyze').hidden && !keptDrive);
   showPath();
   // The effect belongs to the video that is made of the car, so it waits for the car as the button does.
   $('effectOptions').hidden = $('effectDetails').hidden = !selectedCar;
@@ -1643,6 +1665,12 @@ function applyEditEffects(effects) {
   $('autoZoom').checked = effects.autoZoom;
   $('onboardCuts').checked = effects.onboardCuts ?? true;
   $('onboardWipe').checked = effects.onboardWipe ?? true;
+  applyGarageChoices(effects);
+  selectVisualMode(effects.mode);
+}
+
+// The car and the room as they were chosen in the garage.
+function applyGarageChoices(effects) {
   // Edits saved before sizes were measured count as chosen only if moved from 100%.
   const sizeChosen = effects.replayCarSizeChosen ?? effects.replayCarSize !== 100;
   driveReplayViewer.setCarSize(sizeChosen ? effects.replayCarSize : null);
@@ -1654,7 +1682,6 @@ function applyEditEffects(effects) {
   driveReplayViewer.setRealColor(effects.replayRealColor ?? false);
   driveReplayViewer.setLights(effects.replayCarLights ?? true);
   driveReplayViewer.setBackdrop(effects.replayBackdrop);
-  selectVisualMode(effects.mode);
 }
 $('png').onclick=()=>{let c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;let z=c.getContext('2d');z.drawImage(v,0,0);paintAfterimages(z,v.currentTime);download(new Promise(r=>c.toBlob(r,'image/png')),'drift-afterimage.png')};
 function resetOutput() {
@@ -1666,6 +1693,7 @@ function resetOutput() {
   URL.revokeObjectURL(replayClockUrl);
   replayClockUrl = null;
   replayReady = null;
+  keptDrive = null;
   forgetReplayVideo();
   outputSourceStart = 0;
   preparedMp4 = null;
@@ -2207,6 +2235,8 @@ function saveFinishedEdit(edit) {
 }
 
 function saveReplayChoice(choice) {
+  // In the garage of a kept drive the choices belong to that drive, not to the video in the page.
+  if (keptDrive) return driveCollection.choose(keptDrive.id, choice).catch(error => console.warn('Could not keep the choice:', error));
   const edit = activeEdit;
   const previous = edit?.finished?.effects;
   if (!previous || Object.entries(choice).every(([name, value]) => previous[name] === value)) return;
@@ -2230,21 +2260,26 @@ $('replayCarLights').onchange = event => {
 };
 $('replayRealColor').onchange = event => garage.changeOriginal(event.target.checked);
 
+// What a course is made of: the reading of each frame, with what the check of the whole drive said about it.
+function replaySamplesOf(frames) {
+  const samples = [];
+  for (const entry of frames.values()) {
+    if (!entry.sample) continue;
+    const sample = { ...entry.sample, replayAnalysis: entry.correction };
+    if (entry.correction && 'headingBeforeImageRotation' in entry.correction) {
+      sample.replayHeadingBefore = entry.correction.headingBeforeImageRotation;
+    }
+    samples.push(sample);
+  }
+  return samples;
+}
+
 function createAnalyzedDriveReplay(frames, analysisOnly = false) {
   const track = createDriveTrack();
   const cached = cachedDriveAnalysis?.frames === frames ? cachedDriveAnalysis : null;
   let course = cached?.course;
   if (course === undefined) {
-    const samples = [];
-    for (const entry of frames.values()) {
-      if (!entry.sample) continue;
-      const sample = { ...entry.sample, replayAnalysis: entry.correction };
-      if (entry.correction && 'headingBeforeImageRotation' in entry.correction) {
-        sample.replayHeadingBefore = entry.correction.headingBeforeImageRotation;
-      }
-      samples.push(sample);
-    }
-    course = createReplayCourse(samples, groundProjection, selectedCar, v.videoWidth, v.videoHeight, v.duration);
+    course = createReplayCourse(replaySamplesOf(frames), groundProjection, selectedCar, v.videoWidth, v.videoHeight, v.duration);
     if (cached) cached.course = course;
   }
   track.replayCourse = course;
@@ -3147,13 +3182,150 @@ async function readDriveForReplay(file) {
 }
 
 // The garage's own way in: the preparation of a video, and then the drive, without making the video.
+// The drive in the garage is kept: all that it was read as, the floor it was driven on, and how the garage was set.
+async function keepShownDrive() {
+  if (keptDrive) return keptDrive.id;
+  const cached = cachedDriveAnalysis, course = driveReplayViewer.course, car = selectedCar, background = cachedBackground?.frame;
+  if (!course || course !== driveTrack?.replayCourse || !car || !background || !cached?.frames || cached.car !== car ||
+      cached.tilt !== groundTiltKey()) return null;
+  if (keptCards.some(card => card.id === keptCourses.get(course))) return keptCourses.get(course);
+  const samples = replaySamplesOf(cached.frames), { videoWidth: width, videoHeight: height, duration } = v;
+  const degrees = Number($('groundAngle').value) || 0, direction = groundDirection;
+  const guide = degrees > 0 ? groundGuideForTilt(width, height, degrees, direction) : null;
+  // The car as it was filmed, for each shape it was read for, and the plain cut-out for the others.
+  const liveries = { cutout: replayCutoutLivery(car) };
+  for (const [model, reading] of replayLiveries.get(course) ?? []) {
+    const name = Object.keys(replayCarTypes).find(type => replayCarTypes[type] === model), image = await reading.catch(() => null);
+    if (name && image) liveries[name] = image;
+  }
+  const photo = Object.assign(document.createElement('canvas'), { width: 480, height: 270 });
+  drawDrivePhoto(photo, background, samples, width);
+  {
+    // The car of the drive stands in the corner of its photo, on its mat, as it is in the garage: the car in the video
+    // is too small to tell one from another by.
+    const stand = Object.assign(document.createElement('canvas'), { width: 760, height: 420 });
+    driveReplayViewer.previewCar(stand, garagePalette(garage.paintId), .5, Number($('replayCarSize').value) / 100 || 1);
+    const wide = photo.width * .46, tall = wide * stand.height / stand.width;
+    photo.getContext('2d').drawImage(stand, photo.width - wide - 4, photo.height - tall + 6, wide, tall);
+  }
+  // The sound of the drive is kept with it, where the video has one that can be copied. Without it the drive is silent.
+  let sound = null;
+  try {
+    const file = activeEdit?.file ?? $('file').files[0];
+    sound = await (await DriftAudio.copyOriginalAudio(file, duration, outputSourceStart))?.arrayBuffer() ?? null;
+  } catch (error) {
+    console.warn('The sound of the drive could not be kept:', error);
+  }
+  const id = await driveCollection.save({
+    photo: photo.toDataURL('image/jpeg', .8), duration: course.duration, peak: analyzeDrive(course).stats.peak,
+  }, {
+    projection: guide && { corners: guide.corners, ratio: guide.ratio, eye: guide.eye }, tilt: { degrees, direction },
+    car: { box: car.box, shape: car.shape, heading: car.heading,
+      groundRectangle: car.groundRectangle && { usable: car.groundRectangle.usable, length: car.groundRectangle.length } },
+    width, height, duration, lengthMm: course.lengthMm, paint: course.paint,
+    background: { p: background.p, W: background.W, H: background.H, scale: background.scale },
+    liveries, effects: readEditEffects(), smoke: replaySmokeSettings(), roomSmoke: garageSmokeSettings(), sound,
+  }, samples);
+  if (id) keptCourses.set(course, id);
+  await readKeptCards();
+  return id;
+}
+
+async function readKeptCards() {
+  try {
+    keptCards = replayUnlocked ? await driveCollection.list() : [];
+  } catch (error) {
+    console.warn('Could not read the kept drives:', error);
+    keptCards = [];
+  }
+  driveReplayViewer.setPhotos(keptCards.slice(0, savedDrivePhotos).map(card => card.photo));
+  $('keptGarage').hidden = !replayUnlocked || !keptCards.length;
+  return keptCards;
+}
+
+// A kept drive takes the garage: its course is made again from what was kept, and its own sound keeps its time, or a
+// sound of nothing where none was kept.
+async function showKeptDrive(id) {
+  const reading = await driveCollection.read(id);
+  const course = reading && savedDriveCourse(reading, reading.samples);
+  if (!course) return false;
+  const restore = keptDrive?.restore ?? { effects: readEditEffects(), sourceStart: outputSourceStart };
+  garage.dismissShift();
+  replayClock.pause();
+  URL.revokeObjectURL(replayClockUrl);
+  replayClock.src = replayClockUrl = URL.createObjectURL(reading.sound
+    ? new Blob([reading.sound], { type: 'audio/mp4' }) : silentDriveSound(course.duration));
+  replayReady = null;
+  outputSourceStart = 0;
+  keptDrive = { id, restore };
+  applyGarageChoices({ ...defaultEditEffects, ...reading.effects });
+  const liveries = reading.liveries ?? {};
+  driveReplayViewer.setCourse(() => course, reading.background, reading.smoke ?? null,
+    model => Promise.resolve(liveries[Object.keys(replayCarTypes).find(type => replayCarTypes[type] === model)] ?? liveries.cutout ?? null),
+    reading.roomSmoke ?? null);
+  $('driveReplay').classList.add('keptDrive');
+  setUiText($('garageLeave'), 'garageLeaveKept');
+  ready();
+  return true;
+}
+
+// From the wall of one garage into the garage of the drive in the photo, through its door.
+async function openKeptDrive(id) {
+  if (keptSwitching || isExporting()) return false;
+  keptSwitching = true;
+  try {
+    garage.leave();
+    if (!await showKeptDrive(id)) {
+      leaveKeptDrive(true);
+      return false;
+    }
+    await garage.enter();
+    return true;
+  } catch (error) {
+    console.warn('Could not open the kept drive:', error);
+    leaveKeptDrive(true);
+    return false;
+  } finally {
+    keptSwitching = false;
+  }
+}
+
+// Out of a kept drive's garage, the page has the garage of its own video again, set as it was.
+function leaveKeptDrive(always = false) {
+  if (!keptDrive || (keptSwitching && !always)) return;
+  const { restore } = keptDrive;
+  keptDrive = null;
+  $('driveReplay').classList.remove('keptDrive');
+  setUiText($('garageLeave'), 'garageLeave');
+  driveReplayViewer.setCourse(null);
+  replayClock.pause();
+  replayClock.removeAttribute('src');
+  replayClock.load();
+  URL.revokeObjectURL(replayClockUrl);
+  replayClockUrl = null;
+  replayReady = null;
+  outputSourceStart = restore.sourceStart;
+  applyGarageChoices(restore.effects);
+  ready();
+}
+
+async function removeKeptDrive(id) {
+  // The drive whose garage this is goes with its garage.
+  if (keptDrive?.id === id) garage.leave();
+  await driveCollection.remove(id);
+  return readKeptCards();
+}
+
+$('keptGarage').onclick = () => keptCards[0] && openKeptDrive(keptCards[0].id);
+readKeptCards();
+
 // Tells whether there is a drive to show.
 // How long the walk through the door takes, which the page's style animates.
 const garageEnterTime = 1300;
 async function prepareGarage() {
   const file = activeEdit?.file ?? $('file').files[0];
   // The garage is always entered through its door, also when the drive was read before and nothing is waited for.
-  const prepared = Boolean(replayReady && replayReady.file === file && replayReady.car === selectedCar &&
+  const prepared = Boolean(keptDrive) || Boolean(replayReady && replayReady.file === file && replayReady.car === selectedCar &&
     replayReady.tilt === groundTiltKey());
   const door = $('garageLoading'), wait = time => new Promise(resolve => setTimeout(resolve, time));
   $('garageLoadingBar').value = 0;

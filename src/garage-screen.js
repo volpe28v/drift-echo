@@ -60,8 +60,10 @@ function drawCarTab(canvas, model) {
 // the drive plays on. `save` keeps choices with the edit, `makeMovie` exports one, and `source` tells the address of
 // the original video and where the drive starts in it. `prepare` reads the drive from the video when that is still to
 // do, and tells whether there is one to show.
+// `album` gives the drives that are kept on this device, to show their photos, step into one, and keep the one shown.
+// `left` is told when the garage is left.
 function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, isExporting, source, pauseOutput,
-  prepare = async () => true, sheet = document }) {
+  prepare = async () => true, album = null, left = () => {}, sheet = document }) {
   const panel = find('driveReplay'), stage = find('replayStage'), canvas = find('replayCanvas');
   const type = find('replayCarType'), real = find('replayRealColor');
 
@@ -102,7 +104,7 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     tray.scrollTop = 0;
     if (!name) canvas.focus({ preventScroll: true });
   }
-  for (const id of ['map', 'bench', 'save', 'time']) pages[id] = node('div', tray, `gPage ${id}`);
+  for (const id of ['map', 'bench', 'save', 'time', 'album']) pages[id] = node('div', tray, `gPage ${id}`);
 
   // The map: every place in the garage, for whoever would rather not walk there.
   const map = pages.map;
@@ -110,12 +112,65 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   const grid = node('div', map, 'garageGrid');
   const places = { walk: 'replayWalk', sofa: 'replaySofa', monitor: 'replayPlaceMonitor', drone: 'replayDrone', ride: 'garageRide',
     tandem: 'replayTandemSeat', orbit: 'replayOrbit', bench: 'garageBench', laptop: 'garageAnalysis', save: 'garageSave' };
+  if (album?.available) places.photos = 'garagePhotos';
   for (const [name, key] of Object.entries(places)) {
     button(grid, '', key, () => {
       show(null);
       if (pages[name] && name !== 'bench') show(name);
       else viewer.act(name);
     }).dataset.place = name;
+  }
+
+  // The photos on the wall: the drives that were kept, each a way into its own garage, and the way to keep this one.
+  node('strong', pages.album, '', 'garagePhotos');
+  const keep = button(pages.album, 'keepDrive', 'garageKeep', async () => {
+    keep.disabled = true;
+    setUiText(keepNote, 'garageKeeping');
+    let kept = null;
+    try {
+      kept = await album.keep();
+    } catch (error) {
+      console.warn('Could not keep the drive:', error);
+    }
+    showAlbum();
+    setUiText(keepNote, kept ? 'garageKept' : 'garageKeepFailed');
+  });
+  const keepNote = node('p', pages.album, 'keepNote');
+  keepNote.setAttribute('role', 'status');
+  const cards = node('div', pages.album, 'driveCards');
+  function showAlbum() {
+    const shown = album.shown();
+    keep.hidden = !album.keepable();
+    keep.disabled = Boolean(shown);
+    setUiText(keep, shown ? 'garageKept' : 'garageKeep');
+    setUiText(keepNote, '');
+    cards.replaceChildren();
+    const day = new Intl.DateTimeFormat(uiLanguage === 'en' ? 'en' : 'ja', { year: 'numeric', month: 'short', day: 'numeric' });
+    for (const card of album.cards()) {
+      const item = node('div', cards, 'driveCard');
+      if (card.id === shown) item.setAttribute('aria-current', 'true');
+      const open = button(item, 'driveOpen', null, () => {
+        show(null);
+        album.open(card.id);
+      });
+      // The drive of this garage is here already.
+      open.disabled = card.id === shown;
+      Object.assign(node('img', open, ''), { src: card.photo, alt: '' });
+      const seconds = Math.round(card.duration || 0);
+      node('span', open, '').textContent = [day.format(new Date(card.saved)), `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`,
+        Number.isFinite(card.peak) ? `${Math.round(card.peak)}°` : ''].filter(Boolean).join('   ');
+      // Taking a photo down is asked twice: it cannot be undone.
+      const drop = button(item, 'driveDrop', 'garageDrop', async () => {
+        if (!drop.dataset.sure) {
+          drop.dataset.sure = 'true';
+          return setUiText(drop, 'garageDropSure');
+        }
+        drop.disabled = true;
+        await album.remove(card.id);
+        if (active === 'album') showAlbum();
+      });
+    }
+    if (!cards.childElementCount) node('p', cards, 'keepNote', 'garageNoPhotos');
   }
   node('p', map, '', 'garageHelp');
   map.append(find('replayTrackCar'));
@@ -480,10 +535,12 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   function leave() {
     analysis.close();
     cancelSetup();
+    show(null);
     fullscreen.leave();
     fullscreen.stay(false);
     panel.open = false;
     clock.pause();
+    left();
   }
 
   // The laptop beside the monitor: the drive in numbers, laid over the garage until it is closed.
@@ -501,6 +558,11 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     openAnalysis() {
       show(null);
       analysis.show();
+    },
+    openAlbum() {
+      if (!album?.available) return;
+      showAlbum();
+      show('album');
     },
     entering: () => entering,
     choosing: () => choosing,
@@ -555,6 +617,8 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   });
 
   return {
+    enter,
+    leave,
     get paintId() { return paintId; },
     // What the direct 3D effect paints its car with: nothing for the filmed car's own picture, the video's own
     // color for `auto`, or the five shades of a chosen paint.

@@ -22,6 +22,44 @@ export async function addOriginalAudio(video, original, driveStart, sourceDurati
   return muxAudio(video, original, driveStart, sourceDuration, sourceStart, []);
 }
 
+// The sound of a drive by itself, as a file of its own: the original packets from where the drive starts, copied as
+// they are. Null for a video without sound.
+export async function copyOriginalAudio(original, sourceDuration, sourceStart = 0) {
+  const source = new Input({ source: new BlobSource(original), formats: [MP4, QTFF] });
+  try {
+    const track = await source.getPrimaryAudioTrack();
+    if (!track) return null;
+    if (await track.getCodec() !== 'aac') throw new Error('Unsupported source audio codec');
+    const decoderConfig = await track.getDecoderConfig();
+    if (!decoderConfig) throw new Error('Missing track configuration');
+    const target = new BufferTarget();
+    const output = new Output({ target, format: new Mp4OutputFormat({ fastStart: 'in-memory' }) });
+    const packets = new EncodedAudioPacketSource('aac');
+    output.addAudioTrack(packets);
+    await output.start();
+    try {
+      let wrote = false;
+      for await (const packet of new EncodedPacketSink(track).packets()) {
+        // Negative timestamps are AAC decoder priming before the original playback starts.
+        const time = packet.timestamp - sourceStart;
+        if (time < 0) continue;
+        if (time >= sourceDuration) break;
+        await packets.add(packet.clone({ timestamp: time, duration: Math.min(packet.duration, sourceDuration - time) }), { decoderConfig });
+        wrote = true;
+      }
+      packets.close();
+      if (!wrote) throw new Error('Source audio track is empty');
+      await output.finalize();
+      return new Blob([target.buffer], { type: 'audio/mp4' });
+    } catch (error) {
+      await output.cancel();
+      throw error;
+    }
+  } finally {
+    source.dispose();
+  }
+}
+
 async function addCabinAudio(track, target, driveStart, sourceDuration, sourceStart, cuts) {
   const sampleRate = await track.getSampleRate(), channelCount = await track.getNumberOfChannels();
   const cabin = createCabinSound(sampleRate, channelCount, cuts);
