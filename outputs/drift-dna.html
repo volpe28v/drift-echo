@@ -14760,7 +14760,7 @@ function savedDriveCourse(data, samples) {
 }
 
 // The photo of a drive for the wall: the place it was driven at, with the line of the car over it.
-function drawDrivePhoto(canvas, background, samples, sourceWidth) {
+function drawDrivePhoto(canvas, background, course) {
   const ctx = canvas.getContext('2d'), { width, height } = canvas;
   ctx.fillStyle = '#20262b';
   ctx.fillRect(0, 0, width, height);
@@ -14773,18 +14773,27 @@ function drawDrivePhoto(canvas, background, samples, sourceWidth) {
   ctx.drawImage(picture, left, top, background.W * fit, background.H * fit);
   ctx.fillStyle = 'rgba(10, 14, 18, .28)';
   ctx.fillRect(0, 0, width, height);
+  // The line is the drive as the garage replays it, laid back over the picture it was read from: smooth as the car
+  // drove, where the readings of single frames shake.
+  const sourceWidth = course.sourceWidth || background.W, sourceHeight = course.sourceHeight || background.H;
+  const camera = replaySourceCamera(course, sourceWidth, sourceHeight), focal = groundFocalLength(sourceWidth, sourceHeight);
   const scale = background.W / sourceWidth * fit;
+  const line = [];
+  for (const point of course.points) {
+    const [across, up, deep] = camera(point.x, 0, point.z);
+    if (!(deep > 0)) continue;
+    line.push({ t: point.t, x: left + (sourceWidth / 2 + across * focal / deep) * scale,
+      y: top + (sourceHeight / 2 - up * focal / deep) * scale });
+  }
   ctx.lineJoin = ctx.lineCap = 'round';
   for (const [color, wide] of [['rgba(10, 14, 18, .7)', 5], ['#ffc247', 2.2]]) {
     ctx.beginPath();
     let last = null;
-    for (const sample of samples) {
-      if (!(sample.trackingValid || sample.zoomValid || sample.frontValid) || !Number.isFinite(sample.x)) continue;
-      const x = left + sample.x * scale, y = top + sample.y * scale;
-      // A reading that jumps is a car lost and found again, not a line it drove.
-      if (last && sample.t - last.t < .5) ctx.lineTo(x, y);
-      else ctx.moveTo(x, y);
-      last = sample;
+    for (const point of line) {
+      // A long silence is a car lost and found again, not a line it drove.
+      if (last && point.t - last.t < .5) ctx.lineTo(point.x, point.y);
+      else ctx.moveTo(point.x, point.y);
+      last = point;
     }
     ctx.strokeStyle = color;
     ctx.lineWidth = wide * width / 320;
@@ -18728,7 +18737,7 @@ async function keepShownDrive() {
     if (name && image) liveries[name] = image;
   }
   const photo = Object.assign(document.createElement('canvas'), { width: 480, height: 270 });
-  drawDrivePhoto(photo, background, samples, width);
+  drawDrivePhoto(photo, background, course);
   {
     // The car of the drive stands in the corner of its photo, on its mat, as it is in the garage: the car in the video
     // is too small to tell one from another by.

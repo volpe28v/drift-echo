@@ -3207,7 +3207,7 @@ async function keepShownDrive() {
     if (name && image) liveries[name] = image;
   }
   const photo = Object.assign(document.createElement('canvas'), { width: 480, height: 270 });
-  drawDrivePhoto(photo, background, samples, width);
+  drawDrivePhoto(photo, background, course);
   {
     // The car of the drive stands in the corner of its photo, on its mat, as it is in the garage: the car in the video
     // is too small to tell one from another by.
