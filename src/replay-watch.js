@@ -19,7 +19,7 @@ function replayRoomAround(course) {
 
 // The things in the room that someone on foot can walk up to and use, nearest first, within `reach` car lengths.
 function replayPlacesNear(room, x, z, reach) {
-  return ['monitor', 'drone', 'sofa', 'bench'].filter(name => room[name])
+  return ['monitor', 'laptop', 'photos', 'drone', 'sofa', 'bench'].filter(name => room[name])
     .map(name => ({ name, ...room[name], distance: Math.hypot(room[name].x - x, room[name].z - z) }))
     .filter(({ distance }) => distance <= reach).sort((a, b) => a.distance - b.distance);
 }

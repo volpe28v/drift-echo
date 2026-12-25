@@ -16,9 +16,9 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   const seatButtons = { onboard: driverSeat, road: roadSeat, wheel: wheelSeat, rear: rearSeat, tandem: tandemSeat };
   const headingModes = { before: original, points: corrected };
   let stage = { full: false, turned: false };
-  let loadCourse, course, context, frame, renderedAt, playLabel, background, floor, backdrop, car, smokeSettings, smoke;
+  let loadCourse, course, context, frame, renderedAt, playLabel, background, floor, backdrop, car, smokeSettings, smoke, roomSmokeSettings, roomSmoke;
   let sizeChosen = false;
-  let readLivery, livery;
+  let readLivery, livery, photoSheet, photosAsked;
   let view = 'watch', seat = 'onboard', orbit, pointer, headingMode = 'points';
   // Where the rider has turned to look, relative to the seat. It swings back once released.
   const look = { yaw: 0, pitch: 0 };
@@ -173,7 +173,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   }
 
   // What the one button over the picture does from here: use the thing in reach, or go back to walking.
-  const placeLabels = { bench:'garageBench', monitor: 'replayUseMonitor', drone: 'replayUseDrone', sofa: 'replayUseSofa' };
+  const placeLabels = { bench:'garageBench', laptop: 'replayUseLaptop', photos: 'replayUsePhotos', monitor: 'replayUseMonitor', drone: 'replayUseDrone', sofa: 'replayUseSofa' };
   function actionNow() {
     if (!course) return null;
     if (view === 'onboard') return { label: 'replayGetOut', run: climbOut };
@@ -197,6 +197,28 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   function usePlace(name) {
     destination = null;
     if(name==='bench') return host?.openBench();
+    if (name === 'laptop') {
+      // Whoever reads the laptop stands turned to it, and looks at it again once it is closed.
+      const laptop = roomNow().laptop, person = walk?.walker;
+      if (laptop?.at && person) {
+        person.tracking = false;
+        person.yaw = Math.atan2(laptop.at[2] - person.z, laptop.at[0] - person.x);
+        showTracking();
+      }
+      return host?.openAnalysis();
+    }
+    if (name === 'photos') {
+      // The photos hang high for someone this small: the head goes back to look at them.
+      const wall = roomNow().photos, person = walk?.walker;
+      if (wall?.at && person) {
+        const dx = wall.at[0] - person.x, dz = wall.at[2] - person.z;
+        person.tracking = false;
+        person.yaw = Math.atan2(dz, dx);
+        person.pitch = -Math.min(1.1, Math.atan2(wall.at[1] - replayWalkerEye, Math.hypot(dx, dz)));
+        showTracking();
+      }
+      return host?.openAlbum();
+    }
     if (name !== 'drone') return selectSpot(name === 'monitor' ? 'broadcast' : 'sofa');
     // Take off looking the way the person was looking.
     drone = launchDrone(walk.walker.yaw);
@@ -336,7 +358,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     prompt = action && { ...label(say(action.label), canvas.width / 2, canvas.height - 34 * points, 15 * points, true), run: action.run };
     context.restore();
   }
-  const placeNames = { monitor: 'replayPlaceMonitor', sofa: 'replayPlaceSofa' };
+  const placeNames = { monitor: 'replayPlaceMonitor', sofa: 'replayPlaceSofa', laptop: 'replayPlaceLaptop', photos: 'replayPlacePhotos' };
 
   // Whether the touch lies on the button drawn over the picture.
   function isOnPrompt(event) {
@@ -422,7 +444,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   }
 
   function paint(force = false) {
-    if (!panel.open || !course || !context || host?.entering() || host?.choosing()) return;
+    if (!panel.open || !course || !context || host?.entering() || host?.choosing() || host?.reading?.()) return;
     const time = shownTime();
     seek.value = String(time);
     const label = formatTimelineTime(time);
@@ -458,11 +480,15 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       // On the monitor the dial keeps clear of the screen's rim. A number is how far in.
       meter: target === context && onScreen() ? Math.min(canvas.width, canvas.height) * .06 : true,
       orbit: placed?.view ? undefined : placed ?? orbit, look: placed?.view ? null : look,
-      floor, backdrop, car, smoke, carScale: Number(carSize.value) / 100, lights: carLights.checked, chased: isChased(),
+      // A video keeps to its effect's own smoke. Only the garage's own picture has smoke whatever the effect.
+      floor, backdrop, car, smoke: smoke ?? (target === context ? roomSmoke : undefined), carScale: Number(carSize.value) / 100, lights: carLights.checked, chased: isChased(),
       parked: parkedNow(), flown: isFlying(),
     };
     const shownCar = bodyPaint ? { ...shownCourse, paint:bodyPaint } : shownCourse;
-    if (target === context) feedScreen(shownCar, trackTime, options);
+    if (target === context) {
+      feedScreen(shownCar, trackTime, options);
+      feedLaptop(trackTime);
+    }
     const between = glideFrom(shownCourse, trackTime, shownView, options);
     if (between) drawDriveReplay(target, shownCar, trackTime, 'placed', { ...options, orbit: between, look: null });
     else drawDriveReplay(target, shownCar, trackTime, shownView, options);
@@ -499,6 +525,22 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     pen.textBaseline = 'middle';
     pen.fillText('LIVE', 22, 14.5);
     backdrop.showOnScreen(feed);
+  }
+  // The laptop beside it shows the drive in small: its line with the car on it, the angle and the whole drive's
+  // graph. That is a small flat picture, painted a few times a second.
+  let lapFeed, lapData, lapFedAt = 0, lapFedTime, filmData;
+  const lapKept = {};
+  function feedLaptop(trackTime) {
+    if (!host || !backdrop?.showOnScreen || typeof analyzeDrive !== 'function') return;
+    const now = performance.now();
+    if (trackTime === lapFedTime || now - lapFedAt < 1000 / 12 - 4) return;
+    lapFedAt = now;
+    lapFedTime = trackTime;
+    if (lapData?.course !== course) lapData = { course, data: analyzeDrive(course) };
+    const make = (width, height) => Object.assign(document.createElement('canvas'), { width, height });
+    lapFeed ??= make(240, 150);
+    paintAnalysisGlance(lapFeed.getContext('2d'), lapData.data, Math.max(0, Math.min(course.duration, trackTime)), lapKept, make);
+    backdrop.showOnScreen(lapFeed, 'laptop');
   }
   // Up close in front of the monitor, where its screen fills the picture.
   function screenEye() {
@@ -701,6 +743,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   function buildBackdrop() {
     backdrop?.dispose?.();
     backdrop = floor && (createReplayGarage(course, backdropChoice.value, true, floor.covers) ?? createReplayBackdrop(background));
+    if (photoSheet) backdrop?.showOnScreen?.(photoSheet, 'photos');
   }
   function showBackdrop() {
     if (!floor) return;
@@ -783,6 +826,13 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       const mat = roomNow()?.bench;
       return walk && mat ? goTo(mat.x, mat.z, 'bench') : usePlace('bench');
     }
+    if (name === 'laptop' || name === 'photos') {
+      // The laptop, too, is walked up to before it is read, and so is the wall of photos.
+      if (view === 'onboard') climbOut();
+      else if (!isWalking()) walkAgain();
+      const there = roomNow()?.[name];
+      return walk && there ? goTo(there.x, there.z, name) : usePlace(name);
+    }
     walkAgain();
     if(name!=='walk') usePlace(name);
   }
@@ -795,6 +845,9 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     if (smokeSettings && !smoke) {
       smoke = createReplaySmoke(course, smokeSettings);
     }
+    // The garage has smoke whichever effect the video is made with: what it shows is the drive, not the effect.
+    // Only what is drawn into a video keeps to the effect's own smoke.
+    if (!smoke && roomSmokeSettings && !roomSmoke) roomSmoke = createReplaySmoke(course, roomSmokeSettings);
   }
 
   panel.ontoggle = () => {
@@ -1038,7 +1091,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
 
   return {
     get duration() { return course?.duration ?? 0; },
-    async prepareShift(selection) {
+    async prepareShift(selection, filmed = true) {
       course = loadCourse();
       if (!course) return false;
       prepareModels();
@@ -1046,7 +1099,8 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       // The direct effect has its own defaults. Leave garage paint and size untouched.
       const model = carModel();
       const scale = fitShiftScale(course, selection, model) * .95;
-      car.setLivery(await readLivery(model));
+      // The filmed car's picture is read only where it is shown: reading it seeks through the video again.
+      if (filmed) car.setLivery(await readLivery(model));
       // One take from the camera that filmed it, in the video's own surroundings, so that the place never changes.
       return { scale, tour: true, surroundings: 'video' };
     },
@@ -1078,7 +1132,17 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
         shift.tour = replayTourAt((tours ??= {})[key] ??= planShiftTour(course, driveSlides(course), part), time);
       }
       if (pose.gap && !solid) shift.mix = 0;
-      if (shift.mix) {
+      if (shift.mix && shot === 'analysis' && !options.compare && typeof paintAnalysisFrame === 'function') {
+        // The screen of the analysis as a camera of its own: the numbers of the drive with two views of it.
+        if (filmData?.course !== course) {
+          const data = analyzeDrive(course), laps = findDriveLaps(data);
+          filmData = { course, state: { data, laps, overlay: overlayDriveLaps(data, laps) }, kept: {} };
+        }
+        paintAnalysisFrame(target, width, height, filmData.state, Math.max(0, Math.min(course.duration, time)), filmData.kept,
+          (w, h) => Object.assign(document.createElement('canvas'), { width: w, height: h }),
+          { drone: (pen, at) => this.drawDroneTo(pen, at, scale), seat: (pen, at) => this.drawSeatTo(pen, at, scale) },
+          globalThis.uiText ?? (key => key));
+      } else if (shift.mix) {
         const mounted = !options.compare && Object.hasOwn(replayShiftSeats, shot);
         let placed;
         if (mounted) {
@@ -1094,15 +1158,17 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
         }
         const filmed = !solid && (!placed || options.surroundings === 'video') && background?.p
           ? (shiftBackdrop ??= createReplayBackdrop(background)) : null;
-        const paint = options.compare ? shiftComparePaint : bodyPaint;
+        const paint = options.compare ? shiftComparePaint : 'paint' in options ? options.paint : bodyPaint;
         drawDriveReplay(target, paint ? { ...course, paint } : course, time,
           placed ? placed.view ?? 'placed' : 'shift', {
             shift: placed ? null : shift, orbit: placed, floor, car, carScale: scale,
             look: mounted ? { yaw: 0, pitch: 0 } : null,
-            smoke: shift.mix === 1 ? puffs : null, lights: false, flown: true,
+            // The lamps as they are set in the garage, in a video that is 3D alone. Where the footage leads into the
+            // 3D they stay off: the car that was filmed had none, and would seem another car as it changes.
+            smoke: shift.mix === 1 ? puffs : null, lights: carLights.checked && solid && !options.compare, flown: true,
             meter: true,
             // Laid over the footage, the car must not look like the car under it: its own color, without the filmed picture.
-            plain: Boolean(options.compare),
+            plain: Boolean(options.compare || options.plain),
             backdrop: filmed ?? (placed || solid ? backdrop : null),
           });
       }
@@ -1137,7 +1203,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       stage = shown;
       fitCanvas();
     },
-    setCourse(load, sourceBackground, smokeEffect = null, loadLivery = null) {
+    setCourse(load, sourceBackground, smokeEffect = null, loadLivery = null, roomSmokeEffect = null) {
       cancelStart();
       stopDrawing();
       started = 0;
@@ -1145,8 +1211,9 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       floor?.dispose();
       car?.dispose();
       backdrop?.dispose?.();
-      floor = backdrop = car = smoke = undefined;
+      floor = backdrop = car = smoke = roomSmoke = undefined;
       smokeSettings = smokeEffect;
+      roomSmokeSettings = roomSmokeEffect;
       readLivery = loadLivery;
       livery = undefined;
       setUiText(realColorStatus, '');
@@ -1167,15 +1234,83 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       setView('watch');
     },
     setCarSize,
+    // The photos of the kept drives, as addresses of pictures, for the frames on the garage's wall.
+    async setPhotos(addresses) {
+      const asked = photosAsked = addresses;
+      // Bare frames are what the wall starts with.
+      if (!addresses.length && !photoSheet) return;
+      const pictures = await Promise.all(addresses.map(address => new Promise(resolve => {
+        const picture = new Image();
+        picture.onload = () => resolve(picture);
+        picture.onerror = () => resolve(null);
+        picture.src = address;
+      })));
+      if (asked !== photosAsked) return;
+      photoSheet ??= Object.assign(document.createElement('canvas'), { width: 1000, height: 280 });
+      paintGaragePhotos(photoSheet.getContext('2d'), pictures);
+      backdrop?.showOnScreen?.(photoSheet, 'photos');
+      if (course) paint(true);
+    },
     attach(garage) {
       host = garage;
     },
     act,
+    // The drive as it is shown, for whoever reads its numbers.
+    get course() { return course; },
+    // The view from the driver's seat at a moment of the drive, drawn small for the laptop's screen.
+    drawSeatTo(target, time, scale = Number(carSize.value) / 100) {
+      if (!course || !car) return false;
+      // Without the car around it: on a screen this small the cabin would hide most of the way ahead.
+      drawDriveReplay(target, bodyPaint ? { ...course, paint: bodyPaint } : course, time, 'road', {
+        floor, backdrop, car, smoke: smoke ?? roomSmoke, carScale: scale, lights: carLights.checked,
+        look: { yaw: 0, pitch: 0 }, meter: false,
+      });
+      return true;
+    },
+    // The drive seen from the drone at a moment of it: from above and to one side, where the line and the slide read
+    // best. It hangs where the drone of a movie hangs.
+    drawDroneTo(target, time, scale = Number(carSize.value) / 100) {
+      if (!course || !car) return false;
+      const placed = replayDroneAt(course, time, roomNow(), { yaw: -.85, pitch: 1.06, distance: 5.4, chase: 0 });
+      drawDriveReplay(target, bodyPaint ? { ...course, paint: bodyPaint } : course, time, 'placed', {
+        floor, backdrop, car, smoke: smoke ?? roomSmoke, carScale: scale, lights: carLights.checked,
+        chased: isChased(), parked: parkedNow(), orbit: placed, look: null, meter: false, flown: true,
+      });
+      return true;
+    },
     setPaint(palette) {
       bodyPaint = palette;
       paint(true);
     },
     // The car on its pit mat. `turn` is how far it has come round, and `size` its size beside the mat.
+    // The car as the 3D effect lays it over the frame it was chosen in, before any drive is read: where the car was
+    // found, through the lens of the tilt, at the slider's share of the fitted size. Clear around the car.
+    previewShiftCar(surface, selection, projection, sourceWidth, sourceHeight, share = 1) {
+      const seen = projection ? selection?.groundRectangle : selection?.detectedRectangle;
+      if (!seen || !(seen.length > 0) || !Number.isFinite(seen.heading)) return false;
+      if (!car) car = createReplayCar(carModel());
+      const ctx = surface.getContext('2d');
+      const { width, height } = surface;
+      ctx.clearRect(0, 0, width, height);
+      const { shape, time = 0 } = selection, heading = seen.heading;
+      const still = {
+        points: [{ t: time, x: 0, z: 0, heading }], origin: { x: seen.x, y: seen.y }, carLength: seen.length, projection,
+        sourceWidth, sourceHeight, carScale: 1, breadth: Math.max(.29, Math.min(.68, shape.breadth / shape.length || .46)),
+      };
+      let camera;
+      try {
+        camera = replaySourceCamera(still, width, height);
+      } catch {
+        return false;
+      }
+      const scale = fitShiftScale(still, selection, carModel()) * .95 * share;
+      const wide = Math.max(.92, Math.min(1.1, still.breadth / .43)), cos = Math.cos(heading), sin = Math.sin(heading);
+      return Boolean(car.paint(ctx, ([along, up, across]) =>
+        camera((cos * along - sin * across * wide) * scale, up * scale, (sin * along + cos * across * wide) * scale), {
+        focal: groundFocalLength(width, height), near: .12, reach: 34, heading, paint: shiftComparePaint[2], steer: 0,
+        distance: 0, open: false, hidden: false, roll: 0, pitch: 0, smoke: [], light: [1, 1, 1], lit: false, plain: true,
+      }));
+    },
     previewCar(surface, palette, turn = 0, size = 1) {
       const ctx = surface.getContext('2d');
       ctx.clearRect(0,0,surface.width,surface.height);

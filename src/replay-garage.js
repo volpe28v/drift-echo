@@ -6,6 +6,21 @@ function garagePicture(w, h, draw) {
   return c;
 }
 
+// The sheet of the photos on the wall: four across and two down, each a picture or the bare card of an empty frame.
+function paintGaragePhotos(c, pictures) {
+  const w = c.canvas.width / 4, h = c.canvas.height / 2;
+  for (let n = 0; n < 8; n++) {
+    const x = (n % 4) * w, y = (n >> 2) * h, picture = pictures[n];
+    c.fillStyle = '#cfc8b8';
+    c.fillRect(x, y, w, h);
+    if (picture) c.drawImage(picture, x, y, w, h);
+    else {
+      c.fillStyle = '#bdb5a3';
+      c.fillRect(x + w * .08, y + h * .12, w * .84, h * .76);
+    }
+  }
+}
+
 function garageRandom(seed) {
   return () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 }
@@ -908,7 +923,7 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
   frame('photo', L * .36, 7.4, 2.9, 2.1);
 
   // Sofa corner: where the driver sits.
-  let seat, places, droneRange;
+  let seat, places, droneRange, photoWall;
   L = face('sofa');
   {
     const x = -L * .16,
@@ -950,10 +965,20 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
     tube([l, 0, 1.2], [l, .12, 1.2], .75, '#1b1b1b', { seg: 20 });
     tube([l, .1, 1.2], [l, 6.3, 1.2], .06, '#b58a3c', { gloss: .8 });
     tube([l, 5.6, 1.2], [l, 7.1, 1.2], 1.1, [1, .76, .44], { r1: .7, gloss: -1, seg: 22, cap: false });
-    frame('roll', x - 2.4, 6.5, 3.2, 3.8);
-    frame('sunset', x + 1.4, 6.4, 2.6, 3.5);
-    frame('photo', x + 4.6, 6.9, 2.6, 1.9);
-    frame('plan', x + 4.4, 5, 2, 1.4);
+    // Over the sofa hang the photos of the drives that were kept, four across and two down, the newest at the top left.
+    // Their pictures share one sheet, which is painted again as drives are kept.
+    {
+      const w = 2.3, t = w * 9 / 16, gap = .34, middle = x + 1, up = 6.7;
+      for (let n = 0; n < 8; n++) {
+        const px = middle + (n % 4 - 1.5) * (w + gap), py = up + (.5 - (n >> 2)) * (t + gap);
+        box(px, py, .1, w + .22, t + .22, .18, '#ffffff', dark);
+        quad('photos', [px - w / 2, py - t / 2, .2], [px + w / 2, py - t / 2, .2], [px + w / 2, py + t / 2, .2], [px - w / 2, py + t / 2, .2],
+          [0, 0, 1], [(n % 4) / 4, ((n >> 2) + 1) / 2, (n % 4 + 1) / 4, (n >> 2) / 2]);
+      }
+      // They are looked at from out on the floor, over the back of the sofa.
+      const [fromX, , fromZ] = turn([x + 1.6, 0, 8.6]), [atX, , atZ] = turn([middle, 0, .2]);
+      photoWall = { x: fromX * K + place.x, z: fromZ * K + place.z, at: [atX * K + place.x, up * K, atZ * K + place.z] };
+    }
     // Keep the display cars beside the interactive pit, clear of the walking lane.
     const displayX = x - 5.6;
     // The pit: spare 1/28 cars, batteries, and a drink, all at true size.
@@ -999,7 +1024,8 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
     const droneAt = [x + .95, 6.2], monitorScale = K * .5;
     const [standX, standZ] = floorAt(x + 1.6, 7.35),
       [rugX, rugZ] = floorAt(x + 1.6, 4.9),
-      [parkX, parkZ] = floorAt(x + 3.12, 6.9),
+      // The second car waits on the floor beside the pit mat, on the side away from the drone.
+      [parkX, parkZ] = floorAt(benchX - mw - .62, benchDepth),
       [droneX, droneZ] = floorAt(...droneAt),
       [screenX, screenZ] = floorAt(x + 4.1, 5.45),
       [viewerX, viewerZ] = floorAt(x + 3.12, 5.73);
@@ -1050,6 +1076,21 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
       // Its glass shows the broadcast: a picture of its own, which is painted again as the drive goes on.
       quad('screen', [1.65, 2.925, -.085], [-1.65, 2.925, -.085], [-1.65, 1.075, -.085], [1.65, 1.075, -.085], [0, 0, -1],
         [0, 0, 1, 1], [1, 1, 1], -1);
+      // A laptop on the floor beside it, open toward the same aisle: the drive's numbers are read from it.
+      const lx = -2.9, lz = -.5, world = (a, b) => {
+        const [px, , pz] = turn([a, 0, b]);
+        return [px * monitorScale + screenX, pz * monitorScale + screenZ];
+      };
+      shadow(lx, lz, 1.9, 1.5, .6);
+      box(lx, .035, lz, 1.4, .07, .95, '#2a2e33', { gloss: .45 });
+      box(lx, .075, lz - .08, 1.2, .012, .5, '#16181b', { gloss: .2 });
+      box(lx, .52, lz + .5, 1.4, .92, .06, '#2a2e33', { gloss: .45 });
+      // Its screen shows the line of the drive as the car goes along it: a picture of its own, painted again and again.
+      quad('laptop', [lx + .63, .92, lz + .466], [lx - .63, .92, lz + .466], [lx - .63, .14, lz + .466], [lx + .63, .14, lz + .466],
+        [0, 0, -1], [0, 0, 1, 1], [1, 1, 1], -1);
+      const [laptopX, laptopZ] = world(lx, lz), [fromX, fromZ] = world(lx, lz - 2.2);
+      places.laptop = { x: fromX, z: fromZ, at: [laptopX, 1.25 * monitorScale, laptopZ] };
+      places.photos = photoWall;
       place = sofa;
     }
     const s = L * .32;
@@ -1445,6 +1486,12 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
     c.fillStyle = '#1b2a33';
     c.fillRect(0, 0, 240, 135);
   });
+  pictures.laptop = garagePicture(240, 150, c => {
+    c.fillStyle = '#0b1014';
+    c.fillRect(0, 0, 240, 150);
+  });
+  // The frames on the wall wait empty for the first drive that is kept.
+  pictures.photos = garagePicture(1000, 280, c => paintGaragePhotos(c, []));
   // Positions and picture coordinates stay exact, while normals and colors fit in a byte each.
   const stride = 28,
     values = 12;
@@ -1599,13 +1646,14 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
       gl.depthMask(false);
       draw('shadow', 2);
       gl.depthMask(true);
-      for (const name of ['pine', 'concrete', 'ceil', 'oak', 'plain', 'art', 'screen']) draw(name, 0, flown && name === 'plain' ? droneRange : null);
+      for (const name of ['pine', 'concrete', 'ceil', 'oak', 'plain', 'art', 'screen', 'laptop', 'photos']) draw(name, 0, flown && name === 'plain' ? droneRange : null);
       ctx.drawImage(canvas, 0, 0);
     },
     // Puts a new picture on the monitor's glass. It is as large as the first one.
-    showOnScreen(picture) {
-      if (!parts.screen || gl.isContextLost()) return;
-      gl.bindTexture(gl.TEXTURE_2D, parts.screen.texture);
+    // `name` is the screen it goes on: the monitor's, or the laptop's. The photos on the wall are one more.
+    showOnScreen(picture, name = 'screen') {
+      if (!parts[name] || gl.isContextLost()) return;
+      gl.bindTexture(gl.TEXTURE_2D, parts[name].texture);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, picture);
     },
     dispose: release,

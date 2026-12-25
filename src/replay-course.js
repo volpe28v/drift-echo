@@ -707,6 +707,50 @@ function measureReplayCarScale(samples, carLength, projection) {
   return Math.max(.5, Math.min(1.5, Math.round(lengths[Math.floor(lengths.length / 2)] * 20) / 20));
 }
 
+// The size at which the 3D car is as long in the picture as the car in the footage, over the whole drive: what a
+// person finds by laying one over the other. The length of a box fitted on the floor is not that size. It came out
+// at 65 to 90 percent where 80 to 135 looked right, and this within 7 of the right one on three drives of five, and
+// 20 to 25 short on the two with the steepest tilt. Null where the car's outline in the picture was not read.
+function fitReplayCarScale(course, samples) {
+  const seen = samples.filter(sample => sample.outline?.aspectRatio >= 1.25 && sample.outline.length > 0);
+  if (seen.length < 15 || !course.projection?.imagePlane) return null;
+  const { sourceWidth: width, sourceHeight: height } = course;
+  const camera = replaySourceCamera(course, width, height), focal = groundFocalLength(width, height);
+  const breadth = Math.max(.92, Math.min(1.1, course.breadth / .43));
+  const known = new Set(), corners = [];
+  for (const face of readLiveryMesh(replayCarModel)) {
+    for (const corner of face.corners) {
+      const name = corner.join();
+      if (!known.has(name)) { known.add(name); corners.push(corner); }
+    }
+  }
+  const sizes = [], every = Math.max(1, Math.floor(seen.length / 160));
+  for (let i = 0; i < seen.length; i += every) {
+    const { t, outline } = seen[i], pose = replayPoseAt(course, t);
+    if (pose.gap || !Number.isFinite(pose.heading)) continue;
+    const cos = Math.cos(pose.heading), sin = Math.sin(pose.heading);
+    const alongX = Math.cos(outline.axis * replayRadians), alongY = Math.sin(outline.axis * replayRadians);
+    let size = 1;
+    // Twice more, since a car of another size has its nearest and farthest points at other depths.
+    for (let pass = 0; pass < 3 && size > 0; pass++) {
+      let min = Infinity, max = -Infinity;
+      for (const [along, up, across] of corners) {
+        const [x, y, z] = camera(pose.x + size * (along * cos - across * breadth * sin), size * up,
+          pose.z + size * (along * sin + across * breadth * cos));
+        if (!(z > 0)) { min = NaN; break; }
+        const pixel = focal * (x * alongX - y * alongY) / z;
+        min = Math.min(min, pixel);
+        max = Math.max(max, pixel);
+      }
+      size *= outline.length / (max - min);
+    }
+    if (size > 0 && Number.isFinite(size)) sizes.push(size);
+  }
+  if (sizes.length < 15) return null;
+  sizes.sort((a, b) => a - b);
+  return Math.max(.5, Math.min(1.5, Math.round(sizes[sizes.length >> 1] * 20) / 20));
+}
+
 function createReplayCourse(samples, projection, car, width, height, duration) {
   const { box, shape, heading } = car;
   const x = box.x + box.w / 2, y = box.y + box.h / 2;
@@ -777,12 +821,14 @@ function createReplayCourse(samples, projection, car, width, height, duration) {
   if (!path.length) return null;
   const cameraPoints = addReplayChassis(addReplayFollow(addReplayOnboardGaze(replayPoints)));
   const priorByTime = before && fillReplayHeadings(before) ? new Map(before.map(point => [point.t, point.heading])) : null;
-  return { points: cameraPoints, path, origin, carLength, projection, sourceWidth: width, sourceHeight: height, carScale: measureReplayCarScale(samples, carLength, projection),
+  const course = { points: cameraPoints, path, origin, carLength, projection, sourceWidth: width, sourceHeight: height,
     referenceReadings: matched?.readings ?? new Map(),
     before: priorByTime && cameraPoints.map(point => ({ ...point, heading: priorByTime.get(point.t) ?? point.heading })),
     duration: Math.max(previous.t, duration || 0),
     paint: replayPaintPalette(car.sprite?.canvas),
     breadth: Math.max(.29, Math.min(.68, shape.breadth / shape.length || .46)) };
+  course.carScale = fitReplayCarScale(course, samples) ?? measureReplayCarScale(samples, carLength, projection);
+  return course;
 }
 
 // The curve through a run of values that stays close to them while bending as little as it can: over a time much
@@ -938,29 +984,6 @@ function replayPoseAt(course, time) {
     roll: from.roll + (to.roll - from.roll) * weight,
     pitch: from.pitch + (to.pitch - from.pitch) * weight,
     heading: mixReplayAngle(from.heading, to.heading, weight), stopped: from.stopped && to.stopped, gap: false };
-}
-
-// The arrows that show the car of a course over the picture the course was read from: where the car is, how long it looks
-// there, and the ways it points and moves. A car that stands still moves no way, and a car that was lost has no arrows.
-function replayImageArrows(course, time) {
-  if (!Number.isFinite(time)) return null;
-  const pose = replayPoseAt(course, time);
-  if (pose.gap) return null;
-  const { origin, carLength, projection } = course;
-  const x = origin.x + pose.x * carLength, y = origin.y + pose.z * carLength;
-  const inPicture = (reach, angle) => {
-    const tipX = x + Math.cos(angle) * reach, tipY = y + Math.sin(angle) * reach;
-    return projection ? projection.toImage(tipX, tipY) : { x: tipX, y: tipY };
-  };
-  const centre = inPicture(0, 0);
-  if (!centre) return null;
-  const direction = angle => {
-    const tip = Number.isFinite(angle) ? inPicture(carLength / 4, angle) : null;
-    return tip ? Math.atan2(tip.y - centre.y, tip.x - centre.x) : null;
-  };
-  const nose = inPicture(carLength / 2, pose.heading), tail = inPicture(-carLength / 2, pose.heading);
-  return { x: centre.x, y: centre.y, length: nose && tail ? Math.hypot(nose.x - tail.x, nose.y - tail.y) : carLength,
-    front: direction(pose.heading), travel: pose.stopped ? null : direction(pose.travel) };
 }
 
 // Scale speed for a 1:28 RC car. Convert millimetres per second to km/h.

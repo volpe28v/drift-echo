@@ -67,12 +67,75 @@ replayClock.onplay = () => {
   outputVideo.pause();
   driveReplayViewer.sync();
 };
+// Drives kept on this device. `keptDrive` is the one the garage shows without its video, with what to put back once
+// it is left; `keptCards` are their photos for the wall, the newest first.
+const driveCollection = createDriveCollection(window);
+const keptCourses = new WeakMap();
+let keptDrive = null, keptCards = [], keptSwitching = false;
+// The drives whose photo was taken down while their video was still open: they are not kept again by themselves.
+const droppedCourses = new WeakSet();
 const garageScreen = createReplayFullscreen({ stage: $('replayStage'), button: $('replayFull'), viewer: driveReplayViewer });
+// The drive in numbers, over the finished video: the same screen as in the garage, without a seat to look out of.
+// The finished video is its clock, so its sound goes on while the numbers are read.
+function analysisNode(tag, parent, name, key) {
+  const element = document.createElement(tag);
+  element.className = name;
+  if (key) {
+    element.dataset.i18n = key;
+    setUiText(element, key);
+  }
+  parent.append(element);
+  return element;
+}
+let outputSeat = null;
+function dropOutputSeat() {
+  outputSeat?.dispose();
+  outputSeat = null;
+}
+const outputAnalysis = createAnalysisScreen({
+  stage: $('outputAnalysis'),
+  node: analysisNode,
+  button: (parent, name, key, run) => Object.assign(analysisNode('button', parent, name, key), { type: 'button', onclick: run }),
+  viewer: {
+    get course() { return driveTrack?.replayCourse ?? null; },
+    // The view from the car, made when it is first asked for and kept for as long as the video is.
+    drawSeatTo(target, time) {
+      const course = driveTrack?.replayCourse;
+      if (outputSeat && outputSeat.course !== course) dropOutputSeat();
+      // The background of the frames is let go of once the video is made; the one kept for the file is still there.
+      outputSeat ??= createReplaySeat(course, backgroundFrame ?? cachedBackground?.frame, {
+        carScale: driveReplayViewer.carScaleFor(course), smoke: replaySmokeSettings(),
+      });
+      outputSeat?.draw(target, time);
+      return Boolean(outputSeat);
+    },
+  },
+  clock: outputVideo,
+  source: () => ({ url: outputUrl, start: outputDriveStart }),
+  turned: () => false,
+  closed: () => $('analyzeOutput').focus({ preventScroll: true }),
+});
+$('analyzeOutput').onclick = () => outputAnalysis.show();
+
 const garage = createGarageScreen({
   find: $, viewer: driveReplayViewer, clock: replayClock, fullscreen: garageScreen,
   save: choice => saveReplayChoice(choice), makeMovie: (settings, progress) => makeReplayVideo(settings, null, progress), isExporting: () => isExporting(),
-  source: () => ({ url: replayClockUrl, start: outputSourceStart }), pauseOutput: () => outputVideo.pause(),
+  source: () => ({ url: replayClockUrl, start: outputSourceStart, filmed: !keptDrive }), pauseOutput: () => outputVideo.pause(),
   prepare: () => prepareGarage(),
+  album: {
+    available: driveCollection.available,
+    cards: () => keptCards,
+    shown: () => {
+      const id = keptDrive?.id ?? keptCourses.get(driveReplayViewer.course);
+      return keptCards.some(card => card.id === id) ? id : null;
+    },
+    // Only a drive read from a video in the page can be kept: a kept one already is.
+    keepable: () => !keptDrive && Boolean(driveReplayViewer.course) && driveReplayViewer.course === driveTrack?.replayCourse,
+    keep: () => keepShownDrive(),
+    open: id => openKeptDrive(id),
+    remove: id => removeKeptDrive(id),
+  },
+  left: () => leaveKeptDrive(),
 });
 const replayFilename = 'drift-echo-3d.mp4';
 let replayVideo = null, replayVideoSource = null, replayMaking = false, outputSourceStart = 0;
@@ -89,7 +152,9 @@ function forgetReplayVideo() {
 // `progress` is told of each frame of the drive as it is made: the picture, its time, and the part that is done.
 async function makeReplayVideo(shift = false, previewCanvas = null, progress = null) {
   const status = $('replaySaveStatus');
-  const original = activeEdit?.file ?? $('file').files[0], rate = 30, length = driveReplayViewer.duration;
+  // A kept drive has no video: it stands for itself here, and its sound is the file that was kept with it.
+  const kept = keptDrive, original = kept ?? activeEdit?.file ?? $('file').files[0];
+  const rate = 30, length = driveReplayViewer.duration;
   if (replayMaking || !original || !length) return;
   forgetReplayVideo();
   replayVideoSource = original;
@@ -98,7 +163,7 @@ async function makeReplayVideo(shift = false, previewCanvas = null, progress = n
   replayClock.pause();
   const canvas = document.createElement('canvas');
   // A movie that shows the footage is read from it frame by frame and has its shape.
-  const filmed = Boolean(shift) && shift.footage !== false;
+  const filmed = !kept && Boolean(shift) && shift.footage !== false;
   const ratio = filmed && v.videoWidth && v.videoHeight ? v.videoWidth / v.videoHeight : 16 / 9;
   const longEdge = Math.max(ratio, 1/ratio);
   const shortSide = Math.min(720, 2 * Math.round(640 / longEdge));
@@ -129,8 +194,6 @@ async function makeReplayVideo(shift = false, previewCanvas = null, progress = n
     await appendIntro(canvas, intro, animate);
     const driveStart = written / rate;
     if (filmed) iterator = session.frames(frames);
-    // Only the main editor displays the encoder canvas. Keep garage exports unpaced.
-    const pacePreview = previewCanvas && createFramePacer(rate, { catchUp: false });
     const inside = [];
     let shownPercent = -1;
     for (let index = 0; index < frames; index++) {
@@ -139,7 +202,6 @@ async function makeReplayVideo(shift = false, previewCanvas = null, progress = n
         source = value?.canvas ?? source;
         if (done || !source) throw new Error('Missing source frame');
       }
-      if (pacePreview) await pacePreview();
       const drawn = replayVideoSource === original && (shift
         ? driveReplayViewer.drawShiftTo(ctx, index / rate, source ?? null, shift)
         : driveReplayViewer.drawTo(ctx, index / rate));
@@ -163,8 +225,7 @@ async function makeReplayVideo(shift = false, previewCanvas = null, progress = n
       if (percent !== shownPercent) {
         shownPercent = percent;
         if (previewCanvas) {
-          showWorkProgress('drawingEffects', percent, 'draw');
-          $('drawingEffect').hidden = true;
+          showWorkProgress('drawingEffects', percent, 'draw', 0, 100, index / rate);
         } else setUiText(status, 'replayMaking', percent);
         await new Promise(resolve => setTimeout(resolve, 0));
       }
@@ -175,8 +236,9 @@ async function makeReplayVideo(shift = false, previewCanvas = null, progress = n
     let video = await session.finish(), message = 'replayMade';
     if (previewCanvas) return { video, driveStart };
     try {
-      video = await DriftAudio.addOriginalAudio(
-        video, original, driveStart, length, filmed ? session.sourceStart : outputSourceStart, replayCabinCuts(inside, rate)) ?? video;
+      const heard = kept ? kept.sound : original;
+      if (heard) video = await DriftAudio.addOriginalAudio(
+        video, heard, driveStart, length, filmed ? session.sourceStart : outputSourceStart, replayCabinCuts(inside, rate)) ?? video;
     } catch (error) {
       console.warn('Sound could not be added to the 3D video:', error);
       message = 'replayMadeSilent';
@@ -213,15 +275,10 @@ $('replaySave').onclick = async () => {
   }
   download(replayVideo, replayFilename);
 };
-const outputVectors = $('outputVectors');
-const outputVectorContext = outputVectors.getContext('2d');
 let outputUrl = null;
 let outputPoster = '';
 let sharingOutputUrl = null;
-let liveTimeline = null;
-let updateOutputDiagnostics = null;
 let outputDriveStart = 0;
-let outputVectorFrame = null;
 const isExporting = () => workspacePhase === 'exporting';
 const canSelectCar = () => workspacePhase === 'ready' || workspacePhase === 'complete' || workspacePhase === 'failed';
 let selectedCar = null;
@@ -234,6 +291,9 @@ let groundGuide = [];
 let groundProjection = null;
 let groundMarker = null;
 let groundAngleSet = false;
+// The tilt that the car's own size points to, from the last reading of a drive: `ends` tell how the car lay spread in
+// the picture, frame by frame, and `found` is the tilt, or null where there was too little to go by.
+let carTilt = null;
 // Which way the floor falls away in the picture, in degrees clockwise from straight up. Zero without a tilt.
 let groundDirection = 0;
 const tiltPad = createTiltPad($('groundPad'), (degrees, direction) => {
@@ -253,6 +313,21 @@ let preparationPreview = null;
 let workStage;
 let workProgressPosition = 0;
 const smokeTextures = new Map();
+
+// With the garage unlocked, the chosen car has two ways to go, and a switch shows one of them at a time. Without it
+// there is only the video, and no switch.
+let pathChoice = 'movie';
+function showPath() {
+  // A kept drive is only ever seen in the garage: there is nothing to choose where no car is chosen in a video.
+  const open = !$('driveReplay').hidden, both = open && !$('analyze').hidden;
+  const garagePath = open && (keptDrive ? true : both && pathChoice === 'garage');
+  $('pathSwitch').hidden = !both || Boolean(keptDrive);
+  $('editorActions').classList.toggle('garagePath', garagePath);
+  $('pathMovieTab').setAttribute?.('aria-selected', String(!garagePath));
+  $('pathGarageTab').setAttribute?.('aria-selected', String(garagePath));
+}
+$('pathMovieTab').onclick = () => { pathChoice = 'movie'; showPath(); };
+$('pathGarageTab').onclick = () => { pathChoice = 'garage'; showPath(); };
 
 function isAutoSelected() {
   return $('visualMode').value === 'auto';
@@ -439,57 +514,12 @@ function paintTrackingRectangle(ctx, rectangle, scaleX, scaleY) {
   ctx.restore();
 }
 
-// `settled` draws the directions as the analysis left them, where it changed what was first read.
-function paintTrackingVectors(ctx, vectors, scaleX, scaleY) {
-  if (!vectors || !scaleX || !scaleY) return;
-  const x = vectors.x * scaleX, y = vectors.y * scaleY;
-  const size = Math.max(20, Math.min(110, vectors.length * Math.min(scaleX, scaleY)));
-  ctx.save();
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  function paintArrow(direction, length, color) {
-    if (!Number.isFinite(direction)) return;
-    const dx = Math.cos(direction) * scaleX, dy = Math.sin(direction) * scaleY;
-    const screenDirection = Math.atan2(dy, dx);
-    const tipX = x + Math.cos(screenDirection) * length;
-    const tipY = y + Math.sin(screenDirection) * length;
-    const head = Math.min(11, length * .43);
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    ctx.lineTo(tipX, tipY);
-    for (const side of [-1, 1]) {
-      const angle = screenDirection + side * .55;
-      ctx.moveTo(tipX, tipY);
-      ctx.lineTo(tipX - Math.cos(angle) * head, tipY - Math.sin(angle) * head);
-    }
-    ctx.lineWidth = 6;
-    ctx.strokeStyle = '#fff';
-    ctx.stroke();
-    ctx.lineWidth = 3.5;
-    ctx.strokeStyle = color;
-    ctx.stroke();
-  }
-  // The travel arrow extends past the front arrow when both point the same way.
-  paintArrow(vectors.travel, size * 1.25, '#1676d2');
-  paintArrow(vectors.front, size * .85, '#de7517');
-  ctx.restore();
-}
-
-function paintLiveVectors(crop) {
-  const diagnosis = $('cameraTimeline');
-  if (diagnosis.hidden || !diagnosis.open) return;
-  paintTrackingVectors(o, trackingVectors(driveTrack, crop),
-    ov.width / devicePixelRatio / v.videoWidth, ov.height / devicePixelRatio / v.videoHeight);
-}
-
-// `arrows` is false for a picture that is not the video, where the arrows would point at nothing.
-function drawRecordedPreview(canvas, crop, arrows = true) {
+function drawRecordedPreview(canvas, crop) {
   o.save();
   o.setTransform(1, 0, 0, 1, 0, 0);
   o.clearRect(0, 0, ov.width, ov.height);
   o.drawImage(canvas, 0, 0, ov.width, ov.height);
   o.restore();
-  if (arrows) paintLiveVectors(crop);
 }
 
 function forEachFollower(samples, time, count, delay, drawFollower) {
@@ -639,7 +669,6 @@ function draw(mediaTime, opacity = 1) {
     const time = typeof mediaTime === 'number' ? mediaTime : v.currentTime;
     const crop = zoomCropAt(time);
     paintDriveFrame(o, time, { opacity, preview: true, crop });
-    paintLiveVectors(crop);
     return;
   }
 
@@ -682,6 +711,47 @@ function draw(mediaTime, opacity = 1) {
   paintSelectionBox(roi);
 }
 
+// While the 3D effect is chosen, the car's outline is drawn at the size its slider asks for, about where the car
+// stands, so that the size is set by eye against the filmed car.
+function resizeForShift(rectangle) {
+  const share = $('visualMode').value === 'shift' ? Number($('shiftSize').value) / 100 : 1;
+  if (share === 1) return;
+  const floor = rectangle.corners ?? rectangle.frame?.slice(0, 4);
+  if (!floor) {
+    rectangle.length *= share;
+    rectangle.breadth *= share;
+    return;
+  }
+  const x = floor.reduce((sum, corner) => sum + corner.x, 0) / floor.length;
+  const y = floor.reduce((sum, corner) => sum + corner.y, 0) / floor.length;
+  const resized = corner => ({ x: x + (corner.x - x) * share, y: y + (corner.y - y) * share });
+  if (rectangle.corners) rectangle.corners = rectangle.corners.map(resized);
+  if (rectangle.frame) rectangle.frame = rectangle.frame.map(resized);
+}
+
+// While the 3D effect is chosen, its car is laid over the chosen frame at the size its slider asks for.
+let shiftCarPicture = null;
+function paintShiftCar() {
+  if ($('visualMode').value !== 'shift' || !selectedCar) return false;
+  shiftCarPicture ??= document.createElement('canvas');
+  if (shiftCarPicture.width !== ov.width || shiftCarPicture.height !== ov.height) {
+    Object.assign(shiftCarPicture, { width: ov.width, height: ov.height });
+  }
+  let drawn = false;
+  try {
+    drawn = driveReplayViewer.previewShiftCar(shiftCarPicture, selectedCar, groundProjection, v.videoWidth, v.videoHeight,
+      Number($('shiftSize').value) / 100);
+  } catch (error) {
+    console.warn('Could not draw the 3D car over the frame:', error);
+  }
+  if (!drawn) return false;
+  o.save();
+  o.globalAlpha = .62;
+  o.drawImage(shiftCarPicture, 0, 0, ov.width / devicePixelRatio, ov.height / devicePixelRatio);
+  o.restore();
+  return true;
+}
+
 function paintSelectionBox(box) {
   if (box === selectedCar?.box) {
     const corrected = selectedCar.groundRectangle;
@@ -690,6 +760,8 @@ function paintSelectionBox(box) {
       : raw && { ...raw, orientationCandidate: !groundProjection &&
         raw.apparentLength !== undefined };
     if (rectangle) {
+      // The outline stays as it was read, with the 3D car over it. Without a 3D car the outline shows the size.
+      if (!paintShiftCar()) resizeForShift(rectangle);
       paintTrackingRectangle(o, rectangle, ov.width / devicePixelRatio / v.videoWidth,
         ov.height / devicePixelRatio / v.videoHeight);
       return;
@@ -711,7 +783,6 @@ $('file').onchange = async event => {
   const edit = activeEdit = { file };
   workspacePhase = 'loading';
   showingOutput = false;
-  resetCameraTimeline();
   releaseAnalysisImages();
   driveTrack = null;
   releaseSelectedCar(selectedCar);
@@ -722,6 +793,7 @@ $('file').onchange = async event => {
   groundProjection = null;
   groundMarker = null;
   groundAngleSet = false;
+  tiltMissed = tiltByHand = false;
   groundDirection = 0;
   $('groundAngle').value = '0';
   showGroundAngle(0);
@@ -736,7 +808,6 @@ $('file').onchange = async event => {
   ready();
   setUiText($('saveStatus'), '');
   setUiText($('progress'), '');
-  $('effectDetails').open = false;
   $('empty').classList.remove('hidden');
   v.classList.add('hidden');
   state('loadingVideo');
@@ -745,14 +816,6 @@ $('file').onchange = async event => {
   try {
     await loading;
     if (signal?.aborted || activeEdit !== edit) return;
-    try {
-      const frame = grabSelectionFrame();
-      applyEstimatedGroundAngle(frame);
-      if (!groundAngleSet) applyEstimatedGroundAngle(grabSelectionFrame(960), undefined, true);
-      if (!groundAngleSet) applyGroundEstimate(estimateTileTilt(frame));
-    } catch (error) {
-      console.warn('Could not estimate the initial tilt:', error);
-    }
     $('studio').style.setProperty('--video-aspect', String(v.videoWidth / v.videoHeight));
     $('empty').classList.add('hidden');
     v.classList.remove('hidden');
@@ -851,7 +914,8 @@ function ready() {
   $('uploadActions').hidden = workspacePhase !== 'empty';
   const choosingHistory = workspacePhase === 'history' || workspacePhase === 'restoring';
   $('previousEdit').hidden = workspacePhase !== 'history';
-  $('editorActions').hidden = workspacePhase === 'empty' || workspacePhase === 'loading' || choosingHistory;
+  $('editorActions').hidden = !keptDrive && (workspacePhase === 'empty' || workspacePhase === 'loading' || choosingHistory);
+  $('keptGarage').hidden = !replayUnlocked || !keptCards.length;
   // What to do next, for someone who has not made a video before: gone once the video is being made.
   $('setupSteps').hidden = choosingHistory || isExporting();
   const step = workspacePhase === 'empty' ? 0 : selectedCar ? 2 : 1;
@@ -870,15 +934,29 @@ function ready() {
   $('analyze').disabled = !selectable || !selectedCar;
   $('analyze').hidden = !canSelectCar() || !selectedCar;
   // The garage is entered from the car that was chosen, as the other thing to do with it.
-  $('driveReplay').hidden = !replayUnlocked || $('analyze').hidden;
+  $('driveReplay').hidden = !replayUnlocked || ($('analyze').hidden && !keptDrive);
+  showPath();
   // The effect belongs to the video that is made of the car, so it waits for the car as the button does.
-  $('effectDetails').hidden = !selectedCar;
-  $('shiftTab').disabled = $('shiftCars').disabled = $('shiftSize').disabled = $('shiftCamera').disabled = isExporting();
+  $('effectOptions').hidden = $('effectDetails').hidden = !selectedCar;
+  $('shiftTab').disabled = $('shiftCars').disabled = $('shiftPaints').disabled = $('shiftSize').disabled = $('shiftCamera').disabled = isExporting();
   garage.syncCarTabs();
   setUiText($('analyzeLabel'), $('visualMode').value === 'shift' ? 'shiftMake' : outputUrl ? 'remake' : 'create');
   $('uiLanguage').disabled = isExporting();
   if (!isExporting()) $('onboardCuts').disabled = $('onboardWipe').disabled = false;
-  $('groundAnglePrompt').hidden = $('analyze').disabled || groundAngleSet;
+  // The slider and the pad are for the tilt that could not be found: they are put away until that happens, or until
+  // they are asked for. A tilt that was set by hand keeps them out.
+  const reading = Boolean(tiltReading), setByHand = groundAngleSet && !groundAngleEstimated;
+  const byHand = !reading && (tiltByHand || setByHand || (Boolean(selectedCar) && tiltMissed));
+  $('groundAngle').hidden = $('groundPad').hidden = !byHand;
+  $('groundAngleManual').hidden = byHand || reading;
+  $('groundAngleManual').disabled = !selectable;
+  $('groundAngleManual').ariaExpanded = String(byHand);
+  $('groundAngleProgress').hidden = !reading;
+  const missed = byHand && tiltMissed && !setByHand;
+  setUiText($('groundAnglePrompt'), reading ? 'tiltReading' : missed ? 'tiltMissed' : 'tiltHint');
+  $('groundAnglePrompt').classList.toggle('busy', reading);
+  $('groundAnglePrompt').hidden = !reading && !missed && (!byHand || $('analyze').disabled || groundAngleSet);
+  showCarTiltAdvice();
   $('adjustOutput').hidden = !outputUrl;
   $('webm').disabled = !outputUrl || isExporting() || sharingOutputUrl === outputUrl;
   $('png').disabled = $('csv').disabled = !selectable || !driveTrack?.samples.length;
@@ -887,9 +965,10 @@ function ready() {
 function showGroundAngle(angle, estimated = false) {
   groundAngleEstimated = estimated;
   bindUiText($('groundAngleValue'), () => {
-    $('groundAngleValue').textContent = estimated ? uiText('autoDegrees', angle)
-      : groundDirection ? `${angle}° ${tiltDirectionText(groundDirection)}` : `${angle}°`;
+    const turned = groundDirection ? `${angle}° ${tiltDirectionText(groundDirection)}` : `${angle}°`;
+    $('groundAngleValue').textContent = !estimated ? turned : groundDirection ? uiText('autoTilt', turned) : uiText('autoDegrees', angle);
   });
+  showCarTiltAdvice();
   tiltPad.show(angle, groundDirection);
   bindUiText($('groundAngle'), () => {
     const degrees = angle ? uiText('degreeText', angle) : uiText('noTilt');
@@ -910,6 +989,24 @@ function setGroundAngle(angle, estimated = false, direction = estimated ? 0 : gr
   showGroundAngle(angle, estimated);
 }
 
+// The tilt as the floor shows it, looked for once a car is chosen: a video that was only opened is not read yet.
+function estimateFloorTilt(frame) {
+  if (groundAngleSet) return;
+  try {
+    frame ??= grabSelectionFrame();
+    applyEstimatedGroundAngle(frame);
+    // Ahead of a marker too far off to measure well: a few pixels of green were once taken for a circle at 69 degrees.
+    if (!groundAngleSet) {
+      const wide = grabSelectionFrame(960);
+      applyGroundEstimate(estimateLineTilt(wide));
+      if (!groundAngleSet) applyEstimatedGroundAngle(wide, undefined, true);
+    }
+    if (!groundAngleSet) applyGroundEstimate(estimateTileTilt(frame));
+  } catch (error) {
+    console.warn('Could not estimate the tilt of the floor:', error);
+  }
+}
+
 function applyEstimatedGroundAngle(frame, carBox, distantMarkers = false) {
   if (!frame || groundAngleSet) return;
   applyGroundEstimate(estimateGroundTilt(frame, carBox, distantMarkers));
@@ -918,8 +1015,10 @@ function applyEstimatedGroundAngle(frame, carBox, distantMarkers = false) {
 function applyGroundEstimate(estimate) {
   if (!estimate) return;
   groundMarker = estimate.marker;
-  // A shallower correction reduces distortion of the detected car rectangle.
-  setGroundAngle(Math.max(0, estimate.angle - 10), true);
+  // A flattened circle is measured too steep, and a shallower correction reduces distortion of the detected car
+  // rectangle. The lines of a floor give its tilt as it is, with the way it falls.
+  if (estimate.exact) setGroundAngle(estimate.angle, true, estimate.direction);
+  else setGroundAngle(Math.max(0, estimate.angle - 10), true);
 }
 
 $('groundAngle').oninput = () => {
@@ -1055,11 +1154,92 @@ function confirmCar(box, heading, length, shape, sprite, cropOrigin, mask, frame
     introSprite: sprite && cropOrigin ? captureIntroSprite(v, sprite, cropOrigin.x, cropOrigin.y) : null,
     shape: { length, breadth: shape?.breadth ?? Math.min(box.w, box.h, length * .72) },
   };
+  estimateFloorTilt(frame);
   applyEstimatedGroundAngle(frame, box);
   refreshSelectedCarRectangle();
   roi = selectedCar.box;
   showCarSelection();
   draw();
+  readTiltFromMotion(selectedCar);
+}
+
+// The tilt the chosen car points to, from a quick look through the whole drive: small pictures, a few a second, and in
+// each the thing that moves where the car was. It takes a second or so where reading the drive in full takes many, so
+// the tilt is there while the car is still being looked at, not only once a video is made. A floor with nothing
+// straight on it, like a course mat of curves, has no other way to a tilt before that.
+let tiltReading = null;
+// Whether the reading ended without a tilt to trust, and whether the slider and the pad were asked for.
+let tiltMissed = false, tiltByHand = false;
+$('groundAngleManual').onclick = () => {
+  tiltByHand = true;
+  ready();
+};
+// The tilt that the floor's lines settled near the car's, which the car's own is then no longer offered in place of.
+let tiltFromLines = null;
+async function readTiltFromMotion(car) {
+  const edit = activeEdit, file = edit?.file;
+  tiltMissed = false;
+  if (groundAngleSet && !groundAngleEstimated) return;
+  if (!file || typeof DriftAudio === 'undefined') {
+    tiltMissed = !groundAngleSet;
+    return ready();
+  }
+  const reading = tiltReading = {};
+  $('groundAngleProgress').value = 0;
+  const current = () => tiltReading === reading && selectedCar === car && activeEdit === edit;
+  ready();
+  let session;
+  try {
+    // Three hundred pictures at most, which is what is kept in memory at once.
+    const rate = Math.min(15, 300 / v.duration);
+    session = await DriftAudio.openFrameExport(file, null, rate);
+    if (!session || !current()) return;
+    const width = Math.min(200, v.videoWidth), height = Math.round(v.videoHeight * width / v.videoWidth);
+    const scale = width / v.videoWidth, pictures = [];
+    let index = 0, start = 0;
+    const count = Math.max(1, Math.floor(v.duration * rate));
+    for await (const decoded of session.frames(count, { picture: { width, height }, canvas: false })) {
+      if (!current()) return;
+      $('groundAngleProgress').value = Math.min(1, index / count);
+      const p = decoded && (decoded.picture?.p ?? decoded.canvas?.getContext('2d').getImageData(0, 0, width, height).data);
+      if (p) {
+        if (index / rate <= car.time) start = pictures.length;
+        pictures.push({ W: width, H: height, p: new Uint8ClampedArray(p), scale });
+      }
+      index++;
+    }
+    if (pictures.length < 90) return;
+    const step = Math.max(1, Math.floor(pictures.length / 15));
+    const background = combineBackgroundFrames(pictures.filter((_, i) => i % step === 0));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const at = { x: (car.box.x + car.box.w / 2) * scale, y: (car.box.y + car.box.h / 2) * scale };
+    const ends = carSpreadsInPicture(followMovingCar(pictures, background, start, at, scale));
+    const found = estimateTiltFromCar(ends, v.videoWidth, v.videoHeight);
+    if (!current() || isExporting()) return;
+    carTilt = { car, ends, found };
+    // As when the drive is read in full: a tilt nobody set by hand gives way, and one set by hand is only offered it.
+    const advice = groundAngleEstimated || !groundAngleSet ? carTiltAdvice() : null;
+    if (advice) {
+      // The car tells the tilt to within some degrees, and the lines of the floor near that tilt tell it exactly.
+      const lines = estimateLineTiltNear(grabSelectionFrame(960), advice.degrees, advice.direction);
+      if (lines) applyGroundEstimate(lines);
+      else setGroundAngle(advice.degrees, true, advice.direction);
+      tiltFromLines = lines && { degrees: lines.angle, direction: groundDirection };
+      refreshSelectedCarRectangle();
+      draw();
+    }
+  } catch (error) {
+    console.warn('Could not read the tilt from the drive:', error);
+  } finally {
+    try { await session?.close(); } catch {}
+    if (tiltReading === reading) {
+      tiltReading = null;
+      // Found is a tilt the car told steadily, or one that the floor already gave.
+      const found = carTilt?.car === car ? carTilt.found : null;
+      tiltMissed = !(found && found.steady && found.spread <= .2) && !(groundAngleSet && groundAngleEstimated);
+      ready();
+    }
+  }
 }
 
 async function detectCarAt(tap) {
@@ -1437,7 +1617,6 @@ function selectVisualMode(mode) {
     const selected = key === mode;
     const tab = $(key + 'Tab');
     tab.setAttribute('aria-selected', String(selected));
-    if (key !== 'shift') $(key + 'QuickEffect').setAttribute('aria-pressed', String(selected));
     tab.tabIndex = selected ? 0 : -1;
     $(key + 'Settings').classList.toggle('hidden', !selected);
   }
@@ -1446,12 +1625,10 @@ function selectVisualMode(mode) {
 }
 
 for (const [index, key] of visualModes.entries()) {
-  if (key !== 'shift') $(key + 'QuickEffect').onclick = () => {
-    $('effectDetails').open = true;
+  const tab = $(key + 'Tab');
+  tab.onclick = () => {
     selectVisualMode(key);
   };
-  const tab = $(key + 'Tab');
-  tab.onclick = () => selectVisualMode(key);
   tab.onkeydown = event => {
     let target;
     if (event.key === 'Home') target = visualModes[0];
@@ -1477,12 +1654,15 @@ $('strobeTime').oninput = event => {
   draw();
 };
 selectVisualMode($('visualMode').value);
+// The car over the chosen frame is the one chosen here.
+$('shiftCars').addEventListener('change', () => draw());
 
 // The 3D effect fits the car to the video by itself. Where the fit looks off, the size is set as a share of it.
 $('shiftSize').oninput = event => {
   const share = Number(event.target.value);
   if (share === 100) setUiText($('shiftSizeVal'), 'shiftSizeAuto');
   else setUiText($('shiftSizeVal'), 'shiftSizeBy', share);
+  draw();
 };
 
 const editEffectSliders = ['trailLen', 'trailDensity', 'strobeLen', 'strobeTime', 'chaseCount', 'chaseDist',
@@ -1503,6 +1683,7 @@ function readEditEffects() {
     replayCarLights: $('replayCarLights').checked,
     replayBackdrop: $('replayBackdrop').value,
     shiftCamera: $('shiftCamera').value,
+    shiftPaintId: garage.shiftPaint,
     sliders: Object.fromEntries(editEffectSliders.map(id => [id, $(id).value])),
   };
 }
@@ -1520,9 +1701,16 @@ function applyEditEffects(effects) {
   }
   // An edit saved before there was a choice was made with the cuts.
   $('shiftCamera').value = effects.shiftCamera ?? 'cuts';
+  garage.setShiftPaint(effects.shiftPaintId);
   $('autoZoom').checked = effects.autoZoom;
   $('onboardCuts').checked = effects.onboardCuts ?? true;
   $('onboardWipe').checked = effects.onboardWipe ?? true;
+  applyGarageChoices(effects);
+  selectVisualMode(effects.mode);
+}
+
+// The car and the room as they were chosen in the garage.
+function applyGarageChoices(effects) {
   // Edits saved before sizes were measured count as chosen only if moved from 100%.
   const sizeChosen = effects.replayCarSizeChosen ?? effects.replayCarSize !== 100;
   driveReplayViewer.setCarSize(sizeChosen ? effects.replayCarSize : null);
@@ -1534,7 +1722,6 @@ function applyEditEffects(effects) {
   driveReplayViewer.setRealColor(effects.replayRealColor ?? false);
   driveReplayViewer.setLights(effects.replayCarLights ?? true);
   driveReplayViewer.setBackdrop(effects.replayBackdrop);
-  selectVisualMode(effects.mode);
 }
 $('png').onclick=()=>{let c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;let z=c.getContext('2d');z.drawImage(v,0,0);paintAfterimages(z,v.currentTime);download(new Promise(r=>c.toBlob(r,'image/png')),'drift-afterimage.png')};
 function resetOutput() {
@@ -1546,19 +1733,17 @@ function resetOutput() {
   URL.revokeObjectURL(replayClockUrl);
   replayClockUrl = null;
   replayReady = null;
+  keptDrive = null;
   forgetReplayVideo();
   outputSourceStart = 0;
   preparedMp4 = null;
   outputPoster = '';
-  updateOutputDiagnostics = null;
-  setOutputDirectionsVisible(false);
-  releaseCanvas(outputVectors);
   outputDriveStart = 0;
-  const diagnostics = $('outputDiagnostics');
-  for (const canvas of diagnostics.querySelectorAll('canvas')) releaseCanvas(canvas);
-  diagnostics.replaceChildren();
   $('outputPreview').hidden = true;
   setUiText($('outputPreviewStatus'), '');
+  outputAnalysis.close();
+  dropOutputSeat();
+  $('analyzeOutput').hidden = true;
   if (!outputUrl) return;
   const previousUrl = outputUrl;
   outputUrl = null;
@@ -1570,8 +1755,12 @@ function resetOutput() {
 }
 
 function replaySmokeSettings() {
-  return isAutoSelected()
-    ? { amount: smokeAmount, startAngle: smokeStartAngle, dust: smokeColor.value === 'dust' } : null;
+  return isAutoSelected() ? garageSmokeSettings() : null;
+}
+
+// The smoke of the garage, which does not wait for the smoke effect to be the one chosen.
+function garageSmokeSettings() {
+  return { amount: smokeAmount, startAngle: smokeStartAngle, dust: smokeColor.value === 'dust' };
 }
 
 function showOutputPreview() {
@@ -1580,9 +1769,15 @@ function showOutputPreview() {
   outputPoster = '';
   outputVideo.src = outputUrl;
   $('outputPreview').hidden = false;
-  const loadCourse = configureReplay(false);
-  updateOutputDiagnostics = liveTimeline?.mountReplay($('outputDiagnostics'), paintOutputDirections, setOutputDirectionsVisible, loadCourse);
-  syncOutputDiagnostics();
+  $('analyzeOutput').hidden = !driveTrack?.replayCourse;
+  // The finished video starts by itself. Where the browser lets no sound start without a touch, it starts silent,
+  // and the sound is one touch away in the video's own controls.
+  outputVideo.muted = false;
+  outputVideo.play?.()?.catch(() => {
+    outputVideo.muted = true;
+    outputVideo.play().catch(() => { outputVideo.muted = false; });
+  });
+  configureReplay(false);
 }
 
 // `direct` gives the drive to the replay whether or not the garage is unlocked. `clock` also gives it the sound of the
@@ -1629,62 +1824,13 @@ function configureReplay(direct, clock = !direct) {
         replayClock.src = replayClockUrl = URL.createObjectURL(original);
         replayReady = { file: original, car, tilt: groundTiltKey() };
       }
-      driveReplayViewer.setCourse(loadCourse, background, replaySmokeSettings(), loadLivery);
+      driveReplayViewer.setCourse(loadCourse, background, replaySmokeSettings(), loadLivery, garageSmokeSettings());
     }
   }
   return loadCourse;
 }
 
-function syncOutputDiagnostics() {
-  updateOutputDiagnostics?.(outputVideo.currentTime - outputDriveStart);
-}
-
-function paintOutputDirections(directions) {
-  const { width, height } = outputVideo.getBoundingClientRect();
-  if (!width || !height || !outputVideo.videoWidth || !outputVideo.videoHeight) return;
-  const pixelWidth = Math.round(width * devicePixelRatio), pixelHeight = Math.round(height * devicePixelRatio);
-  if (outputVectors.width !== pixelWidth || outputVectors.height !== pixelHeight) {
-    outputVectors.width = pixelWidth;
-    outputVectors.height = pixelHeight;
-  }
-  outputVectorContext.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, 0, 0);
-  outputVectorContext.clearRect(0, 0, width, height);
-  paintTrackingVectors(outputVectorContext, directions, width / outputVideo.videoWidth, height / outputVideo.videoHeight);
-}
-
-function queueOutputVectorFrame() {
-  if (outputVectors.hidden || outputVideo.paused || outputVectorFrame !== null || !outputVideo.requestVideoFrameCallback) return;
-  outputVectorFrame = outputVideo.requestVideoFrameCallback((_now, { mediaTime }) => {
-    outputVectorFrame = null;
-    updateOutputDiagnostics?.(mediaTime - outputDriveStart);
-    queueOutputVectorFrame();
-  });
-}
-
-function cancelOutputVectorFrame() {
-  if (outputVectorFrame === null) return;
-  outputVideo.cancelVideoFrameCallback(outputVectorFrame);
-  outputVectorFrame = null;
-}
-
-function setOutputDirectionsVisible(visible) {
-  outputVectors.hidden = !visible;
-  if (visible) {
-    syncOutputDiagnostics();
-    queueOutputVectorFrame();
-  } else {
-    cancelOutputVectorFrame();
-  }
-}
-
-outputVideo.onloadedmetadata = outputVideo.ontimeupdate =
-  outputVideo.onseeking = outputVideo.onseeked = outputVideo.onended = syncOutputDiagnostics;
-outputVideo.onplay = () => {
-  replayClock.pause();
-  queueOutputVectorFrame();
-};
-outputVideo.onpause = cancelOutputVectorFrame;
-new ResizeObserver(syncOutputDiagnostics).observe(outputVideo);
+outputVideo.onplay = () => replayClock.pause();
 
 outputVideo.onerror = () => {
   if (outputUrl && outputVideo.error) {
@@ -1698,7 +1844,6 @@ function showCompletedVideo() {
   if (!outputUrl) return;
   showingOutput = true;
   ready();
-  syncOutputDiagnostics();
   $('outputPreview').focus({ preventScroll: true });
   scrollToPreview($('outputPreview'));
 }
@@ -1867,7 +2012,13 @@ function createDriveTracker(interval, { analysisOnly = false, measureImageRotati
       if (corrected.corners) detectedRectangle = { corners: corrected.corners, frame: corrected.frame, orientationCandidate: true };
       else if (detected) detectedRectangle = { ...detected, orientationCandidate: false };
     }
-    const sample = { index: track.samples.length, t: time, x: center.x, y: center.y, heading, travel, speed, pathDistance, drift,
+    // The car's outline as it lies in the picture, whatever tilt the rest was read on: what the tilt itself is found from.
+    const outline = detected?.apparentLength !== undefined && Number.isFinite(detected.heading) ? {
+      x: detected.x, y: detected.y, length: detected.apparentLength, axis: toDegrees(detected.heading),
+      aspectRatio: detected.length / detected.breadth,
+      ...maskSpread(sprite, track.mask),
+    } : null;
+    const sample = { index: track.samples.length, t: time, x: center.x, y: center.y, heading, travel, speed, pathDistance, drift, outline,
       quality: car.n, vx, vy, sprite: analysisOnly ? null : sprite, frontValid, travelValid: previewTravel !== undefined,
       trackingValid, apparentLength: detected?.apparentLength, detectedRectangle, zoomValid, angleObservation };
     track.samples.push(sample);
@@ -1885,7 +2036,22 @@ function createDriveTracker(interval, { analysisOnly = false, measureImageRotati
 
 const workStages = { prepare: 'workStagePrepare', draw: 'workStageDraw' };
 
-function showWorkProgress(message, value = null, stage = 'prepare', from = 0, to = 100) {
+// A video that is being made is given up from here: every step of the work reports how far it is, and the report
+// is where it learns that it was stopped.
+let makeStopped = false;
+function leaveIfStopped() {
+  if (!makeStopped) return;
+  throw Object.assign(new Error('The video was stopped'), { stopped: true });
+}
+$('stopMake').onclick = () => {
+  if (!isExporting() || makeStopped) return;
+  makeStopped = true;
+  $('stopMake').disabled = true;
+  setUiText($('stopMake'), 'stoppingMake');
+};
+
+function showWorkProgress(message, value = null, stage = 'prepare', from = 0, to = 100, at = null) {
+  leaveIfStopped();
   // On the way into the garage its door shows the preparation, with nothing about drawing a video.
   if (!$('garageLoading').hidden && stage === 'prepare') {
     const door = $('garageLoadingBar');
@@ -1894,6 +2060,8 @@ function showWorkProgress(message, value = null, stage = 'prepare', from = 0, to
     setUiText($('garageLoadingStep'), message);
   }
   const panel = $('analysisProgress');
+  // Over the picture is the viewfinder of the garage: one count for the whole making, and the time being drawn.
+  const slate = $('makeSlate');
   if (stage !== workStage) {
     if (stage === 'prepare') workProgressPosition = 0;
     const visibleStage = stage === 'finish' ? 'draw' : stage;
@@ -1902,6 +2070,9 @@ function showWorkProgress(message, value = null, stage = 'prepare', from = 0, to
       else $(id).removeAttribute('aria-current');
     }
     panel.setAttribute('data-stage', stage);
+    // Each step of the making flashes the viewfinder, as a cut does in the garage.
+    slate.dataset.cut = slate.dataset.cut === '1' ? '0' : '1';
+    setUiText($('makeSlateStep'), stage === 'finish' ? 'shiftFinishing' : stage === 'draw' ? 'render' : 'prepare');
     workStage = stage;
     if (stage === 'prepare' && preparationPreview) draw();
   }
@@ -1912,10 +2083,13 @@ function showWorkProgress(message, value = null, stage = 'prepare', from = 0, to
     : stage === 'draw' ? 100 + (value ?? 0) : 200;
   workProgressPosition = Math.max(workProgressPosition, position);
   bar.value = workProgressPosition;
+  $('makeSlateCount').textContent = String(Math.floor(workProgressPosition / 2));
+  $('makeSlateFill').style.setProperty('--done', String(workProgressPosition / 200));
+  $('makeSlateCode').textContent = at === null ? '' : formatTimelineTime(at);
+  slate.hidden = false;
   bindUiText(bar, () => bar.setAttribute('aria-valuetext', value === null ? uiText(message) : `${uiText(message)} ${value}%`));
   percent.hidden = value === null;
   if (value !== null) percent.textContent = `${value}%`;
-  $('drawingEffect').hidden = stage !== 'draw';
   panel.hidden = false;
 }
 
@@ -1933,13 +2107,20 @@ const workTiming = {
     panel.textContent = [
       Object.entries(this.notes).map(([name, value]) => `${name} ${value}`).join(' / '),
       Object.entries(this.ms).map(([name, value]) => `${name} ${Math.round(value)}ms`).join(' / '),
-      `ms per frame: ${['read', 'wait', 'track', 'paint', 'write', 'draw'].map(each).filter(Boolean).join(' / ')}`,
+      `ms per frame: ${['read', 'track', 'paint', 'write', 'draw'].map(each).filter(Boolean).join(' / ')}`,
     ].join('\n');
     panel.hidden = false;
   },
 };
 
-async function analyzeSourceFrames(session, frameCount, rate) {
+// How the car's pixels are spread in the picture: their variances, in the video's pixels.
+function maskSpread(sprite, mask) {
+  const { w, count, sumX, sumY, xx, xy, yy } = mask, scale = sprite.w / w;
+  return { vx: (xx - sumX ** 2 / count) / count * scale ** 2, vy: (yy - sumY ** 2 / count) / count * scale ** 2,
+    vxy: (xy - sumX * sumY / count) / count * scale ** 2 };
+}
+
+async function analyzeSourceFrames(session, frameCount, rate, step = 'trackingCar') {
   const width = Math.min(640, v.videoWidth);
   const height = Math.round(v.videoHeight * width / v.videoWidth);
   const trackFrame = createDriveTracker(1 / rate, { analysisOnly: true, measureImageRotation: true });
@@ -1947,7 +2128,7 @@ async function analyzeSourceFrames(session, frameCount, rate) {
   const patches = [];
   let index = 0, lastTimestamp;
   let nextProgressAt = performance.now();
-  showWorkProgress('trackingCar', 0, 'prepare', 50, 96);
+  showWorkProgress(step, 0, 'prepare', 50, 96);
   for await (const decoded of session.frames(frameCount, { picture: { width, height }, canvas: false })) {
     if (decoded && decoded.timestamp !== lastTimestamp) {
       lastTimestamp = decoded.timestamp;
@@ -1960,7 +2141,7 @@ async function analyzeSourceFrames(session, frameCount, rate) {
     index++;
     const now = performance.now();
     if (now >= nextProgressAt) {
-      showWorkProgress('trackingCar', Math.min(99, Math.round(index / frameCount * 100)), 'prepare', 50, 96);
+      showWorkProgress(step, Math.min(99, Math.round(index / frameCount * 100)), 'prepare', 50, 96);
       nextProgressAt = now + 100;
       // Yield for status painting, without waiting for source playback time.
       await new Promise(resolve => setTimeout(resolve, 0));
@@ -1977,8 +2158,43 @@ async function analyzeSourceFrames(session, frameCount, rate) {
   return frames;
 }
 
+function readCarTilt(frames, car) {
+  const ends = carSpreadsInPicture(Array.from(frames.values(), entry => entry.sample?.outline));
+  carTilt = { car, ends, found: estimateTiltFromCar(ends, v.videoWidth, v.videoHeight) };
+  workTiming.notes.carTilt = carTilt.found
+    ? `${carTilt.found.degrees}@${carTilt.found.direction} ${(carTilt.found.spread * 100).toFixed(1)}%` : 'none';
+}
+
+// The tilt to offer in place of the one in use, or null: nothing was read from this car, or the two agree.
+function carTiltAdvice() {
+  if (carTilt?.car !== selectedCar || !selectedCar) return null;
+  const degrees = Number($('groundAngle').value) || 0;
+  if (tiltFromLines?.degrees === degrees && tiltFromLines.direction === groundDirection) return null;
+  return carTiltDiffers(carTilt.found, carTilt.ends, v.videoWidth, v.videoHeight, degrees, groundDirection)
+    ? carTilt.found : null;
+}
+
+function showCarTiltAdvice() {
+  const advice = canSelectCar() ? carTiltAdvice() : null;
+  const offer = $('groundAngleFromCar');
+  offer.hidden = !advice;
+  if (!advice) return;
+  bindUiText(offer, () => {
+    const { degrees, direction } = advice;
+    offer.textContent = uiText('tiltFromCar', direction ? `${degrees}° ${tiltDirectionText(direction)}` : `${degrees}°`);
+  });
+}
+
+$('groundAngleFromCar').onclick = () => {
+  const advice = carTiltAdvice();
+  if (!advice) return;
+  setGroundAngle(advice.degrees, true, advice.direction);
+  refreshSelectedCarRectangle();
+  draw();
+};
+
 async function getDriveAnalysis(file, session, frameCount, rate) {
-  const tilt = groundTiltKey();
+  let tilt = groundTiltKey();
   const { sourceStart } = session;
   const cached = cachedDriveAnalysis;
   if (cached && cached.file === file && cached.car === selectedCar && cached.tilt === tilt &&
@@ -1991,8 +2207,21 @@ async function getDriveAnalysis(file, session, frameCount, rate) {
   const key = driveAnalysisKey(car, tilt, frameCount, rate, sourceStart);
   const previous = activeEdit?.file === file ? activeEdit.previous?.analysis : null;
   const began = performance.now();
-  const frames = previous?.version === historyAnalysisVersion && previous.key === key && previous.frames?.size
+  let frames = previous?.version === historyAnalysisVersion && previous.key === key && previous.frames?.size
     ? previous.frames : await analyzeSourceFrames(session, frameCount, rate);
+  if (frames !== previous?.frames) {
+    readCarTilt(frames, car);
+    // A tilt that nobody set by hand gives way to the one the car points to, and the drive is read again on that floor:
+    // every angle of it was measured on the floor of the tilt. A tilt set by hand is only offered the car's in its place.
+    const advice = groundAngleEstimated || !groundAngleSet ? carTiltAdvice() : null;
+    if (advice) {
+      setGroundAngle(advice.degrees, true, advice.direction);
+      refreshSelectedCarRectangle();
+      tilt = groundTiltKey();
+      workTiming.notes.tilt = `car ${tilt}`;
+      frames = await analyzeSourceFrames(session, frameCount, rate, 'trackingCarAgain');
+    }
+  }
   workTiming.add('analysis', began);
   if (frames === previous?.frames) workTiming.notes.analysis = 'kept';
   // These entries contain tracking and effect inputs without decoded images or sprites.
@@ -2046,6 +2275,11 @@ function saveFinishedEdit(edit) {
 }
 
 function saveReplayChoice(choice) {
+  // In the garage of a kept drive the choices belong to that drive, not to the video in the page.
+  if (keptDrive) return driveCollection.choose(keptDrive.id, choice).catch(error => console.warn('Could not keep the choice:', error));
+  // The photo of this video's drive on the wall leads to the garage as it is set now.
+  const keptId = keptCourses.get(driveReplayViewer.course);
+  if (keptId) driveCollection.choose(keptId, choice).catch(error => console.warn('Could not keep the choice:', error));
   const edit = activeEdit;
   const previous = edit?.finished?.effects;
   if (!previous || Object.entries(choice).every(([name, value]) => previous[name] === value)) return;
@@ -2069,21 +2303,26 @@ $('replayCarLights').onchange = event => {
 };
 $('replayRealColor').onchange = event => garage.changeOriginal(event.target.checked);
 
+// What a course is made of: the reading of each frame, with what the check of the whole drive said about it.
+function replaySamplesOf(frames) {
+  const samples = [];
+  for (const entry of frames.values()) {
+    if (!entry.sample) continue;
+    const sample = { ...entry.sample, replayAnalysis: entry.correction };
+    if (entry.correction && 'headingBeforeImageRotation' in entry.correction) {
+      sample.replayHeadingBefore = entry.correction.headingBeforeImageRotation;
+    }
+    samples.push(sample);
+  }
+  return samples;
+}
+
 function createAnalyzedDriveReplay(frames, analysisOnly = false) {
   const track = createDriveTrack();
   const cached = cachedDriveAnalysis?.frames === frames ? cachedDriveAnalysis : null;
   let course = cached?.course;
   if (course === undefined) {
-    const samples = [];
-    for (const entry of frames.values()) {
-      if (!entry.sample) continue;
-      const sample = { ...entry.sample, replayAnalysis: entry.correction };
-      if (entry.correction && 'headingBeforeImageRotation' in entry.correction) {
-        sample.replayHeadingBefore = entry.correction.headingBeforeImageRotation;
-      }
-      samples.push(sample);
-    }
-    course = createReplayCourse(samples, groundProjection, selectedCar, v.videoWidth, v.videoHeight, v.duration);
+    course = createReplayCourse(replaySamplesOf(frames), groundProjection, selectedCar, v.videoWidth, v.videoHeight, v.duration);
     if (cached) cached.course = course;
   }
   track.replayCourse = course;
@@ -2135,45 +2374,14 @@ async function completeVideoExport(originalFile, driveStart, sourceStart = 0, cu
   return message;
 }
 
-// Draw at the speed of the video so that effects can be switched at the right moment.
-function createFramePacer(rate, { catchUp = true } = {}) {
-  const interval = 1000 / rate;
-  let due, startedAt = -Infinity;
-  return async () => {
-    const now = performance.now();
-    // A late 3D frame starts a new interval, so slow shots never cause a burst afterwards.
-    if (due === undefined || now - due > (catchUp ? 500 : 0)) due = now;
-    const next = Math.max(due, startedAt + interval * .6);
-    if (next > now) await new Promise(resolve => setTimeout(resolve, next - now));
-    startedAt = performance.now();
-    due += interval;
-  };
-}
-
-function resetCameraTimeline() {
-  liveTimeline = null;
-  const section = $('cameraTimeline');
-  section.hidden = true;
-  section.open = false;
-  section.classList.remove('has-tracking-cursor');
-  const trackingPanel = section.querySelector('.trackingTimeline');
-  trackingPanel.hidden = true;
-  section.querySelector('.driveSummary').hidden = true;
-  for (const canvas of section.querySelectorAll('canvas')) releaseCanvas(canvas);
-}
-
-// `course` is the 3D course of the drive about to be drawn, when it has one.
-function startLiveCameraTimeline(course = null) {
-  const section = $('cameraTimeline');
-  section.hidden = false;
+// The picture being drawn is brought into the window when drawing starts.
+function bringPreviewIntoView() {
   const preview = $('box');
   const { top, bottom } = preview.getBoundingClientRect();
   if (top < 0 || bottom > window.innerHeight) scrollToPreview(preview, 'instant');
-  liveTimeline = createCameraTimeline(section, v.duration, course);
-  return liveTimeline;
 }
 
-function createDriveFrameRenderer(timeline = null, cutaway = null, previewRate = 15) {
+function createDriveFrameRenderer(cutaway = null, previewRate = 15) {
   const labelWidths = new Map();
   const maxChaseDelay = Number($('chaseCount').max) * Number($('chaseDist').max) / 10;
   // The live preview can render just behind the frame being written.
@@ -2198,7 +2406,7 @@ function createDriveFrameRenderer(timeline = null, cutaway = null, previewRate =
     },
 
     paintRecording(ctx, { time, crop, previewDue }, { source = v, copyPreview, introElapsed }) {
-      // A cut from the car's cameras takes the place of the video, and the arrows over the video go with it.
+      // A cut from the car's cameras takes the place of the video.
       // In the corner the video is shown whole, so where the car is on the course can be seen from inside it.
       const paintVideo = (target, whole = false) => paintDriveFrame(target, time, { source, crop: whole ? null : crop });
       const cut = Boolean(cutaway?.paint(ctx, time, paintVideo));
@@ -2209,12 +2417,11 @@ function createDriveFrameRenderer(timeline = null, cutaway = null, previewRate =
       const previewPainted = copyPreview && previewDue;
       if (previewPainted) {
         // The recorded title and mode label stay off the live preview.
-        drawRecordedPreview(ctx.canvas, crop, !cut);
+        drawRecordedPreview(ctx.canvas, crop);
         nextPreviewAt = time + 1 / previewRate;
       }
       paintIntroOverlay(ctx, introElapsed);
       if (!introOverlay) paintModeLabel(ctx, labelWidths);
-      timeline?.record(time, crop, driveTrack, !cut);
       return previewPainted;
     },
 
@@ -2241,8 +2448,7 @@ async function exportFrameByFrame(originalFile) {
     const progress = $('progress');
     const analysis = await getDriveAnalysis(originalFile, session, frameCount, rate);
     let trackDriveFrame = createAnalyzedDriveReplay(analysis);
-    const paceFrame = createFramePacer(rate);
-    const timeline = startLiveCameraTimeline(driveTrack?.replayCourse);
+    bringPreviewIntoView();
     // The cuts are decided here, so a later change would not reach this video.
     $('onboardCuts').disabled = $('onboardWipe').disabled = true;
     if ($('onboardCuts').checked || $('onboardWipe').checked) {
@@ -2254,7 +2460,8 @@ async function exportFrameByFrame(originalFile) {
       for (const { start, end } of cutaway?.cuts ?? []) cutaway.paint(ctx, (start + end) / 2, () => {});
       cutaway?.paintWipe(ctx, 1);
     }
-    const renderer = createDriveFrameRenderer(timeline, cutaway, rate);
+    // A video is drawn as fast as the device can. The picture on the page is refreshed ten times for each second of it.
+    const renderer = createDriveFrameRenderer(cutaway, 10);
     let outputIndex = 0;
     const animate = async (duration, _fps, paint) => {
       const frames = Math.ceil(duration * rate / 1000);
@@ -2283,8 +2490,6 @@ async function exportFrameByFrame(originalFile) {
     for await (const sample of session.frames(frameCount, { picture: small })) {
       if (index >= frameCount) break;
       lap('read');
-      await paceFrame();
-      lap('wait');
       const time = index / rate;
       if (sample) {
         source = sample.canvas;
@@ -2301,7 +2506,7 @@ async function exportFrameByFrame(originalFile) {
       lap('write');
       index++;
       if (time >= nextProgressAt) {
-        showWorkProgress('drawingEffects', Math.round(index / frameCount * 100), 'draw');
+        showWorkProgress('drawingEffects', Math.round(index / frameCount * 100), 'draw', 0, 100, time);
         nextProgressAt = time + .2;
         await new Promise(resolve => setTimeout(resolve, 0));
       }
@@ -2311,7 +2516,6 @@ async function exportFrameByFrame(originalFile) {
     workTiming.notes.frames = frameCount;
     const finishBegan = performance.now();
     showWorkProgress('finishingVideo', null, 'finish');
-    timeline.finish();
     trackDriveFrame = null;
 
     releaseIntroOverlay();
@@ -2343,10 +2547,10 @@ async function analyzeAndExport(originalFile) {
   try {
     if (await exportFrameByFrame(originalFile)) return;
   } catch (error) {
+    if (error?.stopped) throw error;
     console.warn('Frame export failed, falling back to real-time recording:', error);
     workTiming.notes.failed = String(error?.message ?? error).slice(0, 80);
     preparedMp4 = null;
-    resetCameraTimeline();
     releaseAnalysisImages({ keepBackground: true });
     driveTrack = null;
   }
@@ -2431,8 +2635,8 @@ async function exportInRealTime(originalFile) {
   let driveStart;
   let lastSample = -Infinity;
   let nextProgressAt = 0;
-  const timeline = startLiveCameraTimeline(driveTrack?.replayCourse);
-  const renderer = createDriveFrameRenderer(timeline);
+  bringPreviewIntoView();
+  const renderer = createDriveFrameRenderer();
   let lastExportSlot = -1;
   let animationFrame;
   let removeListeners = () => {};
@@ -2483,7 +2687,7 @@ async function exportInRealTime(originalFile) {
             trackDriveFrame(time, v);
             lastSample = time;
             if (time >= nextProgressAt) {
-              showWorkProgress('drawingEffects', Math.round(time / v.duration * 100), 'draw');
+              showWorkProgress('drawingEffects', Math.round(time / v.duration * 100), 'draw', 0, 100, time);
               nextProgressAt = time + .2;
             }
           }
@@ -2501,8 +2705,6 @@ async function exportInRealTime(originalFile) {
               introOverlay.start = now;
             }
             previewPainted = renderer.paintRecording(exporter.ctx, frame, { copyPreview: Boolean(crop) });
-          } else if (!exporter && shouldTrack) {
-            timeline.record(time, crop, driveTrack);
           }
           if (!previewPainted && previewDue &&
               (shouldTrack || isStrobeSelected() || isAutoSelected() || crop || zoomChanged)) {
@@ -2521,7 +2723,6 @@ async function exportInRealTime(originalFile) {
     removeListeners();
     showWorkProgress('finishingVideo', null, 'finish');
     trackDriveFrame = null;
-    timeline.finish();
 
     let message = 'unsupportedExport';
     if (exporter) {
@@ -2908,13 +3109,13 @@ const introFade = 1;
 
 // What the cards draw the driven line from.
 function outputDrive() {
-  const course = driveTrack?.replayCourse;
+  const course = keptDrive ? driveReplayViewer.course : driveTrack?.replayCourse;
   const numbers = course && summarizeDrive(course);
   return numbers && { course, slides: driveSlides(course), peak: numbers.peak };
 }
 
 function createOutputIntro(canvas) {
-  return createIntroCard(canvas, selectedCar, cardWordmark, outputDrive());
+  return createIntroCard(canvas, keptDrive ? keptDrive.car : selectedCar, cardWordmark, outputDrive());
 }
 
 // The driven line for the closing card, above the wordmark. It is drawn as the card comes in.
@@ -2999,7 +3200,7 @@ async function holdPreparationPreview() {
 // What the direct 3D effect is made with: the automatic fit, with the car at the slider's share of the fitted size.
 function shiftEffectSettings(fitted) {
   const cuts = $('shiftCamera').value === 'cuts';
-  return { ...fitted, scale: fitted.scale * Number($('shiftSize').value) / 100, smoke: true,
+  return { ...fitted, ...garage.shiftPaintSettings(), scale: fitted.scale * Number($('shiftSize').value) / 100, smoke: true,
     tour: !cuts, cameras: cuts ? ['monitor', 'monitor', 'monitor'] : [] };
 }
 
@@ -3024,23 +3225,239 @@ async function readDriveForReplay(file) {
 }
 
 // The garage's own way in: the preparation of a video, and then the drive, without making the video.
+// The drive in the garage is kept: all that it was read as, the floor it was driven on, and how the garage was set.
+async function keepShownDrive() {
+  if (keptDrive) return keptDrive.id;
+  const cached = cachedDriveAnalysis, course = driveReplayViewer.course, car = selectedCar, background = cachedBackground?.frame;
+  if (!course || course !== driveTrack?.replayCourse || !car || !background || !cached?.frames || cached.car !== car ||
+      cached.tilt !== groundTiltKey()) return null;
+  if (keptCards.some(card => card.id === keptCourses.get(course))) return keptCourses.get(course);
+  const samples = replaySamplesOf(cached.frames), { videoWidth: width, videoHeight: height, duration } = v;
+  const degrees = Number($('groundAngle').value) || 0, direction = groundDirection;
+  const guide = degrees > 0 ? groundGuideForTilt(width, height, degrees, direction) : null;
+  // The car as it was filmed, for each shape it was read for, and the plain cut-out for the others.
+  const liveries = { cutout: replayCutoutLivery(car) };
+  for (const [model, reading] of replayLiveries.get(course) ?? []) {
+    const name = Object.keys(replayCarTypes).find(type => replayCarTypes[type] === model), image = await reading.catch(() => null);
+    if (name && image) liveries[name] = image;
+  }
+  const photo = Object.assign(document.createElement('canvas'), { width: 480, height: 270 });
+  drawDrivePhoto(photo, background, course);
+  {
+    // The car of the drive stands in the corner of its photo, on its mat, as it is in the garage: the car in the video
+    // is too small to tell one from another by.
+    const stand = Object.assign(document.createElement('canvas'), { width: 760, height: 420 });
+    driveReplayViewer.previewCar(stand, garagePalette(garage.paintId), .5, Number($('replayCarSize').value) / 100 || 1);
+    const wide = photo.width * .46, tall = wide * stand.height / stand.width;
+    photo.getContext('2d').drawImage(stand, photo.width - wide - 4, photo.height - tall + 6, wide, tall);
+  }
+  // The sound of the drive is kept with it, where the video has one that can be copied. Without it the drive is silent.
+  let sound = null;
+  try {
+    const heard = activeEdit?.file ?? $('file').files[0];
+    sound = await (await DriftAudio.copyOriginalAudio(heard, duration, outputSourceStart))?.arrayBuffer() ?? null;
+  } catch (error) {
+    console.warn('The sound of the drive could not be kept:', error);
+  }
+  // The car cut out of the video, for the opening card of a movie made of the kept drive.
+  let cutout = null;
+  try {
+    const sprite = car.introSprite?.canvas?.width ? car.introSprite : car.sprite;
+    const image = sprite?.canvas?.width ? await new Promise(resolve => sprite.canvas.toBlob(resolve, 'image/png')) : null;
+    if (image) cutout = { image: await image.arrayBuffer(), w: sprite.w, h: sprite.h, heading: car.heading };
+  } catch (error) {
+    console.warn('The cut-out of the car could not be kept:', error);
+  }
+  // One photo for one video: reading it again, with another tilt or car, takes the place of the photo before.
+  const file = activeEdit?.file ?? $('file').files[0];
+  const origin = file ? [file.name, file.size, file.lastModified].join('|') : null;
+  const id = await driveCollection.save({
+    photo: photo.toDataURL('image/jpeg', .8), duration: course.duration, peak: analyzeDrive(course).stats.peak, origin,
+  }, {
+    cutout,
+    projection: guide && { corners: guide.corners, ratio: guide.ratio, eye: guide.eye }, tilt: { degrees, direction },
+    car: { box: car.box, shape: car.shape, heading: car.heading,
+      groundRectangle: car.groundRectangle && { usable: car.groundRectangle.usable, length: car.groundRectangle.length } },
+    width, height, duration, lengthMm: course.lengthMm, paint: course.paint,
+    background: { p: background.p, W: background.W, H: background.H, scale: background.scale },
+    liveries, effects: readEditEffects(), smoke: replaySmokeSettings(), roomSmoke: garageSmokeSettings(), sound,
+  }, samples);
+  if (id) {
+    keptCourses.set(course, id);
+    for (const card of keptCards) {
+      if (origin && card.origin === origin && card.id !== id) await driveCollection.remove(card.id);
+    }
+  }
+  await readKeptCards();
+  return id;
+}
+
+async function readKeptCards() {
+  try {
+    keptCards = replayUnlocked ? await driveCollection.list() : [];
+  } catch (error) {
+    console.warn('Could not read the kept drives:', error);
+    keptCards = [];
+  }
+  driveReplayViewer.setPhotos(keptCards.slice(0, savedDrivePhotos).map(card => card.photo));
+  $('keptGarage').hidden = !replayUnlocked || !keptCards.length;
+  showKeptChoice(!$('keptDrives').hidden);
+  return keptCards;
+}
+
+// On the first page the way into a kept garage is through its photo: they are laid out to choose from.
+function showKeptChoice(open) {
+  const wall = $('keptDrives');
+  open = open && !$('keptGarage').hidden;
+  wall.hidden = !open;
+  $('keptGarage').setAttribute('aria-expanded', String(open));
+  if (!open) {
+    if (wall.childElementCount) wall.replaceChildren();
+    return;
+  }
+  wall.replaceChildren();
+  const hint = document.createElement('p');
+  hint.dataset.i18n = 'keptChoose';
+  setUiText(hint, 'keptChoose');
+  wall.append(hint);
+  for (const card of keptCards) {
+    const photo = Object.assign(document.createElement('button'), { type: 'button', className: 'keptPhoto' });
+    photo.append(Object.assign(document.createElement('img'), { src: card.photo, alt: '' }),
+      Object.assign(document.createElement('span'), { textContent: drivePhotoCaption(card, uiLanguage) }));
+    photo.onclick = async () => {
+      if (!await openKeptDrive(card.id)) return;
+      showKeptChoice(false);
+    };
+    wall.append(photo);
+  }
+}
+
+// A kept drive takes the garage: its course is made again from what was kept, and its own sound keeps its time, or a
+// sound of nothing where none was kept.
+async function showKeptDrive(id) {
+  const reading = await driveCollection.read(id);
+  const course = reading && savedDriveCourse(reading, reading.samples);
+  if (!course) return false;
+  const restore = keptDrive?.restore ?? { effects: readEditEffects(), sourceStart: outputSourceStart };
+  const sound = reading.sound ? new Blob([reading.sound], { type: 'audio/mp4' }) : null;
+  // The car for the opening card of its movies, where its cut-out was kept.
+  let car = null;
+  try {
+    const { image, w, h, heading } = reading.cutout ?? {};
+    const picture = image && await createImageBitmap(new Blob([image], { type: 'image/png' }));
+    if (picture) {
+      const canvas = Object.assign(document.createElement('canvas'), { width: picture.width, height: picture.height });
+      canvas.getContext('2d').drawImage(picture, 0, 0);
+      picture.close?.();
+      car = { heading, sprite: { canvas, w, h, x: 0, y: 0 } };
+    }
+  } catch (error) {
+    console.warn('The cut-out of the kept car could not be read:', error);
+  }
+  garage.dismissShift();
+  forgetReplayVideo();
+  replayClock.pause();
+  URL.revokeObjectURL(replayClockUrl);
+  replayClock.src = replayClockUrl = URL.createObjectURL(sound ?? silentDriveSound(course.duration));
+  replayReady = null;
+  outputSourceStart = 0;
+  keptDrive = { id, restore, sound, car };
+  applyGarageChoices({ ...defaultEditEffects, ...reading.effects });
+  const liveries = reading.liveries ?? {};
+  driveReplayViewer.setCourse(() => course, reading.background, reading.smoke ?? null,
+    model => Promise.resolve(liveries[Object.keys(replayCarTypes).find(type => replayCarTypes[type] === model)] ?? liveries.cutout ?? null),
+    reading.roomSmoke ?? null);
+  $('driveReplay').classList.add('keptDrive');
+  setUiText($('garageLeave'), 'garageLeaveKept');
+  ready();
+  return true;
+}
+
+// From the wall of one garage into the garage of the drive in the photo, through its door.
+async function openKeptDrive(id) {
+  if (keptSwitching || isExporting()) return false;
+  keptSwitching = true;
+  try {
+    garage.leave();
+    if (!await showKeptDrive(id)) {
+      leaveKeptDrive(true);
+      return false;
+    }
+    await garage.enter();
+    return true;
+  } catch (error) {
+    console.warn('Could not open the kept drive:', error);
+    leaveKeptDrive(true);
+    return false;
+  } finally {
+    keptSwitching = false;
+  }
+}
+
+// Out of a kept drive's garage, the page has the garage of its own video again, set as it was.
+function leaveKeptDrive(always = false) {
+  if (!keptDrive || (keptSwitching && !always)) return;
+  const { restore, car } = keptDrive;
+  keptDrive = null;
+  forgetReplayVideo();
+  releaseCanvas(car?.sprite.canvas);
+  $('driveReplay').classList.remove('keptDrive');
+  setUiText($('garageLeave'), 'garageLeave');
+  driveReplayViewer.setCourse(null);
+  replayClock.pause();
+  replayClock.removeAttribute('src');
+  replayClock.load();
+  URL.revokeObjectURL(replayClockUrl);
+  replayClockUrl = null;
+  replayReady = null;
+  outputSourceStart = restore.sourceStart;
+  applyGarageChoices(restore.effects);
+  ready();
+}
+
+async function removeKeptDrive(id) {
+  // The drive whose garage this is goes with its garage.
+  if (keptDrive?.id === id) garage.leave();
+  const course = driveReplayViewer.course;
+  if (course && keptCourses.get(course) === id) droppedCourses.add(course);
+  await driveCollection.remove(id);
+  return readKeptCards();
+}
+
+$('keptGarage').onclick = () => showKeptChoice($('keptDrives').hidden);
+readKeptCards();
+
 // Tells whether there is a drive to show.
+// How long the walk through the door takes, which the page's style animates.
+const garageEnterTime = 1300;
 async function prepareGarage() {
   const file = activeEdit?.file ?? $('file').files[0];
-  if (replayReady && replayReady.file === file && replayReady.car === selectedCar && replayReady.tilt === groundTiltKey()) return true;
-  const door = $('garageLoading');
+  // The garage is always entered through its door, also when the drive was read before and nothing is waited for.
+  const prepared = Boolean(keptDrive) || Boolean(replayReady && replayReady.file === file && replayReady.car === selectedCar &&
+    replayReady.tilt === groundTiltKey());
+  const door = $('garageLoading'), wait = time => new Promise(resolve => setTimeout(resolve, time));
   $('garageLoadingBar').value = 0;
+  $('garageLoadingBar').hidden = prepared;
+  door.classList.remove('entering', 'opening');
   door.style.setProperty('--open', 0);
-  setUiText($('garageLoadingStep'), 'preparingVideo');
+  setUiText($('garageLoadingStep'), prepared ? '' : 'preparingVideo');
   door.hidden = false;
   let ready = false;
   try {
-    ready = await makeFromVideo(true) === true;
+    if (prepared) await wait(450);
+    ready = prepared || await makeFromVideo(true) === true;
+    // A drive that comes into the garage is kept by itself, once the way in is done with. Its photo can be taken down.
+    if (ready && !keptDrive) setTimeout(() => {
+      const course = driveReplayViewer.course;
+      if (!course || droppedCourses.has(course) || keptCourses.has(course) || !driveCollection.available) return;
+      keepShownDrive().catch(error => console.warn('Could not keep the drive:', error));
+    }, garageEnterTime + 1200);
     if (ready) {
-      // The shutter finishes rising, and the way in is through the light behind it.
+      // The shutter rises the rest of the way, and the way in is through the light behind it.
       $('garageLoadingBar').value = 100;
+      door.classList.add('opening');
       door.style.setProperty('--open', 1);
-      await new Promise(resolve => setTimeout(resolve, 380));
+      await wait(760);
     }
     return ready;
   } finally {
@@ -3048,8 +3465,8 @@ async function prepareGarage() {
       door.classList.add('entering');
       setTimeout(() => {
         door.hidden = true;
-        door.classList.remove('entering');
-      }, 700);
+        door.classList.remove('entering', 'opening');
+      }, garageEnterTime);
     } else door.hidden = true;
   }
 }
@@ -3058,8 +3475,9 @@ async function makeShiftEffect(file) {
   await readDriveForReplay(file);
   try {
     configureReplay(true);
-    showWorkProgress('replayReadingColor');
-    const defaults = await driveReplayViewer.prepareShift(selectedCar);
+    const filmed = garage.shiftPaint === 'original';
+    if (filmed) showWorkProgress('replayReadingColor');
+    const defaults = await driveReplayViewer.prepareShift(selectedCar, filmed);
     if (!defaults) throw new Error('3D renderer unavailable');
     const made = await makeReplayVideo(shiftEffectSettings(defaults), $('shiftRender'));
     preparedMp4 = made?.video;
@@ -3084,15 +3502,17 @@ async function makeFromVideo(garageOnly = false) {
 
   setUiText($('progress'), '');
   setUiText($('saveStatus'), '');
-  resetCameraTimeline();
   resetOutput();
   releaseIntroOverlay();
   driveTrack = null;
   workStage = undefined;
   workspacePhase = 'exporting';
+  makeStopped = false;
+  $('stopMake').disabled = false;
+  setUiText($('stopMake'), 'stopMake');
   ready();
   clearPendingVideoFrames();
-  let finishedPhase = 'ready';
+  let finishedPhase = 'ready', stopped = false;
   try {
     state('');
     showWorkProgress('preparingVideo');
@@ -3124,19 +3544,28 @@ async function makeFromVideo(garageOnly = false) {
       await analyzeAndExport(originalFile);
     }
     workTiming.show();
+    // A step that went on without its sound, or was nearly done, is stopped all the same.
+    leaveIfStopped();
     if (preparedMp4) {
       finishedPhase = 'complete';
       rememberFinishedEdit(originalFile);
     }
   } catch (error) {
-    console.error(error);
+    stopped = makeStopped;
+    if (!stopped) console.error(error);
     resetOutput();
+    if (stopped) {
+      state('makeStopped');
+      setUiText($('progress'), '');
+    } else {
     finishedPhase = 'failed';
     state(garageOnly || $('visualMode').value === 'shift' ? error.shiftReason ?? 'replayShiftFailed' : 'exportFailed');
     setUiText($('progress'), '');
+    }
   } finally {
+    makeStopped = false;
     $('analysisProgress').hidden = true;
-    $('drawingEffect').hidden = true;
+    $('makeSlate').hidden = true;
     releaseCanvas(preparationPreview);
     preparationPreview = null;
     selectionPath = [];
@@ -3158,12 +3587,11 @@ async function makeFromVideo(garageOnly = false) {
       setUiText($('progress'), '');
       showCompletedVideo();
     } else {
-      resetCameraTimeline();
     }
     ready();
     draw();
   }
-  return finishedPhase !== 'failed';
+  return finishedPhase !== 'failed' && !stopped;
 }
 connectLanguageControl($('uiLanguage'));
 })();

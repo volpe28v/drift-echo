@@ -45,12 +45,20 @@
   <video id="video" class="hidden" playsinline preload="auto"></video>
   <canvas id="overlay" aria-hidden="true"></canvas>
   <canvas id="shiftRender" width="0" height="0" aria-hidden="true" hidden></canvas>
+  <div id="makeSlate" class="shiftSlate makeSlate" aria-hidden="true" hidden>
+    <span class="shiftRec">REC</span>
+    <output id="makeSlateCode" class="shiftCode"></output>
+    <span id="makeSlateStep" class="shiftCam"></span>
+    <strong id="makeSlateCount" class="shiftCount">0</strong>
+    <div class="shiftReel"><i id="makeSlateFill"></i></div>
+  </div>
 </div>
 <p class="status" id="setupStatus" role="status"></p>
 <div id="analysisProgress" class="analysisProgress" hidden>
   <div class="analysisProgressLabel">
     <label id="workProgressLabel" for="analysisProgressBar" aria-live="polite"></label>
     <span id="analysisProgressPercent" aria-hidden="true">0%</span>
+    <button id="stopMake" type="button" class="stopMake" data-i18n="stopMake">中断</button>
   </div>
   <div class="workProgressTrack">
     <progress id="analysisProgressBar" max="200" value="0"></progress>
@@ -59,24 +67,18 @@
     <li id="workStagePrepare" data-i18n="prepare">準備</li>
     <li id="workStageDraw" data-i18n="render">描画</li>
   </ol>
-  <div id="drawingEffect" class="drawingEffect" hidden>
-    <div id="drawingEffectLabel" data-i18n="liveEffects">描画中も演出を変えられます</div>
-    <div class="drawingEffectButtons" role="group" aria-labelledby="drawingEffectLabel">
-      <button id="autoQuickEffect" type="button" aria-pressed="true" aria-controls="autoSettings" data-i18n="smoke">煙</button>
-      <button id="trailQuickEffect" type="button" aria-pressed="false" aria-controls="trailSettings" data-i18n="trail">残像</button>
-      <button id="strobeQuickEffect" type="button" aria-pressed="false" aria-controls="strobeSettings" data-i18n="strobe">ストロボ</button>
-      <button id="chaseQuickEffect" type="button" aria-pressed="false" aria-controls="chaseSettings" data-i18n="chase">追走</button>
-    </div>
-  </div>
 </div>
 <div id="sourceSeek" class="sourceSeek" hidden>
   <label for="sourceTime" data-i18n="selectFrame">車体を選ぶ位置</label>
   <input id="sourceTime" type="range" min="0" max="0" step="any" value="0" disabled>
   <span id="sourceTimeValue" class="value">0:00.0</span>
-  <label for="groundAngle" data-i18n="tilt">傾き補正（任意）</label>
+  <label for="groundAngle" data-i18n="tilt">傾き補正</label>
   <input id="groundAngle" type="range" min="0" max="75" step="1" value="0" aria-valuetext="0度（補正なし）" data-i18n-aria-valuetext="noTilt" disabled>
+  <button id="groundAngleManual" type="button" class="tiltManual" aria-controls="groundAngle groundPad" data-i18n="tiltByHand" hidden>手動で調整</button>
+  <progress id="groundAngleProgress" class="tiltProgress" max="1" value="0" hidden></progress>
   <span id="groundAngleValue" class="value">0°</span>
   <canvas id="groundPad" class="tiltPad" width="336" height="336" tabindex="0" role="application" aria-label="傾ける向き" data-i18n-aria-label="tiltPad" aria-disabled="true"></canvas>
+  <button id="groundAngleFromCar" type="button" class="tiltOffer" hidden></button>
   <p id="groundAnglePrompt" role="status" hidden data-i18n="tiltHint">斜めから撮った動画は、緑の枠が車体に沿うように調整できます。</p>
 </div>
 <div class="controlSheet">
@@ -96,20 +98,18 @@
   <p data-i18n="uploadHint">カメラを固定し、車体が見えるように撮った動画がおすすめです。</p>
   <label class="fileLabel primary"><span data-i18n="chooseVideo">動画を選ぶ</span><input id="file" type="file" accept="video/mp4,video/quicktime,video/*" aria-describedby="uploadPrivacy"></label>
   <p id="uploadPrivacy" data-i18n="privacy">動画は端末内で処理されます。</p>
+  <button id="keptGarage" type="button" class="keptGarage" data-i18n="keptGarage" aria-expanded="false" aria-controls="keptDrives" hidden>保存したガレージに入る</button>
+  <div id="keptDrives" class="keptDrives" hidden></div>
 </div>
 <div id="progress" class="status" role="status"></div>
 <div id="editorActions" hidden>
+<div id="pathSwitch" class="pathSwitch" role="tablist" aria-label="走りの楽しみ方" data-i18n-aria-label="pathChoice" hidden>
+  <button id="pathMovieTab" type="button" role="tab" aria-selected="true" data-i18n="pathMovie">動画にする</button>
+  <button id="pathGarageTab" type="button" role="tab" aria-selected="false" data-i18n="replayTitle">ガレージで見る</button>
+</div>
 <div class="makeGroup">
-<p class="pathTitle"><small>MOVIE</small><strong data-i18n="pathMovie">動画にする</strong><span data-i18n="pathMovieHint">演出を付けて、保存できる動画に</span></p>
-<button id="analyze" class="primary" type="button" aria-labelledby="analyzeLabel" aria-describedby="analyzeEffect" disabled>
-  <span id="analyzeLabel" data-i18n="create">走りを描く</span>
-  <span id="analyzeEffect" class="analyzeEffect" data-i18n="defaultEffect">白煙で作成</span>
-</button>
-<div class="editorOptions">
-<details id="effectDetails" class="toolDetails">
-<summary><span data-i18n="changeEffect">演出を変える</span> <span id="activeEffect" class="effectValue" data-i18n="whiteSmoke">白煙</span></summary>
-<div class="toolContents">
-<input id="rate" type="hidden" value="30">
+<div id="effectOptions" class="editorOptions">
+<p class="effectPick" data-i18n="pickEffect">演出を選ぶ</p>
 <div class="modeTabs" role="tablist" aria-label="表示モード" data-i18n-aria-label="effectModes">
   <button id="autoTab" class="modeTab" type="button" role="tab" aria-controls="autoSettings" aria-selected="true" data-i18n="smoke">煙</button>
   <button id="trailTab" class="modeTab" type="button" role="tab" aria-controls="trailSettings" aria-selected="false" tabindex="-1" data-i18n="trail">残像</button>
@@ -117,9 +117,15 @@
   <button id="chaseTab" class="modeTab" type="button" role="tab" aria-controls="chaseSettings" aria-selected="false" tabindex="-1" data-i18n="chase">追走</button>
   <button id="shiftTab" class="modeTab" type="button" role="tab" aria-controls="shiftSettings" aria-selected="false" tabindex="-1">3D</button>
 </div>
+<div id="effectDetails" class="effectAdjust">
+<p class="adjustHead"><span data-i18n="adjustEffect">細かく調整</span> <span id="activeEffect" class="effectValue" data-i18n="whiteSmoke">白煙</span></p>
+<div class="toolContents">
+<input id="rate" type="hidden" value="30">
 <div id="shiftSettings" class="modeSettings hidden" role="tabpanel" aria-labelledby="shiftTab">
   <strong id="shiftCarLabel" data-i18n="replayCarType">車のタイプ</strong>
   <fieldset id="shiftCars" aria-labelledby="shiftCarLabel"></fieldset>
+  <strong id="shiftPaintLabel"><span data-i18n="shiftPaint">ボディカラー</span> <span id="shiftPaintName" class="effectValue"></span></strong>
+  <fieldset id="shiftPaints" aria-labelledby="shiftPaintLabel"></fieldset>
   <div class="setting"><label for="shiftSize" data-i18n="replayCarSize">車体サイズ</label><input id="shiftSize" type="range" min="60" max="140" value="100" step="5"><span id="shiftSizeVal" class="value" data-i18n="shiftSizeAuto">自動</span></div>
   <div class="setting"><label for="shiftCamera" data-i18n="shiftCamera">カメラワーク</label><select id="shiftCamera"><option value="tour" selected data-i18n="shiftCameraTour">1カットで回り込む</option><option value="cuts" data-i18n="shiftCameraCuts">中継のカット割り</option></select></div>
   <p data-i18n="shiftHint">車の色とサイズは動画から自動調整します。</p>
@@ -146,8 +152,12 @@
 <label class="zoomOption"><input id="onboardCuts" type="checkbox" checked><span data-i18n="onboardCuts">車載カットを差し込む</span></label>
 <label class="zoomOption"><input id="onboardWipe" type="checkbox" checked><span data-i18n="onboardWipe">車載の映像を隅に映す</span></label>
 </div>
-</details>
 </div>
+</div>
+<button id="analyze" class="primary" type="button" aria-labelledby="analyzeLabel" aria-describedby="analyzeEffect" disabled>
+  <span id="analyzeLabel" data-i18n="create">走りを描く</span>
+  <span id="analyzeEffect" class="analyzeEffect" data-i18n="defaultEffect">白煙で作成</span>
+</button>
 </div>
 <details id="driveReplay" class="driveReplay toolDetails" hidden>
   <summary class="garageEntry">
@@ -186,10 +196,18 @@
       </g>
       <path fill="url(#bayFade)" d="M119 0h31v84h-31z"/>
     </svg>
-    <span class="garageLabel"><small>GARAGE</small><span data-i18n="replayTitle">ガレージで見る</span><span class="garageHint" data-i18n="pathGarageHint">3D の走りを、歩いて・乗って・撮る</span></span>
-    <svg class="garageArrow" aria-hidden="true" viewBox="0 0 28 24">
-      <path stroke="currentColor" fill="none" stroke-width="2" d="M1 12h24M16 3l9 9-9 9"/>
-    </svg>
+    <span class="garageLabel"><small>GARAGE</small><span data-i18n="garageLead">3D の走りを、ガレージで</span>
+      <span class="garagePoints">
+        <span><b data-i18n="garagePointWalk">歩いて</b><span data-i18n="garagePointWalkHint">コースの周りを歩いて眺める</span></span>
+        <span><b data-i18n="garagePointRide">乗って</b><span data-i18n="garagePointRideHint">運転席・追走車・ドローンから</span></span>
+        <span><b data-i18n="garagePointFilm">撮る</b><span data-i18n="garagePointFilmHint">カメラを選んで 3D の動画に</span></span>
+      </span>
+      <span class="garageEnter"><span data-i18n="garageStepIn">ガレージに入る</span>
+        <svg class="garageArrow" aria-hidden="true" viewBox="0 0 28 24">
+          <path stroke="currentColor" fill="none" stroke-width="2" d="M1 12h24M16 3l9 9-9 9"/>
+        </svg>
+      </span>
+    </span>
   </summary>
   <audio id="replayClock" preload="auto"></audio>
   <div class="driveReplayBody">
@@ -253,51 +271,6 @@
   </div>
 </details>
 </div>
-<div class="diagnostics">
-<details id="cameraTimeline" class="cameraTimeline" hidden>
-  <summary data-i18n="analysis">走行の分析</summary>
-  <div class="driveSummary" hidden>
-    <dl class="driveNumbers">
-      <div><dt data-i18n="drivePeak">最大ドリフト角</dt><dd class="drivePeak"></dd></div>
-      <div><dt data-i18n="driveShare">ドリフトしていた時間</dt><dd class="driveShare"></dd></div>
-      <div><dt data-i18n="driveLongest">最長のドリフト</dt><dd class="driveLongest"></dd></div>
-      <div><dt data-i18n="driveSwitches">切り返し</dt><dd class="driveSwitches"></dd></div>
-    </dl>
-    <div class="anglePlotLabel">
-      <span data-i18n="driveLine">走行ライン</span>
-      <span class="anglePlotKey driveLineKey" data-i18n="driveLineKey">濃いほどドリフト角が大きい</span>
-    </div>
-    <div class="driveLineFrame">
-      <canvas class="driveLinePlot" role="img" aria-label="真上から見た走行ライン" data-i18n-aria-label="driveLineAlt"></canvas>
-      <span class="driveLineArrow driveLineTravel" hidden></span>
-      <span class="driveLineArrow driveLineFront" hidden></span>
-      <span class="driveLineDot" hidden></span>
-    </div>
-  </div>
-  <div class="trackingTimeline" hidden>
-    <div class="anglePlotLabel">
-      <span data-i18n="driftAngle">ドリフト角</span>
-      <span class="anglePlotKey trackingTime"></span>
-    </div>
-    <div class="trackingCar">
-      <div class="trackingPlots">
-        <div class="trackingPlotArea"><canvas class="anglePlot" aria-hidden="true"></canvas></div>
-        <div class="trackingPlotArea"><canvas class="detectionPlot" aria-hidden="true"></canvas></div>
-      </div>
-      <p class="trackingValue"></p>
-    </div>
-    <ul class="cameraTimelineLegend trackingLegend" aria-label="車体の検出状況" data-i18n-aria-label="trackingLegend">
-      <li class="positionDetected" data-i18n="positionTracked">位置あり</li>
-      <li class="bodyDetected" data-i18n="bodyOnly">車体のみ</li>
-      <li class="notDetected" data-i18n="notTracked">未検出</li>
-    </ul>
-  </div>
-  <ul class="cameraTimelineLegend vectorLegend" aria-label="動画に重ねる矢印の凡例" data-i18n-aria-label="vectorLegend">
-    <li class="frontVector" data-i18n="heading">前方</li>
-    <li class="travelVector" data-i18n="travel">進行方向</li>
-  </ul>
-</details>
-</div>
 </div>
 </section>
 <section id="outputView" aria-labelledby="outputHeading" hidden>
@@ -305,7 +278,6 @@
 <div id="outputPreview" tabindex="-1" hidden>
   <div class="videoBox"><div class="outputMedia">
     <video id="outputVideo" controls playsinline preload="metadata" aria-label="完成した動画" data-i18n-aria-label="videoAlt"></video>
-    <canvas id="outputVectors" aria-hidden="true" hidden></canvas>
   </div></div>
 </div>
 <pre id="workTiming" class="workTiming" hidden></pre>
@@ -315,16 +287,16 @@
   <div id="outputPreviewStatus" class="status" role="status"></div>
 <div class="row saveActions">
   <button id="webm" type="button" class="primary" disabled data-i18n="save">動画を保存</button>
+  <button id="analyzeOutput" type="button" hidden data-i18n="analysisOpen">走りを分析</button>
   <button id="adjustOutput" type="button" hidden data-i18n="readjust">設定を調整して作り直す</button>
   <span hidden><button id="csv" disabled>CSV</button><button id="png" disabled>PNG</button></span>
 </div>
 <div id="saveStatus" class="status" role="status"></div>
-<div id="outputDiagnostics"></div>
 </div>
 </section>
 </div>
 <div class="localNote">
-  <span class="version">v0.3.1</span>
+  <span class="version">v0.3.2</span>
   <select id="uiLanguage" aria-label="表示言語" data-i18n-aria-label="language">
     <option value="ja" lang="en">Japanese</option>
     <option value="en" lang="en">English</option>
@@ -333,11 +305,12 @@
 <section class="releaseHistory" aria-labelledby="releaseHistoryTitle">
   <h2 id="releaseHistoryTitle" data-i18n="releases">更新履歴</h2>
   <ul role="list">
-    <li><strong>v0.3.1</strong> <span data-i18n="r031">3Dの演出で、車が振り始めの動きに追いつきやすくなりました。実写の動きとのずれが小さくなります。</span></li>
+    <li><strong>v0.3.2</strong> <span data-i18n="r032">動画ができたら「走りを分析」を押してみて！走行ライン・ドリフト角・速度が、走りに合わせて動き出します。周回コースなら周を重ねて「いつもの自分の走り」まで見えちゃいます。傾き補正は、車体を選ぶだけでおまかせに。動画づくりもぐっと速くなって、途中でやり直すのもOK。できあがった動画はすぐに再生が始まります。3Dの演出では、車の色も選べるようになりました！</span></li>
   </ul>
   <details>
     <summary data-i18n="olderReleases">過去の更新履歴</summary>
     <ul role="list">
+        <li><strong>v0.3.1</strong> <span data-i18n="r031">3Dの演出で、車が振り始めの動きに追いつきやすくなりました。実写の動きとのずれが小さくなります。</span></li>
         <li><strong>v0.3.0</strong> <span data-i18n="r030">演出に「3D」を加えました。実写の走りが途中から3Dの車に入れ替わり、撮影していない角度から走りを見て、また実写に戻ります。車の形は選べて、色と大きさは動画に合わせます。カメラは1カットで回り込むか、中継のカット割りかを選べます。傾き補正は、丸いパッドでどの向きにも合わせられるようになりました。</span></li>
         <li><strong>v0.2.1</strong> <span data-i18n="r021">車載カメラの映像を、動画の隅にいつも映すようにしました。車載のカットに入るときは隅の映像が画面いっぱいに広がり、実写と入れ替わります。車載のカットは4秒に伸ばしました。</span></li>
         <li><strong>v0.2.0</strong> <span data-i18n="r020">ドリフト角の読み取りをなめらかにし、煙の出方が走りに合うようになりました。車載カメラの視点のカットを動画に差し込みます。タイトルは走ったラインを筆で描く演出になり、走行の分析に走行ラインと数字のまとめを加えました。</span></li>
@@ -373,4 +346,5 @@
   </details>
 </section>
 </main>
-<script src="i18n.js"></script><script src="video-source.js"></script><script src="car-selection.js"></script><script src="car-tracking.js"></script><script src="car-sprite.js"></script><script src="perspective.js"></script><script src="tilt-pad.js"></script><script src="auto-director.js"></script><script src="drift-analysis.js"></script><script src="car-rotation.js"></script><script src="camera-timeline.js"></script><script src="intro-card.js"></script><script src="edit-history.js"></script><script src="replay-floor.js"></script><script src="replay-car-model.js"></script><script src="replay-car-types.js"></script><script src="replay-livery.js"></script><script src="replay-car.js"></script><script src="replay-garage.js"></script><script src="replay-smoke.js"></script><script src="replay-watch.js"></script><script src="replay-course.js"></script><script src="shift-editor.js"></script><script src="replay-shift.js"></script><script src="replay-view.js"></script><script src="drive-summary.js"></script><script src="drive-replay.js"></script><script src="replay-fullscreen.js"></script><script src="replay-cuts.js"></script><script src="replay-sound.js"></script><script src="garage-screen.js"></script><script src="drift-dna.js"></script></body></html>
+<div id="outputAnalysis" class="analysisStage"></div>
+<script src="i18n.js"></script><script src="video-source.js"></script><script src="car-selection.js"></script><script src="car-tracking.js"></script><script src="car-sprite.js"></script><script src="perspective.js"></script><script src="tilt-pad.js"></script><script src="auto-director.js"></script><script src="drift-analysis.js"></script><script src="car-rotation.js"></script><script src="intro-card.js"></script><script src="edit-history.js"></script><script src="replay-floor.js"></script><script src="replay-car-model.js"></script><script src="replay-car-types.js"></script><script src="replay-livery.js"></script><script src="replay-car.js"></script><script src="replay-garage.js"></script><script src="replay-smoke.js"></script><script src="replay-watch.js"></script><script src="replay-course.js"></script><script src="shift-editor.js"></script><script src="replay-shift.js"></script><script src="replay-view.js"></script><script src="drive-summary.js"></script><script src="drive-replay.js"></script><script src="replay-fullscreen.js"></script><script src="replay-cuts.js"></script><script src="replay-sound.js"></script><script src="drive-analysis.js"></script><script src="drive-collection.js"></script><script src="garage-screen.js"></script><script src="drift-dna.js"></script></body></html>

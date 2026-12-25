@@ -111,7 +111,7 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
   node('strong', controls, '', 'shiftCameras');
   // A line for each camera there can be. The ones not in use are kept out of sight.
   const limit = 6;
-  const outside = { orbit:'shiftOrbit', tour:'shiftTour', monitor:'shiftMonitor', sofa:'replaySofa' };
+  const outside = { orbit:'shiftOrbit', tour:'shiftTour', monitor:'shiftMonitor', sofa:'replaySofa', analysis:'shiftAnalysis' };
   const lines = Array.from({ length: limit }, (_, i) => {
     const line = node('div', controls, 'shiftShot');
     const number = button(line, '', null, () => inspect(i));
@@ -265,7 +265,9 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
     dismiss: () => leave(false),
     // Where the button to save the movie and the word on how it is going are shown while this is open.
     done,
-    open(url, start, playing) {
+    // `filmed` tells whether `url` is the footage. A drive shown without its video has its sound alone to keep the
+    // time by, and only the movie of 3D alone can be made of it.
+    open(url, start, playing, filmed = true) {
       if (!url || !viewer.duration) return;
       if (url !== source) {
         source = url;
@@ -273,6 +275,8 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
         smoky = 'white';
         cameras = ['orbit'];
       }
+      tabs.hidden = !filmed;
+      if (!filmed) kind = 'solid';
       offset = start;
       resume = playing;
       comparing = false;

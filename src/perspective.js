@@ -564,3 +564,387 @@ function createGroundOrientation(projection, car, startFromObservedHeading = fal
         aspectRatio: rectangle && rectangle.length / rectangle.breadth, axis: rectangle?.heading, travel } };
   };
 }
+
+// The car is as big wherever it drives and whichever way it points. A tilt that is off makes it come out smaller in
+// one part of the floor than in another, so the tilt under which its size is most even is the floor's own. This needs
+// nothing of the surroundings, only a car that was read over a spread of the picture.
+//
+// Its size is taken from how its pixels are spread, not from where its outline ends: one pixel of shadow or smoke
+// moves an end, and a small car far away gave lengths that pointed to 57, 35 and 19 degrees in three thirds of one
+// drive, where the spread gives 40, 44 and 38. The car is taken as flat. Allowing for its height, as a box of its
+// proportions, made its size less even on the drives tried, and the tilt steeper than the one set by eye.
+
+// How the car's pixels are spread in the picture, for each frame where it was read: where, and their variances.
+function carSpreadsInPicture(outlines) {
+  const spreads = [];
+  for (const seen of outlines) {
+    if (!seen || !(seen.vx > 0) || !(seen.vy > 0) || !(seen.vx * seen.vy - seen.vxy ** 2 > 0)) continue;
+    spreads.push({ x: seen.x, y: seen.y, vx: seen.vx, vy: seen.vy, vxy: seen.vxy });
+  }
+  return spreads;
+}
+
+// How unevenly big the car comes out on the floor of a tilt: how far apart the middle half of its sizes lies, as a
+// share of its length. Null where the tilt leaves some of the car off the floor.
+function carSizeSpread(spreads, width, height, degrees, direction = 0) {
+  const guide = degrees > 0 ? groundGuideForTilt(width, height, degrees, direction) : null;
+  const floor = guide && createGroundProjection(guide.corners, guide.ratio);
+  if (guide && !floor) return null;
+  const sizes = [];
+  const here = {}, right = {}, down = {};
+  for (const { x, y, vx, vy, vxy } of spreads) {
+    let stretch = 1;
+    if (floor) {
+      if (!floor.toGround(x, y, here) || !floor.toGround(x + 1, y, right) || !floor.toGround(x, y + 1, down)) continue;
+      // How much of the floor one pixel covers there.
+      stretch = Math.abs((right.x - here.x) * (down.y - here.y) - (down.x - here.x) * (right.y - here.y));
+    }
+    // The area the spread covers on the floor, which stays the same however the car is turned.
+    sizes.push(Math.log((vx * vy - vxy ** 2) * stretch ** 2) / 4);
+  }
+  if (sizes.length < spreads.length * .9) return null;
+  sizes.sort((a, b) => a - b);
+  const at = share => sizes[Math.floor((sizes.length - 1) * share)];
+  return Math.exp(at(.75) - at(.25)) - 1;
+}
+
+// The tilt that makes the car's size most even, with how uneven it is there. Null without enough of the car to go by,
+// and where the answer lies at the steepest tilt there is, which is where a search with nothing to find ends up.
+// `steady` tells whether the earlier and the later half of the drive point to the same tilt by themselves: where they
+// do not, the readings were too rough and the answer is an accident of them.
+function estimateTiltFromCar(ends, width, height) {
+  const found = fitTiltToCar(ends, width, height);
+  if (!found) return null;
+  const middle = ends.length >> 1;
+  found.steady = [ends.slice(0, middle), ends.slice(middle)].every(half => {
+    const part = fitTiltToCar(half, width, height, 45);
+    if (!part || Math.abs(part.degrees - found.degrees) > 6) return false;
+    return Math.min(part.degrees, found.degrees) < 10 ||
+      Math.abs(((part.direction - found.direction) % 360 + 540) % 360 - 180) <= 15;
+  });
+  return found;
+}
+
+function fitTiltToCar(ends, width, height, least = 90) {
+  if (ends.length < least) return null;
+  const step = Math.ceil(ends.length / 400), few = ends.filter((_, index) => index % step === 0);
+  let best = null;
+  const tried = (degrees, direction) => {
+    const spread = carSizeSpread(few, width, height, degrees, direction);
+    const found = spread === null ? null : { degrees, direction: degrees ? direction : 0, spread };
+    if (found && (!best || spread < best.spread)) best = found;
+    return found;
+  };
+  tried(0, 0);
+  for (let degrees = 3; degrees <= 75; degrees += 3) {
+    for (let direction = -180; direction < 180; direction += 15) tried(degrees, direction);
+  }
+  if (!best) return null;
+  const { degrees: about, direction: toward } = best;
+  let straight = null;
+  for (let degrees = Math.max(1, about - 2); degrees <= Math.min(75, about + 2); degrees++) {
+    for (let direction = toward - 12; direction <= toward + 12; direction += 3) tried(degrees, direction);
+    const ahead = Math.abs(toward) <= 15 ? carSizeSpread(few, width, height, degrees, 0) : null;
+    if (ahead !== null && (!straight || ahead < straight.spread)) straight = { degrees, direction: 0, spread: ahead };
+  }
+  // A floor that falls straight away is what a camera held level gives. Both drives tried were a little more even ten
+  // degrees to the left, one of them set by eye to the right, so a turn needs to gain much to be taken.
+  if (straight && straight.spread <= best.spread * 1.5) best = straight;
+  if (best.degrees >= 74) return null;
+  if (best.direction <= -180) best.direction += 360;
+  else if (best.direction > 180) best.direction -= 360;
+  return best;
+}
+
+// What stands out from the background of a small picture, each thing as how its pixels are spread in that picture:
+// their number, their middle and their variances. `edge` marks one that runs out of the picture, whose spread is cut.
+function findMovingThings({ W, H, p }, { p: still, noise }, least = 12) {
+  const marks = new Uint8Array(W * H), queue = new Int32Array(W * H), things = [];
+  for (let i = 0, k = 0; i < marks.length; i++, k += 4) {
+    const apart = Math.abs(p[k] - still[k]) + Math.abs(p[k + 1] - still[k + 1]) + Math.abs(p[k + 2] - still[k + 2]);
+    if (apart > Math.max(54, noise[i] * 4)) marks[i] = 1;
+  }
+  for (let from = 0; from < marks.length; from++) {
+    if (marks[from] !== 1) continue;
+    let head = 0, tail = 0, sumX = 0, sumY = 0, xx = 0, yy = 0, xy = 0, edge = false;
+    queue[tail++] = from;
+    marks[from] = 2;
+    while (head < tail) {
+      const i = queue[head++], x = i % W, y = (i - x) / W;
+      sumX += x; sumY += y; xx += x * x; yy += y * y; xy += x * y;
+      if (x === 0 || y === 0 || x === W - 1 || y === H - 1) edge = true;
+      if (x > 0 && marks[i - 1] === 1) { marks[i - 1] = 2; queue[tail++] = i - 1; }
+      if (x < W - 1 && marks[i + 1] === 1) { marks[i + 1] = 2; queue[tail++] = i + 1; }
+      if (y > 0 && marks[i - W] === 1) { marks[i - W] = 2; queue[tail++] = i - W; }
+      if (y < H - 1 && marks[i + W] === 1) { marks[i + W] = 2; queue[tail++] = i + W; }
+    }
+    if (tail < least) continue;
+    const middleX = sumX / tail, middleY = sumY / tail;
+    things.push({ count: tail, edge, x: middleX + .5, y: middleY + .5, vx: xx / tail - middleX ** 2 + 1 / 12,
+      vy: yy / tail - middleY ** 2 + 1 / 12, vxy: xy / tail - middleX * middleY });
+  }
+  return things;
+}
+
+// The chosen car through small pictures of the whole drive, as carSpreadsInPicture takes it, in the video's own pixels.
+// It is followed both ways from the picture it was chosen in, `at` in that picture: the thing nearest there, and from
+// then on the largest thing within reach of where the car last was, so that a hand or another car elsewhere is left
+// alone. Null for a picture the car was not found in, or ran out of.
+function followMovingCar(pictures, background, start, at, scale) {
+  const { W, H } = pictures[0], reach = Math.max(W, H) * .25, most = W * H * .15;
+  const seen = pictures.map(() => null);
+  for (const way of [1, -1]) {
+    let last = at;
+    for (let i = way > 0 ? start : start - 1; i >= 0 && i < pictures.length; i += way) {
+      let found = null;
+      for (const thing of findMovingThings(pictures[i], background)) {
+        const away = Math.hypot(thing.x - last.x, thing.y - last.y);
+        if (thing.count > most || away > reach) continue;
+        if (!found || (i === start ? away < found.away : thing.count > found.thing.count)) found = { thing, away };
+      }
+      if (!found) continue;
+      last = found.thing;
+      if (!found.thing.edge) {
+        const { x, y, vx, vy, vxy } = found.thing;
+        seen[i] = { x: x / scale, y: y / scale, vx: vx / scale ** 2, vy: vy / scale ** 2, vxy: vxy / scale ** 2 };
+      }
+    }
+  }
+  return seen;
+}
+
+// Whether the tilt found from the car is worth taking in place of the one in use: clearly more even, and far enough off
+// that the drive would be read differently. A car read too roughly stays uneven under every tilt, and the least uneven
+// of them says nothing about the floor.
+function carTiltDiffers(found, ends, width, height, degrees, direction = 0) {
+  if (!found || found.spread > .2 || !found.steady) return false;
+  const turned = Math.abs(((found.direction - direction) % 360 + 540) % 360 - 180);
+  if (Math.abs(found.degrees - degrees) < 4 && !(Math.min(found.degrees, degrees) >= 10 && turned >= 10)) return false;
+  const step = Math.ceil(ends.length / 400);
+  const now = carSizeSpread(ends.filter((_, index) => index % step === 0), width, height, degrees, direction);
+  return now === null || (found.spread <= now * .8 && now - found.spread >= .015);
+}
+
+// A floor is full of straight lines that are square to each other where they lie: the edges of a course mat, the
+// straights printed on it, the seams of tiles and boards. Seen at a tilt they run together, and the tilt under which
+// the most of them lie along two directions at a right angle is the floor's. The lines need not meet or be whole: a mat
+// that runs out of the picture still gives its edges.
+
+// The long straight edges of a picture, as [{ x0, y0, x1, y1, length }] in its own pixels, the longest runs first found.
+function findFloorLines({ W, H, p }) {
+  if (!p?.length || Math.min(W, H) < 60) return [];
+  const luma = new Float32Array(W * H), soft = new Float32Array(W * H);
+  for (let i = 0; i < luma.length; i++) luma[i] = .3 * p[i * 4] + .59 * p[i * 4 + 1] + .11 * p[i * 4 + 2];
+  for (let y = 1; y < H - 1; y++) {
+    for (let x = 1; x < W - 1; x++) {
+      const i = y * W + x;
+      soft[i] = (luma[i - W - 1] + luma[i - W] + luma[i - W + 1] + luma[i - 1] + luma[i] + luma[i + 1] +
+        luma[i + W - 1] + luma[i + W] + luma[i + W + 1]) / 9;
+    }
+  }
+  const strength = new Float32Array(W * H), facing = new Float32Array(W * H);
+  const strengths = [];
+  for (let y = 2; y < H - 2; y++) {
+    for (let x = 2; x < W - 2; x++) {
+      const i = y * W + x;
+      const gx = soft[i - W + 1] + 2 * soft[i + 1] + soft[i + W + 1] - soft[i - W - 1] - 2 * soft[i - 1] - soft[i + W - 1];
+      const gy = soft[i + W - 1] + 2 * soft[i + W] + soft[i + W + 1] - soft[i - W - 1] - 2 * soft[i - W] - soft[i - W + 1];
+      strength[i] = Math.hypot(gx, gy);
+      // Which way the edge faces, as a turn of half a circle: a line is the same line seen from either side.
+      facing[i] = (Math.atan2(gy, gx) + Math.PI) % Math.PI;
+      strengths.push(strength[i]);
+    }
+  }
+  strengths.sort((a, b) => a - b);
+  const least = Math.max(10, strengths[Math.floor(strengths.length * .8)] ?? 0);
+  const edges = [];
+  for (let y = 2; y < H - 2; y++) {
+    for (let x = 2; x < W - 2; x++) {
+      const i = y * W + x;
+      if (strength[i] < least) continue;
+      // Only the crest of an edge, so that a soft one is not a band of lines.
+      const step = Math.round(Math.sin(facing[i])) * W + Math.round(Math.cos(facing[i]));
+      if (strength[i] >= strength[i + step] && strength[i] >= strength[i - step]) edges.push(i);
+    }
+  }
+
+  // Every edge votes for the lines through it that face as it does.
+  const turns = 360, reach = Math.ceil(Math.hypot(W, H)), span = 2 * reach + 1, loose = 6;
+  const cos = Float64Array.from({ length: turns }, (_, turn) => Math.cos(turn * Math.PI / turns));
+  const sin = Float64Array.from({ length: turns }, (_, turn) => Math.sin(turn * Math.PI / turns));
+  const votes = new Int32Array(turns * span);
+  const vote = (i, by) => {
+    const x = i % W, y = (i - x) / W, middle = Math.round(facing[i] / Math.PI * turns);
+    for (let off = -loose; off <= loose; off++) {
+      const turn = ((middle + off) % turns + turns) % turns;
+      votes[turn * span + Math.round(x * cos[turn] + y * sin[turn]) + reach] += by;
+    }
+  };
+  for (const i of edges) vote(i, 1);
+  const taken = new Uint8Array(edges.length);
+  const shortest = W * .07, gap = Math.max(5, W / 120), border = Math.max(3, W * .012);
+  const lines = [];
+  for (let round = 0; round < 70 && lines.length < 40; round++) {
+    let most = 0, at = -1;
+    for (let k = 0; k < votes.length; k++) if (votes[k] > most) { most = votes[k]; at = k; }
+    if (most < shortest * .5) break;
+    const turn = Math.floor(at / span), away = at % span - reach;
+    const along = [];
+    for (const [n, i] of edges.entries()) {
+      if (taken[n]) continue;
+      const x = i % W, y = (i - x) / W;
+      const off = Math.abs(facing[i] - turn * Math.PI / turns);
+      if (Math.abs(x * cos[turn] + y * sin[turn] - away) > 2 || Math.min(off, Math.PI - off) > .2) continue;
+      along.push([y * cos[turn] - x * sin[turn], x, y]);
+      taken[n] = 1;
+      vote(i, -1);
+    }
+    if (along.length < 2) { votes[at] = 0; continue; }
+    along.sort((a, b) => a[0] - b[0]);
+    // The longest stretch of it without a break: two edges in one line are not one edge.
+    let from = 0, first = 0, last = 0;
+    for (let k = 1; k <= along.length; k++) {
+      if (k < along.length && along[k][0] - along[k - 1][0] <= gap) continue;
+      if (along[k - 1][0] - along[from][0] > along[last][0] - along[first][0]) { first = from; last = k - 1; }
+      from = k;
+    }
+    const run = along.slice(first, last + 1), length = along[last][0] - along[first][0];
+    if (length < shortest || run.length < length * .6) continue;
+    let mx = 0, my = 0, xx = 0, xy = 0, yy = 0;
+    for (const [, x, y] of run) { mx += x; my += y; }
+    mx /= run.length; my /= run.length;
+    for (const [, x, y] of run) { xx += (x - mx) ** 2; xy += (x - mx) * (y - my); yy += (y - my) ** 2; }
+    const way = .5 * Math.atan2(2 * xy, xx - yy), ux = Math.cos(way), uy = Math.sin(way);
+    let low = Infinity, high = -Infinity;
+    for (const [, x, y] of run) {
+      const t = (x - mx) * ux + (y - my) * uy;
+      low = Math.min(low, t); high = Math.max(high, t);
+    }
+    const line = { x0: mx + ux * low, y0: my + uy * low, x1: mx + ux * high, y1: my + uy * high, length: high - low };
+    // A line along the rim of the picture itself, as black bars beside a video have, is no line of the floor.
+    const rim = (a, b, size) => (a < border && b < border) || (a > size - 1 - border && b > size - 1 - border);
+    if (!rim(line.x0, line.x1, W) && !rim(line.y0, line.y1, H)) lines.push(line);
+  }
+  return lines;
+}
+
+// How much of the lines' length lies along two directions at a right angle on the floor of a tilt, to within `within`
+// radians, with how far off those lie and which lines they are. Each direction needs two lines: one line is square
+// to anything. `alone` asks instead for the lines of one direction only, three of them at least.
+function squareFloorLines(lines, W, H, degrees, direction, within = .052, alone = false) {
+  const guide = degrees > 0 ? groundGuideForTilt(W, H, degrees, direction) : null;
+  const floor = guide && createGroundProjection(guide.corners, guide.ratio);
+  if (guide && !floor) return null;
+  let all = 0;
+  const ways = lines.map(line => {
+    all += line.length;
+    const a = floor ? floor.toGround(line.x0, line.y0, {}) : { x: line.x0, y: line.y0 };
+    const b = floor ? floor.toGround(line.x1, line.y1, {}) : { x: line.x1, y: line.y1 };
+    return a && b ? Math.atan2(b.y - a.y, b.x - a.x) : null;
+  });
+  let best = null;
+  for (const base of ways) {
+    if (base === null) continue;
+    let held = 0, miss = 0, one = 0, other = 0, beside = 0;
+    const square = [];
+    for (const [n, way] of ways.entries()) {
+      if (way === null) continue;
+      const off = ((way - base) % Math.PI + Math.PI) % Math.PI;
+      const along = Math.min(off, Math.PI - off), across = Math.abs(off - Math.PI / 2);
+      if (along >= within && (alone || across >= within)) continue;
+      if (along < within) { one++; beside += lines[n].length; }
+      else other++;
+      held += lines[n].length;
+      miss += lines[n].length * Math.min(along, across) ** 2;
+      square.push(lines[n]);
+    }
+    if ((alone ? one < 3 : one < 2 || other < 2) || (best && held <= best.held)) continue;
+    // How far the lines lie from the sides of the tilt guide, which is drawn along the way the floor falls.
+    const turn = (base % (Math.PI / 2) + Math.PI / 2) % (Math.PI / 2);
+    best = { held, score: held / all, miss: Math.sqrt(miss / held), square, thin: Math.min(beside, held - beside) / held,
+      askew: Math.min(turn, Math.PI / 2 - turn) };
+  }
+  return best;
+}
+
+// The tilt near a given one under which the most of the lines are square, or null where under none of them half are.
+// A room full of furniture has too many other lines for its floor's to be told from them by themselves, and the car's
+// size tells the tilt only to within some degrees: 58 to 60 on a mat that is square at 64, where the car then slipped
+// out of its box in the far corner. The car says where to look, and the lines there say where exactly.
+function squareLinesNear(lines, W, H, degrees, direction) {
+  let best = null;
+  for (let tilt = Math.max(1, degrees - 8); tilt <= Math.min(72, degrees + 8); tilt++) {
+    for (let way = direction - 20; way <= direction + 20; way += 2) {
+      const found = squareFloorLines(lines, W, H, tilt, way, .09);
+      if (!found) continue;
+      const rank = found.score - found.miss * 2 - found.askew * .15;
+      if (!best || rank > best.rank) best = { ...found, rank, degrees: tilt, direction: ((way + 180) % 360 + 360) % 360 - 180 };
+    }
+  }
+  return best && best.score >= .5 && best.square.length >= 8 ? best : null;
+}
+
+function estimateLineTiltNear(frame, degrees, direction = 0) {
+  const { W, H, scale } = frame;
+  const best = squareLinesNear(findFloorLines(frame), W, H, degrees, direction);
+  return best && {
+    angle: best.degrees, direction: best.direction, exact: true,
+    marker: { segments: best.square.map(line => [{ x: line.x0 / scale, y: line.y0 / scale }, { x: line.x1 / scale, y: line.y1 / scale }]) },
+  };
+}
+
+// The tilt under which the picture's lines are square, with the lines it went by to show, or null where too few of
+// them agree on one.
+function estimateLineTilt(frame) {
+  const { W, H, scale } = frame;
+  const lines = findFloorLines(frame);
+  if (lines.length < 5) return null;
+  let best = null;
+  let alone = false;
+  const tried = (degrees, direction, within) => {
+    const found = squareFloorLines(lines, W, H, degrees, direction, within, alone);
+    if (!found) return;
+    // Over a range of ways to fall the same lines are square, a little steeper one way and a little flatter the other.
+    // Of those the one is taken that lays the lines along the sides of the tilt guide, as a hand setting it does: the
+    // guide then lies on the mat as the mat lies in the picture.
+    const rank = found.score - found.miss * 2 - found.askew * .15;
+    if (!best || rank > best.rank) best = { ...found, rank, degrees, direction: (degrees && direction) || 0 };
+  };
+  const search = (turned, within = .052) => {
+    best = null;
+    tried(0, 0, .1);
+    for (let degrees = 3; degrees <= 72; degrees += 3) {
+      for (let direction = -turned; direction <= turned; direction += 5) tried(degrees, direction, .1);
+    }
+    if (!best) return;
+    const { degrees: about, direction: toward } = best, spread = Math.min(turned, 8);
+    best = null;
+    for (let degrees = Math.max(0, about - 4); degrees <= Math.min(72, about + 4); degrees++) {
+      for (let direction = toward - spread; direction <= toward + spread; direction += 2) tried(degrees, degrees ? direction : 0, within);
+    }
+  };
+  search(40);
+  // Which way the floor falls is told by both directions together. Where nearly all the lines run one way, as boards
+  // do, the few across them are as likely something else: a floor they turn far to the side, as two stray lines once
+  // turned a floor of boards by 22 degrees, is taken to fall straight away instead. Without any
+  // across them that are square there, it is the tilt that lays the lines side by side. Lines that already lie so in
+  // the picture, as ones across it do, tell no tilt.
+  if (best && best.thin < .2 && Math.abs(best.direction) > 15) search(0);
+  // Seen from low down, a small bend in a line is a large one on the floor: the edge of a mat of cloth, square at 66
+  // degrees to the eye, was so only within five degrees there. So what is not found narrowly is looked for more widely.
+  if (!best || best.score < .7) {
+    search(40, .09);
+    if (best && best.thin < .2 && Math.abs(best.direction) > 15) search(0, .09);
+  }
+  if (!best || best.score < .7) {
+    alone = true;
+    search(0);
+    const flat = squareFloorLines(lines, W, H, 0, 0, .052, true);
+    if (best && flat && flat.score >= best.score - .1 && flat.miss <= best.miss + .012) best = null;
+  }
+  if (!best || best.score < .7 || best.degrees >= 71) return null;
+  return {
+    angle: best.degrees, direction: best.direction, exact: true,
+    marker: { segments: best.square.map(line => [{ x: line.x0 / scale, y: line.y0 / scale }, { x: line.x1 / scale, y: line.y1 / scale }]) },
+  };
+}

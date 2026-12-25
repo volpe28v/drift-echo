@@ -60,8 +60,10 @@ function drawCarTab(canvas, model) {
 // the drive plays on. `save` keeps choices with the edit, `makeMovie` exports one, and `source` tells the address of
 // the original video and where the drive starts in it. `prepare` reads the drive from the video when that is still to
 // do, and tells whether there is one to show.
+// `album` gives the drives that are kept on this device, to show their photos, step into one, and keep the one shown.
+// `left` is told when the garage is left.
 function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, isExporting, source, pauseOutput,
-  prepare = async () => true, sheet = document }) {
+  prepare = async () => true, album = null, left = () => {}, sheet = document }) {
   const panel = find('driveReplay'), stage = find('replayStage'), canvas = find('replayCanvas');
   const type = find('replayCarType'), real = find('replayRealColor');
 
@@ -102,20 +104,70 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     tray.scrollTop = 0;
     if (!name) canvas.focus({ preventScroll: true });
   }
-  for (const id of ['map', 'bench', 'save', 'time']) pages[id] = node('div', tray, `gPage ${id}`);
+  for (const id of ['map', 'bench', 'save', 'time', 'album']) pages[id] = node('div', tray, `gPage ${id}`);
 
   // The map: every place in the garage, for whoever would rather not walk there.
   const map = pages.map;
   node('strong', map, '', 'garageMap');
   const grid = node('div', map, 'garageGrid');
   const places = { walk: 'replayWalk', sofa: 'replaySofa', monitor: 'replayPlaceMonitor', drone: 'replayDrone', ride: 'garageRide',
-    tandem: 'replayTandemSeat', orbit: 'replayOrbit', bench: 'garageBench', save: 'garageSave' };
+    tandem: 'replayTandemSeat', orbit: 'replayOrbit', bench: 'garageBench', laptop: 'garageAnalysis', save: 'garageSave' };
+  if (album?.available) places.photos = 'garagePhotos';
   for (const [name, key] of Object.entries(places)) {
     button(grid, '', key, () => {
       show(null);
       if (pages[name] && name !== 'bench') show(name);
       else viewer.act(name);
     }).dataset.place = name;
+  }
+
+  // The photos on the wall: the drives that were kept, each a way into its own garage, and the way to keep this one.
+  node('strong', pages.album, '', 'garagePhotos');
+  const keep = button(pages.album, 'keepDrive', 'garageKeep', async () => {
+    keep.disabled = true;
+    setUiText(keepNote, 'garageKeeping');
+    let kept = null;
+    try {
+      kept = await album.keep();
+    } catch (error) {
+      console.warn('Could not keep the drive:', error);
+    }
+    showAlbum();
+    setUiText(keepNote, kept ? 'garageKept' : 'garageKeepFailed');
+  });
+  const keepNote = node('p', pages.album, 'keepNote');
+  keepNote.setAttribute('role', 'status');
+  const cards = node('div', pages.album, 'driveCards');
+  function showAlbum() {
+    const shown = album.shown();
+    keep.hidden = !album.keepable();
+    keep.disabled = Boolean(shown);
+    setUiText(keep, shown ? 'garageKept' : 'garageKeep');
+    setUiText(keepNote, '');
+    cards.replaceChildren();
+    for (const card of album.cards()) {
+      const item = node('div', cards, 'driveCard');
+      if (card.id === shown) item.setAttribute('aria-current', 'true');
+      const open = button(item, 'driveOpen', null, () => {
+        show(null);
+        album.open(card.id);
+      });
+      // The drive of this garage is here already.
+      open.disabled = card.id === shown;
+      Object.assign(node('img', open, ''), { src: card.photo, alt: '' });
+      node('span', open, '').textContent = drivePhotoCaption(card, uiLanguage);
+      // Taking a photo down is asked twice: it cannot be undone.
+      const drop = button(item, 'driveDrop', 'garageDrop', async () => {
+        if (!drop.dataset.sure) {
+          drop.dataset.sure = 'true';
+          return setUiText(drop, 'garageDropSure');
+        }
+        drop.disabled = true;
+        await album.remove(card.id);
+        if (active === 'album') showAlbum();
+      });
+    }
+    if (!cards.childElementCount) node('p', cards, 'keepNote', 'garageNoPhotos');
   }
   node('p', map, '', 'garageHelp');
   map.append(find('replayTrackCar'));
@@ -344,11 +396,11 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     exportMovie: (settings, progress) => makeMovie(settings, progress),
   });
   find('replayShift').onclick = () => {
-    const playing = !clock.paused, { url, start: driveStart } = source();
+    const playing = !clock.paused, { url, start: driveStart, filmed = true } = source();
     clock.pause();
     show(null);
     editor.done.append(...made);
-    editor.open(url, driveStart, playing);
+    editor.open(url, driveStart, playing, filmed);
   };
 
   // The effect's own tabs and the garage share a single choice of car.
@@ -374,6 +426,32 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     }
     for (const input of cars.elements) input.checked = input.value === type.value;
   }
+
+  // The effect's own paint: the car as it was filmed unless another is chosen, whatever the garage's car wears.
+  const shiftPaints = find('shiftPaints');
+  let shiftPaint = 'original';
+  function showShiftPaint() {
+    mark(shiftPaints, shiftPaint);
+    setUiText(find('shiftPaintName'), `paint_${shiftPaint}`);
+  }
+  function setShiftPaint(id) {
+    shiftPaint = knownGaragePaint(id) ?? 'original';
+    showShiftPaint();
+  }
+  for (const name of ['original', ...Object.keys(garagePaints)]) {
+    const swatch = name === 'original' ? button(shiftPaints, '', 'shiftPaintOriginal', () => setShiftPaint(name))
+      : button(shiftPaints, '', null, () => setShiftPaint(name));
+    swatch.dataset.paint = name;
+    const rgb = garagePaints[name];
+    if (name !== 'original') {
+      swatch.style.setProperty('--body-color', rgb ? `rgb(${rgb.join(',')})` : 'conic-gradient(#ffb542,#e54652,#8567df,#4cbada,#49ca96,#ffb542)');
+      bindUiText(swatch, () => {
+        swatch.title = uiText(`paint_${name}`);
+        swatch.setAttribute('aria-label', swatch.title);
+      });
+    }
+  }
+  showShiftPaint();
 
   // Time: where the drive is, and how fast it runs.
   node('strong', pages.time, '', 'garageTime');
@@ -452,15 +530,37 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     if (clock.paused) find('replayPlay').click();
   }
   function leave() {
+    analysis.close();
     cancelSetup();
+    show(null);
     fullscreen.leave();
     fullscreen.stay(false);
     panel.open = false;
     clock.pause();
+    left();
   }
+
+  // The laptop beside the monitor: the drive in numbers, laid over the garage until it is closed.
+  const analysis = createAnalysisScreen({
+    stage, node, button, viewer, clock, source, turned: () => getComputedStyle(stage).transform !== 'none',
+    closed: () => {
+      viewer.sync();
+      canvas.focus({ preventScroll: true });
+    },
+  });
 
   // What the replay tells the garage as it goes.
   viewer.attach({
+    reading: () => analysis.open,
+    openAnalysis() {
+      show(null);
+      analysis.show();
+    },
+    openAlbum() {
+      if (!album?.available) return;
+      showAlbum();
+      show('album');
+    },
     entering: () => entering,
     choosing: () => choosing,
     leave,
@@ -506,6 +606,7 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   }, true);
   panel.addEventListener('toggle', () => {
     if (panel.open) return;
+    analysis.close();
     editor.dismiss();
     cancelSetup();
     if (fullscreen.open) fullscreen.leave();
@@ -513,7 +614,14 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   });
 
   return {
+    enter,
+    leave,
     get paintId() { return paintId; },
+    // What the direct 3D effect paints its car with: nothing for the filmed car's own picture, the video's own
+    // color for `auto`, or the five shades of a chosen paint.
+    get shiftPaint() { return shiftPaint; },
+    setShiftPaint,
+    shiftPaintSettings: () => shiftPaint === 'original' ? {} : { paint: garagePalette(shiftPaint), plain: true },
     rememberCar,
     syncCarTabs,
     dismissShift: editor.dismiss,
