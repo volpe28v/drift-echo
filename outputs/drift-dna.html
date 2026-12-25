@@ -14218,7 +14218,7 @@ function createAnalysisScreen({ stage, node, button, viewer, clock, source, turn
 
   let scrubWhole = true;
   let running = false;
-  let data = null, laps = null, overlay = null, drawn = null, frame = null, shown, seatAt = 0, sized = '';
+  let data = null, laps = null, overlay = null, drawn = null, frame = null, shown, seatAt = 0, seatCost = 0, sized = '';
   const pixels = () => Math.min(2, globalThis.devicePixelRatio || 1);
   // A canvas as sharp as the screen, whatever size the layout gives it.
   function fit(canvas) {
@@ -14279,10 +14279,12 @@ function createAnalysisScreen({ stage, node, button, viewer, clock, source, turn
     shown = state;
     const index = analysisIndexAt(data, time), angle = data.angle[index], speed = data.speed[index];
     showStats(data.sofar[index]);
-    // The seat is a second picture of the whole scene: small, and a few times a second while the drive runs.
-    if (seated && (clock.paused || now - seatAt > 1000 / 15 - 4)) {
+    // The seat is a second picture of the whole scene. It keeps the pace of the footage where a picture is quick to
+    // draw, and half of it where one takes long, so that the rest of the screen is not held up.
+    if (seated && (clock.paused || now - seatAt > 1000 / (seatCost > 12 ? 15 : 30) - 4)) {
       seatAt = now;
       viewer.drawSeatTo(seat.getContext('2d'), time);
+      seatCost += (performance.now() - now - seatCost) * .2;
     }
     paintAnalysisMap(map.getContext('2d'), map.width, map.height, data, index, laps, overlay, laps);
     paintAnalysisDial(dial.getContext('2d'), dial.width, dial.height, angle);
