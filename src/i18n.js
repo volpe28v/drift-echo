@@ -111,7 +111,6 @@ const uiStrings = {
   analysisHold: ["最長キープ", "Longest hold"],
   analysisSwitches: ["振り返し", "Transitions"],
   analysisTop: ["最高速度", "Top speed"],
-  analysisByLap: ["周回", "Laps"],
   analysisOwn: ["自分の走り（周の平均）", "Your own (mean of laps)"],
   analysisSpot: ["周ごとの差が大きい場所", "Where the laps differ most"],
   analysisWay: ["進行方向", "Travel"],

@@ -7,6 +7,8 @@ const analysisDriftFrom = 10;
 // The drive sampled at even steps. The angle is in degrees between where the car points and where it goes: positive
 // with the nose to the right of its way. Speed is in km/h at the scale the meter uses. Both are null where the car
 // was not followed.
+const analysisPeakHeld = .4;
+
 function analyzeDrive(course, step = 1 / 30) {
   const count = Math.max(2, Math.round(course.duration / step) + 1), scale = course.carScale || 1;
   const times = [], x = [], z = [], heading = [], travel = [], angle = [], speed = [];
@@ -42,11 +44,15 @@ function analyzeDrive(course, step = 1 / 30) {
 
   // What stands out of the drive, told again at every sample for the drive up to there: the numbers can then be
   // shown growing as the drive runs. The last telling is that of the whole drive.
-  let peak = 0, peakAt = 0, sum = 0, drifting = 0, followed = 0, top = 0, side = 0, lastAt = null;
+  // The largest angle is one that the car kept: the least of every stretch of analysisPeakHeld seconds on one side,
+  // and the most of those. An angle that only flashes by, as a bad reading does, is not one that was driven.
+  const held = Math.max(1, Math.round(analysisPeakHeld / step));
+  let topAt = 0;
+  let peak = 0, peakAt = 0, most = 0, kept = 0, keptSide = 0, sum = 0, drifting = 0, followed = 0, top = 0, side = 0, lastAt = null;
   const switches = [], sofar = [];
   let run = null, hold = null;
   const tell = () => ({
-    peak, peakAt, top, mean: drifting ? sum / drifting : 0, share: followed ? drifting / followed : 0,
+    peak, peakAt, most, top, topAt, mean: drifting ? sum / drifting : 0, share: followed ? drifting / followed : 0,
     hold: hold && { from: hold.from, seconds: hold.to - hold.from, mean: hold.sum / hold.count, side: hold.side },
     switches: switches.length,
   });
@@ -54,8 +60,20 @@ function analyzeDrive(course, step = 1 / 30) {
     const a = angle[i], size = Math.abs(a ?? 0);
     if (a !== null) {
       followed++;
-      if (speed[i] > top) top = speed[i];
-      if (size > peak) [peak, peakAt] = [size, times[i]];
+      if (speed[i] > top) [top, topAt] = [speed[i], times[i]];
+      if (size > most) most = size;
+      // Taken from the readings as they are: evened out, a flash is spread wide enough to pass for an angle kept.
+      const now = Math.sign(raw[i]);
+      kept = now && now === keptSide ? kept + 1 : now ? 1 : 0;
+      keptSide = now;
+      if (kept >= held) {
+        let least = Infinity;
+        for (let k = i - held + 1; k <= i; k++) least = Math.min(least, Math.abs(raw[k]));
+        if (least > peak) [peak, peakAt] = [least, times[i - (held >> 1)]];
+      }
+    } else {
+      kept = 0;
+      keptSide = 0;
     }
     if (a === null || size < analysisDriftFrom) run = null;
     else {
@@ -238,6 +256,56 @@ function analysisGraphRows(height) {
 // The graphs of a drive with laps. The laps lie over each other against the way round the course: every lap thin, the
 // driver's own (their mean) strong in a band as wide as the laps lie apart, and the lap being driven (`now`) over it in
 // one color. Under each, small, the same number over the whole drive against its time, with the laps marked off.
+// What stands out of the whole drive, marked where it happened on a graph over time: the stretch of the longest hold,
+// the largest angle and the highest speed. `across` places a moment, `angleAt` and `speedAt` a value, and `rows` tells
+// the top and the height of the angle's graph.
+function paintAnalysisMarks(ctx, width, data, across, angleAt, speedAt, [top, tall], text) {
+  const { stats } = data, small = Math.max(8, text * .9);
+  ctx.save();
+  ctx.font = `700 ${small}px ui-sans-serif, system-ui, sans-serif`;
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  const tag = (words, x, y, tone) => {
+    const wide = ctx.measureText(words).width + 8, left = x + 7 + wide > width ? x - 7 - wide : x + 7;
+    const up = Math.max(top + small * .5 + 2, Math.min(top + tall + 400, y));
+    ctx.fillStyle = '#0b1014d9';
+    ctx.fillRect(left, up - small * .5 - 2, wide, small + 4);
+    ctx.fillStyle = tone;
+    ctx.fillText(words, left + 4, up + .5);
+  };
+  const dot = (x, y, tone) => {
+    ctx.beginPath();
+    ctx.arc(x, y, 4.5, 0, Math.PI * 2);
+    ctx.fillStyle = '#0b1014';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(x, y, 3, 0, Math.PI * 2);
+    ctx.fillStyle = tone;
+    ctx.fill();
+  };
+  if (stats.hold && across(stats.hold.from) !== null) {
+    const from = across(stats.hold.from), end = across(stats.hold.from + stats.hold.seconds);
+    // On laps laid over each other a hold that runs over the line is shown up to the line.
+    const to = end === null || end < from ? width : end;
+    ctx.fillStyle = '#7fb2ff26';
+    ctx.fillRect(from, top, Math.max(2, to - from), tall);
+    ctx.fillStyle = '#7fb2ff';
+    ctx.fillRect(from, top + tall - 3, Math.max(2, to - from), 3);
+    tag(`KEEP ${stats.hold.seconds.toFixed(1)}s`, from - 5, top + tall - small * .5 - 6, '#a9cbff');
+  }
+  if (stats.peak && across(stats.peakAt) !== null) {
+    const value = data.angle[analysisIndexAt(data, stats.peakAt)] ?? 0, x = across(stats.peakAt), y = angleAt(value);
+    dot(x, y, '#ff5c4f');
+    tag(`MAX ${Math.round(stats.peak)}°`, x, y, '#ffb1aa');
+  }
+  if (stats.top && across(stats.topAt) !== null) {
+    const x = across(stats.topAt), y = speedAt(stats.top);
+    dot(x, y, '#f4f6f7');
+    tag(`TOP ${Math.round(stats.top)}`, x, y + small * .9, '#ffd9a3');
+  }
+  ctx.restore();
+}
+
 function paintAnalysisOverlay(ctx, width, height, data, laps, overlay, now = -1) {
   ctx.clearRect(0, 0, width, height);
   const { count } = overlay, text = Math.max(8.5, Math.min(12, height * .052));
@@ -250,7 +318,7 @@ function paintAnalysisOverlay(ctx, width, height, data, laps, overlay, now = -1)
     floor = Math.floor((Math.min(...all) - 6) / 5) * 5;
     high = Math.ceil((Math.max(...all) + 6) / 5) * 5;
   } else high = Math.max(60, high), floor = -high;
-  const whole = Math.max(60, Math.ceil(data.stats.peak / 10) * 10);
+  const whole = Math.max(60, Math.ceil(data.stats.most / 10) * 10);
   const round = j => j / (count - 1) * width, along = i => data.times[i] / data.duration * width;
   const inRow = ([top, tall], from, to) => value => top + 3 + (to - value) / (to - from) * (tall - 6);
   const side = degrees => degrees > 0 ? `R ${degrees}°` : degrees < 0 ? `L ${-degrees}°` : '0°';
@@ -369,6 +437,17 @@ function paintAnalysisOverlay(ctx, width, height, data, laps, overlay, now = -1)
     const fits = ctx.measureText(words).width + 12 < room ? words : ctx.measureText(short).width + 12 < room ? short : null;
     if (fits) name(fits, from + 2, angleWhole[0] + 3, 'top', i === laps.fastest ? '#c9a2ff' : i === now ? analysisNowColor : '#b9c2c9');
   });
+  paintAnalysisMarks(ctx, width, data, time => time / data.duration * width, angleAt, speedAt, angleWhole, text);
+  // And on the laps laid over each other, at the place of the course where it happened: only while the lap it
+  // happened in is the one being driven, since on any other lap's line it would point at nothing.
+  const placed = time => {
+    const lap = analysisLapAt(laps, time), times = lap < 0 || lap !== now ? null : overlay.laps[lap].t;
+    if (!times) return null;
+    let best = -1;
+    times.forEach((t, j) => { if (t !== null && (best < 0 || Math.abs(t - time) < Math.abs(times[best] - time))) best = j; });
+    return best < 0 ? null : round(best);
+  };
+  paintAnalysisMarks(ctx, width, data, placed, inRow(angleOver, floor, high), inRow(speedOver, 0, fast), angleOver, text);
 }
 
 // Which lap a moment is in: 0 for the first, -1 before the line is first crossed or after it is crossed last.
@@ -407,6 +486,25 @@ function analysisAngleColor(degrees) {
   return size < analysisDriftFrom ? '#66727d' : size < 30 ? '#35d3ae' : size < 50 ? '#ffb347' : '#ff5c4f';
 }
 
+// How many seconds the lap being driven is behind the lap before, at the place where the car is now: the time this lap
+// took to come here, less the time the lap before took to the place nearest to it. Negative when this lap is ahead.
+// Null in the first lap, or where the lap before did not come near.
+function analysisLapGap(data, laps, lap, index) {
+  if (lap < 1 || data.x[index] === null) return null;
+  const before = laps.laps[lap - 1], from = analysisIndexAt(data, before.from), to = analysisIndexAt(data, before.to);
+  // Looked for around the same share of the lap, so that a course that crosses itself does not answer from its other arm.
+  const share = (data.times[index] - laps.laps[lap].from) / (laps.laps[lap].to - laps.laps[lap].from);
+  const middle = from + share * (to - from), reach = Math.max(4, (to - from) * .15);
+  let best = -1, least = Infinity;
+  for (let i = Math.max(from, Math.round(middle - reach)); i <= Math.min(to, Math.round(middle + reach)); i++) {
+    if (data.x[i] === null) continue;
+    const apart = Math.hypot(data.x[i] - data.x[index], data.z[i] - data.z[index]);
+    if (apart < least) [best, least] = [i, apart];
+  }
+  if (best < 0) return null;
+  return (data.times[index] - laps.laps[lap].from) - (data.times[best] - before.from);
+}
+
 // The line of the drive from above, colored by the angle, with the car where it is now.
 function paintAnalysisMap(ctx, width, height, data, index, laps = null, overlay = null, allLaps = laps) {
   ctx.clearRect(0, 0, width, height);
@@ -417,23 +515,30 @@ function paintAnalysisMap(ctx, width, height, data, index, laps = null, overlay 
   ctx.lineCap = ctx.lineJoin = 'round';
   ctx.lineWidth = Math.max(2, Math.min(width, height) * .014);
   const now = laps ? analysisLapAt(laps, data.times[index]) : -1;
-  // By laps, the lap that is being driven lies over the others, which are thinner.
-  for (const front of laps ? [false, true] : [true]) {
+  // A drive that goes round is read as the graph of its laps is: the other laps stand back in grey, the driver's own
+  // line is white, and over both lies the lap that is being driven, drawn as far as the car has come and colored by
+  // the angle. Before the first lap and after the last, the stretch the car is in takes the lap's place.
+  const thick = Math.max(2, Math.min(width, height) * .014);
+  const [from, to] = !laps ? [0, Infinity] : now >= 0 ? [laps.laps[now].from, laps.laps[now].to]
+    : data.times[index] < laps.laps[0].from ? [-Infinity, laps.laps[0].from] : [laps.laps.at(-1).to, Infinity];
+  const stretch = (front) => {
     for (let i = 1; i < data.times.length; i++) {
       if (data.x[i] === null || data.x[i - 1] === null) continue;
-      const lap = laps ? analysisLapAt(laps, data.times[i]) : -1;
-      if (laps && (lap === now && lap >= 0) !== front) continue;
-      ctx.strokeStyle = laps ? analysisLapColor(laps, lap, now) : analysisAngleColor(data.angle[i]);
+      if (laps && (data.times[i] >= from && data.times[i] < to) !== front) continue;
+      // Of the lap being driven only what is behind the car: ahead of it lies the driver's own line, to be set against.
+      if (laps && front && i > index) break;
+      ctx.strokeStyle = !laps || front ? analysisAngleColor(data.angle[i]) : '#8996a1';
       // What is still to come is fainter, so that the way it has gone can be read.
-      ctx.globalAlpha = laps ? front ? i <= index ? 1 : .45 : .6 : i <= index ? 1 : .38;
-      ctx.lineWidth = Math.max(2, Math.min(width, height) * .014) * (laps && !front ? .6 : 1);
+      ctx.globalAlpha = laps ? front ? 1 : .45 : i <= index ? 1 : .38;
+      ctx.lineWidth = thick * (!laps ? 1 : front ? 1.25 : .5);
       ctx.beginPath();
       ctx.moveTo(px(data.x[i - 1]), py(data.z[i - 1]));
       ctx.lineTo(px(data.x[i]), py(data.z[i]));
       ctx.stroke();
     }
-  }
-  ctx.globalAlpha = 1;
+    ctx.globalAlpha = 1;
+  };
+  stretch(!laps);
   if (laps && overlay) {
     // The driver's own line: the middle of the laps.
     ctx.strokeStyle = '#f4f6f7';
@@ -447,6 +552,7 @@ function paintAnalysisMap(ctx, width, height, data, index, laps = null, overlay 
     });
     ctx.stroke();
   }
+  if (laps) stretch(true);
   if (overlay) {
     // The places where the laps differ most, numbered as on the graph.
     const size = Math.max(6, Math.min(width, height) * .045);
@@ -501,11 +607,25 @@ function paintAnalysisMap(ctx, width, height, data, index, laps = null, overlay 
   if (ghost !== null) {
     const i = analysisIndexAt(data, ghost);
     if (data.x[i] !== null) {
-      const tone = analysisLapColor(allLaps, analysisLapAt(allLaps, ghost), -2);
+      const tone = '#b9c2c9';
       ctx.globalAlpha = .6;
       car(i, tone, '#0c1115', '#0c111500');
       ctx.globalAlpha = 1;
     }
+  }
+  if (laps && now >= 0) {
+    // Which lap this is, and how far it is ahead of or behind the lap before at this place of the course.
+    const size = Math.max(9, Math.min(13, Math.min(width, height) * .06));
+    const gap = ghost === null ? null : analysisLapGap(data, laps, now, index);
+    const words = `LAP ${now + 1} / ${laps.laps.length}` + (gap === null ? '' : `   ${gap > 0 ? '+' : gap < 0 ? '−' : '±'}${Math.abs(gap).toFixed(2)}`);
+    ctx.font = `700 ${size}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'bottom';
+    ctx.fillStyle = '#121a21d9';
+    ctx.fillRect(width - ctx.measureText(words).width - 10, height - size - 8, ctx.measureText(words).width + 10, size + 8);
+    ctx.fillStyle = analysisNowColor;
+    ctx.fillText(words, width - 5, height - 4);
+    ctx.textAlign = 'left';
   }
   if (data.x[index] === null) return;
   car(index, '#f4f6f7', '#0c1115', '#0c1115');
@@ -537,7 +657,7 @@ function paintAnalysisMap(ctx, width, height, data, index, laps = null, overlay 
 // It is painted once; the moment that is shown is a line drawn over it.
 function paintAnalysisGraph(ctx, width, height, data, laps = null) {
   ctx.clearRect(0, 0, width, height);
-  const split = height * .64, most = Math.max(60, Math.ceil(data.stats.peak / 10) * 10), fast = Math.max(1, data.stats.top);
+  const split = height * .64, most = Math.max(60, Math.ceil(data.stats.most / 10) * 10), fast = Math.max(1, data.stats.top);
   const at = i => data.times[i] / data.duration * width;
   const text = Math.max(9, Math.min(12, height * .075));
   // With laps, a band along the top names each with its time.
@@ -623,6 +743,8 @@ function paintAnalysisGraph(ctx, width, height, data, laps = null) {
     ctx.fillText(`${second}s`, x, height - 2);
   }
   ctx.textAlign = 'left';
+  paintAnalysisMarks(ctx, width, data, time => time / data.duration * width, up,
+    speed => height - 3 - speed / fast * (height - split - 8), [band, split - band], text);
   if (!laps) return;
   // Each lap is a stretch of the band in its color, with its time. The fastest is marked.
   ctx.font = `700 ${text}px ui-monospace, SFMono-Regular, Menlo, monospace`;
@@ -681,7 +803,7 @@ function paintAnalysisGlance(ctx, data, time, kept, make) {
     // The angle of the whole drive, to either side of a middle line, is painted once.
     kept.of = data;
     kept.strip = make(232, 30);
-    const pen = kept.strip.getContext('2d'), most = Math.max(60, data.stats.peak), middle = 15;
+    const pen = kept.strip.getContext('2d'), most = Math.max(60, data.stats.most), middle = 15;
     pen.fillStyle = '#121a21';
     pen.fillRect(0, 0, 232, 30);
     pen.strokeStyle = '#35d3ae';
@@ -753,18 +875,10 @@ function createAnalysisScreen({ stage, node, button, viewer, clock, source, turn
   Object.assign(footage, { muted: true, playsInline: true, preload: 'auto' });
   footage.setAttribute('playsinline', '');
   const seat = node('canvas', panel('seat', 'analysisSeat'), '');
-  // Where there is no car to sit in, as beside a finished video, the footage takes the seat's place too.
+  // Where the view from the seat cannot be drawn, the footage takes the seat's place too.
   const seated = typeof viewer.drawSeatTo === 'function';
   grid.classList.toggle('noSeat', !seated);
   const linePanel = panel('line', 'analysisLine'), map = node('canvas', linePanel, '');
-  // The line is colored by the angle, or by the lap where the drive goes round.
-  let byLap = false;
-  const lapSwitch = button(linePanel, 'anLaps', 'analysisByLap', () => {
-    byLap = !byLap;
-    lapSwitch.setAttribute('aria-pressed', String(byLap));
-    shown = null;
-  });
-  lapSwitch.setAttribute('aria-pressed', 'false');
   // What the two arrows on the car are.
   const legend = node('span', linePanel, 'anLegend');
   for (const [key, color] of [['analysisWay', analysisWayColor], ['analysisNose', analysisNoseColor]]) {
@@ -874,7 +988,7 @@ function createAnalysisScreen({ stage, node, button, viewer, clock, source, turn
       seatAt = now;
       viewer.drawSeatTo(seat.getContext('2d'), time);
     }
-    paintAnalysisMap(map.getContext('2d'), map.width, map.height, data, index, byLap ? laps : null, overlay, laps);
+    paintAnalysisMap(map.getContext('2d'), map.width, map.height, data, index, laps, overlay, laps);
     paintAnalysisDial(dial.getContext('2d'), dial.width, dial.height, angle);
     // Over each other, the mark stands where on the course the car is; before and after the laps there is none.
     const pen = graph.getContext('2d'), x = time / data.duration * graph.width, wide = 1.5 * pixels();
@@ -956,12 +1070,9 @@ function createAnalysisScreen({ stage, node, button, viewer, clock, source, turn
       // The numbers are worked out when the screen is opened: the drive may have been read again since.
       data = analyzeDrive(course);
       laps = findDriveLaps(data);
-      lapSwitch.hidden = !laps;
       overlay = overlayDriveLaps(data, laps);
       stacked = Boolean(overlay);
       showSpots();
-      if (!laps) byLap = false;
-      lapSwitch.setAttribute('aria-pressed', String(byLap));
       const { url } = source();
       if (footage.dataset.url !== url) {
         footage.dataset.url = url;

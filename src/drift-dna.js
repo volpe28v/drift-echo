@@ -80,11 +80,29 @@ function analysisNode(tag, parent, name, key) {
   parent.append(element);
   return element;
 }
+let outputSeat = null;
+function dropOutputSeat() {
+  outputSeat?.dispose();
+  outputSeat = null;
+}
 const outputAnalysis = createAnalysisScreen({
   stage: $('outputAnalysis'),
   node: analysisNode,
   button: (parent, name, key, run) => Object.assign(analysisNode('button', parent, name, key), { type: 'button', onclick: run }),
-  viewer: { get course() { return driveTrack?.replayCourse ?? null; } },
+  viewer: {
+    get course() { return driveTrack?.replayCourse ?? null; },
+    // The view from the car, made when it is first asked for and kept for as long as the video is.
+    drawSeatTo(target, time) {
+      const course = driveTrack?.replayCourse;
+      if (outputSeat && outputSeat.course !== course) dropOutputSeat();
+      // The background of the frames is let go of once the video is made; the one kept for the file is still there.
+      outputSeat ??= createReplaySeat(course, backgroundFrame ?? cachedBackground?.frame, {
+        carScale: driveReplayViewer.carScaleFor(course), smoke: replaySmokeSettings(),
+      });
+      outputSeat?.draw(target, time);
+      return Boolean(outputSeat);
+    },
+  },
   clock: outputVideo,
   source: () => ({ url: outputUrl, start: outputDriveStart }),
   turned: () => false,
@@ -1656,6 +1674,7 @@ function resetOutput() {
   $('outputPreview').hidden = true;
   setUiText($('outputPreviewStatus'), '');
   outputAnalysis.close();
+  dropOutputSeat();
   $('analyzeOutput').hidden = true;
   if (!outputUrl) return;
   const previousUrl = outputUrl;

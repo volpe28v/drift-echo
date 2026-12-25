@@ -746,9 +746,6 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
 :is(#replayStage,.analysisStage) .anPanel.seat canvas { object-fit:cover; }
 :is(#replayStage,.analysisStage) .anPanel.graph canvas { inset:22px 0 0; height:calc(100% - 22px); touch-action:none; cursor:ew-resize; }
 :is(#replayStage,.analysisStage) .anPanel.line canvas { inset:20px 0 18px; height:calc(100% - 38px); }
-:is(#replayStage,.analysisStage) .driveAnalysis .anLaps { position:absolute; right:5px; top:3px; z-index:1; min-height:24px; padding:0 9px; border:1px solid #ffffff2e; border-radius:12px; background:#18212a; color:#b9c2c9; font:700 11px system-ui,sans-serif; }
-:is(#replayStage,.analysisStage) .driveAnalysis .anLaps[aria-pressed=true] { background:#35d3ae; border-color:#35d3ae; color:#0b1014; }
-.anLaps[hidden] { display:none; }
 .anTools { position:absolute; right:5px; top:2px; z-index:1; display:flex; align-items:center; gap:5px; }
 .anSpots { display:flex; gap:4px; }
 .anPanel.graph.stacked > .anLabel { display:none; }

@@ -2460,5 +2460,12 @@ test('the numbers of a drive are told for every moment of it, and grow to those 
   assert.equal(at(8.5).switches, 1);
   // The last telling is the whole drive's.
   assert.equal(JSON.stringify(data.sofar.at(-1)), JSON.stringify(data.stats));
+  // An angle that only flashes by is not the largest one: the car has to keep it for a moment.
+  const flash = points.map(point => point.t >= 5 && point.t < 5.1 ? { ...point, heading: 120 * Math.PI / 180 } : point);
+  const flashed = analyzeDrive({ points: flash, duration: 9, carScale: 1, lengthMm: 155 });
+  assert.ok(flashed.stats.most > 55);
+  assert.ok(Math.abs(flashed.stats.peak - 50) < 1);
+  assert.ok(flashed.stats.peakAt > 7);
+  assert.ok(flashed.sofar[Math.round(6 * 30)].peak < 40);
   assert.equal(data.stats.switches, data.switches.length);
 });

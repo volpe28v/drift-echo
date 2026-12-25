@@ -168,6 +168,27 @@ function chooseWipeCorner(course, background) {
   return chosen;
 }
 
+// The car-free onboard view of a drive at any of its moments, for whoever reads the drive beside its video. Draws on
+// the canvas it is given, at the size of that canvas. Null without a course or a background.
+function createReplaySeat(course, background, { carScale = 1, smoke = null } = {}) {
+  const floor = course && background ? createReplayFloor(course, background) : null;
+  if (!floor) return null;
+  const car = createReplayCar(replayCarModel);
+  const puffs = smoke && car ? createReplaySmoke(course, smoke) : null;
+  const backdrop = createReplayBackdrop(background);
+  return {
+    course,
+    draw(context, time) {
+      drawDriveReplay(context, course, time, 'road', { floor, backdrop, car, smoke: puffs, carScale, exposures: [0], meter: false });
+    },
+    dispose() {
+      floor.dispose();
+      car?.dispose();
+      backdrop.strip.width = backdrop.strip.height = 0;
+    },
+  };
+}
+
 // Replace short stretches of the finished video with the car-free onboard view at the same moment.
 // With `wipe`, the same view stays in a corner for the rest of the drive, and the video takes the corner during a cut.
 function createReplayCutaway(course, background, { carScale = 1, smoke = null, cuts: planned = true, wipe: cornered = false } = {}) {

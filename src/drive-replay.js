@@ -1218,7 +1218,8 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     // The view from the driver's seat at a moment of the drive, drawn small for the laptop's screen.
     drawSeatTo(target, time) {
       if (!course || !car) return false;
-      drawDriveReplay(target, bodyPaint ? { ...course, paint: bodyPaint } : course, time, 'cockpit', {
+      // Without the car around it: on a screen this small the cabin would hide most of the way ahead.
+      drawDriveReplay(target, bodyPaint ? { ...course, paint: bodyPaint } : course, time, 'road', {
         floor, backdrop, car, smoke: smoke ?? roomSmoke, carScale: Number(carSize.value) / 100, lights: carLights.checked,
         look: { yaw: 0, pitch: 0 }, meter: false,
       });
