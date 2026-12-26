@@ -316,18 +316,21 @@ function createReplayRoad(course) {
     paintFront(ctx, cars) {
       if (!seen) return;
       const { order, pen, near, eye } = seen;
-      // Whether the way from the eye to the car, or to either side of it, passes through the piece of wall.
-      const crosses = (thing, car) => {
-        const dx = car.x - eye[0], dz = car.z - eye[2], long = Math.hypot(dx, dz) || 1;
-        return [-.55, 0, .55].some(aside => {
-          const tx = car.x - dz / long * aside, tz = car.z + dx / long * aside;
-          const rx = tx - eye[0], rz = tz - eye[2], sx = thing.b[0] - thing.a[0], sz = thing.b[1] - thing.a[1];
-          const cross = rx * sz - rz * sx;
-          if (Math.abs(cross) < 1e-9) return false;
-          const qx = thing.a[0] - eye[0], qz = thing.a[1] - eye[2];
-          const along = (qx * sz - qz * sx) / cross, on = (qx * rz - qz * rx) / cross;
-          return along > 0 && along < 1 && on >= 0 && on <= 1;
-        });
+      // Whether a piece of wall hides some of the car: it lies across the way from the eye to the car, the eye on one
+      // side of it and the car on the other, and seen from the eye it is no further to either side than the car is wide.
+      const hides = (thing, car) => {
+        const dx = car.x - eye[0], dz = car.z - eye[2], long = Math.hypot(dx, dz);
+        if (long < .01) return false;
+        const sx = thing.b[0] - thing.a[0], sz = thing.b[1] - thing.a[1];
+        const eyeSide = sx * (eye[2] - thing.a[1]) - sz * (eye[0] - thing.a[0]), carSide = sx * (car.z - thing.a[1]) - sz * (car.x - thing.a[0]);
+        if (eyeSide * carSide >= 0) return false;
+        // Each end of the piece, as far to the side as it would be at the car's distance.
+        const aside = ([x, z]) => {
+          const deep = ((x - eye[0]) * dx + (z - eye[2]) * dz) / long;
+          return deep <= .01 || deep > long + 1 ? null : ((z - eye[2]) * dx - (x - eye[0]) * dz) / long * long / deep;
+        };
+        const from = aside(thing.a), to = aside(thing.b);
+        return from !== null && to !== null && Math.min(from, to) < .95 && Math.max(from, to) > -.95;
       };
       ctx.save();
       ctx.globalCompositeOperation = 'source-over';
@@ -335,7 +338,7 @@ function createReplayRoad(course) {
       ctx.lineJoin = 'round';
       ctx.lineWidth = 1;
       for (const { thing } of order) {
-        const before = cars.some(car => thing.wall ? crosses(thing, car)
+        const before = cars.some(car => thing.wall ? hides(thing, car)
           : Math.hypot(thing.lamp.x - eye[0], thing.lamp.z - eye[2]) < Math.hypot(car.x - eye[0], car.z - eye[2]) - .3);
         if (before) stand(ctx, pen, thing, near, false);
       }
