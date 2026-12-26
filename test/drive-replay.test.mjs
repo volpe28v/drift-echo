@@ -997,6 +997,29 @@ test('the garage raises dust on a track of earth and where it is asked for, and 
   assert.deepEqual({ ...drawn.at(-1) }, { amount: 1, startAngle: 14, dust: true });
 });
 
+test('white smoke is wisps on a shallow slide and gone soon on the straight, and dust rises on the straight and thickens in a slide', () => {
+  // Along +x at two car lengths a second, with the nose `slideAt(t)` degrees off its way.
+  const drive = (seconds, slideAt) => ({ duration: seconds, carScale: 1, points: Array.from({ length: Math.round(seconds * 30) + 1 }, (_, i) => {
+    const t = i / 30;
+    return { t, x: 2 * t, z: 0, travel: 0, heading: slideAt(t) * Math.PI / 180, stopped: false, roll: 0, pitch: 0 };
+  }) });
+  const smokeOf = (angle, dust = false) => createReplaySmoke(drive(4, () => angle), { amount: 1, startAngle: 14, dust }).filter(puff => puff.t > 1);
+  const strength = puffs => puffs.reduce((sum, puff) => sum + puff.alpha, 0);
+  const [straight, shallow, middling, deep] = [0, 24, 40, 65].map(angle => smokeOf(angle));
+  assert.equal(straight.length, 0);
+  // Fewer puffs, and fainter ones: a shallow slide shows a small part of what a deep one does.
+  assert.ok(shallow.length > 0 && shallow.length < deep.length * .4, `${shallow.length} of ${deep.length} puffs`);
+  assert.ok(strength(shallow) < strength(deep) * .12, `${strength(shallow)} of ${strength(deep)}`);
+  assert.ok(strength(middling) > strength(shallow) * 3 && strength(middling) < strength(deep) * .8, `${strength(middling)} of ${strength(deep)}`);
+  // Dust comes off the earth under any wheel, and more of it in a slide.
+  const dusty = smokeOf(0, true), thrown = smokeOf(40, true);
+  assert.ok(dusty.length > 0 && strength(thrown) > strength(dusty) * 1.5, `${strength(thrown)} of ${strength(dusty)}`);
+  // Straightened after a deep slide, the tires smoke for well under a second more. The dust keeps coming.
+  const after = dust => createReplaySmoke(drive(5, t => t < 2 ? 65 : 0), { amount: 1, startAngle: 14, dust }).filter(puff => !puff.haze).at(-1).t;
+  assert.ok(after(false) > 2.2 && after(false) < 2.9, `white until ${after(false)}`);
+  assert.ok(after(true) > 4.5, `dust until ${after(true)}`);
+});
+
 test('tire smoke follows the drift setting, stays put for a seek, and leaves the rear wheels', () => {
   const settings = { amount: 1, startAngle: 14, dust: false };
   const slide = createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3);

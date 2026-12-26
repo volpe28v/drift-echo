@@ -4529,18 +4529,21 @@ const smokeVariants = 8;
 const maxSmokePuffs = 140;
 
 // How thick the smoke grows, from none to 1, for a car sliding at `angle` degrees and moving at `speed` car lengths a
-// second. The smoke in the video and in the 3D replay both come from here, so the two stay alike.
-function smokeDensityFor(angle, speed, startAngle, dust) {
-  const slip = Math.max(0, Math.min(1, (angle - startAngle) / (48 - startAngle)));
+// second. The smoke in the video and in the 3D replay both come from here. The 3D replay asks for white smoke that
+// takes a deeper slide to be thick, and that is gone sooner on the straight.
+// `full` is the angle of the slide at which the smoke is as thick as it gets.
+function smokeDensityFor(angle, speed, startAngle, dust, full = 48) {
+  const slip = Math.max(0, Math.min(1, (angle - startAngle) / (full - startAngle)));
   // On gravel, rolling wheels lift dust even before the car begins to slide.
   const rolling = Math.max(0, Math.min(1, (speed - .65) / 2.15));
   const road = dust ? (.06 + .30 * rolling) * (1 + (14 - startAngle) * .025) : 0;
   return road + (1 - road) * slip * slip * (3 - 2 * slip);
 }
 
-// Smoke builds quickly and trails off slowly, across dips in the drift angle while the car is still moving.
-function settleSmokeDensity(density, target, elapsed) {
-  return density + (target - density) * (1 - Math.exp(-elapsed / (target > density ? .13 : .42)));
+// Smoke builds quickly and trails off slowly, across dips in the drift angle while the car is still moving. `fall` is
+// how slowly, in seconds.
+function settleSmokeDensity(density, target, elapsed, fall = .42) {
+  return density + (target - density) * (1 - Math.exp(-elapsed / (target > density ? .13 : fall)));
 }
 
 function smokeOrigin(samples, length) {
@@ -9504,6 +9507,9 @@ function createReplaySmoke(course, { amount, startAngle, dust }) {
   const puffs = [];
   let density = 0, seed = 8233, nextHazeAt = 0;
   const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+  // White smoke comes off tires that slide: next to none on a shallow slide, all of it only on a deep one, and gone
+  // soon after the tires grip again. Dust is thrown up by any wheel on earth, is thick sooner, and hangs on.
+  const shape = dust ? { full: 48, fall: .42 } : { full: 70, fall: .22 };
   const end = points.at(-1).t;
   const steps = Math.floor((end - points[0].t) / replaySmokeStep);
   for (let i = 1; i < steps; i++) {
@@ -9515,8 +9521,10 @@ function createReplaySmoke(course, { amount, startAngle, dust }) {
     const moving = tracked && speed > .45;
     const travel = Math.atan2(vz, vx);
     const drift = moving ? Math.abs(mixReplayAngle(travel, pose.heading, 1) - travel) / replayRadians : 0;
-    density = settleSmokeDensity(density, moving ? smokeDensityFor(drift, speed, startAngle, dust) : 0, replaySmokeStep);
+    density = settleSmokeDensity(density, moving ? smokeDensityFor(drift, speed, startAngle, dust, shape.full) : 0, replaySmokeStep, shape.fall);
     if (!moving || density < .03) continue;
+    // Thin white smoke comes in fewer puffs, not only in fainter ones: a shallow slide leaves wisps.
+    if (!dust && random() > density / .35) continue;
 
     const cos = Math.cos(pose.heading), sin = Math.sin(pose.heading);
     const strength = Math.min(1, density / .2) * (.45 + .55 * density);

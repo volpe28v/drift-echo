@@ -6,6 +6,9 @@ function createReplaySmoke(course, { amount, startAngle, dust }) {
   const puffs = [];
   let density = 0, seed = 8233, nextHazeAt = 0;
   const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+  // White smoke comes off tires that slide: next to none on a shallow slide, all of it only on a deep one, and gone
+  // soon after the tires grip again. Dust is thrown up by any wheel on earth, is thick sooner, and hangs on.
+  const shape = dust ? { full: 48, fall: .42 } : { full: 70, fall: .22 };
   const end = points.at(-1).t;
   const steps = Math.floor((end - points[0].t) / replaySmokeStep);
   for (let i = 1; i < steps; i++) {
@@ -17,8 +20,10 @@ function createReplaySmoke(course, { amount, startAngle, dust }) {
     const moving = tracked && speed > .45;
     const travel = Math.atan2(vz, vx);
     const drift = moving ? Math.abs(mixReplayAngle(travel, pose.heading, 1) - travel) / replayRadians : 0;
-    density = settleSmokeDensity(density, moving ? smokeDensityFor(drift, speed, startAngle, dust) : 0, replaySmokeStep);
+    density = settleSmokeDensity(density, moving ? smokeDensityFor(drift, speed, startAngle, dust, shape.full) : 0, replaySmokeStep, shape.fall);
     if (!moving || density < .03) continue;
+    // Thin white smoke comes in fewer puffs, not only in fainter ones: a shallow slide leaves wisps.
+    if (!dust && random() > density / .35) continue;
 
     const cos = Math.cos(pose.heading), sin = Math.sin(pose.heading);
     const strength = Math.min(1, density / .2) * (.45 + .55 * density);
