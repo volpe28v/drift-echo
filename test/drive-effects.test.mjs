@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { readPageScripts } from '../test-support/page-scripts.mjs';
+import { pageScripts, readPageScripts } from '../test-support/page-scripts.mjs';
 import { createContext, runInContext } from 'node:vm';
 
 const width = 640;
@@ -19,16 +19,13 @@ const spriteSource = readFileSync(new URL('../src/car-sprite.js', import.meta.ur
 const perspectiveSource = readFileSync(new URL('../src/perspective.js', import.meta.url), 'utf8');
 const tiltPadSource = readFileSync(new URL('../src/tilt-pad.js', import.meta.url), 'utf8');
 const selectionSource = readFileSync(new URL('../src/car-selection.js', import.meta.url), 'utf8');
-const videoSourceScript = readFileSync(new URL('../src/video-source.js', import.meta.url), 'utf8');
 const driftAnalysisSource = readFileSync(new URL('../src/drift-analysis.js', import.meta.url), 'utf8');
-const carRotationSource = readFileSync(new URL('../src/car-rotation.js', import.meta.url), 'utf8');
 const i18nSource = readFileSync(new URL('../src/i18n.js', import.meta.url), 'utf8');
-const replayFloorSource = readFileSync(new URL('../src/replay-floor.js', import.meta.url), 'utf8');
-const driveReplaySource = readPageScripts('replay-car-model.js', 'replay-car-types.js', 'replay-garage.js', 'replay-watch.js', 'replay-course.js', 'replay-view.js', 'drive-summary.js', 'drive-analysis.js', 'drive-collection.js', 'shift-editor.js', 'replay-shift.js', 'drive-replay.js', 'replay-fullscreen.js', 'replay-sound.js', 'garage-screen.js');
-const replayCutsSource = readFileSync(new URL('../src/replay-cuts.js', import.meta.url), 'utf8');
 const introCardSource = readFileSync(new URL('../src/intro-card.js', import.meta.url), 'utf8');
 const editHistorySource = readFileSync(new URL('../src/edit-history.js', import.meta.url), 'utf8');
 const appSource = readFileSync(new URL('../src/drift-dna.js', import.meta.url), 'utf8');
+// Every script the page loads before the one that runs it, in the page's own order: the app is tried as it is built.
+const pageSource = readPageScripts(...pageScripts.filter(name => name !== 'drift-dna.js'));
 
 function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSource, mockEditHistory, onCanvasDraw,
   navigator = {}, localStorage, address = '?3d', clock = { performance, setTimeout } } = {}) {
@@ -214,8 +211,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
       DriftSmoke, openRealtimeRecorder,
     };
   `;
-  runInContext([i18nSource, videoSourceScript, selectionSource, trackingSource, spriteSource, perspectiveSource, tiltPadSource, directorSource, driftAnalysisSource,
-    introCardSource, editHistorySource, carRotationSource, replayFloorSource, driveReplaySource, replayCutsSource, 'Math.random = () => 0;', 'if (mockVideoSource) createVideoSource = () => mockVideoSource;',
+  runInContext([pageSource, 'Math.random = () => 0;', 'if (mockVideoSource) createVideoSource = () => mockVideoSource;',
     'if (mockEditHistory) createEditHistory = () => mockEditHistory;'].join('\n') + '\n' +
     appSource.replace(/\}\)\(\);\s*$/, hooks + '\n})();'), context);
   return { ...context.app, video: element('video'), overlay: element('overlay'), element, videoUrls,

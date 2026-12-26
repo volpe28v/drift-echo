@@ -77,11 +77,12 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
   const sceneLine = node('label', controls, 'shiftRow shiftScene');
   node('span', sceneLine, '', 'shiftScene');
   const scene = node('select', sceneLine, '');
-  const scenes = { loft: 'replayGarageLoft', mono: 'replayGarageMono', day: 'replayGarageDay', wood: 'replayGarageWood', road: 'replayBackdropRoad', dirt: 'replayBackdropDirt', video: 'replayBackdropVideo' };
-  for (const [name, key] of Object.entries(scenes)) node('option', scene, '', key).value = name;
+  // The same places as the garage offers, by the same names.
+  for (const place of backdropInput.options ?? []) node('option', scene, '', place.dataset.i18n).value = place.value;
   scene.onchange = () => {
     backdropInput.value = scene.value;
     backdropInput.onchange?.({ target: backdropInput });
+    followGarageSmoke();
     refresh();
   };
   const transport = node('div', root, 'shiftTransport');
@@ -148,7 +149,7 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
     else refresh();
   });
   node('p', controls, 'shiftHint', 'shiftCamerasHint');
-  let source, offset, comparing, smoky, frame, last, resume, kind = 'solid', making = false, cameras = ['orbit'];
+  let source, offset, comparing, smoky, garageSmoke, frame, last, resume, kind = 'solid', making = false, cameras = ['orbit'];
   // While a movie is made the picture rests on its last frame, and nothing here can be changed.
   function busy(on) {
     making = on;
@@ -197,6 +198,12 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
     screen.style?.setProperty('--shape', String(width / height));
   }
   const time = () => Math.max(0, Math.min(viewer.duration, video.currentTime - offset));
+  // The smoke the garage shows is the one a movie starts with, and the one it takes when the place is changed:
+  // dust on a track of earth. What is chosen here after that is kept.
+  function followGarageSmoke() {
+    const shown = viewer.smokeKind ?? 'white';
+    if (shown !== garageSmoke) smoky = garageSmoke = shown;
+  }
   // Between the footage, every camera keeps the floor the video filmed. Alone, the 3D is in the garage.
   const options = () => ({ scale: Number(size.value)/100, smoke: smoky !== 'none' && smoky, compare: comparing && footage(),
     cameras: [...cameras], footage: footage(), surroundings: footage() ? 'video' : undefined });
@@ -272,9 +279,10 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
       if (url !== source) {
         source = url;
         size.value = sizeInput.value;
-        smoky = 'white';
+        smoky = garageSmoke = undefined;
         cameras = ['orbit'];
       }
+      followGarageSmoke();
       tabs.hidden = !filmed;
       if (!filmed) kind = 'solid';
       offset = start;

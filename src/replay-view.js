@@ -3,7 +3,7 @@ const replayChaserPaint = '#3d4a57';
 
 // How far each view leans into a bend, relative to how far the body rolls out of it.
 // The body rolls far, to be seen from outside. A camera on it leans less than that, or the road would tip too much.
-const replayViewLean = { cockpit: .7, onboard: .7, road: .7, rear: -.7, chase: .14 };
+const replayViewLean = { onboard: .7, road: .7, rear: -.7, chase: .14 };
 
 // Cameras fixed to the car: their place in car lengths, the downward pitch, and the lens.
 // The driver cannot look further back than `reach`, where the opened cabin would show.
@@ -91,16 +91,6 @@ function replayHeadAt(time, poseAt, scale) {
 // How much of its roll a car shows to the driver who sits in it. Seen from outside the body rolls far, for the weight
 // to be read; from the seat the whole cabin and bonnet turn at once, and that much would be too strong.
 const replaySeatRoll = .5;
-
-// A place in a car, in car lengths along, up and across, carried with its body as the body rolls and pitches on its
-// wheels. The same turn about the same point as the body itself is drawn with, so the cabin stays one with the bonnet.
-function replayLeaned([along, up, across], roll = 0, pitch = 0) {
-  const rollCos = Math.cos(roll), rollSin = Math.sin(roll), pitchCos = Math.cos(pitch), pitchSin = Math.sin(pitch);
-  const y = up - .05;
-  return [pitchCos * along - pitchSin * y,
-    rollCos * pitchSin * along + rollCos * pitchCos * y + rollSin * across + .05,
-    -rollSin * pitchSin * along - rollSin * pitchCos * y + rollCos * across];
-}
 
 function replayCameraAt(course, time, view, orbit, carScale, look, width, height) {
   const pose = replayPoseAt(course, time);
@@ -243,13 +233,13 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
       // Settle the sky into the ground's color just above the horizon so the two meet without an edge.
       const settle = height * .16;
       const fade = ctx.createLinearGradient(0, -rise - settle, 0, -rise);
-      fade.addColorStop(0, `rgba(${blurred.ground}, 0)`);
-      fade.addColorStop(1, `rgb(${blurred.ground})`);
+      fade.addColorStop(0, `rgba(${blurred.groundColor}, 0)`);
+      fade.addColorStop(1, `rgb(${blurred.groundColor})`);
       ctx.fillStyle = fade;
       ctx.fillRect(-width * 2, -rise - settle, width * 4, settle + 2);
       ctx.restore();
     }
-    ctx.fillStyle = blurred ? `rgb(${blurred.ground})` : '#d9cdb6';
+    ctx.fillStyle = blurred ? `rgb(${blurred.groundColor})` : '#d9cdb6';
     if (tilt) {
       const rise = focal * Math.tan(pitch), reachX = width * 2;
       const horizonAt = x => [width / 2 + x * tiltCos + rise * tiltSin, height / 2 - rise * tiltCos + x * tiltSin];
@@ -303,7 +293,7 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
   if (lights && !garage?.day) car?.paintBeams(ctx, carPoint, { focal, near, reach, hidden });
   garage?.paintRoom(ctx, flown);
 
-  const breadthScale = Math.max(.92, Math.min(1.1, course.breadth / .43));
+  const breadthScale = replayBreadthScale(course);
   function paintChaser() {
     // The parked car has no smoke or beams. Skip its entire canvas when it is outside the lens.
     if (chaser.still) {
@@ -398,8 +388,6 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
   interior();
 }
 
-// Interior coordinates share the car's forward, up and right axes. Clip each
-// face before projection so the window frame passes the eye on a side glance.
 // How fast the car goes, in scale km/h, and how far it slides, in degrees.
 // `poseAt` is the car that is read: the one that was filmed, unless another is given.
 function replayDialAt(course, time, scale, poseAt = at => replayPoseAt(course, at)) {
@@ -452,8 +440,6 @@ function paintReplayScreenFrame(ctx, width, height) {
   ctx.restore();
 }
 
-// Where the view shows nothing of the car it rides in, an open dial in the corner stands for its dash, laid straight
-// over the road: the needle is the angle of the slide, as the revs would be, and the speed is written under it.
 // Where the weight of the car lies, seen from above with the nose up: a ball that runs to the side the car is pushed
 // from, as a ball left on its floor would, and the four tyres, each brighter the more it carries. Braking sends the
 // ball ahead, a bend sends it outward. The rim is a fifth of a g. `trail` is the push a little while before.
@@ -518,6 +504,8 @@ function paintReplayLoad(ctx, load, trail, cx, cy, r) {
   ctx.restore();
 }
 
+// Where the view shows nothing of the car it rides in, an open dial in the corner stands for its dash, laid straight
+// over the road: the needle is the angle of the slide, as the revs would be, and the speed is written under it.
 function paintReplayMeter(ctx, { slip, kmh }, inset = 0) {
   const { width, height } = ctx.canvas, r = Math.min(width, height) * .2;
   const from = Math.PI * .62, sweep = Math.PI * 1.42, most = 100, red = 60;
@@ -581,6 +569,8 @@ function paintReplayMeter(ctx, { slip, kmh }, inset = 0) {
   ctx.restore();
 }
 
+// Interior coordinates share the car's forward, up and right axes. Clip each
+// face before projection so the window frame passes the eye on a side glance.
 function paintCockpit(ctx, carPoint, focal, scale, course, time, dial = replayDialAt(course, time, scale)) {
   const cx = ctx.canvas.width / 2, cy = ctx.canvas.height / 2, near = .012 * scale;
   const screen = ([x,y,z]) => [cx + focal*x/z, cy - focal*y/z];

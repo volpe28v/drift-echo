@@ -25,11 +25,17 @@ https://volpe28v.github.io/drift-echo/
 
 ## 開発
 
-`src/` を編集した後、次のコマンドで単一HTML版とGitHub Pages用ファイルを生成します。
+`src/` を編集した後、次のコマンドで確認用の単一HTML版（`outputs/drift-dna.html`）を生成します。
 
 ```bash
 npm ci
 npm run build
+```
+
+公開用のGitHub Pagesのファイル（`docs/`）は、公開するときだけ次のコマンドで生成します。
+
+```bash
+npm run build:release
 ```
 
 `npm test` で、車体の追跡、ズームの維持時間、煙の減衰を合成フレームで確認できます。

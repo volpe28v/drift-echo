@@ -104,14 +104,15 @@ function openShiftEditor() {
   }
   const button = (parent, name, key, run) => Object.assign(node('button', parent, name, key), { onclick: run });
   const viewer = { duration: 10, shiftTime: (i, count, footage) => footage ? 3 + i : (i + .5) * 10 / count, shiftShot: () => -1,
-    drawShiftTo(_ctx, time, _video, options) { drawn.push({ time, ...options }); return { inside: false }; } };
+    drawShiftTo(_ctx, time, _video, options) { drawn.push({ time, ...options }); return { gap: false }; } };
   const create = runInNewContext(readPageScripts('replay-shift.js', 'shift-editor.js') + '\ncreateShiftEditor', {
     uiText: key => key, bindUiText(_element, render) { render(); }, setUiText(element, key) { element.textContent = key; },
     formatTimelineTime: String, requestAnimationFrame(next) { frame = next; return 1; }, cancelAnimationFrame() { frame = undefined; },
   });
   const editor = create({ stage: {}, node, button, viewer, close() {}, exportMovie: (settings, progress) => { exported.push(settings); made.progress = progress; }, sizeInput: { value: '100' },
-    backdropInput: made.garage = { value: 'loft', onchange({ target }) { this.chosen = target.value; } } });
-  return { editor, made, drawn, exported, step() { const next = frame; frame = undefined; next?.(); } };
+    backdropInput: made.garage = { value: 'loft', onchange({ target }) { this.chosen = target.value; },
+      options: [['loft', 'replayGarageLoft'], ['wood', 'replayGarageWood'], ['dirt', 'replayBackdropDirt']].map(([value, i18n]) => ({ value, dataset: { i18n } })) } });
+  return { editor, made, drawn, exported, viewer, step() { const next = frame; frame = undefined; next?.(); } };
 }
 
 test('the 3D car stays laid over the footage while it plays, and is never exported that way', () => {
@@ -222,6 +223,9 @@ test('one studio makes both kinds of movie, each from as many 3D cameras as are 
   // The garage it runs in is the garage's own choice, changed from here and drawn at once.
   const scene = made.all.find(node => node.parentElement === made.shiftScene.parentElement && node.tag === 'select');
   assert.deepEqual([made.shiftScene.parentElement.hidden, scene.value], [false, 'loft']);
+  // The places offered are the garage's own, by the same names.
+  assert.deepEqual(made.all.filter(node => node.parentElement === scene).map(({ value, key }) => [value, key]),
+    [['loft', 'replayGarageLoft'], ['wood', 'replayGarageWood'], ['dirt', 'replayBackdropDirt']]);
   const shownBefore = drawn.length;
   scene.value = 'wood';
   scene.onchange();
@@ -320,4 +324,37 @@ test('the 3D part is shared evenly among the cameras: the middle between the foo
   assert.equal(api.replayShiftShotTime(lap, 1, 4, false), 37.5);
   // Alone, the 3D is there from the first frame and the lens circles once over the drive.
   assert.deepEqual({ ...api.replaySolidAt(lap, 25) }, { mix: 1, lift: 1, orbit: .25 });
+});
+
+test('a movie starts with the smoke the garage shows, takes the new one when the place is changed, and keeps a choice made after', () => {
+  const { editor, made, drawn, viewer } = openShiftEditor();
+  // On a track of earth the garage raises dust, and so does the movie from its first picture.
+  viewer.smokeKind = 'dust';
+  editor.open('blob:drive', 0, false);
+  const smoke = made.all.find(part => part.name === 'shiftSmoke');
+  assert.deepEqual([smoke.value, drawn.at(-1).smoke], ['dust', 'dust']);
+  // What is chosen here is kept when the movie is opened again in the same place.
+  smoke.value = 'none';
+  smoke.onchange();
+  made.shiftBack.onclick();
+  editor.open('blob:drive', 0, false);
+  assert.deepEqual([smoke.value, drawn.at(-1).smoke], ['none', false]);
+  // Changing the place from here changes the garage, and with it the smoke.
+  made.shiftKindSolid.onclick();
+  const scene = made.all.find(node => node.parentElement === made.shiftScene.parentElement && node.tag === 'select');
+  made.garage.onchange = function ({ target }) { viewer.smokeKind = target.value === 'dirt' ? 'dust' : 'white'; };
+  scene.value = 'wood';
+  scene.onchange();
+  assert.deepEqual([smoke.value, drawn.at(-1).smoke], ['white', 'white']);
+  // So does changing it in the garage before coming back.
+  made.shiftBack.onclick();
+  viewer.smokeKind = 'dust';
+  editor.open('blob:drive', 0, false);
+  assert.equal(drawn.at(-1).smoke, 'dust');
+  // Another drive starts over.
+  smoke.value = 'none';
+  smoke.onchange();
+  made.shiftBack.onclick();
+  editor.open('blob:other', 0, false);
+  assert.equal(drawn.at(-1).smoke, 'dust');
 });

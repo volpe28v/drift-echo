@@ -163,7 +163,12 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
           return setUiText(drop, 'garageDropSure');
         }
         drop.disabled = true;
-        await album.remove(card.id);
+        try {
+          await album.remove(card.id);
+        } catch (error) {
+          // The photo stays up, and can be taken down again.
+          console.warn('Could not take the photo down:', error);
+        }
         if (active === 'album') showAlbum();
       });
     }

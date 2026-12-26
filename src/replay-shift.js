@@ -228,7 +228,7 @@ function fitShiftScale(course, selection, model) {
   const camera = replaySourceCamera(course, w, h), focal = groundFocalLength(w, h);
   const cos = Math.cos(pose.heading), sin = Math.sin(pose.heading);
   const ax = Math.cos(seen.heading), ay = Math.sin(seen.heading);
-  const breadth = Math.max(.92, Math.min(1.1, course.breadth / .43));
+  const breadth = replayBreadthScale(course);
   // The initial cutout can include floor markings. Bound its extent by
   // the projected corners of the fitted 3D box when available.
   const box = selection.groundRectangle;

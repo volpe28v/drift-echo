@@ -263,13 +263,13 @@ test('the laptop opens the analysis over the garage, which is not painted under 
 
 test('the photos on the wall keep the drive shown, lead into a kept one, and come down only when asked twice', async () => {
   const kept = [{ id: 'a', photo: 'data:a', saved: 0, duration: 65.4, peak: 75.7 }], opened = [], removed = [];
-  let shown = null, left = 0;
+  let shown = null, left = 0, stuck = true;
   const { garage, viewer, named, acts } = openGarage({
     album: {
       available: true, cards: () => kept, shown: () => shown, keepable: () => true,
       keep: async () => { kept.unshift({ id: 'b', photo: 'data:b', saved: 1, duration: 12, peak: 40 }); return shown = 'b'; },
       open: id => opened.push(id),
-      remove: async id => { removed.push(id); kept.splice(kept.findIndex(card => card.id === id), 1); },
+      remove: async id => { if (stuck) throw new Error('The store is busy'); removed.push(id); kept.splice(kept.findIndex(card => card.id === id), 1); },
     },
     left: () => left++,
   });
@@ -303,7 +303,22 @@ test('the photos on the wall keep the drive shown, lead into a kept one, and com
   const drop = cards.children[0].children[1];
   await drop.onclick();
   assert.deepEqual([removed, drop.textContent], [[], 'garageDropSure']);
-  await drop.onclick();
+  // A photo that cannot be taken down stays on the wall, and can be asked for again.
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    await drop.onclick();
+  } finally {
+    console.warn = warn;
+  }
+  assert.deepEqual([removed, cards.children.length], [[], 2]);
+  const again = cards.children[0].children[1];
+  assert.notEqual(again.disabled, true);
+  stuck = false;
+  // Asked twice, as the first time.
+  await again.onclick();
+  assert.deepEqual([removed, again.textContent], [[], 'garageDropSure']);
+  await again.onclick();
   assert.deepEqual(removed, ['b']);
   assert.equal(cards.children.length, 1);
 

@@ -181,5 +181,5 @@ function createReplayBackdrop(background) {
     count++;
   }
   // The ground is one flat color, the video's average, so it reads as a plain floor around the course.
-  return { strip, ground: total.map(value => Math.round(value / count)).join(', ') };
+  return { strip, groundColor: total.map(value => Math.round(value / count)).join(', ') };
 }

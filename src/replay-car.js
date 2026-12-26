@@ -2,6 +2,24 @@ const replayCarBeltline = .205;
 // The sun stays fixed in the course so highlights travel across the body as the car turns.
 const replaySun = [.42, .80, .43];
 
+// The body rolls and pitches on its wheels about a point this high over the ground, in car lengths.
+const replayLeanPivot = .05;
+
+// The turn of a body that rolls and pitches, as the nine numbers of a matrix, column after column. Places are told in
+// car lengths along, up and across.
+function replayLeanMatrix(roll = 0, pitch = 0) {
+  const rollCos = Math.cos(roll), rollSin = Math.sin(roll), pitchCos = Math.cos(pitch), pitchSin = Math.sin(pitch);
+  return [pitchCos, rollCos * pitchSin, -rollSin * pitchSin, -pitchSin, rollCos * pitchCos, -rollSin * pitchCos, 0, rollSin, rollCos];
+}
+
+// A place in a car carried with its body as the body leans: the same turn about the same point as the body itself is
+// drawn with, so that what is drawn apart from it, as the cabin is, stays one with it.
+function replayLeaned([along, up, across], roll = 0, pitch = 0) {
+  const m = replayLeanMatrix(roll, pitch), high = up - replayLeanPivot;
+  return [m[0] * along + m[3] * high + m[6] * across, m[1] * along + m[4] * high + m[7] * across + replayLeanPivot,
+    m[2] * along + m[5] * high + m[8] * across];
+}
+
 const replayCarVertexShader = `
   attribute vec3 position;
   attribute vec3 normal;
@@ -26,7 +44,7 @@ const replayCarVertexShader = `
     return vec3(steer.x * p.x - steer.y * p.z, p.y, steer.y * p.x + steer.x * p.z);
   }
   void main() {
-    const vec3 pivot = vec3(0., .05, 0.);
+    const vec3 pivot = vec3(0., ${replayLeanPivot.toFixed(3)}, 0.);
     at = lean * (place(position / positionScale) + center - pivot) + pivot;
     facing = lean * place(normal);
     kind = material;
@@ -502,9 +520,7 @@ function createReplayCar(model, antialias = true) {
       gl.uniform3f(car.at('liveryReach'), liveryReach.along, liveryReach.across, liveryReach.up);
       gl.uniform2f(car.at('liverySplit'), liveryTop.height, liveryTop.height + liverySide.height);
       gl.uniform1f(car.at('ceiling'), open ? model.beltline ?? replayCarBeltline : 2);
-      const rollCos = Math.cos(roll), rollSin = Math.sin(roll), pitchCos = Math.cos(pitch), pitchSin = Math.sin(pitch);
-      gl.uniformMatrix3fv(car.at('lean'), false, [pitchCos, rollCos * pitchSin, -rollSin * pitchSin,
-        -pitchSin, rollCos * pitchCos, -rollSin * pitchCos, 0, rollSin, rollCos]);
+      gl.uniformMatrix3fv(car.at('lean'), false, replayLeanMatrix(roll, pitch));
       drawMesh(body, [0, 0, 0], 1, 0, 0);
       // The wheels stay flat on the ground.
       gl.uniformMatrix3fv(car.at('lean'), false, [1, 0, 0, 0, 1, 0, 0, 0, 1]);

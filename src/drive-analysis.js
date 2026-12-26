@@ -4,13 +4,15 @@
 // From this angle on the car counts as drifting, in degrees.
 const analysisDriftFrom = 10;
 
-// The drive sampled at even steps. The angle is in degrees between where the car points and where it goes: positive
-// with the nose to the right of its way. Speed is in km/h at the scale the meter uses. Both are null where the car
-// was not followed.
+// The largest angle is one the car kept for this long, in seconds, so that a misread frame is not the headline.
 const analysisPeakHeld = .4;
 
 // How many degrees the angle must rise again out of a valley for the valley to part two drifts.
 const analysisHoldRise = 8;
+
+// The drive sampled at even steps. The angle is in degrees between where the car points and where it goes: positive
+// with the nose to the right of its way. Speed is in km/h at the scale the meter uses. Both are null where the car
+// was not followed.
 function analyzeDrive(course, step = 1 / 30) {
   const count = Math.max(2, Math.round(course.duration / step) + 1), scale = course.carScale || 1;
   const times = [], x = [], z = [], heading = [], travel = [], angle = [], speed = [];
@@ -568,14 +570,13 @@ function analysisLapGap(data, laps, lap, index) {
 }
 
 // The line of the drive from above, colored by the angle, with the car where it is now.
-function paintAnalysisMap(ctx, width, height, data, index, laps = null, overlay = null, allLaps = laps) {
+function paintAnalysisMap(ctx, width, height, data, index, laps = null, overlay = null) {
   ctx.clearRect(0, 0, width, height);
   if (!data.bounds) return;
   const { left, right, far, close } = data.bounds, pad = Math.min(width, height) * .1;
   const unit = Math.min((width - pad * 2) / Math.max(.5, right - left), (height - pad * 2) / Math.max(.5, close - far));
   const px = value => width / 2 + (value - (left + right) / 2) * unit, py = value => height / 2 + (value - (far + close) / 2) * unit;
   ctx.lineCap = ctx.lineJoin = 'round';
-  ctx.lineWidth = Math.max(2, Math.min(width, height) * .014);
   const now = laps ? analysisLapAt(laps, data.times[index]) : -1;
   // A drive that goes round is read as the graph of its laps is: the other laps stand back in grey, the driver's own
   // line is white, and over both lies the lap that is being driven, drawn as far as the car has come and colored by
@@ -665,7 +666,7 @@ function paintAnalysisMap(ctx, width, height, data, index, laps = null, overlay 
   };
   // The lap before, as a ghost: where the car was as long after it crossed the line as it is now in this lap. What
   // lies between the two cars is what this lap won or lost, and where the lines part shows on the map.
-  const ghost = analysisGhostAt(allLaps, data.times[index]);
+  const ghost = analysisGhostAt(laps, data.times[index]);
   if (ghost !== null) {
     const i = analysisIndexAt(data, ghost);
     if (data.x[i] !== null) {
@@ -903,7 +904,7 @@ function paintAnalysisGlance(ctx, data, time, kept, make) {
   ctx.fillText('DRIFT ANALYSIS', 13, 9.5);
   ctx.textAlign = 'right';
   ctx.font = '600 9px ui-monospace, SFMono-Regular, Menlo, monospace';
-  ctx.fillText(`${Math.floor(time / 60)}:${(time % 60).toFixed(1).padStart(4, '0')}`, 234, 9.5);
+  ctx.fillText(formatTimelineTime(time), 234, 9.5);
   ctx.textAlign = 'center';
   ctx.fillStyle = analysisAngleColor(angle);
   ctx.font = 'italic 800 26px ui-sans-serif, system-ui, sans-serif';
@@ -922,7 +923,7 @@ function paintAnalysisFrame(ctx, width, height, state, time, kept, make, draw, t
   const index = analysisIndexAt(data, time), angle = data.angle[index], speed = data.speed[index];
   const gap = Math.round(8 * unit), head = Math.round(46 * unit), label = Math.max(9, 13 * unit);
   const sans = 'ui-sans-serif, system-ui, sans-serif', mono = 'ui-monospace, SFMono-Regular, Menlo, monospace';
-  const clock = value => `${Math.floor(value / 60)}:${(value % 60).toFixed(1).padStart(4, '0')}`;
+  const clock = formatTimelineTime;
   ctx.save();
   ctx.fillStyle = '#0b1014';
   ctx.fillRect(0, 0, width, height);
@@ -987,7 +988,7 @@ function paintAnalysisFrame(ctx, width, height, state, time, kept, make, draw, t
   {
     const [x, y, w, h] = places.map, picture = sheet('map', w - 8 * unit, h - top - 6 * unit);
     panel(places.map, text('analysisLine'));
-    paintAnalysisMap(picture.getContext('2d'), picture.width, picture.height, data, index, laps, overlay, laps);
+    paintAnalysisMap(picture.getContext('2d'), picture.width, picture.height, data, index, laps, overlay);
     ctx.drawImage(picture, x + 4 * unit, y + top);
   }
   {
@@ -1104,8 +1105,6 @@ function createAnalysisScreen({ stage, node, button, viewer, clock, source, turn
   let filmed = true, liveAt = 0, liveCost = 0;
   const seat = node('canvas', panel('seat', 'analysisSeat'), '');
   // Where the view from the seat cannot be drawn, the footage takes the seat's place too.
-  const seated = typeof viewer.drawSeatTo === 'function';
-  grid.classList.toggle('noSeat', !seated);
   const linePanel = panel('line', 'analysisLine'), map = node('canvas', linePanel, '');
   // What the two arrows on the car are.
   const legend = node('span', linePanel, 'anLegend');
@@ -1117,8 +1116,7 @@ function createAnalysisScreen({ stage, node, button, viewer, clock, source, turn
   const reading = node('div', dialPanel, 'anReading'), angleText = node('b', reading, ''), sideText = node('i', reading, '');
   const speedText = node('div', dialPanel, 'anSpeed');
   const graphPanel = panel('graph', 'analysisGraph'), graph = node('canvas', graphPanel, '');
-  // A drive with laps shows them over each other, with the whole drive small under each. `stacked` says so.
-  let stacked = false;
+  // A drive with laps shows them over each other, with the whole drive small under each: `overlay` is those laps.
   const tools = node('div', graphPanel, 'anTools');
   // What the two strong lines are, while the laps lie over each other.
   const key = node('span', tools, 'anKey'), ownKey = node('span', key, ''), nowKey = node('span', key, '');
@@ -1158,7 +1156,7 @@ function createAnalysisScreen({ stage, node, button, viewer, clock, source, turn
     if (width && height && (canvas.width !== width || canvas.height !== height)) Object.assign(canvas, { width, height });
     return `${canvas.width}x${canvas.height}`;
   }
-  const seconds = time => `${Math.floor(time / 60)}:${(time % 60).toFixed(1).padStart(4, '0')}`;
+  const seconds = formatTimelineTime;
   const driveTime = () => Math.max(0, Math.min(data.duration, clock.currentTime - driveStart()));
 
   // The numbers of the drive up to the moment shown: they grow as it runs, and at its end are those of the whole drive.
@@ -1187,15 +1185,15 @@ function createAnalysisScreen({ stage, node, button, viewer, clock, source, turn
       clock.play().catch(() => {});
     }
     running = !clock.paused;
-    const time = driveTime(), now = performance.now(), lap = stacked && overlay ? analysisLapAt(laps, time) : -1;
-    const size = [map, dial, graph].map(fit).join(' ') + ` ${stacked} ${lap}`;
+    const time = driveTime(), now = performance.now(), lap = overlay ? analysisLapAt(laps, time) : -1;
+    const size = [map, dial, graph].map(fit).join(' ') + ` ${Boolean(overlay)} ${lap}`;
     const state = `${time.toFixed(3)} ${clock.paused}`;
     if (size !== sized) {
       // The whole drive is painted once for each size, and kept.
       drawn = Object.assign(document.createElement('canvas'), { width: graph.width, height: graph.height });
-      if (stacked && overlay) paintAnalysisOverlay(drawn.getContext('2d'), drawn.width, drawn.height, data, laps, overlay, lap);
+      if (overlay) paintAnalysisOverlay(drawn.getContext('2d'), drawn.width, drawn.height, data, laps, overlay, lap);
       else paintAnalysisGraph(drawn.getContext('2d'), drawn.width, drawn.height, data, laps);
-      key.hidden = !(stacked && overlay);
+      key.hidden = !overlay;
       // The names of the lines stand where the panel's own name stood.
       graphPanel.classList.toggle('stacked', !key.hidden);
       nowKey.hidden = lap < 0;
@@ -1215,7 +1213,7 @@ function createAnalysisScreen({ stage, node, button, viewer, clock, source, turn
     showStats(data.sofar[index]);
     // The seat is a second picture of the whole scene. It keeps the pace of the footage where a picture is quick to
     // draw, and half of it where one takes long, so that the rest of the screen is not held up.
-    if (seated && (clock.paused || now - seatAt > 1000 / (seatCost > 12 ? 15 : 30) - 4)) {
+    if (clock.paused || now - seatAt > 1000 / (seatCost > 12 ? 15 : 30) - 4) {
       seatAt = now;
       viewer.drawSeatTo(seat.getContext('2d'), time);
       seatCost += (performance.now() - now - seatCost) * .2;
@@ -1227,14 +1225,14 @@ function createAnalysisScreen({ stage, node, button, viewer, clock, source, turn
       viewer.drawDroneTo(live.getContext('2d'), time);
       liveCost += (performance.now() - began - liveCost) * .2;
     }
-    paintAnalysisMap(map.getContext('2d'), map.width, map.height, data, index, laps, overlay, laps);
+    paintAnalysisMap(map.getContext('2d'), map.width, map.height, data, index, laps, overlay);
     paintAnalysisDial(dial.getContext('2d'), dial.width, dial.height, angle);
     // Over each other, the mark stands where on the course the car is; before and after the laps there is none.
     const pen = graph.getContext('2d'), x = time / data.duration * graph.width, wide = 1.5 * pixels();
     pen.clearRect(0, 0, graph.width, graph.height);
     pen.drawImage(drawn, 0, 0);
     pen.fillStyle = '#f4f6f7';
-    if (stacked && overlay) {
+    if (overlay) {
       // Two marks: where on the course the car is, in the graphs of the laps (none before and after the laps), and
       // the moment, in the graphs of the whole drive.
       const place = analysisPlaceAt(overlay, laps, time), round = place / (overlay.count - 1) * graph.width;
@@ -1262,7 +1260,7 @@ function createAnalysisScreen({ stage, node, button, viewer, clock, source, turn
       // Which graph the finger came down on decides what it moves through, until it is lifted.
       const [down, tall] = turned() ? [box.right - event.clientX, box.width] : [event.clientY - box.top, box.height];
       const row = analysisGraphRows(tall).findIndex(([top, high]) => down < top + high);
-      scrubWhole = !(stacked && overlay) || row % 2 === 1;
+      scrubWhole = !overlay || row % 2 === 1;
     }
     if (scrubWhole) return clock.currentTime = driveStart() + share * data.duration;
     // Over each other, the finger goes round the course in the lap that is being driven.
@@ -1310,7 +1308,6 @@ function createAnalysisScreen({ stage, node, button, viewer, clock, source, turn
       data = analyzeDrive(course);
       laps = findDriveLaps(data);
       overlay = overlayDriveLaps(data, laps);
-      stacked = Boolean(overlay);
       showSpots();
       const { url } = source();
       // In the garage the picture beside the seat is always the drone's. Only where there is no garage to fly in, with

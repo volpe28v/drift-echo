@@ -755,7 +755,6 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
   padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 .analysisStage.readingDrive { display:block; }
 .analysisStage .driveAnalysis { position:relative; inset:auto; width:100%; height:100%; }
-.anGrid.noSeat .anPanel.seat { display:none; }
 /* A drive shown without its video: the view from the garage's drone lies where the footage would. */
 .anPanel.footage :is(video,canvas)[hidden] { display:none; }
 :is(#replayStage,.analysisStage) .anPanel.footage canvas { object-fit:cover; }
@@ -766,7 +765,6 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
 :is(#replayStage,.analysisStage) .driveAnalysis .anHead button { min-width:40px; min-height:34px; padding:0 12px; border:1px solid #ffffff2e; border-radius:6px; background:#18212a; color:#eef1f3; font:600 13px system-ui,sans-serif; }
 .anGrid { display:grid; gap:6px; padding:6px; min-height:0; grid-template-columns:repeat(3,minmax(0,1fr)) minmax(0,1.18fr); grid-template-rows:minmax(0,1.15fr) minmax(0,1fr);
   grid-template-areas:"footage seat line dial" "graph graph graph stats"; }
-.anGrid.noSeat { grid-template-areas:"footage footage line dial" "graph graph graph stats"; }
 .anPanel { position:relative; min-width:0; min-height:0; border:1px solid #ffffff1a; border-radius:6px; background:#121a21; overflow:hidden; }
 .anPanel.footage { grid-area:footage; } .anPanel.seat { grid-area:seat; } .anPanel.line { grid-area:line; }
 .anPanel.dial { grid-area:dial; } .anPanel.graph { grid-area:graph; } .anPanel.stats { grid-area:stats; }
@@ -808,7 +806,6 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
 @container (orientation:portrait) {
   .anGrid { grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:minmax(0,1fr) minmax(0,1.15fr) minmax(0,1fr) auto;
     grid-template-areas:"footage seat" "line dial" "graph graph" "stats stats"; }
-  .anGrid.noSeat { grid-template-areas:"footage footage" "line dial" "graph graph" "stats stats"; }
   .anStats { grid-template-columns:repeat(3,minmax(0,1fr)); grid-auto-rows:auto; height:auto; }
   /* The names of the lines and the places to go to share one narrow row. */
   .anKey { gap:5px; font-size:9px; }
@@ -864,7 +861,6 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
 #replayStage .carLineup button[aria-pressed=true] { background:#ffcf82; color:#1a1f24; }
 .carLineup canvas { display:block; width:100%; max-width:90px; margin:auto; }
 .carLineup span { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-#garageModelOld { width:100%; background:#30363b; color:white; border:1px solid #ffffff40; border-radius:9px; padding:0 10px; min-height:44px; font-size:16px; }
 .paintName {margin-top:14px;font-size:14px;color:#e5e6e8}
 .garageSwatches {display:grid;grid-template-columns:repeat(7,1fr);margin:4px 0 14px}
 #replayStage .garageSwatches button {display:grid;place-items:center;min-width:0;min-height:44px;padding:0;background:none;border:none;touch-action:manipulation}

@@ -3,7 +3,8 @@
   "private": true,
   "scripts": {
     "build": "node scripts/build.mjs",
-    "test": "node --test"
+    "build:release": "node scripts/build.mjs --release",
+    "test": "node --test \"test/*.test.mjs\""
   },
   "devDependencies": {
     "esbuild": "0.28.2",

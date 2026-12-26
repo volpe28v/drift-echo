@@ -237,7 +237,7 @@ function createReplayRoad(course) {
 
   return {
     // No mat lies on this road: the place of the filmed floor is taken by nothing.
-    ground: { paint: () => true, covers: null },
+    ground: { paint: () => true },
     // Under a lamp the car is lit warm, and between two it falls into the dark.
     lightAt(x, z) {
       const level = litAt(x, z);
@@ -579,7 +579,7 @@ function createReplayDirt(course) {
 
   return {
     // No mat lies on this road: the place of the filmed floor is taken by nothing.
-    ground: { paint: () => true, covers: null },
+    ground: { paint: () => true },
     // By day the lamps of a car throw no light on the ground that could be seen.
     day: true,
     lightAt: () => [1, .97, .9],

@@ -6,15 +6,15 @@ import { pageScripts, readPageScripts } from '../test-support/page-scripts.mjs';
 // Every script of the page but the one that runs the page itself. The texts are left out too, so that a label reads as
 // its name here.
 const source = readPageScripts(...pageScripts.filter(name => !['i18n.js', 'drift-dna.js'].includes(name)));
-const { replayDroneAt, summarizeDrive, driveSlides, createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, replayLamps, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut, replayWipeBox, chooseWipeCorner, mixReplayWipeBox, replayRoomAround, planReplayShots, replayBroadcastAt, replaySofaAt, createReplayWalker, replayChaserAt, aimedReplayCamera, replayGarageWalls, replayGarageStyles } = runInNewContext(
-  source + '\n({ replayDroneAt, summarizeDrive, driveSlides, createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, replayLamps, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut, replayWipeBox, chooseWipeCorner, mixReplayWipeBox, replayRoomAround, planReplayShots, replayBroadcastAt, replaySofaAt, createReplayWalker, replayChaserAt, aimedReplayCamera, replayGarageWalls, replayGarageStyles });',
+const { replayDroneAt, driveSlides, createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, replayLamps, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut, replayWipeBox, chooseWipeCorner, mixReplayWipeBox, replayRoomAround, planReplayShots, replayBroadcastAt, replaySofaAt, createReplayWalker, replayChaserAt, aimedReplayCamera, replayGarageWalls, replayGarageStyles } = runInNewContext(
+  source + '\n({ replayDroneAt, driveSlides, createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, replayLamps, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut, replayWipeBox, chooseWipeCorner, mixReplayWipeBox, replayRoomAround, planReplayShots, replayBroadcastAt, replaySofaAt, createReplayWalker, replayChaserAt, aimedReplayCamera, replayGarageWalls, replayGarageStyles });',
 );
 const car = { box: { x: 0, y: 0, w: 20, h: 10 }, shape: { length: 20, breadth: 10 }, heading: 0 };
 
 // Everything on the page that a replay viewer is given: the parts a test names, and a stand-in made on demand for each
-// of the rest, so that a control added to the viewer needs no change here. Nobody listens to the sound unless a test does.
+// of the rest, so that a control added to the viewer needs no change here.
 function replayViewerParts(make, given) {
-  return new Proxy({ sound() {}, ...given }, { get: (parts, name) => parts[name] ??= make(name) });
+  return new Proxy({ ...given }, { get: (parts, name) => parts[name] ??= make(name) });
 }
 const samples = [
   { t: 0, x: 10, y: 5, replayHeading: 170, trackingValid: true },
@@ -936,6 +936,67 @@ test('the drone lifts off the floor where it stood, up before out, watching the 
   assert.ok(ground.pitch < .1 && flying.pitch > .7);
 });
 
+test('the garage raises dust on a track of earth and where it is asked for, and a movie starts with the same smoke', () => {
+  const drawn = [];
+  const viewerFactory = runInNewContext(source + `
+    createReplayFloor = (_course, background) => background && { dispose() {} };
+    createReplayGarage = (_course, kind) => ({ kind, dispose() {} });
+    createReplayRoad = createReplayDirt = () => ({ ground: { paint: () => true }, dispose() {} });
+    createReplayCar = () => null;
+    createReplaySmoke = (_course, settings) => ({ ...settings });
+    drawDriveReplay = (...args) => drawn.push(args[4].smoke);
+    createDriveReplayViewer`, { drawn, setUiText() {}, bindUiText() {}, formatTimelineTime: String, cancelAnimationFrame() {} });
+  const control = () => ({ dataset: {}, classList: { toggle() {} }, setAttribute() {}, removeAttribute() {}, getBoundingClientRect: () => ({ left: 0, top: 0, right: 400, width: 400, height: 225 }) });
+  const panel = control(), backdropChoice = control(), rallySmoke = { ...control(), checked: false };
+  const viewer = viewerFactory(replayViewerParts(control, { panel, backdropChoice, rallySmoke,
+    canvas: { ...control(), width: 800, height: 450, getContext: () => blankSurface() },
+    video: { currentTime: 1, duration: 3, paused: true, ended: false, pause() {} }, driveStart: () => 0 }));
+  const course = createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3);
+  viewer.setBackdrop('loft');
+  // The video is made without smoke of its own, and the garage shows the drive with its own all the same.
+  viewer.setCourse(() => course, { p: new Uint8ClampedArray(4), W: 1, H: 1 }, null, null, { amount: 2, startAngle: 20 });
+  panel.open = true;
+  panel.ontoggle();
+  const white = drawn.at(-1);
+  assert.deepEqual({ ...white }, { amount: 2, startAngle: 20 });
+  assert.equal(viewer.smokeKind, 'white');
+  // Asked for, the dust is as thick as the smoke was, and is worked out once.
+  rallySmoke.checked = true;
+  rallySmoke.onchange();
+  const dust = drawn.at(-1);
+  assert.deepEqual({ ...dust }, { amount: 2, startAngle: 20, dust: true });
+  assert.equal(viewer.smokeKind, 'dust');
+  rallySmoke.onchange();
+  assert.equal(drawn.at(-1), dust);
+  rallySmoke.checked = false;
+  rallySmoke.onchange();
+  assert.equal(drawn.at(-1), white);
+  // Going on to the earth turns the dust on, and coming off it, off again. Either can be chosen over after.
+  viewer.setBackdrop('dirt');
+  assert.equal(rallySmoke.checked, true);
+  assert.equal(drawn.at(-1), dust);
+  rallySmoke.checked = false;
+  rallySmoke.onchange();
+  assert.equal(drawn.at(-1), white);
+  viewer.setBackdrop('road');
+  assert.equal(rallySmoke.checked, false);
+  viewer.setBackdrop('dirt');
+  assert.equal(viewer.smokeKind, 'dust');
+  // A movie has the smoke it asks for, and it is the very smoke the garage shows.
+  const target = { canvas: { width: 800, height: 450 } }, cameras = ['orbit'];
+  viewer.drawShiftTo(target, viewer.shiftTime(1, 1, false), null, { cameras, smoke: 'dust', footage: false });
+  assert.equal(drawn.at(-1), dust);
+  viewer.drawShiftTo(target, viewer.shiftTime(1, 1, false), null, { cameras, smoke: 'white', footage: false });
+  assert.equal(drawn.at(-1), white);
+  viewer.drawShiftTo(target, viewer.shiftTime(1, 1, false), null, { cameras, smoke: false, footage: false });
+  assert.equal(drawn.at(-1), null);
+  // Another drive has smoke of its own.
+  viewer.setCourse(() => course, { p: new Uint8ClampedArray(4), W: 1, H: 1 }, null, null, { amount: 1, startAngle: 14 });
+  panel.open = true;
+  panel.ontoggle();
+  assert.deepEqual({ ...drawn.at(-1) }, { amount: 1, startAngle: 14, dust: true });
+});
+
 test('tire smoke follows the drift setting, stays put for a seek, and leaves the rear wheels', () => {
   const settings = { amount: 1, startAngle: 14, dust: false };
   const slide = createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3);
@@ -1144,10 +1205,12 @@ test('every type of car has its headlights in front, its tail lamps behind, and 
 });
 
 test('switching the background keeps one garage at a time and falls back to the video colors', () => {
-  const drawn = [], alive = new Set();
+  const drawn = [], floors = [], alive = new Set();
+  // What stands in for a garage that cannot be built: its ground is a color, and is no floor to paint.
+  const videoColors = { strip: 'video colors', groundColor: '1, 2, 3' };
   const viewerFactory = runInNewContext(source + `
     createReplayFloor = (_course, background) => background && { dispose() {} };
-    createReplayBackdrop = () => 'video colors';
+    createReplayBackdrop = () => videoColors;
     createReplayGarage = (_course, kind) => {
       if (kind === 'video' || unsupported.has(kind)) return null;
       const garage = { kind, dispose() { alive.delete(garage); } };
@@ -1155,8 +1218,8 @@ test('switching the background keeps one garage at a time and falls back to the 
       return garage;
     };
     createReplayCar = () => null;
-    drawDriveReplay = (...args) => drawn.push(args[4].backdrop);
-    createDriveReplayViewer`, { drawn, alive, unsupported: new Set(['wood']), setUiText() {}, bindUiText() {}, formatTimelineTime: String, cancelAnimationFrame() {} });
+    drawDriveReplay = (...args) => { drawn.push(args[4].backdrop); floors.push(args[4].floor); };
+    createDriveReplayViewer`, { drawn, floors, videoColors, alive, unsupported: new Set(['wood']), setUiText() {}, bindUiText() {}, formatTimelineTime: String, cancelAnimationFrame() {} });
   const control = () => ({ dataset: {}, classList: { toggle() {} }, setAttribute() {}, removeAttribute() {}, getBoundingClientRect: () => ({ left: 0, top: 0, right: 400, width: 400, height: 225 }) });
   const panel = control(), backdropChoice = control();
   const viewer = viewerFactory(replayViewerParts(control, { panel, backdropChoice,
@@ -1174,9 +1237,11 @@ test('switching the background keeps one garage at a time and falls back to the 
   assert.equal(drawn.at(-1).kind, 'day');
   assert.deepEqual([...alive].map(({ kind }) => kind), ['day']);
   viewer.setBackdrop('wood');
-  assert.equal(drawn.at(-1), 'video colors');
+  assert.equal(drawn.at(-1), videoColors);
+  assert.equal(typeof floors.at(-1).dispose, 'function');
   viewer.setBackdrop('video');
-  assert.equal(drawn.at(-1), 'video colors');
+  assert.equal(drawn.at(-1), videoColors);
+  assert.equal(typeof floors.at(-1).dispose, 'function');
   assert.equal(alive.size, 0);
   viewer.setBackdrop('mono');
   // A movie that turns the footage into 3D shows its cameras in the garage, or in the video's own surroundings when asked to.
@@ -1187,7 +1252,8 @@ test('switching the background keeps one garage at a time and falls back to the 
   viewer.drawShiftTo(target, viewer.shiftTime(1), {}, { cameras, smoke: false });
   assert.equal(drawn.at(-1).kind, 'mono');
   viewer.drawShiftTo(target, viewer.shiftTime(1), {}, { cameras, smoke: false, surroundings: 'video' });
-  assert.equal(drawn.at(-1), 'video colors');
+  assert.equal(drawn.at(-1), videoColors);
+  assert.equal(typeof floors.at(-1).dispose, 'function');
   viewer.setCourse(null);
   assert.equal(alive.size, 0);
 });
@@ -1655,26 +1721,23 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
   const controls = new Proxy({}, { get: (made, name) => made[name] ??= control() });
   const context = blankSurface();
   const canvas = { ...control(), width: 800, height: 450, getContext: () => context };
-  const heard = [];
-  const viewer = viewerFactory(replayViewerParts(name => controls[name], { canvas, sound: inside => heard.push(inside),
+  const viewer = viewerFactory(replayViewerParts(name => controls[name], { canvas,
     video: { currentTime: 1, duration: 3, paused: true, ended: false, pause() {} }, driveStart: () => 0 }));
   viewer.setCourse(() => createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3));
   controls.panel.open = true;
   controls.panel.ontoggle();
-  // The sound is that of the car's cabin on a camera that rides on the car, and the room's from anywhere else.
-  assert.equal(heard.at(-1), false);
+  // The seat that was taken is kept while the replay is put away.
   controls.onboard.onclick();
-  assert.equal(heard.at(-1), true);
   controls.rearSeat.onclick();
-  assert.equal(heard.at(-1), true);
+  assert.equal(eyes.at(-1)[0], 'rear');
   controls.panel.open = false;
   controls.panel.ontoggle();
-  assert.equal(heard.at(-1), false);
   controls.panel.open = true;
   controls.panel.ontoggle();
-  assert.equal(heard.at(-1), true);
+  assert.equal(eyes.at(-1)[0], 'rear');
   controls.drone.onclick();
-  assert.equal(heard.at(-1), false);
+  // The picture is drawn for the time the bar is moved to.
+  const seekTo = at => { controls.seek.value = String(at); controls.seek.oninput(); };
   let now = 0;
   const run = count => {
     for (let i = 0; i < count && pendingFrame; i++) {
@@ -1774,14 +1837,12 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
   canvas.onpointerup({ pointerId: 7 });
   viewer.fit({ full: false, turned: false });
 
-  // A video of the replay is drawn from the view that is showing, a moment at a time, never past the end of the drive.
+  // From the sofa the drive is seen from where it stands, at whatever moment is shown.
   controls.sofaSpot.onclick();
-  const drawn = eyes.length;
   assert.equal(viewer.duration, 3);
-  assert.deepEqual({ ...viewer.drawTo({}, 1) }, { inside: false });
-  assert.deepEqual({ ...viewer.drawTo({}, 99) }, { inside: false });
-  assert.equal(eyes.length, drawn + 2);
-  assert.deepEqual(eyes.slice(-2).map(([shown, , , , time]) => [shown, time]), [['placed', 1], ['placed', 3]]);
+  seekTo(1.2);
+  assert.deepEqual([eyes.at(-1)[0], eyes.at(-1)[4]], ['placed', 1.2]);
+  seekTo(1);
   // The editor uses the same camera for paused previews and exported frames.
   // It never changes the current seat or switches the original audio.
   // The bonnet camera is not one of them: it shows each body's bonnet from too near.
@@ -1791,10 +1852,9 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
     for (let i = 0; i < 3; i++) {
       const cameras = ['orbit', 'orbit', 'orbit'];
       cameras[i] = camera;
-      const result = viewer.drawShiftTo({ canvas }, viewer.shiftTime(i), {}, { cameras, smoke: false });
+      assert.ok(viewer.drawShiftTo({ canvas }, viewer.shiftTime(i), {}, { cameras, smoke: false }));
       assert.equal(eyes.at(-1)[0], camera);
       assert.equal(eyes.at(-1)[3], 0);
-      assert.equal(result.inside, false);
     }
   }
   // The sofa is a camera too, set down in the room, and so are any number of cameras with or without the footage.
@@ -1815,20 +1875,22 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
   assert.equal(eyes.at(-1)[6], true);
   viewer.drawShiftTo(blankSurface({ canvas }), viewer.shiftTime(1), {}, { cameras: ['cockpit', 'cockpit', 'cockpit'] });
   assert.equal(eyes.at(-1)[6], false);
-  viewer.drawTo({}, 1);
+  // What a video was made of leaves the garage's own picture as it was.
+  seekTo(1.1);
   assert.equal(eyes.at(-1)[0], 'placed');
   assert.equal(eyes.at(-1)[5], usual);
-  // The video tells where it rides in the car, so that its sound can follow. A broadcast does so only in its onboard cuts.
   controls.onboard.onclick();
-  assert.deepEqual({ ...viewer.drawTo({}, 1) }, { inside: true });
+  assert.notEqual(eyes.at(-1)[0], 'placed');
+  // A broadcast is seen from beside the course, and cuts to a camera on the car now and then.
   controls.watchButton.onclick();
   controls.broadcastSpot.onclick();
   const rides = Array.from({ length: 90 }, (_, index) => {
-    const { inside } = viewer.drawTo({}, index / 30);
-    assert.equal(inside, eyes.at(-1)[0] !== 'placed');
-    return inside;
+    seekTo(index / 30);
+    assert.equal(eyes.at(-1)[4], index / 30);
+    return eyes.at(-1)[0] !== 'placed';
   });
   assert.ok(rides.includes(false));
+  seekTo(1);
   controls.watchButton.onclick();
   controls.walkSpot.onclick();
   const carAt = replayPoseAt(createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3), 1);
@@ -1837,7 +1899,6 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
   viewer.act('ride');
   // The seats come round in turn, without the camera on the bonnet.
   for (const expected of ['cockpit', 'road', 'wheel', 'rear', 'cockpit']) {
-    assert.equal(viewer.drawTo({}, 1).inside, true);
     assert.equal(eyes.at(-1)[0], expected);
     viewer.act('next');
   }
@@ -1847,8 +1908,10 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
   assert.ok(away > 3 && fromCar() < 1.5, `stood ${fromCar()} from the car, after ${away}`);
   controls.watchButton.onclick();
   viewer.setCourse(null);
-  assert.equal(viewer.drawTo({}, 1), null);
-  assert.equal(heard.at(-1), false);
+  // With no drive there is nothing to draw.
+  const drawnBefore = eyes.length;
+  seekTo(2);
+  assert.equal(eyes.length, drawnBefore);
   viewer.setCourse(() => createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3));
   controls.panel.ontoggle();
   controls.drone.onclick();
@@ -1914,37 +1977,6 @@ test('the replay draws each shown picture of the video once and stays with it wh
   assert.equal(drawn.at(-1), 2.7);
   assert.equal(pendingFrame, undefined);
   assert.equal(pendingPicture, undefined);
-});
-
-// A drive along a straight line at two car lengths a second, sliding by `slideAt(t)` degrees.
-function slidingDrive(seconds, slideAt, stoppedAt = () => false) {
-  return { points: Array.from({ length: Math.round(seconds * 30) + 1 }, (_, i) => {
-    const t = i / 30;
-    return { t, x: 2 * t, z: 0, travel: 0, heading: slideAt(t) * Math.PI / 180, stopped: stoppedAt(t), roll: 0, pitch: 0 };
-  }) };
-}
-
-test('the numbers of a drive count a drift through a short dip, and a change of side only between held drifts', () => {
-  // Left for 1.2 seconds with a dip under the angle in the middle, a flick to the right, left again, then right.
-  const course = slidingDrive(4, t => t < .5 ? 30 : t < .6 ? 8 : t < 1.2 ? 42 : t < 1.3 ? -20 : t < 2 ? 25 :
-    Math.abs(t - 2.5) < .01 ? -120 : t < 3 ? -35 : 5);
-  const numbers = summarizeDrive(course);
-  // The one frame read at 120 degrees is not an angle the car held.
-  assert.equal(Math.round(numbers.peak), 42);
-  // The dip does not end the first drift, and the flick is too short to be a change of side.
-  assert.ok(Math.abs(numbers.longest - 1.2) < .05, `longest ${numbers.longest}`);
-  assert.equal(numbers.switches, 1);
-  assert.ok(Math.abs(numbers.share - 2.9 / 4) < .03, `share ${numbers.share}`);
-});
-
-test('a car that stands still is not drifting, whichever way it points', () => {
-  assert.equal(summarizeDrive(slidingDrive(2, () => 60, () => true)), null);
-  const parked = slidingDrive(2, () => 60);
-  for (const point of parked.points) point.x = 0;
-  assert.equal(summarizeDrive(parked), null);
-  // Standing still at the end takes nothing from the share of the time spent drifting.
-  const numbers = summarizeDrive(slidingDrive(3, () => 30, t => t > 2));
-  assert.ok(numbers.share > .97, `share ${numbers.share}`);
 });
 
 test('cockpit and CSV use 1:28 scale speed in km/h', () => {

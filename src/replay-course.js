@@ -730,6 +730,12 @@ function measureReplayCarScale(samples, carLength, projection) {
   return Math.max(.5, Math.min(1.5, Math.round(lengths[Math.floor(lengths.length / 2)] * 20) / 20));
 }
 
+// How much wider or narrower than its model the car is drawn, from the breadth that was read of it. Kept near one:
+// a reading far off it is a bad reading, not another car.
+function replayBreadthScale(course) {
+  return Math.max(.92, Math.min(1.1, course.breadth / .43));
+}
+
 // The size at which the 3D car is as long in the picture as the car in the footage, over the whole drive: what a
 // person finds by laying one over the other. The length of a box fitted on the floor is not that size. It came out
 // at 65 to 90 percent where 80 to 135 looked right, and this within 7 of the right one on three drives of five, and
@@ -739,7 +745,7 @@ function fitReplayCarScale(course, samples) {
   if (seen.length < 15 || !course.projection?.imagePlane) return null;
   const { sourceWidth: width, sourceHeight: height } = course;
   const camera = replaySourceCamera(course, width, height), focal = groundFocalLength(width, height);
-  const breadth = Math.max(.92, Math.min(1.1, course.breadth / .43));
+  const breadth = replayBreadthScale(course);
   const known = new Set(), corners = [];
   for (const face of readLiveryMesh(replayCarModel)) {
     for (const corner of face.corners) {

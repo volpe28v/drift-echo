@@ -1,13 +1,12 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { buildTargets } from './build-targets.mjs';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 
 const sourceDir = new URL('../src/', import.meta.url);
-const outputDir = new URL('../outputs/', import.meta.url);
-const pagesDir = new URL('../docs/', import.meta.url);
+const root = new URL('../', import.meta.url);
 const coverFilename = 'drift-echo-cover.jpg';
 
-const previewOnly = process.argv.includes('--preview-only');
 const [html, css, cover] = await Promise.all([
   readFile(new URL('index.html', sourceDir), 'utf8'),
   readFile(new URL('style.css', sourceDir), 'utf8'),
@@ -32,20 +31,23 @@ const { outputFiles } = await build({
 
 const audioMux = outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
 
-const standalone = html
-  .replace('<link rel="stylesheet" href="style.css">', `<style>\n${css}</style>`)
-  .replace(`src="${coverFilename}"`, `src="data:image/jpeg;base64,${cover.toString('base64')}"`)
-  .replace(scriptBlock, () => `<script>\n${audioMux}\n${appScripts.join('\n')}</script>`);
-
-await mkdir(outputDir, { recursive: true });
-await writeFile(new URL('drift-dna.html', outputDir), standalone);
-if (previewOnly) {
-  console.log('Built outputs/drift-dna.html');
-} else {
-  await mkdir(pagesDir, { recursive: true });
-  await Promise.all([
-    writeFile(new URL('index.html', pagesDir), standalone),
-    writeFile(new URL(coverFilename, pagesDir), cover),
-  ]);
-  console.log(`Built outputs/drift-dna.html, docs/index.html, and docs/${coverFilename}`);
+// Each part is put in where the page names it once. A page that names it otherwise would be built with the part left out.
+function inline(page, named, part) {
+  if (page.split(named).length !== 2) throw new Error(`src/index.html should hold ${named} once`);
+  return page.replace(named, () => part);
 }
+const standalone = [
+  ['<link rel="stylesheet" href="style.css">', `<style>\n${css}</style>`],
+  [`src="${coverFilename}"`, `src="data:image/jpeg;base64,${cover.toString('base64')}"`],
+  [scriptBlock, `<script>\n${audioMux}\n${appScripts.join('\n')}</script>`],
+].reduce((page, [named, part]) => inline(page, named, part), html);
+if (/<script src=/.test(standalone)) throw new Error('A script of src/index.html was left out of the page');
+
+const { pages, covers } = buildTargets(process.argv.slice(2), coverFilename);
+for (const [paths, content] of [[pages, standalone], [covers, cover]]) {
+  for (const path of paths) {
+    await mkdir(new URL('.', new URL(path, root)), { recursive: true });
+    await writeFile(new URL(path, root), content);
+  }
+}
+console.log(`Built ${[...pages, ...covers].join(', ')}`);

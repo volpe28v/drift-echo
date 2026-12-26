@@ -3,9 +3,8 @@ import {
   canEncodeVideo, EncodedAudioPacketSource, EncodedPacketSink, EncodedVideoPacketSource, Input, MP4, Mp4OutputFormat,
   Output, QTFF, VideoSampleSink,
 } from 'mediabunny';
-import { cabinTone, createCabinSound } from './cabin-sound.mjs';
+import { createCabinSound } from './cabin-sound.mjs';
 
-export { cabinTone };
 import { canReadPlanes, rgbaFromPlanes } from './frame-pixels.mjs';
 
 const audioBitrate = 192000;
