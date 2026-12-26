@@ -80,6 +80,10 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   const isWalking = () => view === 'watch' && spot === 'walk';
   const inChaser = () => String(seat).startsWith('tandem');
   const isOnSofa = () => view === 'watch' && spot === 'sofa';
+  // Where the drive is watched from, as the garage's map names it: a seat in a car, a place, or nothing on foot.
+  const placeNow = () => view === 'onboard' ? { seat } : view !== 'watch' ? { place: view }
+    : spot === 'walk' ? null : { place: spot === 'broadcast' ? 'monitor' : spot };
+  let cameFrom = null;
   const isFlying = () => view === 'drone' && Boolean(drone);
   const usesStick = () => isWalking() || isOnSofa() || isFlying();
   const isChased = () => Boolean(chaseCar?.checked);
@@ -391,7 +395,8 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     steppedAt = now;
     if (!walk) return;
     let direction=walkingPush();
-    if(direction.some(Boolean)) destination=null;
+    // A step of the person's own gives up the way they were on, and with it the place to come back to.
+    if(direction.some(Boolean)) destination=cameFrom=null;
     if(destination){
       const w=walk.walker, {x,z,place,until}=destination;
       const dx=x-w.x,dz=z-w.z;
@@ -401,6 +406,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
         else{
           destination=null;
           if(place && now<=until) return usePlace(place);
+          cameFrom=null;
         }
       }else{
         const angle=Math.atan2(dz,dx)-w.yaw;
@@ -686,7 +692,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   }
 
   function setView(next) {
-    destination=null; host?.viewChanged(next,spot);
+    destination=null; host?.viewChanged(next, spot, inChaser());
     if (next === 'orbit' && !orbit && course) {
       const pose = replayPoseAt(course, driveTime());
       orbit = { yaw: pose.heading - .7, pitch: .47 };
@@ -718,6 +724,8 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
 
   function selectSeat(next) {
     seat = next;
+    // Which of the two cars is ridden in is part of where the person is.
+    if (view === 'onboard') host?.viewChanged(view, spot, inChaser());
     faceForward();
     for (const [name, button] of Object.entries(seatButtons)) button.setAttribute('aria-pressed', String(name === seat));
     paint(true);
@@ -846,6 +854,17 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   // What the garage asks for by name: a place to go to, a seat to take, or the way back.
   function act(name) {
     if(!course) return;
+    if (name === 'return') {
+      // Done with what there was to do, the person is put back where they were watching from.
+      const to = cameFrom;
+      cameFrom = null;
+      if (to?.seat) climbIn(to.seat);
+      else if (to) act(to.place);
+      return;
+    }
+    // Whoever is sent from a place to something to do there comes back to the place after it.
+    const leaving = name === 'bench' || name === 'laptop' || name === 'photos' ? placeNow() : null;
+    cameFrom = null;
     if(name==='focusCar') {
       if (isWalking() && walk && !walk.walker.tracking) trackCar.onclick();
       return;
@@ -863,6 +882,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       if (view === 'onboard') climbOut();
       else if (!isWalking()) walkAgain();
       const mat = roomNow()?.bench;
+      cameFrom = leaving;
       return walk && mat ? goTo(mat.x, mat.z, 'bench') : usePlace('bench');
     }
     if (name === 'laptop' || name === 'photos') {
@@ -870,8 +890,11 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       if (view === 'onboard') climbOut();
       else if (!isWalking()) walkAgain();
       const there = roomNow()?.[name];
+      cameFrom = leaving;
       return walk && there ? goTo(there.x, there.z, name) : usePlace(name);
     }
+    // Someone on the sofa who is sent to it stays seated.
+    if (name === 'sofa' && isOnSofa()) return;
     walkAgain();
     if(name!=='walk') usePlace(name);
   }
@@ -1254,6 +1277,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       background = sourceBackground;
       loadCourse = load;
       course = orbit = renderedAt = shots = tours = walk = drone = standing = prompt = glide = shownPlace = shownEye = undefined;
+      cameFrom = null;
       if (!sizeChosen) setCarSize(null);
       panel.open = false;
       status.dataset.message = '';

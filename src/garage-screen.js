@@ -97,6 +97,8 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   // How the movie is going and the button to save it follow whoever is making it: the studio while it is open.
   const made = [find('replaySave'), find('replaySaveStatus')];
   function show(name) {
+    // The wall of photos is left for where the person was before they were sent to it.
+    if (!name && active === 'album') viewer.act('return');
     active = name;
     (name === 'save' ? pages.save : dock).append(saving);
     tray.hidden = !name;
@@ -110,15 +112,31 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   const map = pages.map;
   node('strong', map, '', 'garageMap');
   const grid = node('div', map, 'garageGrid');
-  const places = { walk: 'replayWalk', sofa: 'replaySofa', monitor: 'replayPlaceMonitor', drone: 'replayDrone', ride: 'garageRide',
-    tandem: 'replayTandemSeat', orbit: 'replayOrbit', bench: 'garageBench', laptop: 'garageAnalysis', save: 'garageSave' };
-  if (album?.available) places.photos = 'garagePhotos';
-  for (const [name, key] of Object.entries(places)) {
-    button(grid, '', key, () => {
-      show(null);
-      if (pages[name] && name !== 'bench') show(name);
-      else viewer.act(name);
-    }).dataset.place = name;
+  // They are told apart by what they are for: where the drive is watched from, which car is ridden in, and what
+  // there is to do. Each kind has its name over its rows, and a line parts it from the kind before.
+  const kinds = {
+    garageMapWatch: { walk: 'replayWalk', sofa: 'replaySofa', monitor: 'replayPlaceMonitor', drone: 'replayDrone', orbit: 'replayOrbit' },
+    garageMapRide: { ride: 'garageRide', tandem: 'replayTandemSeat' },
+    garageMapDo: { bench: 'garageBench', laptop: 'garageAnalysis', save: 'garageSave', ...(album?.available ? { photos: 'garagePhotos' } : {}) },
+  };
+  const placeButtons = {};
+  for (const [kind, places] of Object.entries(kinds)) {
+    node('span', grid, 'garageKind', kind);
+    for (const [name, key] of Object.entries(places)) {
+      placeButtons[name] = button(grid, '', key, () => {
+        show(null);
+        // Recording goes straight to where the movie is made.
+        if (name === 'save') find('replayShift').onclick();
+        else if (pages[name] && name !== 'bench') show(name);
+        else viewer.act(name);
+      });
+      placeButtons[name].dataset.place = name;
+    }
+  }
+  // The place the person is at is marked on the map.
+  function markPlace(view, spot, chasing) {
+    const at = view === 'onboard' ? chasing ? 'tandem' : 'ride' : view === 'watch' ? spot === 'broadcast' ? 'monitor' : spot : view;
+    for (const [name, place] of Object.entries(placeButtons)) place.setAttribute('aria-pressed', String(name === at));
   }
 
   // The photos on the wall: the drives that were kept, each a way into its own garage, and the way to keep this one.
@@ -351,6 +369,8 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     for (const child of stage.children) if (child !== setup) child.inert = false;
     stage.classList.remove('choosingCar');
     prior = null;
+    // The pit is left for where the person was before they were sent to it.
+    if (pit) viewer.act('return');
     pit = false;
   }
   function cancelSetup() {
@@ -501,6 +521,7 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   find('garageFull').onclick = () => full.click();
   find('garageLeave').onclick = leave;
   const tip = node('div', stage, 'gTip', 'garageHelp');
+  let tipOwed = false;
 
   let timer, waiting = false;
   async function enter() {
@@ -528,12 +549,17 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     if (!paintId) return pickCar();
     startDrive();
   }
-  function startDrive() {
-    viewer.act('walk');
-    canvas.focus({ preventScroll: true });
+  // How to walk is told for a while, to someone who is on foot.
+  function showTip() {
     tip.hidden = false;
     clearTimeout(timer);
     timer = setTimeout(() => { tip.hidden = true; }, 4600);
+  }
+  // A visit starts on the sofa, with the whole of the drive in view. How to walk is told once the person stands up.
+  function startDrive() {
+    viewer.act('sofa');
+    tipOwed = true;
+    canvas.focus({ preventScroll: true });
     if (clock.paused) find('replayPlay').click();
   }
   function leave() {
@@ -551,6 +577,8 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   const analysis = createAnalysisScreen({
     stage, node, button, viewer, clock, source, turned: () => getComputedStyle(stage).transform !== 'none',
     closed: () => {
+      // The laptop is left for where the person was before they were sent to it.
+      viewer.act('return');
       viewer.sync();
       canvas.focus({ preventScroll: true });
     },
@@ -572,10 +600,15 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     choosing: () => choosing,
     leave,
     openBench: () => openPit(),
-    viewChanged(view, spot) {
+    viewChanged(view, spot, chasing = false) {
+      markPlace(view, spot, chasing);
       seat.hidden = view !== 'onboard';
-      // How to walk is told only to someone on foot.
+      // How to walk is told only to someone on foot: the first time they are, in a visit.
       if (view !== 'watch' || spot !== 'walk') tip.hidden = true;
+      else if (tipOwed) {
+        tipOwed = false;
+        showTip();
+      }
       setUiText(back, view === 'onboard' ? 'replayGetOut' : view === 'watch' && spot === 'walk' ? 'garageExit' : 'replayStepBack');
       stage.dataset.mode = view === 'watch' ? spot : view;
     },

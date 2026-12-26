@@ -111,7 +111,8 @@ test('the first visit chooses a car before the drive starts, and later visits st
   assert.equal(named('garageSetup').hidden, true);
   assert.equal(garage.paintId, 'auto');
   assert.deepEqual(saved.at(-1), { replayCarType: 'supra', replayPaintId: 'auto', replayRealColor: false });
-  assert.deepEqual(acts, ['walk']);
+  // The drive starts on the sofa, with the whole of it in view.
+  assert.deepEqual(acts, ['sofa']);
   assert.equal(find('replayPlay').clicks, 1);
 
   // The way back is out of the seat while riding, and out of the garage on foot.
@@ -134,14 +135,12 @@ test('the first visit chooses a car before the drive starts, and later visits st
   // Making a movie is offered under the picture, and from the tray while that is open.
   const dock = find('replayDock'), saving = panel.querySelector('.replaySaving'), tray = made.find(node => node.className === 'gPage save');
   assert.equal(dock.children.at(-1), saving);
+  // Recording on the map goes straight to the studio, which shows how the movie is going and the button to save it
+  // until it is closed.
+  const status = find('replaySaveStatus');
   named('gMap').onclick();
   made.find(node => node.dataset.place === 'save').onclick();
-  assert.equal(tray.children.at(-1), saving);
-  named('garageClose').onclick();
-  assert.equal(dock.children.at(-1), saving);
-  // The one button opens the studio, which shows how the movie is going and the button to save it until it is closed.
-  const status = find('replaySaveStatus');
-  find('replayShift').onclick();
+  assert.equal(made.find(node => node.className === 'gPage map').hidden, true);
   assert.deepEqual(calls.at(-1), ['studio']);
   assert.deepEqual(studio.done.children, [find('replaySave'), status]);
   studio.close(false);
@@ -156,7 +155,7 @@ test('the first visit chooses a car before the drive starts, and later visits st
 
   await summary.onclick(pressed);
   assert.equal(viewer.garage.choosing(), false);
-  assert.deepEqual(acts.slice(-1), ['walk']);
+  assert.deepEqual(acts.slice(-1), ['sofa']);
   assert.equal(find('replayPlay').clicks, 2);
 });
 
@@ -196,6 +195,10 @@ test('how to walk is told to someone on foot, and the time bar lies under the pi
   await find('driveReplay').querySelector('summary').onclick({ preventDefault() {} });
   named('startDrive').onclick();
   const tip = named('gTip');
+  // The visit starts on the sofa, where there is nothing to walk with. The tip comes when the person stands up.
+  viewer.garage.viewChanged('watch', 'sofa');
+  assert.equal(tip.hidden, true);
+  viewer.garage.viewChanged('watch', 'walk');
   assert.equal(tip.hidden, false);
   // Still on foot, the tip stays. On the sofa, at the monitor, in the air or in a car there is nothing to walk with.
   viewer.garage.viewChanged('watch', 'walk');
@@ -324,6 +327,40 @@ test('the photos on the wall keep the drive shown, lead into a kept one, and com
 
   garage.leave();
   assert.equal(left, 1);
+});
+
+test('the map tells the places apart by what they are for, and marks the one the person is at', () => {
+  const { viewer, named } = openGarage();
+  // Each kind is named before its places: where to watch from, which car to ride in, and what there is to do.
+  const laid = named('garageGrid').children.map(part => part.dataset.place ?? part.textContent);
+  assert.deepEqual(laid, ['garageMapWatch', 'walk', 'sofa', 'monitor', 'drone', 'orbit', 'garageMapRide', 'ride', 'tandem',
+    'garageMapDo', 'bench', 'laptop', 'save']);
+  const marked = () => named('garageGrid').children.filter(part => part.attributes['aria-pressed'] === 'true').map(part => part.dataset.place);
+  for (const [view, spot, chasing, place] of [['watch', 'sofa', false, 'sofa'], ['watch', 'walk', false, 'walk'], ['watch', 'broadcast', false, 'monitor'],
+    ['drone', 'walk', false, 'drone'], ['orbit', 'walk', false, 'orbit'], ['onboard', 'walk', false, 'ride'], ['onboard', 'walk', true, 'tandem']]) {
+    viewer.garage.viewChanged(view, spot, chasing);
+    assert.deepEqual(marked(), [place], `${view} ${spot}`);
+  }
+});
+
+test('the pit, the laptop and the wall of photos are left for where the person was before', () => {
+  const { viewer, named, acts, reader } = openGarage({
+    album: { available: true, cards: () => [], shown: () => null, keepable: () => false } });
+  viewer.garage.openBench();
+  assert.equal(viewer.garage.choosing(), true);
+  assert.deepEqual(acts, []);
+  named('startDrive').onclick();
+  assert.deepEqual(acts.splice(0), ['return']);
+  viewer.garage.openAnalysis();
+  reader.close();
+  assert.deepEqual(acts.splice(0), ['return']);
+  viewer.garage.openAlbum();
+  named('garageClose').onclick();
+  assert.deepEqual(acts.splice(0), ['return']);
+  // Another tray is closed with nowhere to go back to.
+  named('gMap').onclick();
+  named('garageClose').onclick();
+  assert.deepEqual(acts, []);
 });
 
 test('a garage with nowhere to keep drives has no wall of photos to go to', () => {

@@ -659,7 +659,11 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 #replayStage .garageTray button:is(:hover,[aria-pressed=true]){background:#ffca76;color:#181916}
 .garageClose{float:right;width:44px;font-size:22px!important}
 .gPage strong{display:block;line-height:44px;color:#ffca76}
-.garageGrid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:12px 0}
+.garageGrid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:4px 0 12px}
+/* The name of a kind of place stands over its rows, and a line parts each kind from the one before. */
+#replayStage .garageTray .garageGrid button{padding:6px 4px;white-space:nowrap}
+.garageKind{grid-column:1/-1;margin-top:8px;padding-top:10px;border-top:1px solid #ffffff26;font-size:12px;font-weight:700;letter-spacing:.08em;color:#ffca76}
+.garageKind:first-child{margin-top:0;padding-top:0;border-top:0}
 /* The photos on the wall: the drives that were kept. */
 .driveCards{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:8px;margin:10px 0}
 .driveCard{display:grid;gap:4px;min-width:0}

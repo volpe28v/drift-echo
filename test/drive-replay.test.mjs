@@ -2197,6 +2197,64 @@ test('the chasing car has its own round of seats, and its rider gets out beside 
     `stood ${from(chaser)} from the car that chased, and ${from(replayPoseAt(course, 1))} from the one ahead`);
 });
 
+test('a visit that is sent to the sofa it starts on stays seated there', () => {
+  const { viewer, run, shown } = garageViewer();
+  run(40);
+  const seated = shown().eye;
+  viewer.act('sofa');
+  // No step is taken on the way: the very next picture is the one from the sofa.
+  assert.deepEqual(shown().eye, seated);
+  run(40);
+  assert.deepEqual(shown().eye, seated);
+  // From anywhere else the sofa is gone to.
+  viewer.act('walk');
+  run(40);
+  assert.notDeepEqual(shown().eye, seated);
+  viewer.act('sofa');
+  run(40);
+  assert.deepEqual(shown().eye, seated);
+});
+
+test('whoever is sent from a place to the pit mat is put back there once it is done with', () => {
+  const { viewer, opened, run, shown } = garageViewer();
+  run(40);
+  const seated = shown().eye;
+  viewer.act('bench');
+  run(600);
+  assert.equal(opened.length, 1);
+  assert.notDeepEqual(shown().eye, seated);
+  viewer.act('return');
+  run(40);
+  assert.deepEqual(shown().eye, seated);
+  // There is a place to go back to only once.
+  viewer.act('walk');
+  run(40);
+  const afoot = shown().eye;
+  viewer.act('return');
+  run(40);
+  assert.deepEqual(shown().eye, afoot);
+  // Whoever walked up to the mat stays where they stand.
+  viewer.act('bench');
+  run(600);
+  assert.equal(opened.length, 2);
+  const atMat = shown().eye;
+  viewer.act('return');
+  run(40);
+  assert.deepEqual(shown().eye, atMat);
+  // Out of a seat the way back is into the same seat.
+  viewer.act('ride');
+  viewer.act('next');
+  run(40);
+  const riding = shown().view;
+  viewer.act('bench');
+  run(600);
+  assert.equal(opened.length, 3);
+  assert.notEqual(shown().view, riding);
+  viewer.act('return');
+  run(40);
+  assert.equal(shown().view, riding);
+});
+
 test('the pit mat is walked up to, and opens once the person is there', () => {
   const { viewer, room, opened, run, shown } = garageViewer();
   viewer.act('sofa');
