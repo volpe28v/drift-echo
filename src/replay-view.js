@@ -88,6 +88,20 @@ function replayHeadAt(time, poseAt, scale) {
     tip: wave(47, 83, 151) * .004 * rough, lean: .5, glance: .6 };
 }
 
+// How much of its roll a car shows to the driver who sits in it. Seen from outside the body rolls far, for the weight
+// to be read; from the seat the whole cabin and bonnet turn at once, and that much would be too strong.
+const replaySeatRoll = .5;
+
+// A place in a car, in car lengths along, up and across, carried with its body as the body rolls and pitches on its
+// wheels. The same turn about the same point as the body itself is drawn with, so the cabin stays one with the bonnet.
+function replayLeaned([along, up, across], roll = 0, pitch = 0) {
+  const rollCos = Math.cos(roll), rollSin = Math.sin(roll), pitchCos = Math.cos(pitch), pitchSin = Math.sin(pitch);
+  const y = up - .05;
+  return [pitchCos * along - pitchSin * y,
+    rollCos * pitchSin * along + rollCos * pitchCos * y + rollSin * across + .05,
+    -rollSin * pitchSin * along - rollSin * pitchCos * y + rollCos * across];
+}
+
 function replayCameraAt(course, time, view, orbit, carScale, look, width, height) {
   const pose = replayPoseAt(course, time);
   if (view === 'tandem') {
@@ -106,19 +120,22 @@ function replayCameraAt(course, time, view, orbit, carScale, look, width, height
   if (riderMount) {
     // The same cameras as on the car ahead, fixed to the one that chases it.
     const rider = replayChaserAt(course, time, carScale), mount = replayMounts[riderMount], heading = rider.heading;
-    const along = mount.along * carScale, aside = mount.across * carScale;
-    const eyeX = rider.x + Math.cos(heading) * along - Math.sin(heading) * aside;
-    const eyeZ = rider.z + Math.sin(heading) * along + Math.cos(heading) * aside;
     // From the driver's seat the eyes go a little way toward the car ahead.
     const seated = riderMount === 'cockpit';
     const head = seated ? replayHeadAt(time, at => replayChaserAt(course, at, carScale), carScale) : null;
+    // The driver sits in the body, and goes where it leans.
+    const seat = [mount.along, mount.up + (head?.up ?? 0), mount.across];
+    const [seatAlong, seatUp, seatAcross] = seated ? replayLeaned(seat, (rider.roll ?? 0) * replaySeatRoll, rider.pitch) : seat;
+    const along = seatAlong * carScale, aside = seatAcross * carScale;
+    const eyeX = rider.x + Math.cos(heading) * along - Math.sin(heading) * aside;
+    const eyeZ = rider.z + Math.sin(heading) * along + Math.cos(heading) * aside;
     const toward = seated ? (mixReplayAngle(heading, Math.atan2(pose.z - eyeZ, pose.x - eyeX), 1) - heading) * head.glance : 0;
     const glance = toward + (look ? look.yaw : 0), reachable = mount.reach ?? Infinity;
     const yaw = heading + (mount.back ? Math.PI : mount.turn ?? 0) + Math.max(-reachable, Math.min(reachable, glance));
     const frameWidth = seated ? Math.min(width, height * 1.95) : width;
-    return { ...aimedReplayCamera(pose, eyeX, (mount.up + (head?.up ?? 0)) * carScale, eyeZ, yaw,
+    return { ...aimedReplayCamera(pose, eyeX, seatUp * carScale, eyeZ, yaw,
       mount.pitch + (look ? look.pitch : 0) + (head?.nod ?? 0),
-      -(rider.roll ?? 0) * (head?.lean ?? replayViewLean[riderMount] ?? 0) + (head?.tip ?? 0),
+      -(rider.roll ?? 0) * (head ? head.lean * replaySeatRoll : replayViewLean[riderMount] ?? 0) + (head?.tip ?? 0),
       mount.lens * Math.max(frameWidth, height * 1.1)), rider, riderMount };
   }
   if (view === 'placed') {
@@ -131,22 +148,24 @@ function replayCameraAt(course, time, view, orbit, carScale, look, width, height
   const earlier = mount ? pose : replayPoseAt(course, time - .15);
   const anchor = pose.gap || earlier.gap || Math.hypot(pose.x - earlier.x, pose.z - earlier.z) > 1.5 ? pose : earlier;
   // Trail the car along the viewing direction and drop back a little with speed.
-  const offset = mount ? mount.along * carScale : -2.45 - Math.hypot(pose.x - anchor.x, pose.z - anchor.z);
-  const aside = mount ? mount.across * carScale : 0;
+  const head = view === 'cockpit' ? replayHeadAt(time, at => replayPoseAt(course, at), carScale) : null;
+  // The driver sits in the body, and goes where it leans.
+  const seat = head ? replayLeaned([mount.along, mount.up + head.up, mount.across], (pose.roll ?? 0) * replaySeatRoll, pose.pitch) : null;
+  const offset = seat ? seat[0] * carScale : mount ? mount.along * carScale : -2.45 - Math.hypot(pose.x - anchor.x, pose.z - anchor.z);
+  const aside = seat ? seat[2] * carScale : mount ? mount.across * carScale : 0;
   const orbitDistance = free ? 3.35 * Math.cos(orbit.pitch) : 0;
   const eyeX = free ? pose.x - Math.cos(orbit.yaw) * orbitDistance : pose.x + Math.cos(follow) * offset - Math.sin(follow) * aside;
   const eyeZ = free ? pose.z - Math.sin(orbit.yaw) * orbitDistance : pose.z + Math.sin(follow) * offset + Math.cos(follow) * aside;
   const ahead = mount?.back ? replayTrailAt(course, time)
     : mount && mount.turn === undefined ? pose.gaze ?? follow : follow + (mount?.turn ?? 0);
-  const head = view === 'cockpit' ? replayHeadAt(time, at => replayPoseAt(course, at), carScale) : null;
   const glance = (mixReplayAngle(follow, ahead, 1) - follow) * (head?.glance ?? 1) + (mount && look ? look.yaw : 0);
   const reachable = mount?.reach ?? Infinity;
   const yaw = free ? orbit.yaw : follow + Math.max(-reachable, Math.min(reachable, glance));
   // Preserve the bonnet framing on wide phones without affecting the chase or cutaway cameras.
   const driver = view === 'onboard' && look;
   const eyeHeight = free ? .17 + 3.35 * Math.sin(orbit.pitch)
-    : mount ? ((driver ? .325 : mount.up) + (head?.up ?? 0)) * carScale : 1.16;
-  const tilt = -(pose.roll ?? 0) * (head?.lean ?? replayViewLean[view] ?? 0) + (head?.tip ?? 0);
+    : seat ? seat[1] * carScale : mount ? (driver ? .325 : mount.up) * carScale : 1.16;
+  const tilt = -(pose.roll ?? 0) * (head ? head.lean * replaySeatRoll : replayViewLean[view] ?? 0) + (head?.tip ?? 0);
   const pitch = free ? orbit.pitch : mount ? mount.pitch + (look ? look.pitch : 0) + (head?.nod ?? 0) : .33;
   // A portrait video keeps a similar lens instead of shrinking the road into a strip.
   const frameWidth = driver || view === 'cockpit' ? Math.min(width, height * 1.95) : width;
@@ -297,27 +316,29 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
     return car?.paint(ctx, ([along, y, across]) => camera(chaser.x + (cos * along - sin * across * breadthScale) * carScale, y * carScale,
       chaser.z + (sin * along + cos * across * breadthScale) * carScale), {
       focal, near, reach, heading: chaser.heading, paint: replayChaserPaint, steer: chaser.still ? 0 : replaySteerAt(course, chaser.at),
-      distance: (chaser.distance ?? 0) / carScale, open: Boolean(rider) && (!riderMount || riderMount === 'cockpit'), hidden: riderMount === 'road' || riderMount === 'rear', roll: chaser.roll ?? 0, pitch: chaser.pitch ?? 0,
+      distance: (chaser.distance ?? 0) / carScale, open: Boolean(rider) && (!riderMount || riderMount === 'cockpit'), hidden: riderMount === 'road' || riderMount === 'rear', roll: (chaser.roll ?? 0) * (riderMount === 'cockpit' ? replaySeatRoll : 1), pitch: chaser.pitch ?? 0,
       smoke: [], light: garage ? garage.lightAt(chaser.x, chaser.z) : [1, 1, 1], lit: lights && !rider && !chaser.still,
     });
   }
   // Each car is laid over the picture whole, so the farther one goes first. The car the view rides in is always nearest.
   const chaserBeyond = chaser && !rider && camera(chaser.x, 0, chaser.z)[2] > camera(pose.x, 0, pose.z)[2];
   function interior() {
-    if (view === 'cockpit') paintCockpit(ctx, carPoint, focal, carScale, course, time);
+    if (view === 'cockpit') paintCockpit(ctx, at => carPoint(replayLeaned(at, (pose.roll ?? 0) * replaySeatRoll, pose.pitch)), focal, carScale, course, time);
     // The driver's seat of the car that chases: the same cabin, around its own place and steering.
     // Its gauges read its own run. It closes up and drops back, so its speed is not the speed the car ahead had there.
     if (riderMount === 'cockpit') {
       const cos = Math.cos(chaser.heading), sin = Math.sin(chaser.heading);
-      paintCockpit(ctx, ([along, y, across]) => camera(chaser.x + (cos * along - sin * across) * carScale, y * carScale,
-        chaser.z + (sin * along + cos * across) * carScale), focal, carScale, course, chaser.at,
+      paintCockpit(ctx, at => {
+        const [along, y, across] = replayLeaned(at, (chaser.roll ?? 0) * replaySeatRoll, chaser.pitch);
+        return camera(chaser.x + (cos * along - sin * across) * carScale, y * carScale, chaser.z + (sin * along + cos * across) * carScale);
+      }, focal, carScale, course, chaser.at,
         replayDialAt(course, time, carScale, at => replayChaserAt(course, at, carScale)));
     }
   }
   if (chaserBeyond) paintChaser();
   if (car?.paint(ctx, ([along, y, across]) => carPoint([along, y, across * breadthScale]), {
     focal, near, reach, heading: pose.heading, paint: course.paint[4], steer: replaySteerAt(course, time),
-    distance: (pose.distance ?? 0) / carScale, open: view === 'onboard' || view === 'cockpit', hidden, roll: pose.roll ?? 0, pitch: pose.pitch ?? 0,
+    distance: (pose.distance ?? 0) / carScale, open: view === 'onboard' || view === 'cockpit', hidden, roll: (pose.roll ?? 0) * (view === 'cockpit' ? replaySeatRoll : 1), pitch: pose.pitch ?? 0,
     smoke: smoke ? replaySmokeAt(smoke, time, camera, carScale) : [],
     light: garage ? garage.lightAt(pose.x, pose.z) : [1, 1, 1], lit: lights, plain,
   })) {
