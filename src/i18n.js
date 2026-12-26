@@ -239,6 +239,7 @@ const uiStrings = {
   replayGarageDay: ["コンクリートのガレージ（朝）", "Concrete garage (morning)"],
   replayGarageWood: ["木造のガレージ", "Timber garage"],
   replayBackdropVideo: ["動画の色", "Colors from the video"],
+  replayBackdropRoad: ["夜の道（試作）", "Road at night (trial)"],
   replayRealColor: ["動画の切り抜きを使う", "Use video cutout"],
   replayCarLights: ["ライト", "Lights"],
   replayChaseCar: ["追走の車", "Chase car"],
