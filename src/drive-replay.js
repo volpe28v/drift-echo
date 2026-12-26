@@ -104,24 +104,49 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     if (Math.abs(video.currentTime - time) > .05) video.currentTime = time;
   }
   function shownTime() {
-    // A seek, by the slider or by the drive beginning again, is where the drive is from then on.
-    if (video.seeking) {
+    // A seek, by the slider or by the drive beginning again, is where the drive is from then on. The clock being set
+    // to where the drive is, after a moment, is no such seek.
+    if (video.seeking && !(flowed?.joining && Math.abs(video.currentTime - flowed.time) < .6)) {
       if (flowed) video.muted = flowed.muted;
       flowed = undefined;
       return video.currentTime;
     }
     if (!isPlaying()) return rejoinClock(), video.currentTime;
     const now = performance.now();
-    if (isSlowed()) {
+    if (isSlowed() || flowed) {
       if (!flowed) {
-        flowed = { time: video.currentTime, at: now, muted: Boolean(video.muted) };
+        flowed = { time: video.currentTime, at: now, muted: Boolean(video.muted), joining: 0 };
         video.muted = true;
       }
-      flowed.time += Math.min(.1, Math.max(0, now - flowed.at) / 1000) * (video.playbackRate || 1) * pacing;
+      const ran = Math.min(.1, Math.max(0, now - flowed.at) / 1000) * (video.playbackRate || 1);
       flowed.at = now;
+      if (isSlowed()) {
+        // Slowed again before the clock was met, the drive goes on by itself.
+        if (flowed.joining) video.muted = true;
+        flowed.joining = 0;
+        flowed.time += ran * pacing;
+        return flowed.time;
+      }
+      // The moment is over. The clock is sent to where the drive is, which takes a phone a while, and the drive
+      // runs on at its pace meanwhile. Once the clock goes again it is heard, and the drive closes on it by a
+      // sixth of each step until the two are together: only then is the clock read again, so that nothing jumps.
+      if (!flowed.joining) {
+        flowed.joining = now;
+        video.currentTime = flowed.time + .1;
+      }
+      let step = ran;
+      if (!video.seeking) {
+        video.muted = flowed.muted;
+        const apart = video.currentTime - flowed.time;
+        if (Math.abs(apart) < .012 || now - flowed.joining > 5000) {
+          flowed = undefined;
+          return video.currentTime;
+        }
+        step += Math.max(-ran / 6, Math.min(ran / 6, apart));
+      }
+      flowed.time += step;
       return flowed.time;
     }
-    rejoinClock();
     return isShownFresh(now) ? shown.time : video.currentTime;
   }
   function watchVideoFrames() {
