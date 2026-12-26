@@ -15813,7 +15813,7 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   // They are told apart by what they are for: where the drive is watched from, which car is ridden in, and what
   // there is to do. Each kind has its name over its rows, and a line parts it from the kind before.
   const kinds = {
-    garageMapWatch: { walk: 'replayWalk', sofa: 'replaySofa', monitor: 'replayPlaceMonitor', drone: 'replayDrone', orbit: 'replayOrbit' },
+    garageMapWatch: { walk: 'replayWalk', sofa: 'replaySofa', monitor: 'replayPlaceMonitor', drone: 'replayDrone' },
     garageMapRide: { ride: 'garageRide', tandem: 'replayTandemSeat' },
     garageMapDo: { bench: 'garageBench', laptop: 'garageAnalysis', save: 'garageSave', ...(album?.available ? { photos: 'garagePhotos' } : {}) },
   };

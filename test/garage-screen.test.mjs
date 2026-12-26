@@ -333,11 +333,11 @@ test('the map tells the places apart by what they are for, and marks the one the
   const { viewer, named } = openGarage();
   // Each kind is named before its places: where to watch from, which car to ride in, and what there is to do.
   const laid = named('garageGrid').children.map(part => part.dataset.place ?? part.textContent);
-  assert.deepEqual(laid, ['garageMapWatch', 'walk', 'sofa', 'monitor', 'drone', 'orbit', 'garageMapRide', 'ride', 'tandem',
+  assert.deepEqual(laid, ['garageMapWatch', 'walk', 'sofa', 'monitor', 'drone', 'garageMapRide', 'ride', 'tandem',
     'garageMapDo', 'bench', 'laptop', 'save']);
   const marked = () => named('garageGrid').children.filter(part => part.attributes['aria-pressed'] === 'true').map(part => part.dataset.place);
   for (const [view, spot, chasing, place] of [['watch', 'sofa', false, 'sofa'], ['watch', 'walk', false, 'walk'], ['watch', 'broadcast', false, 'monitor'],
-    ['drone', 'walk', false, 'drone'], ['orbit', 'walk', false, 'orbit'], ['onboard', 'walk', false, 'ride'], ['onboard', 'walk', true, 'tandem']]) {
+    ['drone', 'walk', false, 'drone'], ['onboard', 'walk', false, 'ride'], ['onboard', 'walk', true, 'tandem']]) {
     viewer.garage.viewChanged(view, spot, chasing);
     assert.deepEqual(marked(), [place], `${view} ${spot}`);
   }
