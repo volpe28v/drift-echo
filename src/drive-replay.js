@@ -1265,7 +1265,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       // Without the car around it: on a screen this small the cabin would hide most of the way ahead.
       drawDriveReplay(target, bodyPaint ? { ...course, paint: bodyPaint } : course, time, 'road', {
         floor: backdrop?.ground ?? floor, backdrop, car, smoke: smoke ?? roomSmoke, carScale: scale, lights: carLights.checked,
-        look: { yaw: 0, pitch: 0 }, meter: false,
+        look: { yaw: 0, pitch: 0 }, meter: false, loadMeter: true,
       });
       return true;
     },

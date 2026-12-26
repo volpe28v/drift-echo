@@ -10172,6 +10172,9 @@ function addReplayFollow(points) {
   return points.map((point, i) => ({ ...point, follow: follow[i] * replayRadians }));
 }
 
+// How many times a second the body swings on its springs, and how soon it settles: 1 would not swing at all.
+const replayChassisBeat = 1.9, replayChassisDamping = .26;
+
 function addReplayChassis(points) {
   const course = { points };
   const window = .15;
@@ -10182,15 +10185,35 @@ function addReplayChassis(points) {
     const cos = Math.cos(point.heading), sin = Math.sin(point.heading);
     return [az * cos - ax * sin, ax * cos + az * sin];
   });
-  // The body leans away from the acceleration measured along the path, and the suspension softens sudden changes.
-  const lean = (axis, limit) => fitAngularSeries(points,
-    loads.map(load => ({ angle: limit * Math.tanh(load[axis] / 9) })), { key: 'angle', stiffnessTime: .08 });
-  const roll = lean(0, 5), pitch = lean(1, 2.2);
+  // The body leans away from the acceleration measured along the path, far enough for the weight to be seen going
+  // from one side to the other. It rides on springs: thrown over, it swings past where it comes to rest and settles
+  // back, so a quick change of direction rocks the car as its weight follows.
+  const lean = (axis, limit) => {
+    const wanted = fitAngularSeries(points,
+      loads.map(load => ({ angle: limit * Math.tanh(load[axis] / 9) })), { key: 'angle', stiffnessTime: .05 });
+    const pull = (2 * Math.PI * replayChassisBeat) ** 2, hold = 2 * replayChassisDamping * 2 * Math.PI * replayChassisBeat;
+    let angle = wanted[0] ?? 0, speed = 0;
+    return wanted.map((target, i) => {
+      const elapsed = i ? points[i].t - points[i - 1].t : 0;
+      // After a silence the car is found again at rest on its springs.
+      if (elapsed > replayGap || points[i].stopped) { angle = target; speed = 0; return angle; }
+      const steps = Math.max(1, Math.ceil(elapsed * 240)), step = elapsed / steps, from = i ? wanted[i - 1] : target;
+      for (let k = 1; k <= steps; k++) {
+        speed += (pull * (from + (target - from) * k / steps - angle) - hold * speed) * step;
+        angle += speed * step;
+      }
+      return angle;
+    });
+  };
+  const roll = lean(0, 9), pitch = lean(1, 5);
+  // The push itself, to the side and ahead, evened out a little: what a meter of it shows.
+  const push = axis => fitAngularSeries(points, loads.map(load => ({ angle: load[axis] })), { key: 'angle', stiffnessTime: .06 });
+  const aside = push(0), ahead = push(1);
   let distance = 0;
   return points.map((point, i) => {
     const from = points[i - 1];
     if (from && point.t - from.t <= replayGap) distance += Math.hypot(point.x - from.x, point.z - from.z);
-    return { ...point, distance, roll: roll[i] * replayRadians, pitch: pitch[i] * replayRadians };
+    return { ...point, distance, roll: roll[i] * replayRadians, pitch: pitch[i] * replayRadians, aside: aside[i], ahead: ahead[i] };
   });
 }
 
@@ -10496,7 +10519,18 @@ function replayPoseAt(course, time) {
     distance: from.distance + (to.distance - from.distance) * weight,
     roll: from.roll + (to.roll - from.roll) * weight,
     pitch: from.pitch + (to.pitch - from.pitch) * weight,
+    aside: (from.aside ?? 0) + ((to.aside ?? 0) - (from.aside ?? 0)) * weight,
+    ahead: (from.ahead ?? 0) + ((to.ahead ?? 0) - (from.ahead ?? 0)) * weight,
     heading: mixReplayAngle(from.heading, to.heading, weight), stopped: from.stopped && to.stopped, gap: false };
+}
+
+// How hard the car is pushed at a moment, in g as the model itself is: `aside` toward its right, `ahead` toward its
+// nose. A model that slides on hard tyres is pushed far less than a car of full size, a tenth of a g or two.
+function replayLoadAt(course, time) {
+  const pose = replayPoseAt(course, time);
+  if (pose.gap) return { aside: 0, ahead: 0 };
+  const g = (course.lengthMm ?? 155) / 1000 / 9.81 / (course.carScale || 1);
+  return { aside: (pose.aside ?? 0) * g, ahead: (pose.ahead ?? 0) * g };
 }
 
 // Scale speed for a 1:28 RC car. Convert millimetres per second to km/h.
@@ -11082,7 +11116,8 @@ function fitShiftScale(course, selection, model) {
 const replayChaserPaint = '#3d4a57';
 
 // How far each view leans into a bend, relative to how far the body rolls out of it.
-const replayViewLean = { cockpit: 1, onboard: 1, road: 1, rear: -1, chase: .2 };
+// The body rolls far, to be seen from outside. A camera on it leans less than that, or the road would tip too much.
+const replayViewLean = { cockpit: .7, onboard: .7, road: .7, rear: -.7, chase: .14 };
 
 // Cameras fixed to the car: their place in car lengths, the downward pitch, and the lens.
 // The driver cannot look further back than `reach`, where the opened cabin would show.
@@ -11164,7 +11199,7 @@ function replayHeadAt(time, poseAt, scale) {
   const rough = Math.min(1, speed / 4);
   const wave = (a, b, c) => Math.sin(time * a) * .5 + Math.sin(time * b + 1.3) * .3 + Math.sin(time * c + 2.1) * .2;
   return { up: wave(71, 113, 167) * .0022 * rough, nod: wave(59, 97, 139) * .0045 * rough,
-    tip: wave(47, 83, 151) * .004 * rough, lean: .7, glance: .6 };
+    tip: wave(47, 83, 151) * .004 * rough, lean: .5, glance: .6 };
 }
 
 function replayCameraAt(course, time, view, orbit, carScale, look, width, height) {
@@ -11250,7 +11285,8 @@ function aimedReplayCamera(pose, eyeX, eyeHeight, eyeZ, yaw, pitch, tilt, focal)
 // `chased` adds the second car that follows the first. Otherwise it stands where it is `parked`.
 // `flown` leaves the garage's drone out of the picture, because the view is the drone's.
 function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, car = null, smoke = null, look = null, backdrop = null,
-  shift = null, exposures = [0], lights = false, chased = false, parked = null, flown = false, meter = false, plain = false } = {}) {
+  shift = null, exposures = [0], lights = false, chased = false, parked = null, flown = false, meter = false, plain = false,
+  loadMeter = Boolean(meter) } = {}) {
   const { width, height } = ctx.canvas;
   const near = .12, reach = 34;
   const cameraAt = moment => shift ? replayShiftCamera(course, moment, width, height, shift, carScale) : replayCameraAt(course, moment, view, orbit, carScale, look, width, height);
@@ -11346,7 +11382,18 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
   }
   const hidden = view === 'road' || view === 'rear';
   // The dial is for the road ahead. Looking back, the picture is left clear.
-  const dial = () => meter && view === 'road' && paintReplayMeter(ctx, replayDialAt(course, time, carScale), meter === true ? 0 : meter);
+  const dial = () => {
+    if (view !== 'road') return;
+    const inset = meter === true || !meter ? 0 : meter, r = Math.min(width, height) * .2;
+    if (meter) paintReplayMeter(ctx, replayDialAt(course, time, carScale), inset);
+    // Where the weight of the car is: in the left corner, clear of the buttons in the middle and of the dial.
+    if (loadMeter) {
+      const trail = [.24, .18, .12, .06].map(ago => replayLoadAt(course, time - ago));
+      if (meter) paintReplayLoad(ctx, replayLoadAt(course, time), trail, r * 1.05 + inset, height - r * 1.12 - inset, r * .64);
+      // Alone, it stands in the middle of the lower edge: a small picture may be cut at its sides to fit its frame.
+      else paintReplayLoad(ctx, replayLoadAt(course, time), trail, width / 2, height - r * 1.3, r * .8);
+    }
+  };
   if (lights) car?.paintBeams(ctx, carPoint, { focal, near, reach, hidden });
   garage?.paintRoom(ctx, flown);
 
@@ -11499,6 +11546,70 @@ function paintReplayScreenFrame(ctx, width, height) {
 
 // Where the view shows nothing of the car it rides in, an open dial in the corner stands for its dash, laid straight
 // over the road: the needle is the angle of the slide, as the revs would be, and the speed is written under it.
+// Where the weight of the car lies, seen from above with the nose up: a ball that runs to the side the car is pushed
+// from, as a ball left on its floor would, and the four tyres, each brighter the more it carries. Braking sends the
+// ball ahead, a bend sends it outward. The rim is a fifth of a g. `trail` is the push a little while before.
+function paintReplayLoad(ctx, load, trail, cx, cy, r) {
+  const full = .2, ink = '#f4f6f8', warm = '#ffd23c';
+  const at = ({ aside, ahead }) => {
+    const x = -aside / full, y = ahead / full, far = Math.hypot(x, y);
+    return far > 1 ? [x / far * r, y / far * r] : [x * r, y * r];
+  };
+  ctx.save();
+  ctx.translate(cx, cy);
+  const shade = ctx.createRadialGradient(0, 0, r * .3, 0, 0, r * 1.45);
+  shade.addColorStop(0, '#0000008a');
+  shade.addColorStop(1, '#00000000');
+  ctx.fillStyle = shade;
+  ctx.fillRect(-r * 1.5, -r * 1.5, r * 3, r * 3);
+  ctx.lineWidth = Math.max(1, r * .028);
+  for (const [ring, color] of [[1, '#f4f6f8cc'], [.5, '#f4f6f855']]) {
+    ctx.strokeStyle = color;
+    ctx.beginPath();
+    ctx.arc(0, 0, r * ring, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.strokeStyle = '#f4f6f833';
+  ctx.beginPath();
+  ctx.moveTo(-r, 0); ctx.lineTo(r, 0);
+  ctx.moveTo(0, -r); ctx.lineTo(0, r);
+  ctx.stroke();
+  // The car, and what each tyre carries: a quarter each at rest, more where the weight has gone.
+  const long = r * .62, wide = r * .3, tyreLong = r * .2, tyreWide = r * .1;
+  ctx.fillStyle = '#f4f6f822';
+  ctx.strokeStyle = '#f4f6f877';
+  ctx.beginPath();
+  ctx.rect(-wide / 2, -long / 2, wide, long);
+  ctx.fill();
+  ctx.stroke();
+  for (const [left, front] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) {
+    const carried = Math.max(0, Math.min(1, .35 + (left * load.aside - front * load.ahead) / full * .65));
+    ctx.fillStyle = `rgb(${Math.round(70 + 185 * carried)},${Math.round(76 + 134 * carried)},${Math.round(84 - 24 * carried)})`;
+    ctx.fillRect(-left * (wide / 2 + tyreWide * .2) - (left > 0 ? tyreWide : 0), -front * long * .3 - tyreLong / 2, tyreWide, tyreLong);
+  }
+  trail.forEach((past, i) => {
+    const [x, y] = at(past);
+    ctx.fillStyle = `rgba(255,210,60,${.12 + i * .09})`;
+    ctx.beginPath();
+    ctx.arc(x, y, r * (.07 + i * .012), 0, Math.PI * 2);
+    ctx.fill();
+  });
+  const [x, y] = at(load);
+  ctx.fillStyle = warm;
+  ctx.strokeStyle = '#1a1c20';
+  ctx.lineWidth = Math.max(1, r * .03);
+  ctx.beginPath();
+  ctx.arc(x, y, r * .13, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = ink;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `italic 800 ${r * .3}px system-ui, sans-serif`;
+  ctx.fillText(`${Math.hypot(load.aside, load.ahead).toFixed(2)} G`, 0, r * 1.3);
+  ctx.restore();
+}
+
 function paintReplayMeter(ctx, { slip, kmh }, inset = 0) {
   const { width, height } = ctx.canvas, r = Math.min(width, height) * .2;
   const from = Math.PI * .62, sweep = Math.PI * 1.42, most = 100, red = 60;
@@ -13182,7 +13293,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       // Without the car around it: on a screen this small the cabin would hide most of the way ahead.
       drawDriveReplay(target, bodyPaint ? { ...course, paint: bodyPaint } : course, time, 'road', {
         floor: backdrop?.ground ?? floor, backdrop, car, smoke: smoke ?? roomSmoke, carScale: scale, lights: carLights.checked,
-        look: { yaw: 0, pitch: 0 }, meter: false,
+        look: { yaw: 0, pitch: 0 }, meter: false, loadMeter: true,
       });
       return true;
     },

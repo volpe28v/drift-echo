@@ -659,6 +659,9 @@ function addReplayFollow(points) {
   return points.map((point, i) => ({ ...point, follow: follow[i] * replayRadians }));
 }
 
+// How many times a second the body swings on its springs, and how soon it settles: 1 would not swing at all.
+const replayChassisBeat = 1.9, replayChassisDamping = .26;
+
 function addReplayChassis(points) {
   const course = { points };
   const window = .15;
@@ -669,15 +672,35 @@ function addReplayChassis(points) {
     const cos = Math.cos(point.heading), sin = Math.sin(point.heading);
     return [az * cos - ax * sin, ax * cos + az * sin];
   });
-  // The body leans away from the acceleration measured along the path, and the suspension softens sudden changes.
-  const lean = (axis, limit) => fitAngularSeries(points,
-    loads.map(load => ({ angle: limit * Math.tanh(load[axis] / 9) })), { key: 'angle', stiffnessTime: .08 });
-  const roll = lean(0, 5), pitch = lean(1, 2.2);
+  // The body leans away from the acceleration measured along the path, far enough for the weight to be seen going
+  // from one side to the other. It rides on springs: thrown over, it swings past where it comes to rest and settles
+  // back, so a quick change of direction rocks the car as its weight follows.
+  const lean = (axis, limit) => {
+    const wanted = fitAngularSeries(points,
+      loads.map(load => ({ angle: limit * Math.tanh(load[axis] / 9) })), { key: 'angle', stiffnessTime: .05 });
+    const pull = (2 * Math.PI * replayChassisBeat) ** 2, hold = 2 * replayChassisDamping * 2 * Math.PI * replayChassisBeat;
+    let angle = wanted[0] ?? 0, speed = 0;
+    return wanted.map((target, i) => {
+      const elapsed = i ? points[i].t - points[i - 1].t : 0;
+      // After a silence the car is found again at rest on its springs.
+      if (elapsed > replayGap || points[i].stopped) { angle = target; speed = 0; return angle; }
+      const steps = Math.max(1, Math.ceil(elapsed * 240)), step = elapsed / steps, from = i ? wanted[i - 1] : target;
+      for (let k = 1; k <= steps; k++) {
+        speed += (pull * (from + (target - from) * k / steps - angle) - hold * speed) * step;
+        angle += speed * step;
+      }
+      return angle;
+    });
+  };
+  const roll = lean(0, 9), pitch = lean(1, 5);
+  // The push itself, to the side and ahead, evened out a little: what a meter of it shows.
+  const push = axis => fitAngularSeries(points, loads.map(load => ({ angle: load[axis] })), { key: 'angle', stiffnessTime: .06 });
+  const aside = push(0), ahead = push(1);
   let distance = 0;
   return points.map((point, i) => {
     const from = points[i - 1];
     if (from && point.t - from.t <= replayGap) distance += Math.hypot(point.x - from.x, point.z - from.z);
-    return { ...point, distance, roll: roll[i] * replayRadians, pitch: pitch[i] * replayRadians };
+    return { ...point, distance, roll: roll[i] * replayRadians, pitch: pitch[i] * replayRadians, aside: aside[i], ahead: ahead[i] };
   });
 }
 
@@ -983,7 +1006,18 @@ function replayPoseAt(course, time) {
     distance: from.distance + (to.distance - from.distance) * weight,
     roll: from.roll + (to.roll - from.roll) * weight,
     pitch: from.pitch + (to.pitch - from.pitch) * weight,
+    aside: (from.aside ?? 0) + ((to.aside ?? 0) - (from.aside ?? 0)) * weight,
+    ahead: (from.ahead ?? 0) + ((to.ahead ?? 0) - (from.ahead ?? 0)) * weight,
     heading: mixReplayAngle(from.heading, to.heading, weight), stopped: from.stopped && to.stopped, gap: false };
+}
+
+// How hard the car is pushed at a moment, in g as the model itself is: `aside` toward its right, `ahead` toward its
+// nose. A model that slides on hard tyres is pushed far less than a car of full size, a tenth of a g or two.
+function replayLoadAt(course, time) {
+  const pose = replayPoseAt(course, time);
+  if (pose.gap) return { aside: 0, ahead: 0 };
+  const g = (course.lengthMm ?? 155) / 1000 / 9.81 / (course.carScale || 1);
+  return { aside: (pose.aside ?? 0) * g, ahead: (pose.ahead ?? 0) * g };
 }
 
 // Scale speed for a 1:28 RC car. Convert millimetres per second to km/h.

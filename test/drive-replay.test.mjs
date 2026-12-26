@@ -585,11 +585,24 @@ test('the body leans out of either bend and settles on a straight', () => {
     }), null, car, 250, 220, 3);
     const roll = side * replayPoseAt(bend, 1.5).roll * 180 / Math.PI;
     // A positive roll raises the right side, which is the inside of a right-hand bend.
-    assert.ok(roll > 2 && roll <= 5, `roll ${roll}`);
+    assert.ok(roll > 3 && roll <= 9, `roll ${roll}`);
   }
   const straight = createReplayCourse(sampleDrive(t => ({ x: 20 + 60 * t, y: 100, dx: 60, dy: 0, drift: 0 })), null, car, 250, 220, 3);
   const { roll, pitch } = replayPoseAt(straight, 1.5);
   assert.ok(Math.max(Math.abs(roll), Math.abs(pitch)) * 180 / Math.PI < 1);
+});
+
+test('thrown into a bend, the body swings past where it settles', () => {
+  // Straight for a second and a half, then at once round a circle of the same pace.
+  const turnIn = createReplayCourse(sampleDrive(t => {
+    if (t < 1.5) return { x: 168, y: 100 + 96 * (t - 1.5), dx: 0, dy: 96, drift: 0 };
+    return { ...circle(t - 1.5), drift: 0 };
+  }, 180), null, car, 250, 220, 6);
+  const rolls = [];
+  for (let t = 1.5; t <= 4.5; t += 1 / 60) rolls.push(Math.abs(replayPoseAt(turnIn, t).roll) * 180 / Math.PI);
+  const settled = rolls.slice(-45).reduce((sum, roll) => sum + roll, 0) / 45, most = Math.max(...rolls.slice(0, 60));
+  assert.ok(settled > 3, `settled ${settled}`);
+  assert.ok(most > settled * 1.12, `swings to ${most} and settles at ${settled}`);
 });
 
 test('the driver leans into either bend while the body rolls out and the outside views barely tilt', () => {
