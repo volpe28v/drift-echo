@@ -1,3 +1,6 @@
+// How much of the picture before stays under each picture while the drive runs: 0 for none. A trial.
+const replayTrailAlways = .1;
+
 function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, orbitButton, watchButton, spots, broadcastSpot, sofaSpot, walkSpot, trackCar,
   orbitHelp, seats, driverSeat, roadSeat, wheelSeat, rearSeat, tandemSeat,
   original, corrected, rotationComparison, play, seek, timeLabel, carSize, carSizeValue, carType, realColor, realColorStatus, carLights, backdropChoice,
@@ -16,7 +19,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   const seatButtons = { onboard: driverSeat, road: roadSeat, wheel: wheelSeat, rear: rearSeat, tandem: tandemSeat };
   const headingModes = { before: original, points: corrected };
   let stage = { full: false, turned: false };
-  let moments, ghost, ghostFresh = false;
+  let moments, ghost, ghostFresh = false, ghostAt = 0;
   let loadCourse, course, context, frame, renderedAt, playLabel, background, floor, backdrop, car, smokeSettings, smoke, roomSmokeSettings, roomSmoke;
   let sizeChosen = false;
   let readLivery, livery, photoSheet, photosAsked;
@@ -466,7 +469,11 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     const inside = draw(context, visibleCourse, trackTime);
     // Slowed through a flick, each picture stays a little under the next, so that the car trails an afterimage.
     // The hold slows less than the flick and trails as much.
-    const trail = Math.min(1, (1 - slowed) / replaySlowDepth * 1.3);
+    // And while the drive runs at all, a little of each picture stays: the edges of what moves are softened by it.
+    // A picture from another moment, as after a seek, is not one to leave under this one.
+    const trail = Math.max(isPlaying() ? replayTrailAlways / .75 : 0, Math.min(1, (1 - slowed) / replaySlowDepth * 1.3));
+    if (Math.abs(trackTime - ghostAt) > .25) ghostFresh = false;
+    ghostAt = trackTime;
     if (trail > .02 && typeof context.drawImage === 'function' && typeof document !== 'undefined') {
       const { width, height } = context.canvas;
       if (!ghost || ghost.width !== width || ghost.height !== height) {
