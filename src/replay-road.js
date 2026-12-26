@@ -654,6 +654,8 @@ function createReplayRoad(course) {
     ground: { paint: () => true },
     // The lamps of the cars are part of the light here.
     ownBeams: true,
+    // A dark sky over the lights of the town, and the lamps of the road that run along the body.
+    air: { sky: [.010, .016, .042], horizon: [.30, .20, .24], ground: [.028, .026, .034], lamps: [2.3, 1.55, .85], every: 3.4, high: 1.9, sun: .12 },
     // Under a lamp the car is lit warm, before a stand white, and between them it falls into the dark.
     lightAt: (x, z) => lightOn(x, .2, z).map((value, k) => Math.min(1.2, [.5, .52, .6][k] + value * [.72, .7, .66][k])),
     paintGround: (ctx, camera, focal, near, eye, moment) => scene.paint(ctx, camera, focal, eye, moment, flashesAt(moment ?? {})),

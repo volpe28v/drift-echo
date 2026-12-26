@@ -180,7 +180,7 @@ function aimedReplayCamera(pose, eyeX, eyeHeight, eyeZ, yaw, pitch, tilt, focal)
 // `chased` adds the second car that follows the first. Otherwise it stands where it is `parked`.
 // `flown` leaves the garage's drone out of the picture, because the view is the drone's.
 function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, car = null, smoke = null, look = null, backdrop = null,
-  shift = null, exposures = [0], lights = false, chased = false, parked = null, flown = false, meter = false, plain = false,
+  shift = null, exposures = [0], lights = false, chased = false, parked = null, flown = false, meter = false, plain = false, dimmed = null, air = null,
   loadMeter = Boolean(meter) } = {}) {
   const { width, height } = ctx.canvas;
   const near = .12, reach = 34;
@@ -309,6 +309,7 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
       focal, near, reach, heading: chaser.heading, paint: replayChaserPaint, steer: chaser.still ? 0 : replaySteerAt(course, chaser.at),
       distance: (chaser.distance ?? 0) / carScale, open: Boolean(rider) && (!riderMount || riderMount === 'cockpit'), hidden: riderMount === 'road' || riderMount === 'rear', roll: (chaser.roll ?? 0) * (riderMount === 'cockpit' ? replaySeatRoll : 1), pitch: chaser.pitch ?? 0,
       smoke: [], light: garage ? garage.lightAt(chaser.x, chaser.z) : [1, 1, 1], lit: lights && !rider && !chaser.still,
+      place: [chaser.x / carScale, chaser.z / carScale], air: garage?.air,
     });
   }
   // Each car is laid over the picture whole, so the farther one goes first. The car the view rides in is always nearest.
@@ -331,7 +332,8 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
     focal, near, reach, heading: pose.heading, paint: course.paint[4], steer: replaySteerAt(course, time),
     distance: (pose.distance ?? 0) / carScale, open: view === 'onboard' || view === 'cockpit', hidden, roll: (pose.roll ?? 0) * (view === 'cockpit' ? replaySeatRoll : 1), pitch: pose.pitch ?? 0,
     smoke: smoke ? replaySmokeAt(smoke, time, camera, carScale) : [],
-    light: garage ? garage.lightAt(pose.x, pose.z) : [1, 1, 1], lit: lights, plain,
+    light: garage ? garage.lightAt(pose.x, pose.z) : [1, 1, 1], lit: lights, plain, dimmed,
+    place: [pose.x / carScale, pose.z / carScale], air: air ?? garage?.air,
   })) {
     if (chaser && !chaserBeyond) paintChaser();
     // Whatever of the place stands nearer than a car is laid over it again. From inside a car nothing is.

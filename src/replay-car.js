@@ -37,7 +37,7 @@ const replayCarVertexShader = `
   varying vec3 facing;
   varying float kind;
   varying vec3 panel;
-  varying float upward;
+  varying vec3 outward;
   vec3 place(vec3 p) {
     p.z *= mirror;
     p = vec3(spin.x * p.x + spin.y * p.y, spin.x * p.y - spin.y * p.x, p.z);
@@ -49,7 +49,7 @@ const replayCarVertexShader = `
     facing = lean * place(normal);
     kind = material;
     panel = position / positionScale;
-    upward = normal.y;
+    outward = normal;
     vec3 camera = origin + axes * at;
     gl_Position = vec4(camera.xy * projection.xy, projection.z * camera.z + projection.w, camera.z);
   }
@@ -65,13 +65,26 @@ const replayCarFragmentShader = `
   uniform float liveried;
   uniform vec3 liveryReach;
   uniform vec2 liverySplit;
+  uniform sampler2D details;
+  uniform float detailed;
   uniform vec3 light;
   uniform float lit;
+  uniform vec2 dimmed;
+  uniform float glitter;
+  uniform vec3 headlamp;
+  uniform vec3 taillamp;
+  uniform vec2 turn;
+  uniform vec2 spot;
+  uniform vec3 airSky;
+  uniform vec3 airHorizon;
+  uniform vec3 airGround;
+  uniform vec3 airLamps;
+  uniform vec3 airRows;
   varying vec3 at;
   varying vec3 facing;
   varying float kind;
   varying vec3 panel;
-  varying float upward;
+  varying vec3 outward;
   vec3 liveryColor() {
     float along = panel.x / liveryReach.x + .5;
     vec2 edge = vec2(.5, liverySplit.y - .5);
@@ -79,50 +92,128 @@ const replayCarFragmentShader = `
     float beside = clamp(liverySplit.x + (1. - panel.y / liveryReach.z) * (liverySplit.y - liverySplit.x), liverySplit.x + .5, edge.y);
     vec3 top = texture2D(livery, vec2(along, above / liverySplit.y)).rgb;
     vec3 side = texture2D(livery, vec2(along, beside / liverySplit.y)).rgb;
-    return pow(mix(side, top, smoothstep(.45, .8, upward)), vec3(2.2));
+    return pow(mix(side, top, smoothstep(.38, .86, normalize(outward).y)), vec3(2.2));
   }
-  vec3 surroundings(vec3 ray) {
-    vec3 sky = mix(vec3(.62, .68, .74), vec3(.20, .30, .42), smoothstep(.0, .9, ray.y));
-    vec3 ground = vec3(.17, .15, .13);
-    return mix(ground, sky, smoothstep(-.12, .10, ray.y)) + vec3(.55) * smoothstep(.80, .95, dot(ray, sun));
+  // The drawing on the panels, taken from above, from the side or from an end, whichever the panel faces.
+  vec3 detail() {
+    const float scale = ${(1 / liveryReach.along).toFixed(5)};
+    vec3 n = abs(normalize(outward));
+    vec2 along = vec2(panel.x * scale + .5, 0.);
+    float down = (${liveryReach.up.toFixed(3)} - panel.y) * scale;
+    vec3 top = texture2D(details, along + vec2(0., min(abs(panel.z) * scale, .247))).rgb;
+    vec3 side = texture2D(details, along + vec2(0., ${(replayDetailSheet.side / replayDetailSheet.size).toFixed(5)} + down)).rgb;
+    vec3 end = texture2D(details, vec2((outward.x > 0. ? .25 : .75) + panel.z * scale * .96, ${(replayDetailSheet.ends / replayDetailSheet.size).toFixed(5)} + down)).rgb;
+    return mix(mix(side, top, smoothstep(.55, .68, n.y)), end, smoothstep(.62, .74, n.x));
+  }
+  // How much of a lamp a ray meets.
+  float lamps(vec3 ray, float blur) {
+    float up = ray.y;
+    if (up <= .08) return 0.;
+    vec2 way = vec2(turn.x * ray.x - turn.y * ray.z, turn.y * ray.x + turn.x * ray.z);
+    vec2 cell = abs(fract((spot + way * airRows.y / up) / airRows.x) - .5) * airRows.x;
+    float soft = .10 + blur * 2. + .10 / up;
+    return (1. - smoothstep(.16, .16 + soft, cell.y)) * (1. - smoothstep(.62, .62 + soft, cell.x)) * smoothstep(.08, .4, up);
+  }
+  // What a panel mirrors: the sky down to the horizon, the ground under it, the sun, and the lamps hung over the course.
+  // The lamps stay where they are in the course, so their light runs along the body as the car goes by and turns.
+  vec3 surroundings(vec3 ray, float blur) {
+    float up = ray.y;
+    vec3 sky = mix(airHorizon, airSky, smoothstep(.0, .55, up));
+    vec3 seen = mix(airGround * (1. - .5 * smoothstep(-.5, 0., up)), sky, smoothstep(-.03 - blur, .03 + blur, up));
+    seen += vec3(1., .94, .82) * airRows.z * (.5 * smoothstep(.86, 1., dot(ray, sun)) + 5. * smoothstep(.985 - blur * .1, .998, dot(ray, sun)));
+    return seen + airLamps * lamps(ray, blur);
   }
   void main() {
     if (at.y > ceiling) discard;
     vec3 view = normalize(eye - at);
     vec3 n = normalize(facing);
     if (dot(n, view) < 0.) n = -n;
-    vec3 base = paint;
-    float gloss = 70., shine = .55, mirrorAmount = .05, glow = 0.;
-    if (kind > 6.5) { base = vec3(.50, .51, .53); gloss = 40.; shine = .7; mirrorAmount = .22; }
-    else if (kind > 5.5) { base = vec3(.012); gloss = 10.; shine = .06; mirrorAmount = .0; }
-    else if (kind > 4.5) { base = vec3(.50, .012, .010); mirrorAmount = .06; glow = .75; }
-    else if (kind > 3.5) { base = vec3(.85, .84, .76); mirrorAmount = .10; glow = .42; }
-    else if (kind > 2.5) { base = vec3(.42); shine = .1; mirrorAmount = .0; }
-    else if (kind > 1.5) { base = vec3(.008, .011, .014); gloss = 160.; shine = 1.; mirrorAmount = .13; }
-    else if (kind > .5) { base = vec3(.016, .017, .019); gloss = 28.; shine = .25; mirrorAmount = .025; }
-    float direct = max(0., dot(n, sun));
-    vec3 ambient = mix(vec3(.20, .17, .14), vec3(.50, .54, .60), n.y * .5 + .5);
-    // Darken surfaces close to the ground, where the body blocks the sky.
-    ambient *= mix(.45, 1., smoothstep(.02, .16, at.y));
-    float fresnel = pow(1. - max(0., dot(n, view)), 5.);
-    float reflection = mirrorAmount + (mirrorAmount > 0. ? .38 * fresnel : 0.);
-    float highlight = shine * pow(max(0., dot(n, normalize(sun + view))), gloss) * step(.0001, direct);
-    vec3 color = base * (ambient + direct * vec3(1.02, .97, .88) + glow);
-    bool pictured = liveried > .5 && kind < .5;
-    if (pictured) {
-      // The picture already holds the light of the real course, so shade it only a little.
-      color = liveryColor() * (1.1 + .45 * direct);
-      reflection *= .35;
-      highlight *= .25;
+    float straight = max(0., dot(n, view));
+    vec3 base = paint, glow = vec3(0.);
+    // How much a surface mirrors seen straight on and at a grazing angle, and how blurred.
+    float mirror = .085, graze = .66, blur = .02, gloss = 90., shine = .5, open = 1.;
+    bool body = kind < .5, pictured = body && liveried > .5;
+    if (body) {
+      if (pictured) base = liveryColor() * 1.12;
+      // Metal in the paint: brighter where it faces the eye, deeper where the panel turns away.
+      base *= mix(.62, 1.16, straight * straight);
+      base += .05 * base * straight;
+      if (detailed > .5) {
+        vec3 drawn = detail();
+        base *= 1. - drawn.r;
+        base += drawn.b * (.12 + base * .7);
+        open = 1. - drawn.g * .85;
+        mirror *= 1. - drawn.r;
+        graze *= 1. - drawn.r;
+      }
     }
-    color += surroundings(reflect(-view, n)) * reflection + highlight;
-    // Roll off bright panels so a white body keeps its shading.
-    if (!pictured) color = color * (1. + color * .12) / (1. + color * .52);
-    color = pow(min(color, vec3(1.)), vec3(1. / 2.2)) * light;
-    // Lenses that are switched on keep their own color in any room. Reversing lamps stay off.
-    if (lit > .5 && kind > 3.5 && kind < 4.5 && panel.x > 0.) color = vec3(1., .98, .92);
-    if (lit > .5 && kind > 4.5 && kind < 5.5) color = mix(vec3(.95, .10, .06), vec3(1., .42, .30), pow(max(0., dot(n, view)), 3.));
-    gl_FragColor = vec4(color, 1.);
+    else if (kind > 6.5) {
+      // The rim is polished at its lip and falls into the dark toward the brake.
+      float lip = smoothstep(.0375, .0425, length(panel.xy));
+      base = mix(vec3(.20, .205, .22), vec3(.56), lip);
+      open = smoothstep(.008, .024, panel.z);
+      gloss = 40.; shine = .8; mirror = .42; graze = .4; blur = .12;
+    }
+    else if (kind > 5.5) {
+      float r = length(panel.xy);
+      base = vec3(.013) + .010 * smoothstep(.0015, .0, abs(r - .0560)) + .008 * step(.0672, r) * step(.4, fract(panel.z * 160.));
+      gloss = 10.; shine = .05; mirror = .0; graze = .05; blur = .3;
+    }
+    else if (kind > 3.5) {
+      // Lamps are glass over a dark housing: a bright ring around each bulb, and nothing but reflections beside it.
+      bool head = kind < 4.5;
+      vec3 lamp = head ? headlamp : taillamp;
+      vec2 off = vec2(abs(panel.z) - lamp.z, panel.y - lamp.y);
+      vec2 bulb = vec2(abs(off.x) - .017, off.y);
+      float r = length(bulb), ring = smoothstep(.0045, .0, abs(r - .0095)), core = 1. - smoothstep(.004, .0085, r);
+      if (head) {
+        base = mix(vec3(.10, .105, .115), vec3(.75), max(ring, core * .55));
+        if (panel.x > 0.) glow = lit > .5 ? vec3(1., .97, .90) * (.55 + 2.2 * core + ring) : vec3(.10) * core;
+      } else {
+        base = vec3(.34, .008, .008) * (.6 + .8 * ring);
+        glow = vec3(1., .05, .035) * (lit > .5 ? .55 + 1.5 * ring + .9 * core : .10 + .10 * ring);
+      }
+      mirror = .09; graze = .7; blur = .0;
+    }
+    else if (kind > 2.5) { base = vec3(.42); shine = .1; mirror = .0; graze = .1; }
+    else if (kind > 1.5) {
+      // Smoked glass, a little lighter low down where the cabin shows.
+      base = vec3(.010, .013, .016) + vec3(.018, .019, .02) * (1. - smoothstep(.17, .26, panel.y));
+      gloss = 220.; shine = 1.; mirror = .10; graze = .85; blur = .0;
+    }
+    else { base = vec3(.018, .019, .021); gloss = 24.; shine = .16; mirror = .02; graze = .28; blur = .16; }
+
+    float direct = max(0., dot(n, sun));
+    // The ground throws its light up under the body, and close to it the body shuts out the sky.
+    vec3 ambient = mix(vec3(.18, .155, .135), vec3(.50, .54, .60), n.y * .5 + .5);
+    float low = mix(.35, 1., smoothstep(.015, .15, at.y));
+    vec3 color = base * (ambient * low * open + direct * vec3(1.05, .98, .88));
+    float highlight = shine * pow(max(0., dot(n, normalize(sun + view))), gloss) * step(.0001, direct) * open;
+    vec3 shade = pow(light, vec3(2.2));
+    color = (color + highlight * airRows.z * .6) * shade;
+    float fresnel = pow(1. - straight, 4.);
+    // A glossy car mirrors the lamps of a dim room nearly as brightly as those of a bright one.
+    vec3 shown = pow(color, vec3(1. / 2.2));
+    color = pow(max(vec3(0.), mix(vec3(dot(shown, vec3(.30, .59, .11))), shown, dimmed.y) * dimmed.x), vec3(2.2));
+    vec3 ray = reflect(-view, n);
+    if (body && glitter > 0.) {
+      // The flakes in the paint throw the light of the lamps back in its own color, and leave the rest deeper.
+      // White and silver have none: with them they would look like chrome.
+      float strongest = max(base.r, max(base.g, base.b)), flakes = glitter * smoothstep(.45, .8, 1. - min(base.r, min(base.g, base.b)) / max(strongest, .001));
+      color *= mix(1., .58 + 2.3 * lamps(ray, .45), flakes);
+      mirror *= 1. + .25 * glitter + .65 * flakes;
+      // The panels are flatter than those of the real car, and a sharp picture of a lamp would show it.
+      blur += .06 * glitter;
+    } else if (glitter > 0.) {
+      // Small windows stay black under the same lamps. What little they mirror is at their rims.
+      mirror *= 1. - glitter * .8;
+    }
+    // Lamps are mirrored as bright as they are, however dark the paint was filmed.
+    color += surroundings(ray, blur) * (mirror + graze * fresnel) * low * open * mix(dimmed.x, 1., body ? glitter : 0.);
+    // Bright panels roll off instead of burning out, so a white body keeps its shape.
+    color = color * (1. + color * .16) / (1. + color * .50);
+    color += glow;
+    gl_FragColor = vec4(pow(min(color, vec3(1.)), vec3(1. / 2.2)), 1.);
   }
 `;
 
@@ -339,14 +430,28 @@ function createReplayCar(model, antialias = true) {
     return { vertices: upload(gl.ARRAY_BUFFER, decode(vertices)), indices: upload(gl.ELEMENT_ARRAY_BUFFER, order),
       count: order.length / 2 };
   }
-  const body = createMesh(model.body), wheel = createMesh(model.wheel);
+  const rounded = roundReplayBody(decode(model.body.vertices), new Uint16Array(decode(model.body.indices).buffer));
+  const body = { vertices: upload(gl.ARRAY_BUFFER, rounded.vertices), indices: upload(gl.ELEMENT_ARRAY_BUFFER, rounded.order), count: rounded.order.length };
+  const wheel = createMesh(model.wheel);
   const ground = upload(gl.ARRAY_BUFFER, new Float32Array([-.75, -.5, .75, -.5, -.75, .5, .75, .5]));
   const beamGround = upload(gl.ARRAY_BUFFER, new Float32Array([-1.5, -2, 4.7, -2, -1.5, 2, 4.7, 2]));
   const square = upload(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]));
   const lamps = replayLamps(decode(model.body.vertices), model.positionScale);
   const smokeVertices = gl.createBuffer();
   const livery = gl.createTexture();
-  let liveried = false;
+  let filmed = null, liveried = false;
+  const liverySplit = [liveryTop.height, liveryTop.height + liverySide.height];
+  const details = gl.createTexture(), drawing = paintReplayCarDetails(model);
+  if (drawing) {
+    gl.bindTexture(gl.TEXTURE_2D, details);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, drawing);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    // Panels are mostly seen at a slant, where the gaps would blur away.
+    const slant = gl.getExtension('EXT_texture_filter_anisotropic');
+    if (slant) gl.texParameterf(gl.TEXTURE_2D, slant.TEXTURE_MAX_ANISOTROPY_EXT, 4);
+    drawing.width = drawing.height = 0;
+  }
   const { front, rear } = model.axles;
   const wheels = [[front, 1], [front, -1], [rear, 1], [rear, -1]];
   gl.enable(gl.DEPTH_TEST);
@@ -441,8 +546,11 @@ function createReplayCar(model, antialias = true) {
 
   return {
     // Pass null to return to the plain paint.
+    // How bright and how vivid the car was filmed, next to its paint here.
+    get filmed() { return liveried ? filmed : null; },
     setLivery(image) {
       liveried = Boolean(image);
+      filmed = image?.filmed ?? null;
       if (!image || gl.isContextLost()) return;
       gl.bindTexture(gl.TEXTURE_2D, livery);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, image.width, image.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, image.pixels);
@@ -470,7 +578,7 @@ function createReplayCar(model, antialias = true) {
       ctx.restore();
     },
     // `plain` leaves the filmed car's picture off the body for this one drawing, and shows the paint alone.
-    paint(ctx, carPoint, { focal, near, reach, heading, paint, steer, distance, open, hidden, roll, pitch, smoke, light, lit, plain = false }) {
+    paint(ctx, carPoint, { focal, near, reach, heading, paint, steer, distance, open, hidden, roll, pitch, smoke, light, lit, plain = false, dimmed = null, place = [0, 0], air = replayOpenAir }) {
       if (gl.isContextLost()) return false;
       if (hidden && !smoke.length) return true;
       const { width, height } = ctx.canvas;
@@ -513,12 +621,25 @@ function createReplayCar(model, antialias = true) {
       gl.uniform3fv(car.at('eye'), eye);
       gl.uniform3fv(car.at('sun'), sun);
       gl.uniform3fv(car.at('light'), light);
+      gl.uniform1f(car.at('glitter'), air.gloss ?? 0);
+      gl.uniform2f(car.at('dimmed'), dimmed?.light ?? 1, dimmed?.vivid ?? 1);
       gl.uniform3fv(car.at('paint'), replayPaintColor(paint));
       gl.uniform1i(car.at('livery'), 0);
       gl.uniform1f(car.at('lit'), lit ? 1 : 0);
       gl.uniform1f(car.at('liveried'), liveried && !plain ? 1 : 0);
       gl.uniform3f(car.at('liveryReach'), liveryReach.along, liveryReach.across, liveryReach.up);
-      gl.uniform2f(car.at('liverySplit'), liveryTop.height, liveryTop.height + liverySide.height);
+      gl.uniform2f(car.at('liverySplit'), ...liverySplit);
+      gl.uniform1i(car.at('details'), 1);
+      gl.uniform1f(car.at('detailed'), drawing ? 1 : 0);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, details);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.uniform3fv(car.at('headlamp'), lamps.head);
+      gl.uniform3fv(car.at('taillamp'), lamps.tail);
+      gl.uniform2f(car.at('turn'), cos, sin);
+      gl.uniform2fv(car.at('spot'), place);
+      for (const [name, value] of [['airSky', air.sky], ['airHorizon', air.horizon], ['airGround', air.ground], ['airLamps', air.lamps],
+        ['airRows', [air.every, air.high, air.sun]]]) gl.uniform3fv(car.at(name), value);
       gl.uniform1f(car.at('ceiling'), open ? model.beltline ?? replayCarBeltline : 2);
       gl.uniformMatrix3fv(car.at('lean'), false, replayLeanMatrix(roll, pitch));
       drawMesh(body, [0, 0, 0], 1, 0, 0);

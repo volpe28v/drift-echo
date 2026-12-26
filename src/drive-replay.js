@@ -1232,6 +1232,9 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
             meter: true,
             // Laid over the footage, the car must not look like the car under it: its own color, without the filmed picture.
             plain: Boolean(options.compare || options.plain),
+            dimmed: solid || options.compare || options.plain ? null : replayShiftDimmed(car?.filmed, shift.lift),
+            // Between the footage the car keeps the gloss it has there, under the lamps of a room.
+            air: filmed && !options.compare ? replayFilmedAir : null,
             backdrop: filmed ?? (placed || solid ? backdrop : null),
           });
       }

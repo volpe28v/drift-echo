@@ -1,5 +1,5 @@
-// Paints the 3D car with colors read from the source video. The top of the body takes the picture
-// itself, while the sides, nose, and tail take a soft blend because they are small and blurred there.
+// Paints the 3D car with colors read from the source video. The top of the body takes the picture itself. The sides,
+// nose, and tail are small and mixed with the floor there, so they go on from the paint at the edges of the top.
 const liveryTile = 256;
 const liveryGrid = 64;
 const liveryTop = { width: 256, height: 128 };
@@ -145,10 +145,18 @@ function chooseLiveryMoments(samples, course, camera, width, height, limit = 24)
   return chosen.sort((a, b) => a.t - b.t);
 }
 
+// The shadow of a car keeps the color of the floor and only dims it.
+function isLiveryShadow(pixels, k, floor, b) {
+  const was = floor[b] + floor[b + 1] + floor[b + 2], is = pixels[k] + pixels[k + 1] + pixels[k + 2];
+  if (was < 60 || is > was * .92 || is < was * .12) return false;
+  const share = is / was;
+  return [0, 1, 2].every(channel => Math.abs(pixels[k + channel] - floor[b + channel] * share) < 9 + was * .012);
+}
+
 // Separate the car from the empty course and keep the piece in the middle of the crop.
 function outlineLiveryCar(pixels, crop, background) {
   const size = liveryGrid, cell = liveryTile / size;
-  let cells = new Uint8Array(size * size);
+  let cells = new Uint8Array(size * size), bright = new Uint8Array(size * size);
   const distinct = new Uint8Array(liveryTile * liveryTile);
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
@@ -157,17 +165,19 @@ function outlineLiveryCar(pixels, crop, background) {
       if (bx < 0 || by < 0 || bx >= background.W || by >= background.H) continue;
       const b = by * background.W + bx;
       const threshold = Math.max(38, 30 + (background.noise?.[b] || 0) * 3);
-      let different = 0;
+      let different = 0, shaded = 0;
       for (let j = 0; j < cell; j++) {
         for (let i = 0; i < cell; i++) {
           const k = ((y * cell + j) * liveryTile + x * cell + i) * 4;
           const red = pixels[k] - background.p[b * 4], green = pixels[k + 1] - background.p[b * 4 + 1], blue = pixels[k + 2] - background.p[b * 4 + 2];
           if (red * red + green * green + blue * blue <= threshold * threshold) continue;
+          if (isLiveryShadow(pixels, k, background.p, b * 4)) shaded++;
           different++;
           distinct[k / 4] = 1;
         }
       }
       cells[y * size + x] = different * 2 > cell * cell ? 1 : 0;
+      bright[y * size + x] = (different - shaded) * 2 > cell * cell ? 1 : 0;
     }
   }
   const reshape = (source, grow) => {
@@ -196,11 +206,43 @@ function outlineLiveryCar(pixels, crop, background) {
       if (cells[near] && !piece[near]) { piece[near] = 1; stack.push(near); }
     }
   }
-  return { outline: reshape(piece, true), distinct };
+  bright = reshape(reshape(bright, false), true).map((lit, i) => lit & piece[i]);
+  return { outline: reshape(piece, true), bare: wrapLiveryCells(bright, size), distinct };
 }
 
-// Prefer crisp pictures without lamps glaring on the body.
-function rateLiveryPicture(pixels, outline) {
+// Fill in everything between the given cells, as if a band were drawn tight around them. The dark windows and black
+// panels of a car look like its shadow, but they lie between its painted ones, while the shadow lies beside them.
+function wrapLiveryCells(cells, size) {
+  const rows = [];
+  for (let y = 0; y < size; y++) {
+    const row = cells.subarray(y * size, (y + 1) * size), left = row.indexOf(1);
+    if (left >= 0) rows.push([left, y], [row.lastIndexOf(1), y]);
+  }
+  if (rows.length < 6) return null;
+  const turns = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+  const chain = points => points.reduce((kept, point) => {
+    while (kept.length > 1 && turns(kept.at(-2), kept.at(-1), point) <= 0) kept.pop();
+    kept.push(point);
+    return kept;
+  }, []);
+  rows.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const band = [...chain(rows).slice(0, -1), ...chain(rows.toReversed()).slice(0, -1)];
+  const result = new Uint8Array(cells.length);
+  for (let i = 0; i < result.length; i++) {
+    const point = [i % size, Math.floor(i / size)];
+    result[i] = band.every((a, k) => turns(a, band[(k + 1) % band.length], point) >= 0) ? 1 : 0;
+  }
+  return result;
+}
+
+// Prefer crisp pictures without lamps glaring on the body. A white car is as bright as a glare in every picture, so
+// `usual` tells how much of the car is that bright in most of them.
+function rateLiveryPicture(pixels, outline, usual = 0) {
+  const { crisp, blown } = measureLiveryPicture(pixels, outline);
+  return crisp * Math.max(.05, 1 - Math.max(0, blown - usual) * 5) ** 2;
+}
+
+function measureLiveryPicture(pixels, outline) {
   const step = liveryTile / liveryGrid;
   let sum = 0, count = 0, blown = 0;
   for (let y = 2; y < liveryTile - 2; y++) {
@@ -213,7 +255,7 @@ function rateLiveryPicture(pixels, outline) {
       count++;
     }
   }
-  return count ? sum / count * Math.max(.05, 1 - blown / count * 5) ** 2 : 0;
+  return count ? { crisp: sum / count, blown: blown / count } : { crisp: 0, blown: 0 };
 }
 
 // Slide, turn, and resize the 3D car until its outline covers the car in the picture.
@@ -353,13 +395,17 @@ function fillLiveryGaps(colors, weights, width, height) {
 
 // Real cars carry their windows farther forward or back than the model. Find the dark bands along
 // the roof and return the matching places as [along on the model, along in the picture].
-function alignLiveryWindows(colors, mesh) {
-  const { width, height } = liveryTop;
+function alignLiveryWindows(colors, mesh, main = [128, 128, 128]) {
+  const { width, height } = liveryTop, colorful = isLiveryColorful(main);
   const light = Array.from({ length: width }, (_, x) => {
     let sum = 0, count = 0;
     for (let y = Math.round(height * .36); y < height * .64; y++, count++) {
       const k = (y * width + x) * 3;
-      sum += .3 * colors[k] + .59 * colors[k + 1] + .11 * colors[k + 2];
+      const light = .3 * colors[k] + .59 * colors[k + 1] + .11 * colors[k + 2];
+      // Glass that mirrors a lamp is not dark, but it is gray beside colorful paint.
+      // Gray that outshines the paint is white paint, not glass.
+      sum += !colorful ? light : light > liveryLight(main) * 1.4 + 15 ? liveryLight(main) * .5 + 90 :
+        light * .5 + 90 * Math.max(0, 1 - liveryHueApart(colors.subarray(k, k + 3), main) * 6);
     }
     return sum / count;
   });
@@ -389,6 +435,8 @@ function alignLiveryWindows(colors, mesh) {
     return best?.map(x => (x / width - .5) * liveryReach.along);
   };
   const behind = find(rear), ahead = find(front);
+  // From above, a hatchback shows its roof to the very end, and no window behind it. Its roof is the roof of the model.
+  if (!behind && ahead) return [[rear[1], -.45], [front[0], ahead[0]], [front[1], ahead[1]]];
   if (behind && ahead && behind[1] + .08 > ahead[0]) return [[front[0], ahead[0]], [front[1], ahead[1]]];
   return [...(behind ? [[rear[0], behind[0]], [rear[1], behind[1]]] : []), ...(ahead ? [[front[0], ahead[0]], [front[1], ahead[1]]] : [])];
 }
@@ -400,124 +448,455 @@ function liveryPictureAlong(along, matches) {
   return from + (to - from) * (along - fromModel) / (toModel - fromModel);
 }
 
-// A low camera hardly sees the top, and details land in the wrong place. Keep broad patches
-// of color and repeat them on both halves, as most paint schemes do.
-function softenLiveryTop(colors) {
-  const { width, height } = liveryTop, reach = 7;
-  const mirrored = colors.slice();
-  for (let i = 0; i < colors.length; i++) {
-    const y = Math.floor(i / 3 / width);
-    mirrored[i] = (colors[i] + colors[i + (height - 1 - 2 * y) * width * 3]) / 2;
-  }
-  const blur = (source, size, step, count, jump) => {
-    const result = new Float32Array(source.length);
-    for (let line = 0; line < count; line++) {
-      for (let at = 0; at < size; at++) {
-        for (let channel = 0; channel < 3; channel++) {
-          let sum = 0, weights = 0;
-          for (let offset = -reach; offset <= reach; offset++) {
-            const near = Math.max(0, Math.min(size - 1, at + offset)), weight = reach + 1 - Math.abs(offset);
-            sum += source[(line * jump + near * step) * 3 + channel] * weight;
-            weights += weight;
-          }
-          result[(line * jump + at * step) * 3 + channel] = sum / weights;
-        }
-      }
+// The paint a car is known by: of the few colors it is made of, the one that covers most, colorful before gray and
+// anything before black.
+function mainLiveryColor(colors, known) {
+  const cells = [];
+  for (let i = 0; i < known.length; i++) if (known[i]) cells.push([colors[i * 3], colors[i * 3 + 1], colors[i * 3 + 2]]);
+  if (!cells.length) return [128, 128, 128];
+  cells.sort((a, b) => liveryLight(a) - liveryLight(b));
+  let centers = [.1, .35, .6, .85].map(share => cells[Math.floor(share * (cells.length - 1))]), groups;
+  for (let round = 0; round < 8; round++) {
+    groups = centers.map(() => [0, 0, 0, 0]);
+    for (const cell of cells) {
+      const away = centers.map(center => Math.hypot(...center.map((value, k) => value - cell[k])));
+      const group = groups[away.indexOf(Math.min(...away))];
+      cell.forEach((value, k) => { group[k] += value; });
+      group[3]++;
     }
-    return result;
-  };
-  colors.set(blur(blur(mirrored, width, 1, height, width), height, width, width, 1));
+    centers = groups.map((group, i) => group[3] ? group.slice(0, 3).map(value => value / group[3]) : centers[i]);
+  }
+  const worth = centers.map((center, i) => {
+    const most = Math.max(...center);
+    return groups[i][3] * (1 + 2 * (most - Math.min(...center)) / (most + 20)) * (liveryLight(center) < 42 ? .3 : 1);
+  });
+  // Paint in the light and the same paint in the shade are one color. Take the middle of them.
+  const chosen = centers[worth.indexOf(Math.max(...worth))], sum = [0, 0, 0, 0];
+  centers.forEach((center, i) => {
+    if (center !== chosen && (liveryLight(center) < 42 || liveryHueApart(center, chosen) > .07)) return;
+    for (let k = 0; k < 3; k++) sum[k] += center[k] * groups[i][3];
+    sum[3] += groups[i][3];
+  });
+  return sum[3] ? sum.slice(0, 3).map(value => value / sum[3]) : chosen;
 }
 
-// Returns an image with the view from above on top and the softened side below it.
-function bakeReplayLivery(mesh, frames, camera) {
-  const surfaces = measureLiverySurfaces(mesh);
-  const ranked = dropReversedLiveryFrames(frames, surfaces, camera).sort((a, b) => b.score - a.score);
-  if (!ranked.length) return null;
-  const gather = (map, pointAt, importance) => {
-    const colors = new Float32Array(map.width * map.height * 3), weights = new Float32Array(map.width * map.height);
-    for (let y = 0; y < map.height; y++) {
-      for (let x = 0; x < map.width; x++) {
-        const i = y * map.width + x;
-        for (const { point, normal } of pointAt(x, y)) {
-          for (const [rank, frame] of ranked.entries()) {
-            const found = sampleLiveryFrame(frame, camera, point, normal);
-            if (!found) continue;
-            const weight = found.weight * importance(frame, rank, found.color);
-            weights[i] += weight;
-            for (let channel = 0; channel < 3; channel++) colors[i * 3 + channel] += found.color[channel] * weight;
-          }
-        }
-        if (weights[i]) for (let channel = 0; channel < 3; channel++) colors[i * 3 + channel] /= weights[i];
+// How far two colors are apart when their brightness is left aside.
+function liveryHueApart(a, b) {
+  const one = a[0] + a[1] + a[2] + 1, other = b[0] + b[1] + b[2] + 1;
+  return Math.hypot(a[0] / one - b[0] / other, a[1] / one - b[1] / other, a[2] / one - b[2] / other);
+}
+
+function isLiveryColorful(color) {
+  return Math.max(...color) - Math.min(...color) > Math.max(...color) * .35;
+}
+
+// The color most of the pictures speak for: neither the brightest, which are glare, nor the darkest, which are shade.
+function settleLiveryColor(said) {
+  for (const one of said) one.light = liveryLight(one.color);
+  said.sort((a, b) => a.light - b.light);
+  const all = said.reduce((sum, { weight }) => sum + weight, 0), sum = [0, 0, 0];
+  let passed = 0, counted = 0;
+  for (const { color, weight } of said) {
+    const part = Math.max(0, Math.min(passed + weight, all * .65) - Math.max(passed, all * .25));
+    for (let c = 0; c < 3; c++) sum[c] += color[c] * part;
+    counted += part;
+    passed += weight;
+  }
+  return sum.map(value => value / counted);
+}
+
+// What all the pictures of a car agree on. Glare and shade move over the body as the car turns, and paint stays, so
+// every picture has a say about every place, and so does the same place on the other side of the car.
+function agreeLiveryLayers(layers) {
+  const { width, height } = liveryTop, count = width * height;
+  const reach = Math.max(...layers.map(({ weights }) => weights.reduce((most, weight) => Math.max(most, weight), 0))) || 1;
+  // A picture blurred by speed, distance or a slanted view has soft edges once it is laid flat.
+  const crisp = layers.map(({ colors, weights }) => {
+    let sum = 0, seen = 0;
+    for (let y = 12; y < height - 12; y += 2) for (let x = 12; x < width - 12; x++) {
+      const at = y * width + x;
+      if (!weights[at] || !weights[at + 2] || !weights[at + 2 * width]) continue;
+      for (const next of [at + 2, at + 2 * width]) sum += Math.min(60, Math.abs(colors[at * 3 + 1] - colors[next * 3 + 1])) ** 2;
+      seen++;
+    }
+    return Math.sqrt(sum / (seen || 1));
+  });
+  const crispest = Math.max(...crisp) || 1;
+  const views = layers.map(({ colors, weights, heading, score }, k) => {
+    // Pictures looking at the car from much the same side show the same glare, and share one voice.
+    const alike = layers.reduce((sum, other) => sum + Math.max(0, 1 - Math.abs(Math.atan2(Math.sin(other.heading - heading), Math.cos(other.heading - heading))) / .6), 0);
+    const lights = [];
+    for (let i = 0; i < count; i += 7) if (weights[i]) lights.push(liveryLight(colors.subarray(i * 3, i * 3 + 3)));
+    lights.sort((a, b) => a - b);
+    return { colors, weights, voice: score / alike * (crisp[k] / crispest) ** 2, crisp: crisp[k] / crispest, usual: lights[lights.length >> 1] || 1, shift: [0, 0, 1] };
+  });
+  const usual = views.map(view => view.usual).sort((a, b) => a - b)[views.length >> 1];
+  for (const view of views) view.gain = (usual / view.usual) ** .7;
+  const middleX = (width - 1) / 2, middleY = (height - 1) / 2;
+  const place = ([dx, dy, scale], x, y) => {
+    const u = Math.round((x - middleX) * scale + middleX + dx), v = Math.round(y + dy);
+    return u >= 0 && v >= 0 && u < width && v < height ? v * width + u : -1;
+  };
+  const agree = (step, sharp, drawn = null) => {
+    const colors = new Float32Array(count * 3), weights = new Float32Array(count), half = height >> 1;
+    for (let y = 0; y < half; y += step) for (let x = 0; x < width; x += step) {
+      const said = [];
+      for (const view of views) for (const row of [y, height - 1 - y]) {
+        const at = place(view.shift, x, row), weight = at < 0 ? 0 : view.weights[at] / reach;
+        if (weight < .02) continue;
+        const color = [0, 1, 2].map(c => Math.min(255, view.colors[at * 3 + c] * view.gain));
+        said.push({ color, weight: weight ** sharp * view.voice, crisp: view.crisp ** 8 });
+      }
+      if (!said.length) continue;
+      const color = settleLiveryColor(said), all = said.reduce((sum, { weight }) => sum + weight, 0);
+      if (drawn) for (const one of said) one.weight *= one.crisp;
+      const line = drawn && settleLiveryColor(said);
+      for (const row of [y, height - 1 - y]) for (let j = 0; j < step; j++) for (let k = 0; k < step; k++) {
+        const at = (row === y ? y + j : row - j) * width + x + k;
+        weights[at] = all;
+        for (let c = 0; c < 3; c++) colors[at * 3 + c] = color[c];
+        if (drawn) drawn.set(line, at * 3);
       }
     }
     return { colors, weights };
   };
-
-  // Blending many frames smears stripes and numbers. Show the best one and only patch what it misses.
-  const top = gather(liveryTop, (x, y) => {
-    const point = liveryTopPoint(surfaces, x, y);
-    return point ? [{ point, normal: liveryUp }] : [];
-  }, (frame, rank) => .02 ** Math.min(rank, 3) * frame.score);
-  if (top.weights.filter(Boolean).length < top.weights.length * .3) return null;
-  fillLiveryGaps(top.colors, top.weights, liveryTop.width, liveryTop.height);
-  const { pose } = ranked[0];
-  const overhead = camera.eye[2] / Math.hypot(camera.eye[0] - pose.x, camera.eye[1] - pose.y, camera.eye[2]);
-  if (overhead < .6) softenLiveryTop(top.colors);
-
-  const coarse = { width: 12, height: 4 };
-  const side = gather(coarse, (x, y) => {
-    const points = [];
-    for (let j = 0; j < 4; j++) {
-      for (let i = 0; i < 6; i++) {
-        const sx = Math.floor((x + (i + .5) / 6) / coarse.width * liverySide.width), sy = Math.floor((y + (j + .5) / 4) / coarse.height * liverySide.height);
-        const out = surfaces.out[sy * liverySide.width + sx];
-        if (!(out < Infinity)) continue;
-        for (const across of [-1, 1]) {
-          points.push({ point: [((sx + .5) / liverySide.width - .5) * liveryReach.along, (1 - (sy + .5) / liverySide.height) * liveryReach.up, -out * across],
-            normal: [0, 0, across] });
+  // The outline places a car to within a few cells. Slide each picture to where it fits what the others show.
+  for (let round = 0; round < 3; round++) {
+    const whole = agree(4, 1);
+    for (const view of views) {
+      const miss = shift => {
+        let sum = 0, seen = 1e-6;
+        for (let y = 14; y < height - 14; y += 5) for (let x = 6; x < width - 6; x += 6) {
+          const at = y * width + x, from = place(shift, x, y);
+          if (from < 0 || !view.weights[from] || !whole.weights[at]) continue;
+          let away = 0;
+          for (let c = 0; c < 3; c++) away += Math.abs(whole.colors[at * 3 + c] - view.colors[from * 3 + c] * view.gain);
+          sum += Math.min(away, 150) * view.weights[from]; seen += view.weights[from];
+        }
+        return sum / seen + (Math.abs(shift[0]) + Math.abs(shift[1])) * .25 + Math.abs(shift[2] - 1) * 40;
+      };
+      let best = view.shift, least = miss(best);
+      for (const step of [6, 3, 1]) for (let better = true, turn = 0; better && turn < 6; turn++) {
+        better = false;
+        for (const move of [[step, 0, 0], [-step, 0, 0], [0, step, 0], [0, -step, 0], [0, 0, step * .01], [0, 0, -step * .01]]) {
+          const next = best.map((value, k) => value + move[k]);
+          if (Math.abs(next[0]) > 22 || Math.abs(next[1]) > 16 || Math.abs(next[2] - 1) > .1) continue;
+          const found = miss(next);
+          if (found < least - .01) { least = found; best = next; better = true; }
         }
       }
+      view.shift = best; view.miss = least;
     }
-    return points;
-  }, (frame, _rank, color) => frame.score * (1 + (Math.max(...color) - Math.min(...color)) / 6)); // Over gray floor and shade.
-  if (!side.weights.some(Boolean)) {
-    // A camera overhead never sees the sides, so continue them from the edges of the roof view.
-    for (let x = 0; x < coarse.width; x++) {
-      for (let y = 0; y < coarse.height; y++) {
-        const from = (Math.round(liveryTop.height * .16) * liveryTop.width + Math.floor((x + .5) / coarse.width * liveryTop.width)) * 3;
-        side.colors.set(top.colors.subarray(from, from + 3), (y * coarse.width + x) * 3);
-        side.weights[y * coarse.width + x] = 1;
-      }
-    }
+    // A picture that does not fit the others was matched badly, and hardly counts.
+    const typical = views.map(view => view.miss).sort((a, b) => a - b)[views.length >> 1];
+    for (const view of views) view.voice = view.voice * Math.min(1, typical / view.miss) ** 2;
   }
-  fillLiveryGaps(side.colors, side.weights, coarse.width, coarse.height);
+  // Broad light and color come from all of them, and the drawing from the few that are sharp.
+  const drawn = new Float32Array(count * 3), broad = agree(1, 1.5, drawn), wide = 5, { weights } = broad;
+  const share = blurLiveryMap(Float32Array.from(weights, weight => weight ? 1 : 0), width, height, wide);
+  for (let c = 0; c < 3; c++) {
+    const smooth = colors => blurLiveryMap(Float32Array.from(weights, (weight, i) => weight ? colors[i * 3 + c] : 0), width, height, wide);
+    const all = smooth(broad.colors), few = smooth(drawn);
+    for (let i = 0; i < count; i++) if (weights[i]) broad.colors[i * 3 + c] = Math.max(0, Math.min(255, drawn[i * 3 + c] + (all[i] - few[i]) / share[i]));
+  }
+  return broad;
+}
 
-  const width = liveryTop.width, height = liveryTop.height + liverySide.height;
-  const pixels = new Uint8Array(width * height * 4).fill(255);
-  const matches = alignLiveryWindows(top.colors, mesh);
+// Returns an image with the view from above on top and the side below it.
+function bakeReplayLivery(mesh, frames, camera) {
+  const { width, height } = liveryTop;
+  const surfaces = measureLiverySurfaces(mesh);
+  const ranked = dropReversedLiveryFrames(frames, surfaces, camera).sort((a, b) => b.score - a.score);
+  if (!ranked.length) return null;
+  const look = frame => {
+    const colors = new Float32Array(width * height * 3), weights = new Float32Array(width * height);
+    for (let i = 0; i < weights.length; i++) {
+      const point = liveryTopPoint(surfaces, i % width, Math.floor(i / width));
+      const found = point && sampleLiveryFrame(frame, camera, point, liveryUp);
+      if (!found) continue;
+      weights[i] = found.weight;
+      colors.set(found.color, i * 3);
+    }
+    return { colors, weights, heading: frame.pose.heading, score: frame.score };
+  };
+  const layers = ranked.slice(0, 16).map(look);
+  const covered = layers[0].weights.map((_, i) => layers.some(layer => layer.weights[i]) ? 1 : 0);
+  if (covered.filter(Boolean).length < covered.length * .3) return null;
+  const top = agreeLiveryLayers(layers);
+
+  // Bring the windows of the filmed car under those of the model.
+  const guess = top.colors.slice(), all = top.weights.slice();
+  fillLiveryGaps(guess, all, width, height);
+  const main = mainLiveryColor(guess, top.weights.map((weight, i) => weight && Math.abs(Math.floor(i / width) / height - .5) < .33 ? 1 : 0));
+  const matches = alignLiveryWindows(guess, mesh, main);
+  const colors = new Float32Array(width * height * 3), known = new Uint8Array(width * height);
   for (let x = 0; x < width; x++) {
     const along = ((x + .5) / width - .5) * liveryReach.along;
     const from = Math.max(0, Math.min(width - 1.001, (liveryPictureAlong(along, matches) / liveryReach.along + .5) * width - .5));
     const left = Math.floor(from), part = from - left;
-    for (let y = 0; y < liveryTop.height; y++) {
-      for (let channel = 0; channel < 3; channel++) {
-        const a = top.colors[(y * width + left) * 3 + channel], b = top.colors[(y * width + left + 1) * 3 + channel];
-        pixels[(y * width + x) * 4 + channel] = a + (b - a) * part;
-      }
-    }
-    const cx = Math.max(0, Math.min(coarse.width - 1.001, (x + .5) / width * coarse.width - .5));
-    for (let y = 0; y < liverySide.height; y++) {
-      const cy = Math.max(0, Math.min(coarse.height - 1.001, (y + .5) / liverySide.height * coarse.height - .5));
-      const i = Math.floor(cy) * coarse.width + Math.floor(cx), fx = cx % 1, fy = cy % 1;
-      for (let channel = 0; channel < 3; channel++) {
-        const at = offset => side.colors[(i + offset) * 3 + channel];
-        pixels[((liveryTop.height + y) * width + x) * 4 + channel] = (at(0) * (1 - fx) + at(1) * fx) * (1 - fy) +
-          (at(coarse.width) * (1 - fx) + at(coarse.width + 1) * fx) * fy;
-      }
+    for (let y = 0; y < height; y++) {
+      const a = y * width + left, at = y * width + x;
+      known[at] = top.weights[a] && top.weights[a + 1] ? 1 : 0;
+      for (let c = 0; c < 3; c++) colors[at * 3 + c] = guess[a * 3 + c] * (1 - part) + guess[a * 3 + 3 + c] * part;
     }
   }
-  return { width, height, pixels };
+  return finishLivery(colors, known, mesh);
+}
+
+// Turns the car as it was seen from above into paint. Windows are not paint, and neither are their dark edges that came
+// to lie on the roof or the pillars, nor the shade along the rim. All else stays as it was seen.
+function finishLivery(colors, known, mesh) {
+  const { width, height } = liveryTop;
+  const acrossAt = i => Math.abs((Math.floor(i / width) + .5) / height - .5) * liveryReach.across, alongAt = i => ((i % width + .5) / width - .5) * liveryReach.along;
+  const main = mainLiveryColor(colors, known.map((seen, i) => seen && acrossAt(i) < .17 ? 1 : 0)), mainLight = liveryLight(main);
+  const glass = rasterLiveryFaces(mesh.filter(face => face.kind === 2).map(face => face.corners.map(([along, , across]) =>
+    [(along / liveryReach.along + .5) * width, (across / liveryReach.across + .5) * height, 0])), width, height);
+  const beside = blurLiveryMap(Float32Array.from(glass, depth => depth < Infinity ? 1 : 0), width, height, Math.round(width * .035));
+  const seen = known.slice();
+  for (let i = 0; i < known.length; i++) {
+    if (!seen[i]) continue;
+    const color = colors.subarray(i * 3, i * 3 + 3), rim = acrossAt(i) > .14 || Math.abs(alongAt(i)) > .45;
+    // A dark car is as dark as its windows. There is nothing to tell them by, and nothing to see.
+    const dark = mainLight > 42 && liveryLight(color) < mainLight * .55 && Math.max(...color) < Math.max(...main) * .6;
+    // Right beside a window its dark blur reaches into the paint, where it is only dim.
+    const smudged = mainLight > 42 && liveryLight(color) < mainLight * .85 && Math.max(...color) < Math.max(...main) * .85;
+    // The outermost cells mix with the floor.
+    const edge = [-1, 1, -width, width].some(step => !seen[i + step]);
+    if (glass[i] < Infinity || edge || dark && rim || beside[i] > .02 && smudged) known[i] = 0;
+  }
+  return clarifyLivery(colors, known, main);
+}
+
+const liveryDetail = 2;
+
+// How different two paints look. Shade changes the brightness of a paint more than its hue, so brightness counts less.
+function liveryApart(a, b) {
+  const light = liveryLight(a) - liveryLight(b);
+  return Math.hypot(light * .5, liveryHueApart(a, b) * 260 * Math.min(1, Math.max(liveryLight(a), liveryLight(b)) / 90));
+}
+
+// The few paints a car is made of, the main one first. Blurred borders and shades of a paint are no paints of their own.
+function findLiveryPalette(colors, known, main) {
+  const cells = [];
+  const every = Math.max(1, Math.round(known.length / 5000));
+  for (let i = 0; i < known.length; i += every) if (known[i]) cells.push(colors.subarray(i * 3, i * 3 + 3));
+  const palette = [{ color: main, share: 1 }];
+  if (cells.length < 50) return palette;
+  // Start from colors as far from each other as there are.
+  let centers = [[...main]];
+  while (centers.length < 8) {
+    const away = cells.map(cell => Math.min(...centers.map(center => liveryApart(center, cell))));
+    // Not the very farthest, which may be a single speck.
+    const order = away.map((_, i) => i).sort((a, b) => away[b] - away[a]);
+    centers.push([...cells[order[Math.floor(cells.length * .01)]]]);
+  }
+  let counts;
+  for (let round = 0; round < 8; round++) {
+    const sums = centers.map(() => [0, 0, 0, 0]);
+    for (const cell of cells) {
+      let best = 0, least = Infinity;
+      centers.forEach((center, k) => { const away = liveryApart(center, cell); if (away < least) { least = away; best = k; } });
+      for (let c = 0; c < 3; c++) sums[best][c] += cell[c];
+      sums[best][3]++;
+    }
+    counts = sums.map(sum => sum[3] / cells.length);
+    centers = sums.map((sum, k) => sum[3] ? sum.slice(0, 3).map(value => value / sum[3]) : centers[k]);
+  }
+  // Take the colors farthest from the main paint first. What lies on the way to one of them is their blurred border.
+  const found = centers.map((color, k) => ({ color, share: counts[k] })).filter(({ share }) => share > .008)
+    .sort((a, b) => liveryApart(b.color, main) - liveryApart(a.color, main));
+  const borders = [];
+  for (const { color, share } of found) {
+    if (liveryApart(main, color) < 36) continue;
+    const same = palette.slice(1).find(other => liveryApart(other.color, color) < 36);
+    if (same) {
+      // What comes later is mixed with the main paint already. It only counts while there is little to go by.
+      if (same.share < .03) same.color = same.color.map((value, c) => (value * same.share + color[c] * share) / (same.share + share));
+      same.share += share;
+      continue;
+    }
+    const between = palette.slice(1).some(other => {
+      const way = other.color.map((value, c) => value - main[c]), size = way.reduce((sum, value) => sum + value * value, 0);
+      const at = way.reduce((sum, value, c) => sum + value * (color[c] - main[c]), 0) / size;
+      return at > 0 && at < .85 && Math.hypot(...way.map((value, c) => main[c] + value * at - color[c])) < 40;
+    });
+    if (between) borders.push(color);
+    else palette.push({ color, share });
+  }
+  for (let k = palette.length - 1; k > 0; k--) if (palette[k].share < .02) palette.splice(k, 1);
+  palette.splice(4);
+  // A border belongs to the paint that it is closest to, seen as plain color.
+  const plain = (a, b) => Math.hypot(...a.map((value, c) => value - b[c]));
+  palette.borders = borders.map(color => ({ color, paint: palette.reduce((best, { color: other }, k) =>
+    plain(other, color) < plain(palette[best].color, color) ? k : best, 0) }));
+  return palette;
+}
+
+function nearestLiveryPaint(palette, color) {
+  let best = 0, least = Infinity;
+  const look = (other, paint) => { const away = liveryApart(other, color); if (away < least) { least = away; best = paint; } };
+  palette.forEach((paint, k) => look(paint.color, k));
+  for (const { color: other, paint } of palette.borders ?? []) look(other, paint);
+  return best;
+}
+
+// How vivid a color is. Silver and white are not, however brightly or dimly they are lit, and that tells them from
+// colorful paint more surely than brightness does.
+function liveryVividness([red, green, blue]) {
+  const most = Math.max(red, green, blue);
+  return most ? (most - Math.min(red, green, blue)) / most : 0;
+}
+
+function blurLiveryMap(map, width, height, reachX, reachY = reachX) {
+  let source = map;
+  for (const [reach, step, size, jump, lines] of [[reachX, 1, width, width, height], [reachY, width, height, 1, width]]) {
+    for (let pass = 0; pass < 2; pass++) {
+      const result = new Float32Array(source.length);
+      const last = size - 1;
+      for (let line = 0; line < lines; line++) {
+        const from = line * jump;
+        let sum = 0;
+        for (let k = -reach; k <= reach; k++) sum += source[from + (k < 0 ? 0 : k > last ? last : k) * step];
+        for (let k = 0; k < size; k++) {
+          result[from + k * step] = sum / (2 * reach + 1);
+          const enter = k + reach + 1, leave = k - reach;
+          sum += source[from + (enter > last ? last : enter) * step] - source[from + (leave < 0 ? 0 : leave) * step];
+        }
+      }
+      source = result;
+    }
+  }
+  return source;
+}
+
+function strongestLiveryPaint(maps) {
+  return maps[0].map((_, i) => maps.reduce((best, map, k) => map[i] > maps[best][i] ? k : best, 0));
+}
+
+// Where nothing was seen the paint around goes on, softly, and far from everything seen it is the main one.
+function continueLivery(colors, weights, width, height, main) {
+  const gaps = Float32Array.from(weights, weight => weight ? 0 : 1);
+  weights = Float32Array.from(weights);
+  for (const reach of [2, 5, 11, 24, 48]) {
+    const share = blurLiveryMap(weights.map(weight => weight ? 1 : 0), width, height, reach);
+    const near = [0, 1, 2].map(c => blurLiveryMap(weights.map((weight, i) => weight ? colors[i * 3 + c] : 0), width, height, reach));
+    for (let i = 0; i < gaps.length; i++) if (gaps[i] && share[i] > .08) {
+      gaps[i] = 0;
+      for (let c = 0; c < 3; c++) colors[i * 3 + c] = near[c][i] / share[i];
+    }
+  }
+  for (let i = 0; i < gaps.length; i++) if (gaps[i]) colors.set(main, i * 3);
+}
+
+function enlargeLivery(source, width, height, times, channels = 3) {
+  const result = new Float32Array(source.length * times * times), wide = width * times;
+  for (let y = 0; y < height * times; y++) for (let x = 0; x < wide; x++) {
+    const u = Math.max(0, Math.min(width - 1.001, (x + .5) / times - .5)), v = Math.max(0, Math.min(height - 1.001, (y + .5) / times - .5));
+    const left = Math.floor(u), top = Math.floor(v), over = u - left, down = v - top, at = (top * width + left) * channels, below = at + width * channels;
+    for (let c = 0; c < channels; c++) result[(y * wide + x) * channels + c] = (source[at + c] * (1 - over) + source[at + channels + c] * over) * (1 - down) +
+      (source[below + c] * (1 - over) + source[below + channels + c] * over) * down;
+  }
+  return result;
+}
+
+// The paint at every place, one map for each, with clean borders. Specks of fewer than `least` cells go.
+function sortLiveryPaints(labels, count, width, height, least) {
+  const votes = Array.from({ length: count }, (_, paint) => blurLiveryMap(Float32Array.from(labels, label => label === paint ? 1 : 0), width, height, 3));
+  const settled = strongestLiveryPaint(votes), done = new Uint8Array(labels.length);
+  for (let start = 0; start < labels.length; start++) {
+    if (done[start] || !settled[start]) continue;
+    const patch = [start], paint = settled[start];
+    done[start] = 1;
+    for (let k = 0; k < patch.length; k++) for (const step of [-1, 1, -width, width]) {
+      const near = patch[k] + step;
+      if (near < 0 || near >= labels.length || Math.abs(near % width - patch[k] % width) > 1 || done[near] || settled[near] !== paint) continue;
+      done[near] = 1;
+      patch.push(near);
+    }
+    if (patch.length < least) for (const i of patch) settled[i] = 0;
+  }
+  return votes.map((_, paint) => blurLiveryMap(Float32Array.from(settled, label => label === paint ? 1 : 0), width, height, 2));
+}
+
+// What was filmed is a hundred odd pixels long. Show it in the clear colors of its paints, and let a little of the
+// picture itself through, which keeps the lettering and the small parts alive.
+function clarifyLivery(colors, known, main) {
+  const { width, height } = liveryTop, deep = liverySide.height, mainLight = liveryLight(main);
+  const palette = findLiveryPalette(colors, known, main);
+  const acrossAt = i => Math.abs((Math.floor(i / width) + .5) / height - .5) * liveryReach.across, alongAt = i => Math.abs((i % width + .5) / width - .5) * liveryReach.along;
+  // On a colorful car, what is pale and not in the dark is silver or white.
+  const vivid = liveryVividness(main), colorful = isLiveryColorful(main);
+  const isPale = color => colorful && liveryVividness(color) < vivid * .52 && liveryLight(color) > mainLight * .85;
+  const pale = [];
+  let seen = 0, other = 0;
+  for (let i = 0; i < known.length; i++) if (known[i] && acrossAt(i) < .17 && alongAt(i) < .42) {
+    const color = colors.subarray(i * 3, i * 3 + 3);
+    seen++;
+    if (isPale(color)) pale.push(color); else if (acrossAt(i) < .13 && liveryApart(main, color) > 30) other++;
+  }
+  // A car of one color needs no drawing.
+  const plain = other + pale.length < seen * .06;
+  let white = palette.findIndex(({ color }, k) => k && !isLiveryColorful(color) && liveryLight(color) > mainLight);
+  if (white < 0 && pale.length > seen * .03) {
+    pale.sort((a, b) => liveryLight(b) - liveryLight(a));
+    palette.push({ color: [...pale[Math.floor(pale.length * .2)]], share: pale.length / seen });
+    white = palette.length - 1;
+  }
+  const picture = colors.slice(), labels = new Uint8Array(known.length), detail = new Float32Array(known.length);
+  continueLivery(picture, known, width, height, palette[0].color);
+  if (!plain) for (let i = 0; i < known.length; i++) {
+    const color = picture.subarray(i * 3, i * 3 + 3), nearest = nearestLiveryPaint(palette, color), across = acrossAt(i), along = alongAt(i);
+    const rim = Math.max(0, Math.min(1, Math.max((across - .12) / .05, (along - .4) / .05)));
+    const paint = white > 0 && isPale(color) ? white : rim > .3 && nearest === white && colorful ? 0 : nearest;
+    labels[i] = across > .2 || along > .46 ? 0 : paint;
+    // The wing hides the trunk from most sides.
+    detail[i] = known[i] && (i % width + .5) / width > .16 ? .7 * (1 - rim) : 0;
+  }
+  const maps = sortLiveryPaints(labels, palette.length, width, height, 170);
+  const soft = blurLiveryMap(detail, width, height, 3);
+
+  // A camera above the course sees the doors aslant, if at all, and full of its lamps. They get the main paint.
+  const doors = new Float32Array(width * deep * liveryDetail ** 2 * 3);
+  for (let i = 0; i < doors.length / 3; i++) doors.set(palette[0].color, i * 3);
+
+  // A small car indoors is filmed darker and duller than its paint is.
+  const most = Math.max(...main), gain = mainLight > 40 ? Math.max(1, Math.min(1.9, (isLiveryColorful(main) ? 185 : 225) / most)) : 1;
+  const wide = width * liveryDetail, tall = (height + deep) * liveryDetail, pixels = new Uint8Array(wide * tall * 4).fill(255);
+  // Only the clear lines of the picture go over the paints. Its broad light came from the room, and faint marks look like dirt.
+  for (let c = 0; c < 3; c++) blurLiveryMap(Float32Array.from(labels, (_, i) => picture[i * 3 + c]), width, height, 4)
+    .forEach((value, i) => {
+      const line = picture[i * 3 + c] - value;
+      picture[i * 3 + c] = Math.sign(line) * Math.max(0, Math.abs(line) - 14) * soft[i] * 1.4;
+    });
+  // White is seldom filmed white.
+  const raised = (red, green, blue) => {
+    const light = liveryLight([red, green, blue]), gray = Math.max(0, Math.min(1, (.4 - liveryVividness([red, green, blue])) / .2));
+    const lift = Math.min(gain * (1 + .3 * gray * Math.max(0, Math.min(1, (light - 95) / 60))), Math.max(1, 226 / Math.max(red, green, blue)));
+    return { light, lift, strength: 1.2 - .9 * gray };
+  };
+  const large = maps.map(map => enlargeLivery(map, width, height, liveryDetail, 1)), crisp = enlargeLivery(picture, width, height, liveryDetail);
+  for (let i = 0; i < crisp.length / 3; i++) {
+    let first = 0, second = 0, most = -1, next = -1;
+    for (let k = 0; k < large.length; k++) {
+      const value = large[k][i];
+      if (value > most) { second = first; next = most; first = k; most = value; } else if (value > next) { second = k; next = value; }
+    }
+    const share = Math.min(1, .5 + (most - next) * 2);
+    for (let c = 0; c < 3; c++) {
+      // Beside a border the picture tells of the border once more, and only blurs it.
+      crisp[i * 3 + c] = palette[first].color[c] * share + palette[second].color[c] * (1 - share) + Math.max(-22, Math.min(22, crisp[i * 3 + c])) * Math.min(1, Math.max(0, most - next));
+    }
+  }
+  [[crisp, height, 0], [doors, deep, height]].forEach(([clear, rows, from]) => {
+    for (let i = 0; i < wide * rows * liveryDetail; i++) {
+      const { light, lift, strength } = raised(clear[i * 3], clear[i * 3 + 1], clear[i * 3 + 2]);
+      for (let c = 0; c < 3; c++) pixels[(from * liveryDetail * wide + i) * 4 + c] = Math.max(0, Math.min(255, (light + (clear[i * 3 + c] - light) * strength) * lift));
+    }
+  });
+  // How bright and how vivid the car was filmed, next to how it is painted here: where the footage turns into the 3D
+  // car, this takes the paint back to what was filmed. A gray car has no color to be vivid.
+  const { lift, strength } = raised(...palette[0].color);
+  return { width: wide, height: tall, pixels, filmed: { light: 1 / lift, vivid: Math.min(1, 1 / strength) } };
 }
 
 // Reads the source again at full size. Resolves to null when no frame shows the car clearly enough.
@@ -547,12 +926,18 @@ async function readReplayLivery({ file, samples, course, projection, tilt, direc
       const pixels = ctx.getImageData(0, 0, liveryTile, liveryTile).data;
       const found = outlineLiveryCar(pixels, crop, background);
       if (!found) continue;
-      const { outline, distinct } = found;
-      const { pose, match } = fitLiveryPose(mesh, start, crop, camera, outline);
-      if (match < .7) continue;
-      frames.push({ t, pose, match, crop, pixels, outline, distinct, depth: rasterLiveryCar(mesh, pose, crop, camera, liveryTile),
-        score: rateLiveryPicture(pixels, outline) * match ** 4 });
+      // With its shadow the car looks longer than it is, but a dark car is hard to tell from one. Take whichever
+      // outline the shape of a car fits better.
+      const { outline, pose, match } = [found.bare, found.outline].filter(Boolean)
+        .map(outline => ({ outline, ...fitLiveryPose(mesh, start, crop, camera, outline) }))
+        .reduce((one, other) => other.match > one.match + .04 ? other : one);
+      // Lamps mirrored in the floor fit loosely. A car fits well.
+      if (match < .78) continue;
+      const { distinct } = found;
+      frames.push({ t, pose, match, crop, pixels, outline, distinct, depth: rasterLiveryCar(mesh, pose, crop, camera, liveryTile) });
     }
+    const blown = frames.map(({ pixels, outline }) => measureLiveryPicture(pixels, outline).blown).sort((a, b) => a - b);
+    for (const frame of frames) frame.score = rateLiveryPicture(frame.pixels, frame.outline, blown[blown.length >> 1]) * frame.match ** 4;
     return frames.length ? bakeReplayLivery(mesh, frames, camera) : null;
   } finally {
     source.close();
@@ -562,7 +947,7 @@ async function readReplayLivery({ file, samples, course, projection, tilt, direc
 
 // If the video cannot be matched to this mesh, orient the selected cutout
 // nose-right and extend its masked edges, never the surrounding track.
-function replayCutoutLivery({ sprite, introSprite, heading, shape }) {
+function replayCutoutLivery({ sprite, introSprite, heading, shape }, model = replayCarModel) {
   if (introSprite?.canvas?.width) sprite = introSprite;
   if (!sprite?.canvas?.width || !sprite.canvas.height || !Number.isFinite(heading) ||
       !(shape?.length > 0 && shape.breadth > 0)) return null;
@@ -585,19 +970,5 @@ function replayCutoutLivery({ sprite, introSprite, heading, shape }) {
     for (let c=0; c<3; c++) colors[i*3+c] = rgba[i*4+c];
   }
   if (count < width*top*.12) return null;
-  fillLiveryGaps(colors,weights,width,top);
-  const height = top+liverySide.height;
-  const pixels = new Uint8Array(width*height*4).fill(255);
-  for (let i=0; i<weights.length; i++) {
-    for (let c=0; c<3; c++) pixels[i*4+c] = colors[i*3+c];
-  }
-  // The side strip is shared by both doors. Sample the outer body panels.
-  for (let y=0; y<liverySide.height; y++) {
-    const edge = Math.round((1-y/liverySide.height)*top*.17);
-    for (let x=0; x<width; x++) for (let c=0; c<3; c++) {
-      pixels[((top+y)*width+x)*4+c] = (colors[(edge*width+x)*3+c] +
-        colors[((top-1-edge)*width+x)*3+c])/2;
-    }
-  }
-  return { width, height, pixels };
+  return finishLivery(new Float32Array(colors), weights, readLiveryMesh(model));
 }

@@ -1227,6 +1227,47 @@ test('the beams fall on the course before the furniture covers them, and only wi
   assert.equal(told.cars[0].x, replayPoseAt(course, 1).x);
 });
 
+test('the 3D car is as dark as it was filmed where it meets the footage, and only there', () => {
+  const seen = [], airs = [];
+  const viewerFactory = runInNewContext(source + `
+    createReplayFloor = () => null;
+    createReplayBackdrop = () => ({ strip: null });
+    createReplayGarage = () => null;
+    createReplayCar = () => ({ filmed: { light: .5, vivid: .8 }, setLivery() {}, paint: () => true, dispose() {} });
+    drawDriveReplay = (...args) => { seen.push(args[4].dimmed); airs.push(args[4].air); };
+    createDriveReplayViewer`, { seen, airs, setUiText() {}, bindUiText() {}, formatTimelineTime: String, cancelAnimationFrame() {} });
+  const control = () => ({ dataset: {}, classList: { toggle() {} }, setAttribute() {}, removeAttribute() {}, getBoundingClientRect: () => ({ left: 0, top: 0, right: 400, width: 400, height: 225 }) });
+  const panel = control();
+  const viewer = viewerFactory(replayViewerParts(control, { panel, canvas: { ...control(), width: 800, height: 450, getContext: () => blankSurface() },
+    video: { currentTime: 1, duration: 3, paused: true, ended: false }, driveStart: () => 0 }));
+  const course = createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3);
+  viewer.setCourse(() => course, { p: new Uint8ClampedArray(4), W: 1, H: 1 });
+  panel.open = true;
+  panel.ontoggle();
+  // What was drawn so far is the garage.
+  assert.ok(airs.every(air => !air));
+  airs.length = 0;
+  const blank = new Proxy({ canvas: { width: 800, height: 450 } }, { get: (target, key) => target[key] ?? (() => {}), set: () => true });
+  const { start, end, pace } = runInNewContext(source + "\nreplayShiftClock", {})(course), options = { cameras: ['orbit'], smoke: false };
+  const draw = (time, more = {}) => { viewer.drawShiftTo(blank, time, {}, { ...options, ...more }); return seen.at(-1); };
+  for (const time of [start + pace * .12, end - pace * .12]) assert.deepEqual({ ...draw(time) }, { light: .5, vivid: .8 });
+  // Away from the footage it is on its way to its paint, and never jumps.
+  const middle = draw((start + end) / 2).light;
+  assert.ok(middle > .65 && middle < 1, `${middle}`);
+  let last = .5;
+  for (let share = .1; share <= .5; share += .01) {
+    const { light } = draw(start + pace * share);
+    assert.ok(light >= last - 1e-9 && light - last < .05, `${share}: ${last} to ${light}`);
+    last = light;
+  }
+  // It glitters like a filmed car all the while, and a movie without footage or a comparison is left as it is.
+  assert.ok(airs.length > 40 && airs.every(air => air?.gloss === 1));
+  for (const more of [{ footage: false }, { compare: true }]) {
+    assert.equal(draw((start + end) / 2, more), null);
+    assert.equal(airs.at(-1), null);
+  }
+});
+
 test('every type of car has its headlights in front, its tail lamps behind, and both at lamp height', () => {
   for (const [name, model] of Object.entries(replayCarTypes)) {
     const { head, tail } = replayLamps(Uint8Array.from(atob(model.body.vertices), letter => letter.charCodeAt(0)), model.positionScale);
@@ -1294,7 +1335,7 @@ const livery = runInNewContext(source + `
   ({ createLiveryCamera, readLiveryMesh, projectLivery, rasterLiveryCar, chooseLiveryMoments, outlineLiveryCar, fitLiveryPose,
     rateLiveryPicture, bakeReplayLivery, liveryTile, liveryTop, liverySide, groundGuideForTilt, createGroundProjection, replayCarModel })`, { atob });
 
-// A car on a gray floor with a red front, a blue rear, and a green stripe along its right edge.
+// A car on a gray floor with a red front, a blue rear, and a green stripe along either edge.
 function filmCar(mesh, camera, pose, crop) {
   const size = livery.liveryTile, pixels = new Uint8ClampedArray(size * size * 4).fill(90);
   const nearest = new Float32Array(size * size).fill(Infinity);
@@ -1302,7 +1343,7 @@ function filmCar(mesh, camera, pose, crop) {
     const depth = livery.rasterLiveryCar([face], pose, crop, camera, size);
     const along = face.corners.reduce((sum, corner) => sum + corner[0], 0) / 3;
     const across = face.corners.reduce((sum, corner) => sum + corner[2], 0) / 3;
-    const color = across > .12 ? [20, 220, 20] : along > 0 ? [220, 20, 20] : [20, 20, 220];
+    const color = Math.abs(across) > .12 ? [20, 220, 20] : along > 0 ? [220, 20, 20] : [20, 20, 220];
     for (let i = 0; i < depth.length; i++) {
       if (!(depth[i] < nearest[i])) continue;
       nearest[i] = depth[i];
@@ -1360,7 +1401,10 @@ test('the car colors land on the matching end and side, and reversed frames are 
   const reversed = { ...first, pose: reversedPose, score: first.score * 100,
     depth: livery.rasterLiveryCar(mesh, reversedPose, first.crop, camera, livery.liveryTile) };
   const { width, pixels } = livery.bakeReplayLivery(mesh, [reversed, ...frames], camera);
-  const strongest = (column, row) => {
+  // The paint is drawn larger than the car was read.
+  const larger = width / livery.liveryTop.width;
+  const strongest = (atColumn, atRow) => {
+    const column = Math.round((atColumn + .5) * larger), row = Math.round((atRow + .5) * larger);
     const color = [...pixels.slice((row * width + column) * 4, (row * width + column) * 4 + 3)];
     return color.indexOf(Math.max(...color));
   };
@@ -1368,8 +1412,14 @@ test('the car colors land on the matching end and side, and reversed frames are 
   assert.equal(strongest(215, middle), 0);
   assert.equal(strongest(90, middle), 2);
   assert.equal(strongest(215, Math.round(middle * 1.72)), 1);
-  assert.notEqual(strongest(215, Math.round(middle * .28)), 1);
-  assert.ok(side < pixels.length / 4 / width);
+  assert.equal(strongest(215, Math.round(middle * .28)), 1);
+  // The doors take the main paint, whichever of the two that is.
+  assert.notEqual(strongest(128, side), 1);
+  // Clean paint with a few fine lines over it, not a picture: most of it is one of three colors.
+  const tones = new Map();
+  for (let i = 0; i < pixels.length; i += 4) tones.set(pixels.slice(i, i + 3).join(), (tones.get(pixels.slice(i, i + 3).join()) ?? 0) + 1);
+  const main = [...tones.values()].sort((a, b) => b - a).slice(0, 3).reduce((sum, count) => sum + count, 0);
+  assert.ok(main > pixels.length / 4 * .75, `${main / pixels.length * 4}`);
 });
 
 test('livery frames avoid the moments where the front and rear swapped', () => {
@@ -2024,7 +2074,7 @@ test('a masked cutout supplies the roof and side strip when video fitting fails'
   const ctx = { translate(){}, scale(){}, rotate(angle){rotation=angle;},
     drawImage(canvas){drawn=canvas;}, getImageData:()=>({data}) };
   const cutout = runInNewContext(source+'\nreplayCutoutLivery', {
-    document:{createElement:()=>({getContext:()=>ctx})},
+    atob, document:{createElement:()=>({getContext:()=>ctx})},
   });
   const sprite = {canvas:{width:40,height:20},w:80,h:40};
   const input = {sprite, introSprite:{...sprite,canvas:{width:80,height:40}}, heading:.7,shape:{length:80,breadth:40}};
@@ -2034,11 +2084,12 @@ test('a masked cutout supplies the roof and side strip when video fitting fails'
   const result=cutout(input);
   assert.equal(drawn,input.introSprite.canvas);
   assert.equal(rotation,-.7);
-  assert.equal(result.height,160);
-  for(const row of [0,64,159]){
-    const offset=row*256*4;
-    assert.deepEqual([...result.pixels.slice(offset,offset+4)],[0,0,245,255]);
-    assert.equal(result.pixels[offset+255*4],220);
+  // Blue at the back, red in front, on the roof as it was cut out.
+  assert.equal(result.width/result.height,256/160);
+  for(const row of [.1,.4,.7]){
+    const at=part=>{const i=(Math.floor(row*result.height)*result.width+Math.floor(part*result.width))*4;return [...result.pixels.slice(i,i+3)];};
+    assert.ok(at(.2)[2]>200&&at(.2)[0]<40,`${at(.2)}`);
+    assert.ok(at(.8)[0]>180&&at(.8)[2]<40,`${at(.8)}`);
   }
 });
 

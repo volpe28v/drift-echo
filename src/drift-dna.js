@@ -1799,7 +1799,7 @@ function configureReplay(direct, clock = !direct) {
           })
           .then(image => {
             signal?.throwIfAborted();
-            return image ?? replayCutoutLivery(car);
+            return image ?? replayCutoutLivery(car, model);
           });
         readings.set(model, reading);
         reading.catch(() => readings.delete(model));

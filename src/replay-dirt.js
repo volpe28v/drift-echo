@@ -540,6 +540,8 @@ function createReplayDirt(course) {
     ground: { paint: () => true },
     // The sun is up, and the lamps of a car throw no light that could be told beside it.
     ownBeams: true,
+    // An evening sky over the woods, gold low down.
+    air: { sky: [.13, .22, .40], horizon: [.80, .50, .26], ground: [.13, .075, .035], lamps: [0, 0, 0], every: 3, high: 2, sun: 1 },
     // In the sun the car is lit gold, and in the shadow of a tree it is lit by the sky alone.
     lightAt(x, z) {
       let shade = 0, seen = 0;
