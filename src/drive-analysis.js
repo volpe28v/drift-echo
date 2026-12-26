@@ -127,6 +127,52 @@ function analyzeDrive(course, step = 1 / 30) {
   };
 }
 
+// The moments of a drive that are worth a look of their own: the best of each kind and no more, since a thing shown
+// every time is soon not looked at. `holds`: the longest drift that was kept up to one side, as the analysis tells
+// it, if it lasted a second and a half. `flicks`: where it was thrown from a slide to
+// one side into a slide to the other, 25 degrees or more each, within seven tenths of a second each way: the one
+// with the most angle on both sides. Either list is empty in a drive that has none.
+function findDriveMoments(course) {
+  const { times, angle, switches, stats } = analyzeDrive(course), holds = [], flicks = [];
+  // The hold is the one the analysis names as the longest, so that both show the same stretch.
+  if (stats.hold?.seconds >= 1.5) holds.push({ from: stats.hold.from, to: stats.hold.from + stats.hold.seconds, side: stats.hold.side });
+  const most = (from, to) => times.reduce((size, t, i) => t >= from && t <= to && angle[i] !== null ? Math.max(size, Math.abs(angle[i])) : size, 0);
+  for (const { t } of switches) {
+    const size = Math.min(most(t - .7, t), most(t, t + .7));
+    if (size >= 25 && !(flicks[0]?.size >= size)) flicks[0] = { t, size };
+  }
+  return { holds, flicks };
+}
+
+// How far into one of its moments a drive is, from 0 outside them to 1 within: the hold from its start to its end,
+// the flick from a little before the car swings over until it has settled. It rises and falls over a third of a
+// second, as the black bars of a film do that close in on the picture for it.
+function replayMomentAt(moments, time) {
+  let into = 0;
+  for (const [from, to] of [...moments.holds.map(({ from, to }) => [from, Math.min(to, from + 6)]), ...moments.flicks.map(({ t }) => [t - .9, t + 1.4])]) {
+    into = Math.max(into, Math.max(0, Math.min(1, (time - from) / .35 + 1, (to - time) / .35 + 1)));
+  }
+  return into * into * (3 - 2 * into);
+}
+
+// How fast a drive is shown at a moment, of the pace it is played at: three tenths through each flick, from a little before
+// the car swings over until it has caught its slide, and eased in and out so that the pace does not jump.
+// The hold slows too, as long as a flick does, in its middle.
+const replaySlowDepth = .7;
+function replaySlowAt(moments, time) {
+  let slow = 0;
+  for (const { t } of moments.flicks) {
+    const before = (time - (t - .6)) / .25, after = (t + .9 - time) / .25;
+    slow = Math.max(slow, Math.max(0, Math.min(1, before, after)));
+  }
+  // The hold slows for a while in its middle, less deeply and more gently: to about half the pace.
+  for (const { from, to } of moments.holds) {
+    const middle = (from + Math.min(to, from + 6)) / 2, reach = Math.min(.75, (to - from) / 2);
+    slow = Math.max(slow, .7 * Math.max(0, Math.min(1, (time - (middle - reach)) / .25, (middle + reach - time) / .25)));
+  }
+  return 1 - replaySlowDepth * slow * slow * (3 - 2 * slow);
+}
+
 // The laps of a drive that goes round: every time the car comes through one place again, going the same way.
 // A line across its way is tried at every place of the drive, and the one is taken that the car crosses most often and
 // at the most even pace. Tells the line, the moments it was crossed and the laps between them, or null for a drive

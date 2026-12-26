@@ -462,6 +462,8 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   timeBox.append(panel.querySelector('.driveReplayTransport'));
   const speeds = [.25, .5, 1, 2].map(rate => {
     const speed = button(timeBox, '', null, () => {
+      // The pace that is chosen. The drive itself slows through a flick, of this pace.
+      if (clock.dataset) clock.dataset.rate = rate;
       clock.playbackRate = rate;
       updateRate();
     });
@@ -469,8 +471,15 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     speed.dataset.rate = rate;
     return speed;
   });
+  // Whether the drive slows through its flicks.
+  const slow = button(timeBox, 'gSlow', 'garageSlow', () => {
+    if (clock.dataset) clock.dataset.slow = clock.dataset.slow === 'off' ? 'on' : 'off';
+    updateRate();
+  });
   function updateRate() {
-    for (const speed of speeds) speed.setAttribute('aria-pressed', Number(speed.dataset.rate) === clock.playbackRate);
+    const chosen = Number(clock.dataset?.rate) || clock.playbackRate;
+    for (const speed of speeds) speed.setAttribute('aria-pressed', Number(speed.dataset.rate) === chosen);
+    slow.setAttribute('aria-pressed', clock.dataset?.slow !== 'off');
   }
   updateRate();
   function layTime() {

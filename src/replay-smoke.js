@@ -5,6 +5,9 @@ function createReplaySmoke(course, { amount, startAngle, dust }) {
   const { points } = course;
   const puffs = [];
   let density = 0, seed = 8233, nextHazeAt = 0;
+  // The longest slide that is kept up heats its tyres: the smoke of it grows thicker and hangs longer as it lasts,
+  // most after some three seconds. Only that one, so that it stands out of the drive.
+  const [hold] = dust ? [] : findDriveMoments(course).holds;
   const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
   const end = points.at(-1).t;
   const steps = Math.floor((end - points[0].t) / replaySmokeStep);
@@ -17,6 +20,7 @@ function createReplaySmoke(course, { amount, startAngle, dust }) {
     const moving = tracked && speed > .45;
     const travel = Math.atan2(vz, vx);
     const drift = moving ? Math.abs(mixReplayAngle(travel, pose.heading, 1) - travel) / replayRadians : 0;
+    const built = hold && t <= hold.to ? Math.min(1, Math.max(0, t - hold.from - .5) / 2.4) : 0;
     density = settleSmokeDensity(density, moving ? smokeDensityFor(drift, speed, startAngle, dust) : 0, replaySmokeStep);
     if (!moving || density < .03) continue;
 
@@ -30,11 +34,11 @@ function createReplaySmoke(course, { amount, startAngle, dust }) {
         t, x: pose.x, z: pose.z,
         offsetX: -.34 * cos - .18 * side * sin, offsetZ: -.34 * sin + .18 * side * cos,
         vx: vx * .10 - back * cos - spread * sin, vz: vz * .10 - back * sin + spread * cos,
-        life: ((dust ? .85 : 1.25) + random() * .45) * (1 + (amount - 1) * .18),
+        life: ((dust ? .85 : 1.25) + random() * .45) * (1 + (amount - 1) * .18) * (1 + .4 * built),
         size: .09 + random() * .05,
-        growth: ((dust ? .40 : .34) + random() * .16) * (1 + (amount - 1) * .24) * (.6 + .4 * density),
+        growth: ((dust ? .40 : .34) + random() * .16) * (1 + (amount - 1) * .24) * (.6 + .4 * density) * (1 + .3 * built),
         rise: (dust ? .10 : .16) + random() * .12,
-        alpha: Math.min(.9, (dust ? .48 : .72) * strength * amount * (.8 + random() * .2)),
+        alpha: Math.min(.9, (dust ? .48 : .72) * strength * amount * (.8 + random() * .2) * (1 + .45 * built)),
         seed: random(), dust: dust ? 1 : 0,
       });
     }

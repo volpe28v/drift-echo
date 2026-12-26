@@ -16,6 +16,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   const seatButtons = { onboard: driverSeat, road: roadSeat, wheel: wheelSeat, rear: rearSeat, tandem: tandemSeat };
   const headingModes = { before: original, points: corrected };
   let stage = { full: false, turned: false };
+  let moments, ghost, ghostFresh = false;
   let loadCourse, course, context, frame, renderedAt, playLabel, background, floor, backdrop, car, smokeSettings, smoke, roomSmokeSettings, roomSmoke;
   let sizeChosen = false;
   let readLivery, livery, photoSheet, photosAsked;
@@ -452,11 +453,48 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
 
     const trackTime = visualTime(time);
     const visibleCourse = headingMode === 'before' ? { ...course, points: course.before } : course;
+    // Through a flick the drive runs at half its pace, unless that is turned off beside the paces.
+    const pace = Number(video.dataset?.rate) || 1;
+    const staged = video.dataset?.slow !== 'off';
+    const slowed = isPlaying() && staged ? replaySlowAt(moments ??= findDriveMoments(course), trackTime) : 1;
+    const paced = pace * slowed;
+    if (Math.abs(video.playbackRate - paced) > .01) video.playbackRate = paced;
     if (!force && renderedAt === trackTime) return;
     if (stage.full && (isPlaying() || stick || keys.size || destination || returning || pointer?.moved)) sample(performance.now());
     renderedAt = trackTime;
     if (shown) shown.painted = true;
     const inside = draw(context, visibleCourse, trackTime);
+    // Slowed through a flick, each picture stays a little under the next, so that the car trails an afterimage.
+    // The hold slows less than the flick and trails as much.
+    const trail = Math.min(1, (1 - slowed) / replaySlowDepth * 1.3);
+    if (trail > .02 && typeof context.drawImage === 'function' && typeof document !== 'undefined') {
+      const { width, height } = context.canvas;
+      if (!ghost || ghost.width !== width || ghost.height !== height) {
+        ghost = Object.assign(document.createElement('canvas'), { width, height });
+        ghostFresh = false;
+      }
+      const kept = ghost.getContext?.('2d');
+      if (kept) {
+        if (ghostFresh) {
+          context.save();
+          context.globalAlpha = .75 * trail;
+          context.drawImage(ghost, 0, 0);
+          context.restore();
+        }
+        kept.globalCompositeOperation = 'copy';
+        kept.drawImage(context.canvas, 0, 0);
+        ghostFresh = true;
+      }
+    } else ghostFresh = false;
+    // In a moment of the drive, black bars close in from above and below, as on a film.
+    const bars = staged ? replayMomentAt(moments ??= findDriveMoments(course), trackTime) * context.canvas.height * .11 : 0;
+    if (bars > .5) {
+      context.fillStyle = '#000';
+      context.beginPath();
+      context.rect(0, 0, context.canvas.width, bars);
+      context.rect(0, context.canvas.height - bars, context.canvas.width, bars);
+      context.fill();
+    }
     sound?.(inside);
     if (usesStick() && stick) paintStick();
     paintPrompts();
@@ -1222,7 +1260,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       shiftBackdrop = shiftSmoke = undefined;
       background = sourceBackground;
       loadCourse = load;
-      course = orbit = renderedAt = shots = tours = walk = drone = standing = prompt = glide = shownPlace = shownEye = undefined;
+      course = orbit = renderedAt = shots = moments = tours = walk = drone = standing = prompt = glide = shownPlace = shownEye = undefined;
       if (!sizeChosen) setCarSize(null);
       panel.open = false;
       status.dataset.message = '';

@@ -155,23 +155,35 @@ function planReplayShots(course) {
   const lengths = { crane: 4.5, lead: 3.5, corner: 3.5, road: 2.5, spin: 4, ground: 2.5, side: 3.5, top: 3.5 };
   const bearing = createReplayBearing(course);
   const shots = [], end = Math.max(course.duration, course.points.at(-1).t);
+  const staged = (kind, start, length) => {
+    const middle = Math.max(course.points[0].t, Math.min(course.points.at(-1).t, start + length * .55));
+    const pose = replayPoseAt(course, middle), heading = bearing(middle);
+    const turn = bearing(middle + .4) - bearing(middle - .4);
+    return { kind, start, length, bearing, side: turn > 0 ? -1 : 1,
+      anchor: { x: pose.x, z: pose.z, heading, across: [-Math.sin(heading), Math.cos(heading)] } };
+  };
   for (let start = 0, i = 0; start < end; i++) {
     const kind = order[i % order.length];
     const rest = end - start - lengths[kind];
     // Stretch the last shot instead of flashing one more.
     const length = rest < 2 ? lengths[kind] + rest : lengths[kind];
-    const middle = Math.max(course.points[0].t, Math.min(course.points.at(-1).t, start + length * .55));
-    const pose = replayPoseAt(course, middle), heading = bearing(middle);
-    const turn = bearing(middle + .4) - bearing(middle - .4);
-    shots.push({ kind, start, length, bearing, side: turn > 0 ? -1 : 1,
-      anchor: { x: pose.x, z: pose.z, heading, across: [-Math.sin(heading), Math.cos(heading)] } });
+    shots.push(staged(kind, start, length));
     start += length;
   }
+  // The moments of the drive take the picture from whatever shot is running, and give it back after: a slide that is
+  // kept up and a flick are both seen from just ahead of the car, where the nose swings and nothing beside the road
+  // stands between: a camera beside the car would look at the walls of a road.
+  const { holds, flicks } = findDriveMoments(course);
+  shots.moments = [
+    ...flicks.map(({ t }) => staged('lead', Math.max(0, t - 1.1), 2.7)),
+    ...holds.map(({ from, to }) => staged('lead', from + .2, Math.min(5, to - from - .2))),
+  ];
   return shots;
 }
 
 function replayBroadcastAt(course, shots, time, room) {
-  const shot = shots.findLast(({ start }) => start <= time) ?? shots[0];
+  const shot = shots.moments?.find(({ start, length }) => time >= start && time < start + length) ??
+    shots.findLast(({ start }) => start <= time) ?? shots[0];
   const progress = Math.max(0, Math.min(1, (time - shot.start) / shot.length));
   return replayShots[shot.kind](course, time, { ...shot, progress }, room);
 }

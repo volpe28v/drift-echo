@@ -316,31 +316,39 @@ function createReplayRoad(course) {
     paintFront(ctx, cars) {
       if (!seen) return;
       const { order, pen, near, eye } = seen;
-      // Whether a piece of wall hides some of the car: it lies across the way from the eye to the car, the eye on one
-      // side of it and the car on the other, and seen from the eye it is no further to either side than the car is wide.
+      // Whether a piece of wall hides some of the car: the way from the eye to the car goes through it.
       const hides = (thing, car) => {
         const dx = car.x - eye[0], dz = car.z - eye[2], long = Math.hypot(dx, dz);
         if (long < .01) return false;
-        const sx = thing.b[0] - thing.a[0], sz = thing.b[1] - thing.a[1];
+        const sx = thing.b[0] - thing.a[0], sz = thing.b[1] - thing.a[1], length = Math.hypot(sx, sz);
         const eyeSide = sx * (eye[2] - thing.a[1]) - sz * (eye[0] - thing.a[0]), carSide = sx * (car.z - thing.a[1]) - sz * (car.x - thing.a[0]);
-        if (eyeSide * carSide >= 0) return false;
-        // Each end of the piece, as far to the side as it would be at the car's distance.
-        const aside = ([x, z]) => {
-          const deep = ((x - eye[0]) * dx + (z - eye[2]) * dz) / long;
-          return deep <= .01 || deep > long + 1 ? null : ((z - eye[2]) * dx - (x - eye[0]) * dz) / long * long / deep;
-        };
-        const from = aside(thing.a), to = aside(thing.b);
-        return from !== null && to !== null && Math.min(from, to) < .95 && Math.max(from, to) > -.95;
+        if (eyeSide * carSide >= 0 || length < 1e-6) return false;
+        // Where the way from the eye to the car goes through the line of the piece: on the piece itself, or within
+        // a third of a car past either end, for the car is wider than the one point it is taken for. A piece that
+        // runs along beside that way, as the wall a car slides along does, is gone through far from itself, if at
+        // all, and hides nothing.
+        const share = eyeSide / (eyeSide - carSide), x = eye[0] + dx * share, z = eye[2] + dz * share;
+        const along = ((x - thing.a[0]) * sx + (z - thing.a[1]) * sz) / length;
+        return along > -.33 && along < length + .33;
       };
       ctx.save();
       ctx.globalCompositeOperation = 'source-over';
       ctx.globalAlpha = 1;
       ctx.lineJoin = 'round';
       ctx.lineWidth = 1;
+      const far = (x, z) => Math.hypot(x - eye[0], z - eye[2]);
       for (const { thing } of order) {
-        const before = cars.some(car => thing.wall ? hides(thing, car)
-          : Math.hypot(thing.lamp.x - eye[0], thing.lamp.z - eye[2]) < Math.hypot(car.x - eye[0], car.z - eye[2]) - .3);
-        if (before) stand(ctx, pen, thing, near, false);
+        const [x, z] = thing.wall ? [(thing.a[0] + thing.b[0]) / 2, (thing.a[1] + thing.b[1]) / 2] : [thing.lamp.x, thing.lamp.z];
+        const stands = car => thing.wall ? hides(thing, car) : far(x, z) < far(car.x, car.z) - .3;
+        // What hides one car is not drawn over another that stands before it: a wall between the eye and a car far
+        // off, as one parked beyond the road, lies behind the car that slides along this side of it.
+        const behind = car => {
+          const dx = car.x - eye[0], dz = car.z - eye[2], long = Math.hypot(dx, dz);
+          if (long < .01 || far(x, z) <= long) return false;
+          const deep = ((x - eye[0]) * dx + (z - eye[2]) * dz) / long;
+          return deep > 0 && Math.abs(((z - eye[2]) * dx - (x - eye[0]) * dz) / long) * long / deep < 1.1;
+        };
+        if (cars.some(stands) && !cars.some(car => !stands(car) && behind(car))) stand(ctx, pen, thing, near, false);
       }
       ctx.restore();
     },
