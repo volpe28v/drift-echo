@@ -12142,10 +12142,25 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
 
   // A busy phone shows the video late while its clock runs on. Follow the picture, so that both stay together,
   // and fall back to the clock when no pictures are reported, as when the video is scrolled out of sight.
-  let videoFrame, shown, paintedAt;
+  // Slowed, the clock is not to be read as it is: a phone plays slowed sound in pieces, and the time it tells stands
+  // still and then leaps, or steps back a little. The drive then runs on by itself at the pace the clock is set to,
+  // drawn toward the time the clock tells by no more than half of each step, and never backward. `flowed` is how far
+  // it has run. A time far from it, as after a seek or when the drive begins again, is taken as it is.
+  let videoFrame, shown, paintedAt, flowed;
+  const isSlowed = () => video.playbackRate < .95;
   const isShownFresh = now => shown !== undefined && now - shown.at < 250;
   function shownTime() {
-    return isPlaying() && !video.seeking && isShownFresh(performance.now()) ? shown.time : video.currentTime;
+    if (!isPlaying() || video.seeking) return flowed = undefined, video.currentTime;
+    const now = performance.now();
+    if (isSlowed()) {
+      const told = video.currentTime;
+      if (!flowed || Math.abs(told - flowed.time) > .35) flowed = { time: told, at: now };
+      const ran = Math.min(.1, Math.max(0, now - flowed.at) / 1000) * video.playbackRate;
+      flowed = { time: flowed.time + ran + Math.max(-ran / 2, Math.min(ran / 2, told - flowed.time - ran)), at: now };
+      return flowed.time;
+    }
+    flowed = undefined;
+    return isShownFresh(now) ? shown.time : video.currentTime;
   }
   function watchVideoFrames() {
     if (videoFrame !== undefined || !video.requestVideoFrameCallback) return;
@@ -12157,7 +12172,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   }
   // While playing, draw once for each picture of the video and never more than about 30 times a second.
   function isWaitingForVideo(now) {
-    return isPlaying() && (now - paintedAt < 28 || (isShownFresh(performance.now()) && shown.painted));
+    return isPlaying() && (now - paintedAt < 28 || (!isSlowed() && isShownFresh(performance.now()) && shown.painted));
   }
 
   // The preview has a separate pixel budget. drawTo uses the export canvas unchanged.
