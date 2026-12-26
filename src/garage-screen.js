@@ -193,6 +193,10 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     if (!cards.childElementCount) node('p', cards, 'keepNote', 'garageNoPhotos');
   }
   node('p', map, '', 'garageHelp');
+  // How the garage is used is told on a page of its own, which lies beside this one. It opens apart from the garage,
+  // so that the drive is still there to come back to.
+  const guide = node('a', map, 'garageGuide', 'garageGuide');
+  Object.assign(guide, { href: 'garage-help.html', target: '_blank', rel: 'noopener' });
   map.append(find('replayTrackCar'));
 
   // The bench: the car's size, shape and paint.

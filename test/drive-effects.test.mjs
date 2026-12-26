@@ -129,7 +129,8 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
         return Object.values(elements).filter(node => node.getAttribute(name) !== null);
       },
       createElement(tag) {
-        if (tag === 'a') return { click() { downloads.push({ href: this.href, filename: this.download }); } };
+        // A link is a node like any other, and clicking one that downloads is noted.
+        if (tag === 'a') return Object.assign(createNode(), { click() { downloads.push({ href: this.href, filename: this.download }); } });
         return createNode();
       },
     },

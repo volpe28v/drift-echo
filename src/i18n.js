@@ -141,6 +141,7 @@ const uiStrings = {
   garageClose: ["閉じる", "Close"],
   garageExit: ["退出", "Exit"],
   garageSeat: ["視点変更", "Camera"],
+  garageGuide: ["ガレージの使い方 ↗", "How to use the garage ↗"],
   garageHelp: ["左で歩く　右で見回す　床や物をタップ", "Left to walk · Right to look · Tap the floor or objects"],
   replayViews: ["カメラ視点", "Camera views"],
   replayDrone: ["ドローン", "Drone"],

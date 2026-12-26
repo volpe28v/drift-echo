@@ -697,6 +697,7 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 #replayStage .garageTray .driveReplayTransport{position:static;grid-template-columns:auto 1fr auto;margin:10px 0}
 #replayStage .garageTray input{accent-color:#ffca76}
 #replayStage .garageTray p{color:#eee;font-size:13px}
+#replayStage .garageTray .garageGuide{display:inline-block;margin-top:4px;padding:6px 0;color:#ffca76;font-size:13px;font-weight:700}
 
 #replayStage .garageTray .replayCarType {color:#eee}
 #replayStage .garageTray .driveReplaySize {grid-template-columns:auto 1fr 6em}
@@ -1749,6 +1750,7 @@ const uiStrings = {
   garageClose: ["閉じる", "Close"],
   garageExit: ["退出", "Exit"],
   garageSeat: ["視点変更", "Camera"],
+  garageGuide: ["ガレージの使い方 ↗", "How to use the garage ↗"],
   garageHelp: ["左で歩く　右で見回す　床や物をタップ", "Left to walk · Right to look · Tap the floor or objects"],
   replayViews: ["カメラ視点", "Camera views"],
   replayDrone: ["ドローン", "Drone"],
@@ -15891,6 +15893,10 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     if (!cards.childElementCount) node('p', cards, 'keepNote', 'garageNoPhotos');
   }
   node('p', map, '', 'garageHelp');
+  // How the garage is used is told on a page of its own, which lies beside this one. It opens apart from the garage,
+  // so that the drive is still there to come back to.
+  const guide = node('a', map, 'garageGuide', 'garageGuide');
+  Object.assign(guide, { href: 'garage-help.html', target: '_blank', rel: 'noopener' });
   map.append(find('replayTrackCar'));
 
   // The bench: the car's size, shape and paint.

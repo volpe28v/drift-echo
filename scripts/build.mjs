@@ -1,5 +1,5 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { buildTargets } from './build-targets.mjs';
+import { buildTargets, helpFilename } from './build-targets.mjs';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 
@@ -43,11 +43,12 @@ const standalone = [
 ].reduce((page, [named, part]) => inline(page, named, part), html);
 if (/<script src=/.test(standalone)) throw new Error('A script of src/index.html was left out of the page');
 
-const { pages, covers } = buildTargets(process.argv.slice(2), coverFilename);
-for (const [paths, content] of [[pages, standalone], [covers, cover]]) {
+const { pages, covers, helps } = buildTargets(process.argv.slice(2), coverFilename);
+const help = await readFile(new URL(helpFilename, sourceDir));
+for (const [paths, content] of [[pages, standalone], [covers, cover], [helps, help]]) {
   for (const path of paths) {
     await mkdir(new URL('.', new URL(path, root)), { recursive: true });
     await writeFile(new URL(path, root), content);
   }
 }
-console.log(`Built ${[...pages, ...covers].join(', ')}`);
+console.log(`Built ${[...pages, ...covers, ...helps].join(', ')}`);

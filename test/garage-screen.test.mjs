@@ -363,6 +363,12 @@ test('the pit, the laptop and the wall of photos are left for where the person w
   assert.deepEqual(acts, []);
 });
 
+test('the map links to the page that tells how the garage is used, which opens apart from the garage', () => {
+  const { made } = openGarage();
+  const guide = made.find(node => node.className === 'garageGuide');
+  assert.deepEqual([guide.href, guide.target, guide.dataset.i18n], ['garage-help.html', '_blank', 'garageGuide']);
+});
+
 test('a garage with nowhere to keep drives has no wall of photos to go to', () => {
   const { viewer, named } = openGarage();
   assert.equal(named('garageGrid').children.some(button => button.dataset.place === 'photos'), false);

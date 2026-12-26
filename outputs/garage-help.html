@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ガレージの使い方 — DRIFT ECHO</title>
+<meta name="description" content="DRIFT ECHO のガレージの使い方。3D になった自分の走りを、歩いて、乗って、撮って楽しむ。">
+<style>
+:root {
+  --paper: #f4efe3;
+  --sheet: #fbf8ef;
+  --ink: #262925;
+  --soft-ink: #565a52;
+  --line: #ccc4b3;
+  --stamp: #893e30;
+  --frame: #242722;
+  --serif: "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif CJK JP", Georgia, serif;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  background:
+    radial-gradient(ellipse at 10% 9%, #fffaf0 0, transparent 46%),
+    radial-gradient(ellipse at 94% 80%, #ded6c45c 0, transparent 54%),
+    var(--paper);
+  color: var(--ink);
+  font: 16px/1.8 system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+}
+main { width: min(100%, 760px); margin: 0 auto; padding: clamp(18px, 5vw, 44px) clamp(16px, 4vw, 32px) 56px; }
+a { color: var(--stamp); }
+.brand {
+  display: inline-block;
+  font: italic 700 26px/1.05 "Bradley Hand", "Snell Roundhand", "Segoe Print", Georgia, cursive;
+  letter-spacing: -.05em;
+  transform: rotate(-2deg);
+  color: var(--ink);
+  text-decoration: none;
+}
+h1 { margin: 18px 0 6px; font: 700 clamp(28px, 7vw, 40px)/1.25 var(--serif); }
+.lead { margin: 0 0 22px; color: var(--soft-ink); font-size: 17px; }
+h2 {
+  margin: 44px 0 10px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+  font: 700 23px/1.4 var(--serif);
+}
+h2 small { display: block; color: var(--stamp); font: 700 11px/1.6 system-ui, sans-serif; letter-spacing: .16em; }
+h3 { margin: 26px 0 4px; font-size: 17px; }
+p { margin: 8px 0; }
+ul, ol { margin: 8px 0; padding-left: 1.4em; }
+li { margin: 4px 0; }
+.three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 18px 0 8px; padding: 0; list-style: none; }
+.three li { margin: 0; padding: 14px 12px; border-radius: 12px; background: var(--frame); color: #f4efe3; }
+.three b { display: block; color: #ffca76; font: 700 19px/1.3 var(--serif); }
+.three span { font-size: 13px; line-height: 1.5; display: block; margin-top: 4px; }
+nav { margin: 22px 0 0; padding: 14px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--sheet); }
+nav strong { font-size: 13px; color: var(--soft-ink); }
+nav ol { margin: 4px 0 0; columns: 2; column-gap: 28px; }
+table { width: 100%; margin: 12px 0; border-collapse: collapse; background: var(--sheet); border-radius: 12px; overflow: hidden; font-size: 15px; }
+th, td { padding: 9px 12px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; line-height: 1.6; }
+tr:last-child th, tr:last-child td { border-bottom: 0; }
+th { width: 7.5em; font-weight: 700; white-space: nowrap; }
+thead th { color: var(--soft-ink); font-size: 12px; letter-spacing: .08em; }
+.key { display: inline-block; padding: 1px 9px; border-radius: 999px; background: var(--frame); color: #f4efe3; font-size: 13px; font-weight: 700; white-space: nowrap; }
+.note { margin: 14px 0; padding: 12px 16px; border-left: 4px solid var(--stamp); border-radius: 0 10px 10px 0; background: var(--sheet); font-size: 15px; }
+footer { margin-top: 48px; padding-top: 18px; border-top: 1px solid var(--line); color: var(--soft-ink); font-size: 14px; }
+@media (max-width: 520px) {
+  .three { grid-template-columns: 1fr; }
+  nav ol { columns: 1; }
+  th { width: 6em; white-space: normal; }
+}
+</style>
+</head>
+<body>
+<main>
+<a class="brand" href="./">DRIFT ECHO</a>
+<h1>ガレージの使い方</h1>
+<p class="lead">撮った走りが、そのまま 3D になります。1/28 サイズの人になってコースを歩き、車に乗り込み、好きなカメラで撮り直せる場所。それがガレージです。</p>
+
+<ul class="three">
+  <li><b>歩いて</b><span>コースの周りを歩いて、好きな場所から眺める</span></li>
+  <li><b>乗って</b><span>運転席、追走車、ドローンから自分の走りを見る</span></li>
+  <li><b>撮る</b><span>カメラを選んで、3D の動画に仕上げる</span></li>
+</ul>
+
+<nav aria-label="目次">
+  <strong>目次</strong>
+  <ol>
+    <li><a href="#enter">ガレージに入る</a></li>
+    <li><a href="#screen">画面の見かた</a></li>
+    <li><a href="#watch">見る場所を選ぶ</a></li>
+    <li><a href="#ride">車に乗る</a></li>
+    <li><a href="#pit">ピットマットで車と背景を変える</a></li>
+    <li><a href="#analysis">走りを分析する</a></li>
+    <li><a href="#record">動画を撮る</a></li>
+    <li><a href="#photos">走行を写真に残す</a></li>
+    <li><a href="#shoot">おすすめの撮りかた</a></li>
+    <li><a href="#faq">困ったときは</a></li>
+    <li><a href="#enjoy">おすすめの楽しみ方</a></li>
+  </ol>
+</nav>
+
+<h2 id="enter"><small>STEP 1</small>ガレージに入る</h2>
+<ol>
+  <li>いつもどおり動画を選び、車体を選びます。どんな動画が向いているかは <a href="#shoot">おすすめの撮りかた</a> をどうぞ。</li>
+  <li>走りの読み取りが終わると、<span class="key">動画にする</span> と <span class="key">ガレージで見る</span> を選べるようになります。<span class="key">ガレージで見る</span> を選び、<span class="key">ガレージに入る</span> を押します。</li>
+  <li>車のタイプとボディカラーを選んで <span class="key">走行スタート</span>。車はあとからいつでも変えられます。</li>
+</ol>
+<p>入った直後はソファに座っていて、走り全体を見渡せます。まずは 1 本、そのまま眺めてみてください。</p>
+
+<h2 id="screen"><small>STEP 2</small>画面の見かた</h2>
+<table>
+  <tr><th><span class="key">移動</span></th><td>ガレージの中の行き先の一覧です。歩かなくても、押すだけでその場所に行けます。今いる場所は黄色で表示されます。</td></tr>
+  <tr><th><span class="key">時間</span></th><td>再生位置のバーと再生速度（0.25 倍・0.5 倍・1 倍・2 倍）。気になる瞬間をスローで見直せます。</td></tr>
+  <tr><th><span class="key">再生</span></th><td>走行の再生と一時停止。</td></tr>
+  <tr><th><span class="key">全画面</span></th><td>画面いっぱいに表示します。スマホは横向きがおすすめです。</td></tr>
+  <tr><th><span class="key">戻る</span></th><td>ひとつ前の状態に戻ります。車に乗っているときは <span class="key">降りる</span>、歩いているときは <span class="key">退出</span> に変わります。</td></tr>
+</table>
+
+<h2 id="watch"><small>STEP 3</small>見る場所を選ぶ</h2>
+<p><span class="key">移動</span> の「見る場所」から選びます。</p>
+<table>
+  <tr><th>歩く</th><td>1/28 サイズの人になって、コースの周りを自由に歩きます。走ってくる車の迫力を、いちばん近くで。</td></tr>
+  <tr><th>ソファ</th><td>座って全体を見渡します。ガレージに入ったときの場所です。</td></tr>
+  <tr><th>モニター</th><td>レース中継のように、カメラが自動で切り替わります。</td></tr>
+  <tr><th>ドローン</th><td>空から好きな角度で走りを眺め、車を追いかけます。</td></tr>
+</table>
+
+<h3>歩きかた</h3>
+<ul>
+  <li>画面左下の丸を動かすと歩き、ほかの場所をなぞると見回せます。</li>
+  <li>床をタップすると、そこまで歩いていきます。</li>
+  <li>パソコンでは矢印キーか W・A・S・D キーでも歩けます。</li>
+  <li>ソファ、モニター、ノートパソコン、壁の写真、ピットマットは、近づくかタップすると使えます。</li>
+  <li><span class="key">車を見る</span> を押すと、目で車を追い続けます。</li>
+</ul>
+
+<h3>ドローンの飛ばしかた</h3>
+<ul>
+  <li>ドラッグで向きを変え、左下のスティックで距離を変えます。</li>
+  <li>車をタップすると後ろから追いかけ、もう一度タップすると離れます。</li>
+</ul>
+
+<h2 id="ride"><small>STEP 4</small>車に乗る</h2>
+<p><span class="key">移動</span> の「車に乗る」から選びます。歩いて車に触れても乗り込めます。</p>
+<table>
+  <tr><th>自分の車</th><td>走った車そのものに乗ります。ハンドルの動き、車体のロール、横 G の向きが分かる G メーターで、荷重移動を体で感じられます。</td></tr>
+  <tr><th>追走</th><td>すぐ後ろを走る追走車から、自分の車を眺めます。</td></tr>
+</table>
+<p>乗っているあいだは <span class="key">視点変更</span> で、運転席・後輪の横・後ろ・車なし（路面だけ）とカメラの位置を切り替えられます。画面をドラッグすると見回せて、離すと正面に戻ります。</p>
+
+<h2 id="pit"><small>STEP 5</small>ピットマットで車と背景を変える</h2>
+<p><span class="key">移動</span> の <span class="key">ピットマット</span> を押すか、ピットマットまで歩きます。終わったら <span class="key">走行に戻る</span> で、元いた場所に戻ります。</p>
+<table>
+  <tr><th>車のタイプ</th><td>5 種類のボディから選べます。</td></tr>
+  <tr><th>ボディカラー</th><td>好きな色を選ぶか、<span class="key">動画の切り抜きを使う</span> で実車のデザインをそのまま 3D の車に貼れます。</td></tr>
+  <tr><th>背景</th><td>コンクリートのガレージ（暖色・黒・朝）、木造のガレージ、動画の色、夜のサーキット、ダート。</td></tr>
+  <tr><th>ライト</th><td>ヘッドライトとテールライトの点灯。夜のサーキットによく合います。</td></tr>
+  <tr><th>ラリーの煙</th><td>白煙の代わりに土ぼこりを上げます。ダートでは最初からこちらになります。</td></tr>
+  <tr><th>追走の車</th><td>後ろを走る追走車を出します。</td></tr>
+  <tr><th>車体サイズ</th><td>大きさは動画から自動で合わせます。合わないときだけ調整してください。</td></tr>
+</table>
+<div class="note">夜のサーキットとダートは、走ったラインに沿って道ができます。同じ走りでも、背景を変えるとまったく違う景色になります。</div>
+
+<h2 id="analysis"><small>STEP 6</small>走りを分析する</h2>
+<p><span class="key">移動</span> の <span class="key">分析</span> を押すか、ガレージのノートパソコンまで歩きます。</p>
+<ul>
+  <li><b>走行ライン</b>：走った軌跡と、いまの車の位置。</li>
+  <li><b>ドリフト角</b>：進行方向と車の向きのずれを、メーターで。</li>
+  <li><b>ドリフト角と速度のグラフ</b>：タップした場所へ再生位置が移ります。</li>
+  <li><b>数字</b>：最大角度、平均角度、ドリフト率、最長キープ、振り返し、最高速度。</li>
+</ul>
+<p>周回コースを何周か走った動画では、周を重ねて表示します。「自分の走り（周の平均）」と、周ごとの差が大きい場所が見えてきます。</p>
+
+<h2 id="record"><small>STEP 7</small>動画を撮る</h2>
+<p><span class="key">移動</span> の <span class="key">撮影</span> を押すと、動画づくりの画面が開きます。</p>
+<ol>
+  <li>種類を選びます。<b>実写 → 3D → 実写</b>（実写の途中で 3D に切り替わる）か、<b>3D のみ</b>。</li>
+  <li>3D カメラを選びます。外から撮影、コックピット、後方視点、回り込み、ドローン、モニター放送、分析画面から選べます。</li>
+  <li><span class="key">＋ カメラを追加</span> でカメラを増やすと、3D の区間を等分して切り替わります。1 つなら 1 カットです。</li>
+  <li>車、背景、煙（白煙・ラリー煙・煙なし）を確かめて <span class="key">動画を作る</span>。</li>
+  <li>できあがったら <span class="key">3D動画を保存</span> で端末に保存します。</li>
+</ol>
+
+<h2 id="photos"><small>STEP 8</small>走行を写真に残す</h2>
+<p>気に入った走りは、ガレージの壁に写真として残せます。<span class="key">移動</span> の <span class="key">壁の写真</span> から <span class="key">この走行を写真に残す</span> を押してください。</p>
+<ul>
+  <li>残した走行は、次に開いたときに最初の画面の <span class="key">保存したガレージに入る</span> から、動画を選び直さずに入れます。</li>
+  <li>写真の <span class="key">外す</span> を押し、もう一度押すと消えます。</li>
+  <li>写真はこの端末のブラウザの中に保存されます。別の端末やブラウザには引き継がれません。</li>
+</ul>
+
+<h2 id="shoot"><small>TIPS</small>おすすめの撮りかた</h2>
+<p>3D の走りは、動画に映った車の位置と向きから作ります。車がはっきり、ずっと映っている動画ほど、きれいに再現できます。</p>
+<table>
+  <tr><th>カメラは固定</th><td>三脚や台に置いて、動かさずに撮ります。手持ちで車を追いかけた動画は向いていません。</td></tr>
+  <tr><th>コース全体を入れる</th><td>走る範囲がすべて画面に収まる位置から。車が画面の外に出ると、そのあいだの走りは再現できません。</td></tr>
+  <tr><th>高めから見下ろす</th><td>斜め上から見下ろす画角がおすすめです。斜めから撮った分の傾きは、車体を選ぶと自動で補正します。床すれすれの低い位置からだと、車の向きが読み取りにくくなります。</td></tr>
+  <tr><th>車は小さすぎず</th><td>コース全体が入る範囲で、できるだけ寄ります。車が豆粒ほどだと、向きや車体のデザインを読み取れません。</td></tr>
+  <tr><th>映すのは 1 台</th><td>追いかけるのは選んだ 1 台です。ほかの車が重なると、読み取りが乱れることがあります。</td></tr>
+  <tr><th>明るい場所で</th><td>車と床の見分けがつく明るさで。車と床が同じような色だと、読み取りにくくなります。</td></tr>
+</table>
+<div class="note">周回コースなら、止めずに何周か続けて撮るのがおすすめです。<a href="#analysis">分析</a> で周を重ねて、自分の走りの傾向を見られます。</div>
+
+<h2 id="faq"><small>HELP</small>困ったときは</h2>
+<h3>「ガレージで見る」が出ない</h3>
+<p>車の位置や向きを十分に読み取れなかった動画では、3D の走りを作れません。<a href="#shoot">おすすめの撮りかた</a> を参考に、カメラを固定してコース全体が映る動画でお試しください。</p>
+<h3>車の大きさが合わない</h3>
+<p>ピットマットの車体サイズで調整できます。</p>
+<h3>動きが重い</h3>
+<p>全画面をやめて、小さい表示で試してください。</p>
+<h3>動画はどこかに送られますか</h3>
+<p>送られません。動画の読み取りも 3D の再生も、すべてお使いの端末の中で行います。</p>
+
+<h2 id="enjoy"><small>ENJOY</small>おすすめの楽しみ方</h2>
+<p>決まった順番はありません。迷ったら、このあたりから試してみてください。</p>
+
+<h3>1. まずはソファで、1 本まるごと眺める</h3>
+<p>走っている最中は、自分の走りを外から見られません。ソファから全体を見渡すと、「こんなラインで走っていたのか」という発見があります。気になった瞬間は <span class="key">時間</span> で 0.25 倍にして、もう一度。</p>
+
+<h3>2. コーナーの外側に立って、車を待つ</h3>
+<p><span class="key">歩く</span> でいちばん好きなコーナーの外側へ。1/28 の目線で、横を向いた車が目の前を抜けていきます。実車のドリフトを観客席で見る、あの迫力です。</p>
+
+<h3>3. 運転席で、いちばん深いドリフトをもう一度</h3>
+<p><span class="key">自分の車</span> に乗って、ベストの一発を運転席から。車体のロールと G メーターを見ていると、振り出しから戻しまで、荷重がどう動いたかが分かります。</p>
+
+<h3>4. 追走で、自分の後ろを走る</h3>
+<p><span class="key">追走</span> に乗ると、自分の車のすぐ後ろにつけます。角度の付け方も切り返しのタイミングも、追う側から見るとよく分かります。</p>
+
+<h3>5. 夜のサーキットを、ライトを点けて</h3>
+<p>ピットマットで背景を <b>夜のサーキット</b> に、<span class="key">ライト</span> をオンに。いつものコースが、壁に囲まれた夜の道に変わります。ドローンで後ろから追いかけるのがおすすめです。</p>
+
+<h3>6. ダートで、ラリー気分</h3>
+<p>背景を <b>ダート</b> にすると、白煙が土ぼこりに変わります。同じ走りが、グラベルを攻めるラリーカーに見えてきます。</p>
+
+<h3>7. 周回して、「いつもの自分」を知る</h3>
+<p>同じコースを何周か続けて撮った動画なら、<span class="key">分析</span> で周を重ねて見られます。毎周そろっている場所と、ばらつく場所。次に練習するところが見えてきます。</p>
+
+<h3>8. 最後は動画にして、仲間に見せる</h3>
+<p>気に入ったカメラを <span class="key">撮影</span> で並べて、1 本の動画に。実写から 3D に切り替わる動画は、走った本人がいちばん驚きます。お気に入りの走りは <span class="key">壁の写真</span> に残しておけば、いつでもそのガレージに戻れます。</p>
+
+<footer>
+  <a href="./">← DRIFT ECHO に戻る</a>
+</footer>
+</main>
+</body>
+</html>

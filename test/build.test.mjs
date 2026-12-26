@@ -21,11 +21,12 @@ test('the scripts form one program when joined in the order of the page', () => 
 });
 
 test('a build writes the page that is tried, and the published page only when a release is asked for', () => {
-  const tried = { pages: ['outputs/drift-dna.html'], covers: [] };
+  const tried = { pages: ['outputs/drift-dna.html'], covers: [], helps: ['outputs/garage-help.html'] };
   assert.deepEqual(buildTargets([], 'cover.jpg'), tried);
   // The flag of before, and one that is mistyped, publish nothing.
   assert.deepEqual(buildTargets(['--preview-only'], 'cover.jpg'), tried);
   assert.deepEqual(buildTargets(['--relase'], 'cover.jpg'), tried);
   assert.deepEqual(buildTargets(['--release'], 'cover.jpg'),
-    { pages: ['outputs/drift-dna.html', 'docs/index.html'], covers: ['docs/cover.jpg'] });
+    { pages: ['outputs/drift-dna.html', 'docs/index.html'], covers: ['docs/cover.jpg'],
+      helps: ['outputs/garage-help.html', 'docs/garage-help.html'] });
 });

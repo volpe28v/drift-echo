@@ -678,6 +678,7 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 #replayStage .garageTray .driveReplayTransport{position:static;grid-template-columns:auto 1fr auto;margin:10px 0}
 #replayStage .garageTray input{accent-color:#ffca76}
 #replayStage .garageTray p{color:#eee;font-size:13px}
+#replayStage .garageTray .garageGuide{display:inline-block;margin-top:4px;padding:6px 0;color:#ffca76;font-size:13px;font-weight:700}
 
 #replayStage .garageTray .replayCarType {color:#eee}
 #replayStage .garageTray .driveReplaySize {grid-template-columns:auto 1fr 6em}
