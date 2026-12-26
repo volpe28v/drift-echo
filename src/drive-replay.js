@@ -89,24 +89,39 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
 
   // A busy phone shows the video late while its clock runs on. Follow the picture, so that both stay together,
   // and fall back to the clock when no pictures are reported, as when the video is scrolled out of sight.
-  // Slowed, the clock is not to be read as it is: a phone plays slowed sound in pieces, and the time it tells stands
-  // still and then leaps, or steps back a little. The drive then runs on by itself at the pace the clock is set to,
-  // drawn toward the time the clock tells by no more than half of each step, and never backward. `flowed` is how far
-  // it has run. A time far from it, as after a seek or when the drive begins again, is taken as it is.
-  let videoFrame, shown, paintedAt, flowed;
-  const isSlowed = () => video.playbackRate < .95;
+  // Slowed through a moment, the drive keeps its own time. A phone does not play sound that slow: its clock stands
+  // still, or goes on a little and falls back. So the clock is left at the pace it has and is not heard, while the
+  // drive runs on by itself at `pacing` of that pace. `flowed` is how far it has run. When the moment is over, or the
+  // drive is stopped in it, the clock is set to where the drive is and is heard again from there.
+  let videoFrame, shown, paintedAt, flowed, pacing = 1;
+  const isSlowed = () => pacing < .95;
   const isShownFresh = now => shown !== undefined && now - shown.at < 250;
+  function rejoinClock() {
+    if (!flowed) return;
+    const { time, muted } = flowed;
+    flowed = undefined;
+    video.muted = muted;
+    if (Math.abs(video.currentTime - time) > .05) video.currentTime = time;
+  }
   function shownTime() {
-    if (!isPlaying() || video.seeking) return flowed = undefined, video.currentTime;
+    // A seek, by the slider or by the drive beginning again, is where the drive is from then on.
+    if (video.seeking) {
+      if (flowed) video.muted = flowed.muted;
+      flowed = undefined;
+      return video.currentTime;
+    }
+    if (!isPlaying()) return rejoinClock(), video.currentTime;
     const now = performance.now();
     if (isSlowed()) {
-      const told = video.currentTime;
-      if (!flowed || Math.abs(told - flowed.time) > .35) flowed = { time: told, at: now };
-      const ran = Math.min(.1, Math.max(0, now - flowed.at) / 1000) * video.playbackRate;
-      flowed = { time: flowed.time + ran + Math.max(-ran / 2, Math.min(ran / 2, told - flowed.time - ran)), at: now };
+      if (!flowed) {
+        flowed = { time: video.currentTime, at: now, muted: Boolean(video.muted) };
+        video.muted = true;
+      }
+      flowed.time += Math.min(.1, Math.max(0, now - flowed.at) / 1000) * (video.playbackRate || 1) * pacing;
+      flowed.at = now;
       return flowed.time;
     }
-    flowed = undefined;
+    rejoinClock();
     return isShownFresh(now) ? shown.time : video.currentTime;
   }
   function watchVideoFrames() {
@@ -473,10 +488,12 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     const visibleCourse = headingMode === 'before' ? { ...course, points: course.before } : course;
     // Through a flick the drive runs at half its pace, unless that is turned off beside the paces.
     const pace = Number(video.dataset?.rate) || 1;
-    const staged = video.dataset?.slow !== 'off';
+    // Only a clock that can be told to leave it off stages the moments: the one of the garage.
+    const staged = Boolean(video.dataset) && video.dataset.slow !== 'off';
     const slowed = isPlaying() && staged ? replaySlowAt(moments ??= findDriveMoments(course), trackTime) : 1;
-    const paced = pace * slowed;
-    if (Math.abs(video.playbackRate - paced) > .01) video.playbackRate = paced;
+    // The clock keeps the pace that is chosen. How slowly the drive runs through a moment is its own affair.
+    if (Math.abs(video.playbackRate - pace) > .01) video.playbackRate = pace;
+    pacing = slowed;
     if (!force && renderedAt === trackTime) return;
     if (stage.full && (isPlaying() || stick || keys.size || destination || returning || pointer?.moved)) sample(performance.now());
     renderedAt = trackTime;
