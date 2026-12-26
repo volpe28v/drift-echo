@@ -853,6 +853,8 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
 .pitExtras .driveReplaySize { flex:1 1 100%; display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:10px; align-items:center; margin:0; }
 .pitExtras .driveReplaySize input { width:100%; accent-color:#ffca76; }
 .pitExtras .zoomOption { display:flex; align-items:center; gap:6px; min-height:36px; margin:0; }
+.pitExtras .replayCarType { flex:1 1 100%; color:#e5e6e8; }
+.pitExtras .replayCarType select { flex:1; min-width:0; background:#262c33; color:#f1f1f1; border-color:#ffffff38; }
 .garageSetup[data-pit=true] .setupExit { display:none; }
 .carLineup { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:4px; }
 #replayStage .carLineup button {

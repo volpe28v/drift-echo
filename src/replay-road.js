@@ -112,148 +112,235 @@ function createReplayRoad(course) {
   }
   blocks.sort((a, b) => b.away - a.away);
 
-  const ground = { paint: () => true, covers: null };
+  // How brightly the lamps light a place on the ground, from 0 in the dark to 1 right under one.
+  const litAt = (x, z) => {
+    let level = 0;
+    for (const lamp of lamps) level += Math.exp(-((lamp.hx - x) ** 2 + (lamp.hz - z) ** 2) / 3.4);
+    return Math.min(1, level);
+  };
+  const tone = (dark, lit, level) => `rgb(${dark.map((value, k) => Math.round(value + (lit[k] - value) * level)).join(',')})`;
+  const last = closed ? count : count - 1, next = i => (i + 1) % count;
+  // The road in small pieces, six across, each as bright as the lamps make it there: the light falls off evenly
+  // from piece to piece, with no edge of its own.
+  const across = 6, shades = 24;
+  const lanes = line.map((_, i) => Array.from({ length: across + 1 }, (_, k) => {
+    const out = -halfAt(i, -1) - .16 + (halfAt(i, -1) + halfAt(i, 1) + .32) * k / across;
+    return [line[i][0] + sides[i][0] * out, line[i][1] + sides[i][1] * out];
+  }));
+  const pieces = Array.from({ length: shades }, () => []);
+  for (let i = 0; i < last; i++) {
+    for (let k = 0; k < across; k++) {
+      const [ax, az] = lanes[i][k], [bx, bz] = lanes[next(i)][k + 1];
+      pieces[Math.min(shades - 1, Math.floor(litAt((ax + bx) / 2, (az + bz) / 2) * shades))].push([i, k]);
+    }
+  }
+  const asphalt = Array.from({ length: shades }, (_, level) => tone([17, 19, 24], [78, 67, 56], (level / (shades - 1)) ** 1.5));
+  // The walls piece by piece, and the lamps: whatever stands up from the ground, to be drawn from the furthest on.
+  const standing = [];
+  [-1, 1].forEach((side, which) => {
+    const kerb = kerbs[which];
+    for (let i = 0; i < last; i++) {
+      const j = next(i);
+      if (!kerb[i] || !kerb[j]) continue;
+      const level = litAt((kerb[i][0] + kerb[j][0]) / 2, (kerb[i][1] + kerb[j][1]) / 2);
+      const back = k => [kerb[k][0] + sides[k][0] * side * .09, kerb[k][1] + sides[k][1] * side * .09];
+      standing.push({ wall: true, a: kerb[i], b: kerb[j], backA: back(i), backB: back(j),
+        face: tone([30, 33, 40], [112, 101, 90], level), top: tone([46, 50, 58], [150, 138, 124], level), light: i % Math.max(1, Math.round(1.25 / step)) === 0 });
+    }
+  });
+  for (const lamp of lamps) standing.push({ lamp });
+  const high = .2;
+
+  let seen = null;
+  // What is needed to draw on the picture as the camera sees it now.
+  function pencil(ctx, camera, focal, near) {
+    const { width, height } = ctx.canvas;
+    // A shape in the world, cut where it passes behind the eye, as a path on the picture.
+    const trace = points => {
+      let drawn = 0;
+      for (let i = 0; i < points.length; i++) {
+        const a = points[i], b = points[(i + 1) % points.length];
+        if (a[2] >= near) {
+          const x = width / 2 + a[0] * focal / a[2], y = height / 2 - a[1] * focal / a[2];
+          if (drawn++) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+        }
+        if ((a[2] < near) !== (b[2] < near)) {
+          const w = (near - a[2]) / (b[2] - a[2]);
+          const x = width / 2 + (a[0] + (b[0] - a[0]) * w) * focal / near, y = height / 2 - (a[1] + (b[1] - a[1]) * w) * focal / near;
+          if (drawn++) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+        }
+      }
+      if (drawn) ctx.closePath();
+    };
+    const fill = (color, shapes, seam = false) => {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      for (const shape of shapes) trace(shape);
+      ctx.fill();
+      // Pieces that meet are drawn a hair over each other, so that nothing of what lies under shows between them.
+      if (seam) { ctx.strokeStyle = color; ctx.stroke(); }
+    };
+    const spot = point => point[2] < near ? null : [width / 2 + point[0] * focal / point[2], height / 2 - point[1] * focal / point[2], focal / point[2]];
+    return { width, height, camera, trace, fill, spot };
+  }
+  // One thing that stands, with or without the glow of its lamp.
+  function stand(ctx, { camera, fill, spot }, thing, near, glowing) {
+    if (thing.wall) {
+      const { a, b, backA, backB } = thing;
+      const footA = camera(a[0], 0, a[1]), footB = camera(b[0], 0, b[1]), topA = camera(a[0], high, a[1]), topB = camera(b[0], high, b[1]);
+      if (footA[2] < near && footB[2] < near) return;
+      fill(thing.face, [[footA, footB, topB, topA]], true);
+      fill(thing.top, [[topA, topB, camera(backB[0], high, backB[1]), camera(backA[0], high, backA[1])]], true);
+      if (thing.light) {
+        const at = spot(camera(a[0], high + .035, a[1]));
+        if (at) {
+          const size = Math.max(1.2, Math.min(8, at[2] * .05));
+          ctx.fillStyle = '#ffb347';
+          ctx.fillRect(at[0] - size / 2, at[1] - size / 2, size, size);
+        }
+      }
+      return;
+    }
+    const { lamp } = thing, foot = camera(lamp.x, 0, lamp.z), top = camera(lamp.x, 2.2, lamp.z), head = camera(lamp.hx, 2.12, lamp.hz);
+    if (top[2] < near || head[2] < near) return;
+    const up = spot(top), light = spot(head), down = spot(foot[2] < near ? top : foot);
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = '#2c3038';
+    ctx.lineWidth = Math.max(1, up[2] * .032);
+    ctx.beginPath();
+    ctx.moveTo(down[0], down[1]);
+    ctx.lineTo(up[0], up[1]);
+    ctx.stroke();
+    ctx.lineWidth = Math.max(1, up[2] * .022);
+    ctx.beginPath();
+    ctx.moveTo(up[0], up[1]);
+    ctx.lineTo(light[0], light[1]);
+    ctx.stroke();
+    if (!glowing) return;
+    const glow = Math.max(3, light[2] * 1.1);
+    ctx.globalCompositeOperation = 'lighter';
+    const shine = ctx.createRadialGradient(light[0], light[1], 0, light[0], light[1], glow);
+    shine.addColorStop(0, 'rgba(255,222,176,1)');
+    shine.addColorStop(.1, 'rgba(255,190,120,.6)');
+    shine.addColorStop(.4, 'rgba(255,160,84,.12)');
+    shine.addColorStop(1, 'rgba(255,150,70,0)');
+    ctx.fillStyle = shine;
+    ctx.fillRect(light[0] - glow, light[1] - glow, glow * 2, glow * 2);
+    ctx.globalCompositeOperation = 'source-over';
+  }
 
   return {
     // No mat lies on this road: the place of the filmed floor is taken by nothing.
-    ground,
+    ground: { paint: () => true, covers: null },
     // Under a lamp the car is lit warm, and between two it falls into the dark.
     lightAt(x, z) {
-      let level = 0;
-      for (const lamp of lamps) level += Math.exp(-((lamp.hx - x) ** 2 + (lamp.hz - z) ** 2) / 5);
-      level = Math.min(1, level);
-      return [.42 + .58 * level, .42 + .5 * level, .46 + .36 * level];
+      const level = litAt(x, z);
+      return [.4 + .6 * level, .4 + .52 * level, .44 + .38 * level];
     },
     paintGround(ctx, camera, focal, near, eye) {
-      const { width, height } = ctx.canvas;
-      // A shape in the world, cut where it passes behind the eye, as a path on the picture.
-      const trace = points => {
-        let drawn = 0;
-        for (let i = 0; i < points.length; i++) {
-          const a = points[i], b = points[(i + 1) % points.length];
-          if (a[2] >= near) {
-            const x = width / 2 + a[0] * focal / a[2], y = height / 2 - a[1] * focal / a[2];
-            if (drawn++) ctx.lineTo(x, y); else ctx.moveTo(x, y);
-          }
-          if ((a[2] < near) !== (b[2] < near)) {
-            const w = (near - a[2]) / (b[2] - a[2]);
-            const x = width / 2 + (a[0] + (b[0] - a[0]) * w) * focal / near, y = height / 2 - (a[1] + (b[1] - a[1]) * w) * focal / near;
-            if (drawn++) ctx.lineTo(x, y); else ctx.moveTo(x, y);
-          }
-        }
-        if (drawn) ctx.closePath();
-      };
-      const fill = (color, shapes) => {
-        ctx.fillStyle = color;
-        ctx.beginPath();
-        for (const shape of shapes) trace(shape);
-        ctx.fill();
-      };
-      const spot = point => point[2] < near ? null : [width / 2 + point[0] * focal / point[2], height / 2 - point[1] * focal / point[2], focal / point[2]];
-
+      const pen = pencil(ctx, camera, focal, near), { width, height, fill, spot } = pen;
       ctx.save();
       ctx.globalCompositeOperation = 'source-over';
       ctx.globalAlpha = 1;
-      ctx.fillStyle = '#05070d';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 1;
+      ctx.fillStyle = '#04060b';
       ctx.fillRect(0, 0, width, height);
-      // The glow of the town over the horizon, in a few rings that fade upward.
-      const ring = (low, high, color) => {
+      // The glow of the town over the horizon, in rings that fade upward.
+      const ring = (high, color) => {
         const shapes = [], away = 420;
         for (let i = 0; i < 16; i++) {
           const a = i / 16 * Math.PI * 2, b = (i + 1) / 16 * Math.PI * 2;
-          shapes.push([camera(eye[0] + Math.cos(a) * away, low, eye[2] + Math.sin(a) * away), camera(eye[0] + Math.cos(b) * away, low, eye[2] + Math.sin(b) * away),
+          shapes.push([camera(eye[0] + Math.cos(a) * away, 0, eye[2] + Math.sin(a) * away), camera(eye[0] + Math.cos(b) * away, 0, eye[2] + Math.sin(b) * away),
             camera(eye[0] + Math.cos(b) * away, high, eye[2] + Math.sin(b) * away), camera(eye[0] + Math.cos(a) * away, high, eye[2] + Math.sin(a) * away)]);
         }
-        fill(color, shapes);
+        fill(color, shapes, true);
       };
-      ring(0, 150, '#080b16');
-      ring(0, 70, '#0c1122');
-      ring(0, 30, '#141a31');
-      ring(0, 11, '#22233c');
-      fill('#0a0d17', blocks.map(({ a, b, tall }) => [camera(a[0], 0, a[1]), camera(b[0], 0, b[1]), camera(b[0], tall, b[1]), camera(a[0], tall, a[1])]));
+      [[230, '#060812'], [150, '#080b17'], [100, '#0a0e1d'], [64, '#0d1224'], [40, '#11172b'], [24, '#161b32'], [13, '#1c2039'], [6, '#25253f']]
+        .forEach(([high, color]) => ring(high, color));
+      fill('#090c15', blocks.map(({ a, b, tall }) => [camera(a[0], 0, a[1]), camera(b[0], 0, b[1]), camera(b[0], tall, b[1]), camera(a[0], tall, a[1])]));
       for (const lit of windows) {
-        const seen = spot(camera(lit.x, lit.y, lit.z));
-        if (!seen) continue;
-        const size = Math.max(1, Math.min(3, seen[2] * .5));
+        const at = spot(camera(lit.x, lit.y, lit.z));
+        if (!at) continue;
+        const size = Math.max(1, Math.min(3, at[2] * .5));
         ctx.fillStyle = lit.color;
-        ctx.fillRect(seen[0] - size / 2, seen[1] - size / 2, size, size);
+        ctx.fillRect(at[0] - size / 2, at[1] - size / 2, size, size);
       }
       // The ground out to the town.
       const out = 500;
-      fill('#07090e', [[camera(eye[0] - out, 0, eye[2] - out), camera(eye[0] + out, 0, eye[2] - out), camera(eye[0] + out, 0, eye[2] + out), camera(eye[0] - out, 0, eye[2] + out)]]);
+      fill('#06080c', [[camera(eye[0] - out, 0, eye[2] - out), camera(eye[0] + out, 0, eye[2] - out), camera(eye[0] + out, 0, eye[2] + out), camera(eye[0] - out, 0, eye[2] + out)]]);
 
-      // The road itself.
-      const flat = (side, inward = 0) => line.map((_, i) => { const [x, z] = edge(i, side, halfAt(i, side) - inward); return camera(x, 0, z); });
-      const last = closed ? count : count - 1, next = i => (i + 1) % count;
-      const strip = (a, b, keep = () => true) => {
+      // The road, the darkest pieces first.
+      const lane = lanes.map(row => row.map(([x, z]) => camera(x, 0, z)));
+      pieces.forEach((list, level) => {
+        if (list.length) fill(asphalt[level], list.map(([i, k]) => [lane[i][k], lane[next(i)][k], lane[next(i)][k + 1], lane[i][k + 1]]), true);
+      });
+      // A line at each side, where the road has a side, and a broken one down the middle where it has both.
+      const flat = (side, inward) => line.map((_, i) => { const [x, z] = edge(i, side, halfAt(i, side) - inward); return camera(x, 0, z); });
+      const strip = (a, b, keep) => {
         const shapes = [];
         for (let i = 0; i < last; i++) if (keep(i)) shapes.push([a[i], a[next(i)], b[next(i)], b[i]]);
         return shapes;
       };
-      const leftEdge = flat(-1), rightEdge = flat(1);
-      // Each piece is drawn a little over the next, so that no seam of the dark shows between them.
-      ctx.lineJoin = 'round';
-      ctx.lineWidth = 1.5;
-      ctx.strokeStyle = '#1d2027';
-      fill('#1d2027', strip(leftEdge, rightEdge));
-      ctx.stroke();
-      // The light of each lamp on the road under it.
-      ctx.globalCompositeOperation = 'lighter';
-      // Many faint rounds, each smaller than the last, fade into each other as light does.
-      for (let round = 0; round < 10; round++) {
-        const reach = 3 - round * .28;
-        fill('rgba(255,184,112,.024)', lamps.map(lamp => Array.from({ length: 24 }, (_, k) => {
-          const turn = k / 24 * Math.PI * 2;
-          return camera(lamp.hx + Math.cos(turn) * reach, 0, lamp.hz + Math.sin(turn) * reach);
-        })));
-      }
-      ctx.globalCompositeOperation = 'source-over';
-      // A line at each side, where the road has a side.
-      for (const side of [-1, 1]) {
-        const keep = i => kerbs[side < 0 ? 0 : 1][i] && kerbs[side < 0 ? 0 : 1][next(i)];
-        fill('#c9ccd2', strip(flat(side, .12), flat(side, .07), keep));
-      }
-      // The walls at both sides, lit from above, with an amber light on each at even steps.
-      for (const side of [-1, 1]) {
-        const kerb = kerbs[side < 0 ? 0 : 1], keep = i => kerb[i] && kerb[next(i)];
-        const foot = line.map((_, i) => kerb[i] ? camera(kerb[i][0], 0, kerb[i][1]) : null);
-        const top = line.map((_, i) => kerb[i] ? camera(kerb[i][0], .2, kerb[i][1]) : null);
-        fill('#5c616c', strip(foot, top, keep));
-        const cap = line.map((_, i) => kerb[i] ? camera(kerb[i][0] + sides[i][0] * side * .07, .2, kerb[i][1] + sides[i][1] * side * .07) : null);
-        fill('#8c919b', strip(top, cap, keep));
-        ctx.fillStyle = '#ffb347';
-        for (let i = 0; i < count; i += Math.max(1, Math.round(1 / step))) {
-          const seen = kerb[i] && spot(camera(kerb[i][0], .24, kerb[i][1]));
-          if (!seen) continue;
-          const size = Math.max(1.2, Math.min(7, seen[2] * .05));
-          ctx.fillRect(seen[0] - size / 2, seen[1] - size / 2, size, size);
-        }
-      }
-      // The lamps, the furthest first.
-      const posts = lamps.map(lamp => ({ lamp, foot: camera(lamp.x, 0, lamp.z), top: camera(lamp.x, 2.2, lamp.z), head: camera(lamp.hx, 2.15, lamp.hz) }))
-        .filter(post => post.head[2] >= near && post.top[2] >= near).sort((a, b) => b.head[2] - a.head[2]);
-      for (const { foot, top, head } of posts) {
-        const up = spot(top), light = spot(head), down = spot(foot[2] < near ? top : foot);
-        ctx.strokeStyle = '#3b3f49';
-        ctx.lineWidth = Math.max(1, up[2] * .05);
-        ctx.beginPath();
-        if (foot[2] >= near) { ctx.moveTo(down[0], down[1]); ctx.lineTo(up[0], up[1]); } else ctx.moveTo(up[0], up[1]);
-        ctx.lineTo(light[0], light[1]);
-        ctx.stroke();
-        const glow = Math.max(3, light[2] * .9);
-        ctx.globalCompositeOperation = 'lighter';
-        const shine = ctx.createRadialGradient(light[0], light[1], 0, light[0], light[1], glow);
-        shine.addColorStop(0, 'rgba(255,214,160,.95)');
-        shine.addColorStop(.12, 'rgba(255,190,120,.55)');
-        shine.addColorStop(1, 'rgba(255,160,80,0)');
-        ctx.fillStyle = shine;
-        ctx.fillRect(light[0] - glow, light[1] - glow, glow * 2, glow * 2);
-        ctx.globalCompositeOperation = 'source-over';
-      }
+      const walled = which => i => kerbs[which][i] && kerbs[which][next(i)];
+      ctx.globalAlpha = .6;
+      fill('#d9dade', strip(flat(-1, .13), flat(-1, .07), walled(0)));
+      fill('#d9dade', strip(flat(1, .13), flat(1, .07), walled(1)));
+      const middle = (shift) => line.map((_, i) => {
+        const centre = (halfAt(i, 1) - halfAt(i, -1)) / 2 + shift;
+        return camera(line[i][0] + sides[i][0] * centre, 0, line[i][1] + sides[i][1] * centre);
+      });
+      const dash = Math.max(1, Math.round(.9 / step));
+      fill('#cfc9a6', strip(middle(-.03), middle(.03), i => walled(0)(i) && walled(1)(i) && Math.floor(i / dash) % 3 === 0));
+      ctx.globalAlpha = 1;
+      // What stands on the ground is drawn later, the furthest first, so that the nearer hides it.
+      const depth = thing => thing.wall
+        ? (camera(thing.a[0], 0, thing.a[1])[2] + camera(thing.b[0], 0, thing.b[1])[2]) / 2 : camera(thing.lamp.x, 0, thing.lamp.z)[2];
+      const order = standing.map(thing => ({ thing, far: depth(thing) })).filter(({ far }) => far > -2).sort((a, b) => b.far - a.far);
       ctx.restore();
+      seen = { order, pen, near, eye };
       return true;
     },
-    paintRoom() {},
+    // After the light of the car's lamps is on the road: the walls and the lamps, which that light is not painted on.
+    paintRoom(ctx) {
+      if (!seen) return;
+      ctx.save();
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1;
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 1;
+      for (const { thing } of seen.order) stand(ctx, seen.pen, thing, seen.near, true);
+      ctx.restore();
+    },
+    // Once the cars are in the picture: whatever stands between the eye and a car is drawn again, over it.
+    paintFront(ctx, cars) {
+      if (!seen) return;
+      const { order, pen, near, eye } = seen;
+      // Whether the way from the eye to the car, or to either side of it, passes through the piece of wall.
+      const crosses = (thing, car) => {
+        const dx = car.x - eye[0], dz = car.z - eye[2], long = Math.hypot(dx, dz) || 1;
+        return [-.55, 0, .55].some(aside => {
+          const tx = car.x - dz / long * aside, tz = car.z + dx / long * aside;
+          const rx = tx - eye[0], rz = tz - eye[2], sx = thing.b[0] - thing.a[0], sz = thing.b[1] - thing.a[1];
+          const cross = rx * sz - rz * sx;
+          if (Math.abs(cross) < 1e-9) return false;
+          const qx = thing.a[0] - eye[0], qz = thing.a[1] - eye[2];
+          const along = (qx * sz - qz * sx) / cross, on = (qx * rz - qz * rx) / cross;
+          return along > 0 && along < 1 && on >= 0 && on <= 1;
+        });
+      };
+      ctx.save();
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1;
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 1;
+      for (const { thing } of order) {
+        const before = cars.some(car => thing.wall ? crosses(thing, car)
+          : Math.hypot(thing.lamp.x - eye[0], thing.lamp.z - eye[2]) < Math.hypot(car.x - eye[0], car.z - eye[2]) - .3);
+        if (before) stand(ctx, pen, thing, near, false);
+      }
+      ctx.restore();
+    },
     dispose() {},
   };
 }

@@ -308,6 +308,8 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
     light: garage ? garage.lightAt(pose.x, pose.z) : [1, 1, 1], lit: lights, plain,
   })) {
     if (chaser && !chaserBeyond) paintChaser();
+    // Whatever of the place stands nearer than a car is laid over it again. From inside a car nothing is.
+    if (!rider && !hidden && view !== 'onboard' && view !== 'cockpit') garage?.paintFront?.(ctx, chaser ? [pose, chaser] : [pose]);
     interior();
     dial();
     return;

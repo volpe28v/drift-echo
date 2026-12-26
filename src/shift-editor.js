@@ -77,7 +77,7 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
   const sceneLine = node('label', controls, 'shiftRow shiftScene');
   node('span', sceneLine, '', 'shiftScene');
   const scene = node('select', sceneLine, '');
-  const scenes = { loft: 'replayGarageLoft', mono: 'replayGarageMono', day: 'replayGarageDay', wood: 'replayGarageWood', video: 'replayBackdropVideo' };
+  const scenes = { loft: 'replayGarageLoft', mono: 'replayGarageMono', day: 'replayGarageDay', wood: 'replayGarageWood', road: 'replayBackdropRoad', video: 'replayBackdropVideo' };
   for (const [name, key] of Object.entries(scenes)) node('option', scene, '', key).value = name;
   scene.onchange = () => {
     backdropInput.value = scene.value;

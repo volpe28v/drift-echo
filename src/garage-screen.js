@@ -324,6 +324,8 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   // Size, lamps and the second car are set here once the garage is open.
   const extras = node('div', form, 'pitExtras');
   extras.append(...pages.bench.querySelectorAll('.driveReplaySize, .zoomOption:has(#replayCarLights), .zoomOption:has(#replayChaseCar)'));
+  // And the place around the course, which is the garage unless another is chosen.
+  extras.append(...pages.bench.querySelectorAll('.replayCarType:has(#replayBackdrop)'));
   const start = button(form, 'startDrive', 'garageStart', () => {
     if (setup.hidden) return;
     choosePaint(draft);
