@@ -134,7 +134,6 @@ const uiStrings = {
   analysisPlay: ["再生", "Play"],
   analysisPause: ["一時停止", "Pause"],
   garageTime: ["時間", "Time"],
-  garageSlow: ["見せ場の演出", "Stage the moments"],
   garageSave: ["撮影", "Record"],
   garageClose: ["閉じる", "Close"],
   garageExit: ["退出", "Exit"],

@@ -1741,7 +1741,6 @@ const uiStrings = {
   analysisPlay: ["再生", "Play"],
   analysisPause: ["一時停止", "Pause"],
   garageTime: ["時間", "Time"],
-  garageSlow: ["見せ場の演出", "Stage the moments"],
   garageSave: ["撮影", "Record"],
   garageClose: ["閉じる", "Close"],
   garageExit: ["退出", "Exit"],
@@ -9194,9 +9193,6 @@ function createReplaySmoke(course, { amount, startAngle, dust }) {
   const { points } = course;
   const puffs = [];
   let density = 0, seed = 8233, nextHazeAt = 0;
-  // The longest slide that is kept up heats its tyres: the smoke of it grows thicker and hangs longer as it lasts,
-  // most after some three seconds. Only that one, so that it stands out of the drive.
-  const [hold] = dust ? [] : findDriveMoments(course).holds;
   const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
   const end = points.at(-1).t;
   const steps = Math.floor((end - points[0].t) / replaySmokeStep);
@@ -9209,7 +9205,6 @@ function createReplaySmoke(course, { amount, startAngle, dust }) {
     const moving = tracked && speed > .45;
     const travel = Math.atan2(vz, vx);
     const drift = moving ? Math.abs(mixReplayAngle(travel, pose.heading, 1) - travel) / replayRadians : 0;
-    const built = hold && t <= hold.to ? Math.min(1, Math.max(0, t - hold.from - .5) / 2.4) : 0;
     density = settleSmokeDensity(density, moving ? smokeDensityFor(drift, speed, startAngle, dust) : 0, replaySmokeStep);
     if (!moving || density < .03) continue;
 
@@ -9223,11 +9218,11 @@ function createReplaySmoke(course, { amount, startAngle, dust }) {
         t, x: pose.x, z: pose.z,
         offsetX: -.34 * cos - .18 * side * sin, offsetZ: -.34 * sin + .18 * side * cos,
         vx: vx * .10 - back * cos - spread * sin, vz: vz * .10 - back * sin + spread * cos,
-        life: ((dust ? .85 : 1.25) + random() * .45) * (1 + (amount - 1) * .18) * (1 + .4 * built),
+        life: ((dust ? .85 : 1.25) + random() * .45) * (1 + (amount - 1) * .18),
         size: .09 + random() * .05,
-        growth: ((dust ? .40 : .34) + random() * .16) * (1 + (amount - 1) * .24) * (.6 + .4 * density) * (1 + .3 * built),
+        growth: ((dust ? .40 : .34) + random() * .16) * (1 + (amount - 1) * .24) * (.6 + .4 * density),
         rise: (dust ? .10 : .16) + random() * .12,
-        alpha: Math.min(.9, (dust ? .48 : .72) * strength * amount * (.8 + random() * .2) * (1 + .45 * built)),
+        alpha: Math.min(.9, (dust ? .48 : .72) * strength * amount * (.8 + random() * .2)),
         seed: random(), dust: dust ? 1 : 0,
       });
     }
@@ -9420,35 +9415,23 @@ function planReplayShots(course) {
   const lengths = { crane: 4.5, lead: 3.5, corner: 3.5, road: 2.5, spin: 4, ground: 2.5, side: 3.5, top: 3.5 };
   const bearing = createReplayBearing(course);
   const shots = [], end = Math.max(course.duration, course.points.at(-1).t);
-  const staged = (kind, start, length) => {
-    const middle = Math.max(course.points[0].t, Math.min(course.points.at(-1).t, start + length * .55));
-    const pose = replayPoseAt(course, middle), heading = bearing(middle);
-    const turn = bearing(middle + .4) - bearing(middle - .4);
-    return { kind, start, length, bearing, side: turn > 0 ? -1 : 1,
-      anchor: { x: pose.x, z: pose.z, heading, across: [-Math.sin(heading), Math.cos(heading)] } };
-  };
   for (let start = 0, i = 0; start < end; i++) {
     const kind = order[i % order.length];
     const rest = end - start - lengths[kind];
     // Stretch the last shot instead of flashing one more.
     const length = rest < 2 ? lengths[kind] + rest : lengths[kind];
-    shots.push(staged(kind, start, length));
+    const middle = Math.max(course.points[0].t, Math.min(course.points.at(-1).t, start + length * .55));
+    const pose = replayPoseAt(course, middle), heading = bearing(middle);
+    const turn = bearing(middle + .4) - bearing(middle - .4);
+    shots.push({ kind, start, length, bearing, side: turn > 0 ? -1 : 1,
+      anchor: { x: pose.x, z: pose.z, heading, across: [-Math.sin(heading), Math.cos(heading)] } });
     start += length;
   }
-  // The moments of the drive take the picture from whatever shot is running, and give it back after: a slide that is
-  // kept up and a flick are both seen from just ahead of the car, where the nose swings and nothing beside the road
-  // stands between: a camera beside the car would look at the walls of a road.
-  const { holds, flicks } = findDriveMoments(course);
-  shots.moments = [
-    ...flicks.map(({ t }) => staged('lead', Math.max(0, t - 1.1), 2.7)),
-    ...holds.map(({ from, to }) => staged('lead', from + .2, Math.min(5, to - from - .2))),
-  ];
   return shots;
 }
 
 function replayBroadcastAt(course, shots, time, room) {
-  const shot = shots.moments?.find(({ start, length }) => time >= start && time < start + length) ??
-    shots.findLast(({ start }) => start <= time) ?? shots[0];
+  const shot = shots.findLast(({ start }) => start <= time) ?? shots[0];
   const progress = Math.max(0, Math.min(1, (time - shot.start) / shot.length));
   return replayShots[shot.kind](course, time, { ...shot, progress }, room);
 }
@@ -12072,7 +12055,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   const seatButtons = { onboard: driverSeat, road: roadSeat, wheel: wheelSeat, rear: rearSeat, tandem: tandemSeat };
   const headingModes = { before: original, points: corrected };
   let stage = { full: false, turned: false };
-  let moments, ghost, ghostFresh = false, ghostAt = 0;
+  let ghost, ghostFresh = false, ghostAt = 0;
   let loadCourse, course, context, frame, renderedAt, playLabel, background, floor, backdrop, car, smokeSettings, smoke, roomSmokeSettings, roomSmoke;
   let sizeChosen = false;
   let readLivery, livery, photoSheet, photosAsked;
@@ -12142,65 +12125,10 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
 
   // A busy phone shows the video late while its clock runs on. Follow the picture, so that both stay together,
   // and fall back to the clock when no pictures are reported, as when the video is scrolled out of sight.
-  // Slowed through a moment, the drive keeps its own time. A phone does not play sound that slow: its clock stands
-  // still, or goes on a little and falls back. So the clock is left at the pace it has and is not heard, while the
-  // drive runs on by itself at `pacing` of that pace. `flowed` is how far it has run. When the moment is over, or the
-  // drive is stopped in it, the clock is set to where the drive is and is heard again from there.
-  let videoFrame, shown, paintedAt, flowed, pacing = 1;
-  const isSlowed = () => pacing < .95;
+  let videoFrame, shown, paintedAt;
   const isShownFresh = now => shown !== undefined && now - shown.at < 250;
-  function rejoinClock() {
-    if (!flowed) return;
-    const { time, muted } = flowed;
-    flowed = undefined;
-    video.muted = muted;
-    if (Math.abs(video.currentTime - time) > .05) video.currentTime = time;
-  }
   function shownTime() {
-    // A seek, by the slider or by the drive beginning again, is where the drive is from then on. The clock being set
-    // to where the drive is, after a moment, is no such seek.
-    if (video.seeking && !(flowed?.joining && Math.abs(video.currentTime - flowed.time) < .6)) {
-      if (flowed) video.muted = flowed.muted;
-      flowed = undefined;
-      return video.currentTime;
-    }
-    if (!isPlaying()) return rejoinClock(), video.currentTime;
-    const now = performance.now();
-    if (isSlowed() || flowed) {
-      if (!flowed) {
-        flowed = { time: video.currentTime, at: now, muted: Boolean(video.muted), joining: 0 };
-        video.muted = true;
-      }
-      const ran = Math.min(.1, Math.max(0, now - flowed.at) / 1000) * (video.playbackRate || 1);
-      flowed.at = now;
-      if (isSlowed()) {
-        // Slowed again before the clock was met, the drive goes on by itself.
-        if (flowed.joining) video.muted = true;
-        flowed.joining = 0;
-        flowed.time += ran * pacing;
-        return flowed.time;
-      }
-      // The moment is over. The clock is sent to where the drive is, which takes a phone a while, and the drive
-      // runs on at its pace meanwhile. Once the clock goes again it is heard, and the drive closes on it by a
-      // sixth of each step until the two are together: only then is the clock read again, so that nothing jumps.
-      if (!flowed.joining) {
-        flowed.joining = now;
-        video.currentTime = flowed.time + .1;
-      }
-      let step = ran;
-      if (!video.seeking) {
-        video.muted = flowed.muted;
-        const apart = video.currentTime - flowed.time;
-        if (Math.abs(apart) < .012 || now - flowed.joining > 5000) {
-          flowed = undefined;
-          return video.currentTime;
-        }
-        step += Math.max(-ran / 6, Math.min(ran / 6, apart));
-      }
-      flowed.time += step;
-      return flowed.time;
-    }
-    return isShownFresh(now) ? shown.time : video.currentTime;
+    return isPlaying() && !video.seeking && isShownFresh(performance.now()) ? shown.time : video.currentTime;
   }
   function watchVideoFrames() {
     if (videoFrame !== undefined || !video.requestVideoFrameCallback) return;
@@ -12212,7 +12140,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   }
   // While playing, draw once for each picture of the video and never more than about 30 times a second.
   function isWaitingForVideo(now) {
-    return isPlaying() && (now - paintedAt < 28 || (!isSlowed() && isShownFresh(performance.now()) && shown.painted));
+    return isPlaying() && (now - paintedAt < 28 || (isShownFresh(performance.now()) && shown.painted));
   }
 
   // The preview has a separate pixel budget. drawTo uses the export canvas unchanged.
@@ -12564,24 +12492,14 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
 
     const trackTime = visualTime(time);
     const visibleCourse = headingMode === 'before' ? { ...course, points: course.before } : course;
-    // Through a flick the drive runs at half its pace, unless that is turned off beside the paces.
-    const pace = Number(video.dataset?.rate) || 1;
-    // Only a clock that can be told to leave it off stages the moments: the one of the garage.
-    const staged = Boolean(video.dataset) && video.dataset.slow !== 'off';
-    const slowed = isPlaying() && staged ? replaySlowAt(moments ??= findDriveMoments(course), trackTime) : 1;
-    // The clock keeps the pace that is chosen. How slowly the drive runs through a moment is its own affair.
-    if (Math.abs(video.playbackRate - pace) > .01) video.playbackRate = pace;
-    pacing = slowed;
     if (!force && renderedAt === trackTime) return;
     if (stage.full && (isPlaying() || stick || keys.size || destination || returning || pointer?.moved)) sample(performance.now());
     renderedAt = trackTime;
     if (shown) shown.painted = true;
     const inside = draw(context, visibleCourse, trackTime);
-    // Slowed through a flick, each picture stays a little under the next, so that the car trails an afterimage.
-    // The hold slows less than the flick and trails as much.
-    // And while the drive runs at all, a little of each picture stays: the edges of what moves are softened by it.
+    // While the drive runs, a little of each picture stays under the next: the edges of what moves are softened by it.
     // A picture from another moment, as after a seek, is not one to leave under this one.
-    const trail = Math.max(isPlaying() ? replayTrailAlways / .75 : 0, Math.min(1, (1 - slowed) / replaySlowDepth * 1.3));
+    const trail = isPlaying() ? replayTrailAlways : 0;
     if (Math.abs(trackTime - ghostAt) > .25) ghostFresh = false;
     ghostAt = trackTime;
     if (trail > .02 && typeof context.drawImage === 'function' && typeof document !== 'undefined') {
@@ -12594,7 +12512,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       if (kept) {
         if (ghostFresh) {
           context.save();
-          context.globalAlpha = .75 * trail;
+          context.globalAlpha = trail;
           context.drawImage(ghost, 0, 0);
           context.restore();
         }
@@ -12603,15 +12521,6 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
         ghostFresh = true;
       }
     } else ghostFresh = false;
-    // In a moment of the drive, black bars close in from above and below, as on a film.
-    const bars = staged ? replayMomentAt(moments ??= findDriveMoments(course), trackTime) * context.canvas.height * .11 : 0;
-    if (bars > .5) {
-      context.fillStyle = '#000';
-      context.beginPath();
-      context.rect(0, 0, context.canvas.width, bars);
-      context.rect(0, context.canvas.height - bars, context.canvas.width, bars);
-      context.fill();
-    }
     sound?.(inside);
     if (usesStick() && stick) paintStick();
     paintPrompts();
@@ -13377,7 +13286,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       shiftBackdrop = shiftSmoke = undefined;
       background = sourceBackground;
       loadCourse = load;
-      course = orbit = renderedAt = shots = moments = tours = walk = drone = standing = prompt = glide = shownPlace = shownEye = undefined;
+      course = orbit = renderedAt = shots = tours = walk = drone = standing = prompt = glide = shownPlace = shownEye = undefined;
       if (!sizeChosen) setCarSize(null);
       panel.open = false;
       status.dataset.message = '';
@@ -14153,52 +14062,6 @@ function analyzeDrive(course, step = 1 / 30) {
     bounds: xs.length ? { left: Math.min(...xs), right: Math.max(...xs), far: Math.min(...zs), close: Math.max(...zs) } : null,
     stats: tell(),
   };
-}
-
-// The moments of a drive that are worth a look of their own: the best of each kind and no more, since a thing shown
-// every time is soon not looked at. `holds`: the longest drift that was kept up to one side, as the analysis tells
-// it, if it lasted a second and a half. `flicks`: where it was thrown from a slide to
-// one side into a slide to the other, 25 degrees or more each, within seven tenths of a second each way: the one
-// with the most angle on both sides. Either list is empty in a drive that has none.
-function findDriveMoments(course) {
-  const { times, angle, switches, stats } = analyzeDrive(course), holds = [], flicks = [];
-  // The hold is the one the analysis names as the longest, so that both show the same stretch.
-  if (stats.hold?.seconds >= 1.5) holds.push({ from: stats.hold.from, to: stats.hold.from + stats.hold.seconds, side: stats.hold.side });
-  const most = (from, to) => times.reduce((size, t, i) => t >= from && t <= to && angle[i] !== null ? Math.max(size, Math.abs(angle[i])) : size, 0);
-  for (const { t } of switches) {
-    const size = Math.min(most(t - .7, t), most(t, t + .7));
-    if (size >= 25 && !(flicks[0]?.size >= size)) flicks[0] = { t, size };
-  }
-  return { holds, flicks };
-}
-
-// How far into one of its moments a drive is, from 0 outside them to 1 within: the hold from its start to its end,
-// the flick from a little before the car swings over until it has settled. It rises and falls over a third of a
-// second, as the black bars of a film do that close in on the picture for it.
-function replayMomentAt(moments, time) {
-  let into = 0;
-  for (const [from, to] of [...moments.holds.map(({ from, to }) => [from, Math.min(to, from + 6)]), ...moments.flicks.map(({ t }) => [t - .9, t + 1.4])]) {
-    into = Math.max(into, Math.max(0, Math.min(1, (time - from) / .35 + 1, (to - time) / .35 + 1)));
-  }
-  return into * into * (3 - 2 * into);
-}
-
-// How fast a drive is shown at a moment, of the pace it is played at: three tenths through each flick, from a little before
-// the car swings over until it has caught its slide, and eased in and out so that the pace does not jump.
-// The hold slows too, as long as a flick does, in its middle.
-const replaySlowDepth = .7;
-function replaySlowAt(moments, time) {
-  let slow = 0;
-  for (const { t } of moments.flicks) {
-    const before = (time - (t - .6)) / .25, after = (t + .9 - time) / .25;
-    slow = Math.max(slow, Math.max(0, Math.min(1, before, after)));
-  }
-  // The hold slows for a while in its middle, less deeply and more gently: to about half the pace.
-  for (const { from, to } of moments.holds) {
-    const middle = (from + Math.min(to, from + 6)) / 2, reach = Math.min(.75, (to - from) / 2);
-    slow = Math.max(slow, .7 * Math.max(0, Math.min(1, (time - (middle - reach)) / .25, (middle + reach - time) / .25)));
-  }
-  return 1 - replaySlowDepth * slow * slow * (3 - 2 * slow);
 }
 
 // The laps of a drive that goes round: every time the car comes through one place again, going the same way.
@@ -16070,8 +15933,6 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   timeBox.append(panel.querySelector('.driveReplayTransport'));
   const speeds = [.25, .5, 1, 2].map(rate => {
     const speed = button(timeBox, '', null, () => {
-      // The pace that is chosen. The drive itself slows through a flick, of this pace.
-      if (clock.dataset) clock.dataset.rate = rate;
       clock.playbackRate = rate;
       updateRate();
     });
@@ -16079,15 +15940,8 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     speed.dataset.rate = rate;
     return speed;
   });
-  // Whether the drive slows through its flicks.
-  const slow = button(timeBox, 'gSlow', 'garageSlow', () => {
-    if (clock.dataset) clock.dataset.slow = clock.dataset.slow === 'off' ? 'on' : 'off';
-    updateRate();
-  });
   function updateRate() {
-    const chosen = Number(clock.dataset?.rate) || clock.playbackRate;
-    for (const speed of speeds) speed.setAttribute('aria-pressed', Number(speed.dataset.rate) === chosen);
-    slow.setAttribute('aria-pressed', clock.dataset?.slow !== 'off');
+    for (const speed of speeds) speed.setAttribute('aria-pressed', Number(speed.dataset.rate) === clock.playbackRate);
   }
   updateRate();
   function layTime() {

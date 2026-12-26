@@ -6,8 +6,8 @@ import { pageScripts, readPageScripts } from '../test-support/page-scripts.mjs';
 // Every script of the page but the one that runs the page itself. The texts are left out too, so that a label reads as
 // its name here.
 const source = readPageScripts(...pageScripts.filter(name => !['i18n.js', 'drift-dna.js'].includes(name)));
-const { findDriveMoments, replaySlowAt, replayMomentAt, replayDroneAt, summarizeDrive, driveSlides, createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, replayLamps, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut, replayWipeBox, chooseWipeCorner, mixReplayWipeBox, replayRoomAround, planReplayShots, replayBroadcastAt, replaySofaAt, createReplayWalker, replayChaserAt, aimedReplayCamera, replayGarageWalls, replayGarageStyles } = runInNewContext(
-  source + '\n({ findDriveMoments, replaySlowAt, replayMomentAt, replayDroneAt, summarizeDrive, driveSlides, createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, replayLamps, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut, replayWipeBox, chooseWipeCorner, mixReplayWipeBox, replayRoomAround, planReplayShots, replayBroadcastAt, replaySofaAt, createReplayWalker, replayChaserAt, aimedReplayCamera, replayGarageWalls, replayGarageStyles });',
+const { replayDroneAt, summarizeDrive, driveSlides, createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, replayLamps, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut, replayWipeBox, chooseWipeCorner, mixReplayWipeBox, replayRoomAround, planReplayShots, replayBroadcastAt, replaySofaAt, createReplayWalker, replayChaserAt, aimedReplayCamera, replayGarageWalls, replayGarageStyles } = runInNewContext(
+  source + '\n({ replayDroneAt, summarizeDrive, driveSlides, createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, replayLamps, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut, replayWipeBox, chooseWipeCorner, mixReplayWipeBox, replayRoomAround, planReplayShots, replayBroadcastAt, replaySofaAt, createReplayWalker, replayChaserAt, aimedReplayCamera, replayGarageWalls, replayGarageStyles });',
 );
 const car = { box: { x: 0, y: 0, w: 20, h: 10 }, shape: { length: 20, breadth: 10 }, heading: 0 };
 
@@ -1521,34 +1521,6 @@ test('the viewer follows its clock from its own controls and from the clock itse
   assert.equal(viewer.carScaleFor({ carScale: .65 }), .9);
   open({ ...course, carScale: .8 });
   assert.equal(carSizeValue.textContent, '90%');
-});
-
-test('one hold and one flick of a drive are staged, and no more', () => {
-  // A circle slid round at one angle is one hold and has no flick.
-  const round = createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3), held = findDriveMoments(round);
-  assert.equal(held.holds.length, 1);
-  assert.equal(held.flicks.length, 0);
-  assert.ok(held.holds[0].to - held.holds[0].from >= 1.5);
-  assert.equal(planReplayShots(round).moments.length, 1);
-  assert.equal(planReplayShots(round).moments[0].kind, 'lead');
-  // Thrown from one side to the other again and again, only the one flick with the most angle is taken.
-  const thrown = createReplayCourse(sampleDrive(t => ({ x: 20 + 50 * t, y: 100, dx: 50, dy: 0,
-    drift: (t < 1 ? 30 : t < 2 ? -30 : t < 3 ? 50 : -50) }), 120), null, car, 250, 220, 4);
-  const { flicks } = findDriveMoments(thrown);
-  assert.equal(flicks.length, 1);
-  assert.ok(Math.abs(flicks[0].t - 3) < .3, `flick at ${flicks[0].t}`);
-  // Through it the drive runs at three tenths of its pace and the bars are closed, and neither away from it.
-  const moments = { holds: [], flicks: [{ t: 3 }] };
-  assert.ok(Math.abs(replaySlowAt(moments, 3) - .3) < 1e-9);
-  assert.equal(replaySlowAt(moments, 1), 1);
-  assert.equal(replayMomentAt(moments, 3), 1);
-  assert.equal(replayMomentAt(moments, 1), 0);
-  assert.equal(replayMomentAt({ holds: [{ from: 5, to: 8 }], flicks: [] }, 6), 1);
-  // A hold slows in its middle, less than a flick does, and runs at its pace at either end.
-  const held6 = { holds: [{ from: 5, to: 9 }], flicks: [] };
-  assert.ok(replaySlowAt(held6, 7) > .4 && replaySlowAt(held6, 7) < .6, `pace ${replaySlowAt(held6, 7)}`);
-  assert.equal(replaySlowAt(held6, 5.2), 1);
-  assert.equal(replaySlowAt(held6, 8.8), 1);
 });
 
 test('the broadcast covers the whole drive, keeps the car in the picture, and never hits it', () => {

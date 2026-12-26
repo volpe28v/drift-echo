@@ -19,7 +19,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   const seatButtons = { onboard: driverSeat, road: roadSeat, wheel: wheelSeat, rear: rearSeat, tandem: tandemSeat };
   const headingModes = { before: original, points: corrected };
   let stage = { full: false, turned: false };
-  let moments, ghost, ghostFresh = false, ghostAt = 0;
+  let ghost, ghostFresh = false, ghostAt = 0;
   let loadCourse, course, context, frame, renderedAt, playLabel, background, floor, backdrop, car, smokeSettings, smoke, roomSmokeSettings, roomSmoke;
   let sizeChosen = false;
   let readLivery, livery, photoSheet, photosAsked;
@@ -89,65 +89,10 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
 
   // A busy phone shows the video late while its clock runs on. Follow the picture, so that both stay together,
   // and fall back to the clock when no pictures are reported, as when the video is scrolled out of sight.
-  // Slowed through a moment, the drive keeps its own time. A phone does not play sound that slow: its clock stands
-  // still, or goes on a little and falls back. So the clock is left at the pace it has and is not heard, while the
-  // drive runs on by itself at `pacing` of that pace. `flowed` is how far it has run. When the moment is over, or the
-  // drive is stopped in it, the clock is set to where the drive is and is heard again from there.
-  let videoFrame, shown, paintedAt, flowed, pacing = 1;
-  const isSlowed = () => pacing < .95;
+  let videoFrame, shown, paintedAt;
   const isShownFresh = now => shown !== undefined && now - shown.at < 250;
-  function rejoinClock() {
-    if (!flowed) return;
-    const { time, muted } = flowed;
-    flowed = undefined;
-    video.muted = muted;
-    if (Math.abs(video.currentTime - time) > .05) video.currentTime = time;
-  }
   function shownTime() {
-    // A seek, by the slider or by the drive beginning again, is where the drive is from then on. The clock being set
-    // to where the drive is, after a moment, is no such seek.
-    if (video.seeking && !(flowed?.joining && Math.abs(video.currentTime - flowed.time) < .6)) {
-      if (flowed) video.muted = flowed.muted;
-      flowed = undefined;
-      return video.currentTime;
-    }
-    if (!isPlaying()) return rejoinClock(), video.currentTime;
-    const now = performance.now();
-    if (isSlowed() || flowed) {
-      if (!flowed) {
-        flowed = { time: video.currentTime, at: now, muted: Boolean(video.muted), joining: 0 };
-        video.muted = true;
-      }
-      const ran = Math.min(.1, Math.max(0, now - flowed.at) / 1000) * (video.playbackRate || 1);
-      flowed.at = now;
-      if (isSlowed()) {
-        // Slowed again before the clock was met, the drive goes on by itself.
-        if (flowed.joining) video.muted = true;
-        flowed.joining = 0;
-        flowed.time += ran * pacing;
-        return flowed.time;
-      }
-      // The moment is over. The clock is sent to where the drive is, which takes a phone a while, and the drive
-      // runs on at its pace meanwhile. Once the clock goes again it is heard, and the drive closes on it by a
-      // sixth of each step until the two are together: only then is the clock read again, so that nothing jumps.
-      if (!flowed.joining) {
-        flowed.joining = now;
-        video.currentTime = flowed.time + .1;
-      }
-      let step = ran;
-      if (!video.seeking) {
-        video.muted = flowed.muted;
-        const apart = video.currentTime - flowed.time;
-        if (Math.abs(apart) < .012 || now - flowed.joining > 5000) {
-          flowed = undefined;
-          return video.currentTime;
-        }
-        step += Math.max(-ran / 6, Math.min(ran / 6, apart));
-      }
-      flowed.time += step;
-      return flowed.time;
-    }
-    return isShownFresh(now) ? shown.time : video.currentTime;
+    return isPlaying() && !video.seeking && isShownFresh(performance.now()) ? shown.time : video.currentTime;
   }
   function watchVideoFrames() {
     if (videoFrame !== undefined || !video.requestVideoFrameCallback) return;
@@ -159,7 +104,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   }
   // While playing, draw once for each picture of the video and never more than about 30 times a second.
   function isWaitingForVideo(now) {
-    return isPlaying() && (now - paintedAt < 28 || (!isSlowed() && isShownFresh(performance.now()) && shown.painted));
+    return isPlaying() && (now - paintedAt < 28 || (isShownFresh(performance.now()) && shown.painted));
   }
 
   // The preview has a separate pixel budget. drawTo uses the export canvas unchanged.
@@ -511,24 +456,14 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
 
     const trackTime = visualTime(time);
     const visibleCourse = headingMode === 'before' ? { ...course, points: course.before } : course;
-    // Through a flick the drive runs at half its pace, unless that is turned off beside the paces.
-    const pace = Number(video.dataset?.rate) || 1;
-    // Only a clock that can be told to leave it off stages the moments: the one of the garage.
-    const staged = Boolean(video.dataset) && video.dataset.slow !== 'off';
-    const slowed = isPlaying() && staged ? replaySlowAt(moments ??= findDriveMoments(course), trackTime) : 1;
-    // The clock keeps the pace that is chosen. How slowly the drive runs through a moment is its own affair.
-    if (Math.abs(video.playbackRate - pace) > .01) video.playbackRate = pace;
-    pacing = slowed;
     if (!force && renderedAt === trackTime) return;
     if (stage.full && (isPlaying() || stick || keys.size || destination || returning || pointer?.moved)) sample(performance.now());
     renderedAt = trackTime;
     if (shown) shown.painted = true;
     const inside = draw(context, visibleCourse, trackTime);
-    // Slowed through a flick, each picture stays a little under the next, so that the car trails an afterimage.
-    // The hold slows less than the flick and trails as much.
-    // And while the drive runs at all, a little of each picture stays: the edges of what moves are softened by it.
+    // While the drive runs, a little of each picture stays under the next: the edges of what moves are softened by it.
     // A picture from another moment, as after a seek, is not one to leave under this one.
-    const trail = Math.max(isPlaying() ? replayTrailAlways / .75 : 0, Math.min(1, (1 - slowed) / replaySlowDepth * 1.3));
+    const trail = isPlaying() ? replayTrailAlways : 0;
     if (Math.abs(trackTime - ghostAt) > .25) ghostFresh = false;
     ghostAt = trackTime;
     if (trail > .02 && typeof context.drawImage === 'function' && typeof document !== 'undefined') {
@@ -541,7 +476,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       if (kept) {
         if (ghostFresh) {
           context.save();
-          context.globalAlpha = .75 * trail;
+          context.globalAlpha = trail;
           context.drawImage(ghost, 0, 0);
           context.restore();
         }
@@ -550,15 +485,6 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
         ghostFresh = true;
       }
     } else ghostFresh = false;
-    // In a moment of the drive, black bars close in from above and below, as on a film.
-    const bars = staged ? replayMomentAt(moments ??= findDriveMoments(course), trackTime) * context.canvas.height * .11 : 0;
-    if (bars > .5) {
-      context.fillStyle = '#000';
-      context.beginPath();
-      context.rect(0, 0, context.canvas.width, bars);
-      context.rect(0, context.canvas.height - bars, context.canvas.width, bars);
-      context.fill();
-    }
     sound?.(inside);
     if (usesStick() && stick) paintStick();
     paintPrompts();
@@ -1324,7 +1250,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       shiftBackdrop = shiftSmoke = undefined;
       background = sourceBackground;
       loadCourse = load;
-      course = orbit = renderedAt = shots = moments = tours = walk = drone = standing = prompt = glide = shownPlace = shownEye = undefined;
+      course = orbit = renderedAt = shots = tours = walk = drone = standing = prompt = glide = shownPlace = shownEye = undefined;
       if (!sizeChosen) setCarSize(null);
       panel.open = false;
       status.dataset.message = '';
