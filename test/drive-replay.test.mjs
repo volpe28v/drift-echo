@@ -1216,6 +1216,15 @@ test('the beams fall on the course before the furniture covers them, and only wi
   assert.deepEqual(steps.splice(0), ['ground', 'course', 'beams', 'room', 'lit car']);
   draw(false);
   assert.deepEqual(steps.splice(0), ['ground', 'course', 'room', 'car']);
+  // A place that lights itself with the lamps of the cars is told where they are, and no second light is laid on it.
+  let told = null;
+  Object.assign(garage, { ownBeams: true, paintGround: (...given) => { told = given.at(-1); return Boolean(steps.push('ground')); } });
+  draw(true);
+  assert.deepEqual(steps.splice(0), ['ground', 'course', 'room', 'lit car']);
+  assert.equal(told.lights, true);
+  assert.equal(told.time, 1);
+  assert.equal(told.cars.length, 1);
+  assert.equal(told.cars[0].x, replayPoseAt(course, 1).x);
 });
 
 test('every type of car has its headlights in front, its tail lamps behind, and both at lamp height', () => {

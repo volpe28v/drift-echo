@@ -4,8 +4,8 @@ import { runInNewContext } from 'node:vm';
 import { pageScripts, readPageScripts } from '../test-support/page-scripts.mjs';
 
 const source = readPageScripts(...pageScripts.filter(name => !['i18n.js', 'drift-dna.js'].includes(name)));
-const { replayRoadLine, replayRoadShape, createReplayRoad, createReplayDirt } =
-  runInNewContext(source + '\n({ replayRoadLine, replayRoadShape, createReplayRoad, createReplayDirt })');
+const { replayRoadLine, replayRoadShape, replayRoadBends, replayRoomFor, replayRoomAround, createReplayMesh, createReplayRoad, createReplayDirt } =
+  runInNewContext(source + '\n({ replayRoadLine, replayRoadShape, replayRoadBends, replayRoomFor, replayRoomAround, createReplayMesh, createReplayRoad, createReplayDirt })');
 
 // Round a circle of three car lengths, once in `period` seconds.
 function round(seconds, period) {
@@ -66,5 +66,40 @@ test('a road that closes takes its width round the join', () => {
 
 test('without a page to draw on there is no road and no track of earth, and the garage is kept', () => {
   assert.equal(createReplayDirt(round(13, 4)), null);
-  assert.equal(typeof createReplayRoad, 'function');
+  assert.equal(createReplayRoad(round(13, 4)), null);
+});
+
+test('a bend is told by the side it turns to and by how sharp it is, however finely the road is laid', () => {
+  for (const step of [.25, .125]) {
+    const count = Math.round(2 * Math.PI * 3 / step), line = Array.from({ length: count }, (_, i) => [Math.cos(i / count * Math.PI * 2) * 3, Math.sin(i / count * Math.PI * 2) * 3]);
+    const bends = replayRoadBends({ line, closed: true, step }), { sides } = replayRoadShape({ line, closed: true, driven: [], step });
+    for (const [i, bend] of bends.entries()) {
+      assert.ok(Math.abs(Math.abs(bend) - 1 / 3) < .01, String(bend));
+      // The side it turns to is the one the middle of the circle lies on: walls stand on the other.
+      assert.ok((-line[i][0] * sides[i][0] - line[i][1] * sides[i][1]) * bend > 0);
+    }
+  }
+  const level = replayRoadBends({ line: Array.from({ length: 40 }, (_, i) => [i * .25, 0]), closed: false, step: .25 });
+  assert.ok(level.every(bend => Math.abs(bend) < 1e-9));
+});
+
+test('nothing is put up on the road, about the sofa, or so high before it that the road is hidden', () => {
+  const course = round(13, 4), [seatX, , seatZ] = replayRoomAround(course).seat;
+  const free = replayRoomFor(course, { inside: (x, z) => .75 - Math.abs(Math.hypot(x, z) - 3) });
+  const toward = share => [seatX * share, seatZ * share], far = Math.hypot(seatX, seatZ);
+  assert.equal(free(3, 0, .1, 0), false);
+  assert.equal(free(0, 0, .3, 1), true);
+  // Wide enough to reach the road, it may not stand there either.
+  assert.equal(free(0, 0, 2.4, 1), false);
+  assert.equal(free(...toward(1), .1, 0), false);
+  const before = toward(4.6 / far);
+  assert.equal(free(...before, .1, .1), true);
+  assert.equal(free(...before, .1, 3), false);
+});
+
+test('a block turns each side out to where the light is asked for', () => {
+  const mesh = createReplayMesh(), asked = [];
+  mesh.block('sheet', 2, 5, .7, 2, 1, 0, 1, [0, 0, 1, 1], [0, 0, 1, 1], (x, y, z, nx, ny, nz) => { asked.push([x - 2, z - 5, nx, ny, nz]); return [1, 1, 1]; });
+  assert.equal(mesh.groups.get('solid sheet').values.length, 5 * 6 * 8);
+  for (const [x, z, nx, ny, nz] of asked) assert.ok(ny === 1 || x * nx + z * nz > .4, `${nx} ${nz}`);
 });

@@ -1,4 +1,4 @@
-// A road at night, laid along the line that was driven: the car slides where it slid, and the place around it is
+// A circuit at night, laid along the line that was driven: the car slides where it slid, and the place around it is
 // another one. One unit is the length of the car, so a car of full size makes a lane about .8 wide and a lamp 2.2 high.
 
 // The middle of the road: the driver's own lap where the drive goes round, and the way it went where it does not.
@@ -77,571 +77,588 @@ function replayRoadShape(road) {
   return { sides, edge, halves };
 }
 
+// The rubber and the ruts that the car itself left: a stroke for each wheel wherever it ran, as strong as `strength`
+// makes it for the angle the car slid at there, in degrees.
+function replayWheelTracks(course, pen, spot, density, across, strength) {
+  const slides = driveSlides(course), { points } = course, size = course.carScale || 1;
+  const wheel = (point, along, aside) => spot(point.x + (Math.cos(point.heading) * along - Math.sin(point.heading) * aside) * size,
+    point.z + (Math.sin(point.heading) * along + Math.cos(point.heading) * aside) * size);
+  for (let i = 1; i < points.length; i++) {
+    const from = points[i - 1], to = points[i];
+    if (to.t - from.t > .2 || Math.hypot(to.x - from.x, to.z - from.z) > 1.2) continue;
+    for (const [along, share] of [[-.31, 1], [.31, .35]]) {
+      const color = strength(Math.abs(slides[i] ?? 0), share);
+      if (!color) continue;
+      pen.strokeStyle = color;
+      pen.lineWidth = Math.max(1, across * size * density);
+      for (const aside of [-.18, .18]) {
+        pen.beginPath();
+        pen.moveTo(...wheel(from, along, aside));
+        pen.lineTo(...wheel(to, along, aside));
+        pen.stroke();
+      }
+    }
+  }
+}
+
+// Where along the road the car slid deepest: the places worth a stand of people, deepest first.
+function replayShowPlaces(course, { line, step, closed }) {
+  const slides = driveSlides(course), deep = new Float32Array(line.length), runs = new Float32Array(line.length);
+  course.points.forEach((point, i) => {
+    if (slides[i] === null) return;
+    let nearest = 0, least = Infinity;
+    for (let k = 0; k < line.length; k++) {
+      const apart = (line[k][0] - point.x) ** 2 + (line[k][1] - point.z) ** 2;
+      if (apart < least) [nearest, least] = [k, apart];
+    }
+    if (least < 4) { deep[nearest] += Math.abs(slides[i]); runs[nearest]++; }
+  });
+  const reach = Math.round(1.5 / step), count = line.length;
+  const even = line.map((_, i) => {
+    let sum = 0, n = 0;
+    for (let k = -reach; k <= reach; k++) {
+      const j = closed ? (i + k + count) % count : Math.max(0, Math.min(count - 1, i + k));
+      sum += deep[j]; n += runs[j];
+    }
+    return n ? sum / n : 0;
+  });
+  return line.map((_, i) => i).sort((a, b) => even[b] - even[a]);
+}
+
+const replayNightLook = `
+  const vec3 mist = vec3(.034, .036, .085);
+  // The sky over a town at night: its lights glow up from the horizon, warm on one side and violet on the other, and
+  // under the horizon the same sky lies in the water.
+  vec3 sky(vec3 way) {
+    float up = abs(way.y), side = .5 + .5 * dot(normalize(way.xz + 1e-4), vec2(.8, -.6));
+    vec3 glow = mix(vec3(.17, .055, .20), vec3(.42, .17, .08), side);
+    vec3 color = mix(vec3(.006, .010, .034), vec3(.022, .028, .095), exp(-up * 3.2)) + glow * exp(-up * 9.);
+    vec2 over = way.xz / (up + .14);
+    float cloud = smoothstep(.5, .8, texture2D(grain, over * .05).b * .65 + texture2D(grain, over * .17 + .3).g * .35);
+    color += (glow * .34 + vec3(.012, .014, .034)) * cloud * smoothstep(.02, .25, up) * exp(-up * 1.6);
+    float star = texture2D(grain, over * .55).a * texture2D(grain, over * .31 + .5).a;
+    color += vec3(.75, .85, 1.) * smoothstep(.45, .8, star) * (1. - cloud) * smoothstep(.16, .5, up) * .8;
+    float moon = dot(way * vec3(1., sign(way.y), 1.), normalize(vec3(-.55, .42, .62)));
+    color += vec3(1., .93, .8) * smoothstep(.99955, .9997, moon) * 1.6 + vec3(.16, .17, .26) * exp((moon - 1.) * 260.);
+    return color;
+  }
+  vec3 hazed(vec3 light, vec3 way, float far) { return mix(light, mist, 1. - exp(-far * .0042)); }
+  //GROUND
+  uniform vec4 island;
+  vec4 ground(vec3 at) {
+    vec2 p = at.xz;
+    vec3 way = at - eye;
+    float far = length(way);
+    way /= far;
+    float blur = max(.004, far * pixel / max(.06, -way.y) * .7), grazing = pow(1. + way.y, 4.);
+    vec4 m = texture2D(map, (p - bounds.xy) * bounds.zw);
+    float inside = (m.r - .5) * 1.4;
+    vec4 fine = texture2D(grain, p * 1.7), mid = texture2D(grain, p * .21 + .31), wide = texture2D(grain, p * .043 + .7);
+    float close = 1. - smoothstep(3., 13., far);
+    vec3 lamp = texture2D(extra, (p - extraBounds.xy) * extraBounds.zw).rgb;
+    lamp = lamp * lamp * 2.6;
+    vec3 own = carLamps(vec3(p.x, 0., p.y));
+    float shore = length(max(abs(p - island.xy) - island.zw, 0.)) - 3.;
+
+    // Asphalt: old and new stretches, the stones in it, and water standing where it dips.
+    float road = smoothstep(-blur, blur, inside);
+    vec3 tar = vec3(.055, .058, .066) * (.72 + .56 * mid.g) * (.8 + .4 * wide.b) * (1. + (fine.r - .5) * 1.1 * close);
+    tar += vec3(.05) * smoothstep(.62, .95, fine.a) * close;
+    float seam = abs(texture2D(grain, p * .09 + .15).g - .5);
+    tar *= 1. - .22 * smoothstep(.010 + blur * .1, .003, seam);
+    // The apron about it: slabs of concrete with joints between them, and bands of paint along the road.
+    vec2 slab = abs(fract(p / 1.6) - .5) * 1.6;
+    float joint = smoothstep(.8 - .022 - blur, .8 - .008, max(slab.x, slab.y));
+    vec3 stone = vec3(.105, .105, .112) * (.7 + .35 * mid.g + .3 * wide.g) * (1. + (fine.g - .5) * .5 * close) * (1. - .55 * joint);
+    float band = smoothstep(-.62 - blur, -.62 + blur, inside) * smoothstep(-.34 + blur, -.34 - blur, inside);
+    stone = mix(stone, vec3(.03, .17, .20) * (.7 + .6 * mid.g), band * .75);
+    // The lines at the edges of the road, worn through where the wheels cross them.
+    float line = smoothstep(.055 - blur, .055 + blur, inside) * smoothstep(.115 + blur, .115 - blur, inside);
+    vec3 color = mix(stone, tar, road);
+    color = mix(color, vec3(.62, .63, .62), line * (.55 + .45 * mid.g) * (1. - m.g * .5));
+    // Rubber lies where the car slid: black, and smooth enough to shine.
+    float rubber = min(1., m.g * 1.2) * road * (.72 + .5 * (fine.g - .5) * close + .2 * mid.b);
+    color *= 1. - .82 * rubber;
+
+    float pool = smoothstep(.50, .66, mid.b * .5 + wide.g * .5 + (mid.g - .5) * .3);
+    float wet = mix(mix(.10, .20, mid.g), mix(.30, .86, pool), road) + rubber * .12;
+    wet *= .30 + .70 * grazing;
+    vec3 light = color * (mix(vec3(.30, .34, .54), vec3(.17, .20, .34), road) + lamp) + color * own * 4.6;
+    // The lamps of the car stand in the wet road as streaks.
+    light += own * wet * .3;
+
+    // Past the quay lies the bay, and the town in it.
+    if (shore > -.25) {
+      float quay = smoothstep(-.18, -.16, shore) * smoothstep(-.0, -.02, shore);
+      light = mix(light, vec3(.5, .42, .2) * (.25 + lamp), quay);
+      float sea = smoothstep(-.01, .01, shore);
+      vec2 drift = vec2(time * .012, time * .007);
+      vec4 swell = texture2D(grain, p * vec2(.10, .045) + drift), chop = texture2D(grain, p * .31 - drift * 2.);
+      float ripple = (swell.g + chop.g - 1.) * (1. - smoothstep(20., 160., far) * .7);
+      light = mix(light, vec3(.004, .010, .022) + sky(vec3(way.x, .12, way.z)) * .12 * (1. + ripple * 2.), sea);
+      wet = mix(wet, clamp(.52 + .36 * grazing + ripple * 1.1, .12, .93), sea);
+      road *= 1. - sea;
+    }
+    light = mix(light, mist, 1. - exp(-far * .0042));
+    return vec4(film(light), 1. - wet);
+  }
+`;
+
+// The pictures that what stands about the circuit is dressed in, all on one sheet of 1024. Each is told by where it
+// lies: from the left, from the top, to the right and to the bottom, in shares of the sheet.
+function paintReplayNightSheet() {
+  const size = 1024, canvas = Object.assign(document.createElement('canvas'), { width: size, height: size }), pen = canvas.getContext('2d');
+  const random = garageRandom(53), parts = {};
+  const part = (name, x, y, w, h, draw) => {
+    pen.save();
+    pen.beginPath();
+    pen.rect(x, y, w, h);
+    pen.clip();
+    pen.translate(x, y);
+    draw(w, h);
+    pen.restore();
+    parts[name] = [(x + 2) / size, (y + 2) / size, (x + w - 2) / size, (y + h - 2) / size];
+  };
+  const speckle = (w, h, amount, colors) => {
+    for (let i = 0; i < amount; i++) {
+      pen.fillStyle = colors[Math.floor(random() * colors.length)];
+      pen.fillRect(random() * w, random() * h, 1 + random() * 5, 1 + random() * 3);
+    }
+  };
+  part('concrete', 0, 0, 256, 64, (w, h) => {
+    pen.fillStyle = '#a5a39c';
+    pen.fillRect(0, 0, w, h);
+    speckle(w, h, 700, ['rgba(255,255,255,.08)', 'rgba(40,36,30,.10)', 'rgba(90,80,66,.10)']);
+    for (let i = 0; i < 18; i++) {
+      pen.fillStyle = 'rgba(40,34,26,.12)';
+      pen.fillRect(random() * w, 0, 2 + random() * 6, h * (.3 + random() * .7));
+    }
+    // Where cars have rubbed along it.
+    for (let i = 0; i < 8; i++) {
+      pen.fillStyle = 'rgba(14,14,18,.32)';
+      pen.fillRect(random() * w, h * (.45 + random() * .3), 30 + random() * 90, 2 + random() * 3);
+    }
+    pen.fillStyle = 'rgba(20,18,16,.6)';
+    pen.fillRect(0, 0, 3, h);
+    pen.fillRect(0, h - 7, w, 7);
+    pen.fillStyle = 'rgba(255,255,255,.35)';
+    pen.fillRect(0, 0, w, 3);
+  });
+  part('kerb', 256, 0, 128, 64, (w, h) => {
+    pen.fillStyle = '#e4e2da';
+    pen.fillRect(0, 0, w, h);
+    pen.fillStyle = '#c21f1f';
+    pen.fillRect(0, 0, w / 2, h);
+    speckle(w, h, 160, ['rgba(20,18,18,.18)', 'rgba(20,18,18,.3)']);
+  });
+  part('plain', 384, 0, 32, 32, (w, h) => { pen.fillStyle = '#fff'; pen.fillRect(0, 0, w, h); });
+  part('steel', 416, 0, 96, 64, (w, h) => {
+    for (let x = 0; x < w; x++) {
+      const shade = 128 + 60 * Math.sin(x / w * Math.PI * 12);
+      pen.fillStyle = `rgb(${shade},${shade},${shade})`;
+      pen.fillRect(x, 0, 1, h);
+    }
+    pen.fillStyle = 'rgba(0,0,0,.4)';
+    pen.fillRect(0, 0, w, 4);
+    pen.fillRect(0, h - 5, w, 5);
+  });
+  part('arrow', 512, 0, 128, 64, (w, h) => {
+    pen.fillStyle = '#17191f';
+    pen.fillRect(0, 0, w, h);
+    pen.strokeStyle = '#ffd21f';
+    pen.lineWidth = 15;
+    for (const x of [14, 54, 94]) {
+      pen.beginPath();
+      pen.moveTo(x, 6);
+      pen.lineTo(x + 24, h / 2);
+      pen.lineTo(x, h - 6);
+      pen.stroke();
+    }
+  });
+  part('mesh', 640, 0, 128, 64, (w, h) => {
+    pen.strokeStyle = 'rgba(190,200,214,.62)';
+    pen.lineWidth = 1.6;
+    for (let x = -h; x < w + h; x += 10.667) {
+      pen.beginPath();
+      pen.moveTo(x, 0); pen.lineTo(x + h, h);
+      pen.moveTo(x + h, 0); pen.lineTo(x, h);
+      pen.stroke();
+    }
+  });
+  const word = (text, x, y, height, wide, fill) => {
+    pen.font = `italic 900 ${height}px "Arial Black", "Helvetica Neue", Arial, sans-serif`;
+    pen.textAlign = 'center';
+    pen.textBaseline = 'middle';
+    pen.fillStyle = fill;
+    pen.fillText(text, x, y, wide);
+  };
+  [['DRIFT ECHO', '#0f1218', '#ff5a36'], ['SIDEWAYS', '#f0ede2', '#14161c'], ['1/28 NIGHT RUN', '#0c4a6b', '#f4f7fa'],
+    ['HOLD THE ANGLE', '#c8261f', '#fff4e0'], ['ECHO TIRE', '#f3c515', '#17140a'], ['LATE ENTRY', '#3c1a63', '#7df4ff']].forEach(([text, back, ink], i) => {
+    part(`banner${i}`, i % 2 * 512, 64 + Math.floor(i / 2) * 64, 512, 64, (w, h) => {
+      pen.fillStyle = back;
+      pen.fillRect(0, 0, w, h);
+      pen.fillStyle = ink;
+      pen.globalAlpha = .85;
+      for (const x of [10, 24, w - 24, w - 38]) {
+        pen.beginPath();
+        pen.moveTo(x + 14, 0); pen.lineTo(x + 22, 0); pen.lineTo(x + 6, h); pen.lineTo(x - 2, h);
+        pen.fill();
+      }
+      pen.globalAlpha = 1;
+      word(text, w / 2, h / 2 + 3, 50, w - 110, ink);
+      speckle(w, h, 90, ['rgba(20,18,18,.2)']);
+    });
+  });
+  // The people of the stands: rows of heads and shoulders, some with an arm up or a light in the hand.
+  for (let row = 0; row < 3; row++) {
+    part(`people${row}`, 0, 256 + row * 64, 512, 64, (w, h) => {
+      const coats = ['#c9423a', '#e8e2d2', '#33507e', '#d99a2b', '#3f7d5a', '#7a4a8c', '#222730', '#8fa6b8', '#b5563c'];
+      for (let x = 6; x < w - 8; x += 11 + random() * 9) {
+        const tall = h * (.62 + random() * .22), wide = 9 + random() * 3, y = h - tall;
+        pen.fillStyle = coats[Math.floor(random() * coats.length)];
+        pen.fillRect(x - wide / 2, y + 11, wide, tall);
+        if (random() < .3) pen.fillRect(x + (random() < .5 ? -1 : .6) * wide / 1.6, y - 5, 3, 20);
+        pen.fillStyle = ['#e2b592', '#c98f68', '#8f5f43'][Math.floor(random() * 3)];
+        pen.beginPath();
+        pen.arc(x, y + 6, 4.6, 0, Math.PI * 2);
+        pen.fill();
+        pen.fillStyle = random() < .4 ? coats[Math.floor(random() * coats.length)] : '#1c1614';
+        pen.fillRect(x - 5, y, 10, 5);
+      }
+    });
+  }
+  part('gantry', 512, 256, 512, 96, (w, h) => {
+    pen.fillStyle = '#0b0d12';
+    pen.fillRect(0, 0, w, h);
+    const stripe = pen.createLinearGradient(0, 0, w, 0);
+    stripe.addColorStop(0, '#ff3c6e');
+    stripe.addColorStop(.5, '#ff9a3c');
+    stripe.addColorStop(1, '#2fe0ff');
+    pen.fillStyle = stripe;
+    pen.fillRect(0, 0, w, 6);
+    pen.fillRect(0, h - 6, w, 6);
+    word('DRIFT ECHO', w / 2, h / 2 + 3, 68, w - 60, stripe);
+  });
+  part('truss', 512, 352, 256, 48, (w, h) => {
+    pen.strokeStyle = '#c4cad4';
+    pen.lineWidth = 6;
+    pen.strokeRect(-6, 4, w + 12, h - 8);
+    pen.lineWidth = 4;
+    pen.beginPath();
+    for (let x = 0; x <= w; x += 32) pen[x ? 'lineTo' : 'moveTo'](x, x / 32 % 2 ? 5 : h - 5);
+    pen.stroke();
+  });
+  part('marker', 768, 352, 64, 48, (w, h) => {
+    ['#ff6a1f', '#f6f2e8', '#ff6a1f', '#f6f2e8'].forEach((color, i) => { pen.fillStyle = color; pen.fillRect(0, i * h / 4, w, h / 4 + 1); });
+  });
+  return { canvas, parts };
+}
+
+// Walls of windows, some lit: a tower is a piece of this picture as large as the tower. It repeats without a seam.
+function paintReplayTowers() {
+  const canvas = Object.assign(document.createElement('canvas'), { width: 512, height: 512 }), pen = canvas.getContext('2d'), random = garageRandom(71);
+  pen.fillStyle = '#07090f';
+  pen.fillRect(0, 0, 512, 512);
+  for (let row = 0; row < 32; row++) {
+    // Whole floors are lit, or dark.
+    const floor = random();
+    for (let col = 0; col < 32; col++) {
+      const lit = random() < (floor < .2 ? .75 : floor < .55 ? .1 : .36), warm = random();
+      pen.fillStyle = lit ? (warm < .62 ? `rgba(255,${190 + random() * 40},${110 + random() * 60},${.45 + random() * .55})`
+        : `rgba(${150 + random() * 60},${205 + random() * 40},255,${.35 + random() * .5})`) : `rgba(70,84,120,${.1 + random() * .12})`;
+      pen.fillRect(col * 16 + 3, row * 16 + 4, 10, 8);
+    }
+  }
+  return canvas;
+}
+
 function createReplayRoad(course) {
-  const road = replayRoadLine(course);
+  const road = typeof document === 'undefined' ? null : replayRoadLine(course, .125);
   if (!road) return null;
-  const { line, closed, step } = road, count = line.length, { sides, edge, halves } = replayRoadShape(road);
-  const halfAt = (i, side) => halves[side < 0 ? 0 : 1][i];
-  const kerbs = [-1, 1].map(side => line.map((_, i) => {
-    const out = halfAt(i, side) + .16, [x, z] = edge(i, side, out);
-    // A wall stands only where no stretch of the road runs: not its own, and not another that passes close by.
-    return line.every(([px, pz], j) => {
-      const across = (x - px) * sides[j][0] + (z - pz) * sides[j][1];
-      return Math.hypot(x - px, z - pz) >= Math.min(out, halfAt(j, across < 0 ? -1 : 1) + .1) - .05;
-    }) ? [x, z] : null;
-  }));
-  // Lamps stand along one side, an even way apart, each reaching over the road.
+  const { line, closed, step } = road, count = line.length, shape = replayRoadShape(road), { sides, edge, halves } = shape;
+  const last = closed ? count : count - 1, next = i => (i + 1) % count, random = garageRandom(41);
+  const halfAt = (i, side) => halves[side < 0 ? 0 : 1][i], bends = replayRoadBends(road), show = replayShowPlaces(course, road);
+  const map = replayRoadMap(road, shape, (pen, spot, density) => replayWheelTracks(course, pen, spot, density, .085,
+    (slide, share) => slide > 10 ? `rgb(0,${Math.round(Math.min(1, (slide - 10) / 40) * share * 92)},0)` : null));
+  const free = replayRoomFor(course, map), room = replayRoomAround(course);
+  const island = [(room.left + room.right) / 2, (room.far + room.close) / 2, (room.right - room.left) / 2 - 1, (room.close - room.far) / 2 - 1];
+  const { canvas: sheet, parts } = paintReplayNightSheet(), mesh = createReplayMesh(), blockers = [];
+
+  // Where a wall may stand: `out` lengths off the edge of the road, and no stretch of road there.
+  const wallAt = (i, side, out) => {
+    const [x, z] = edge(i, side, halfAt(i, side) + out);
+    return map.inside(x, z) < -out + .12 ? [x, z] : null;
+  };
+  // Outside a bend, and along a straight, a wall. Inside a bend the road is left open, with a kerb to cut over.
+  const inner = (i, side) => bends[i] * side > .16, outer = (i, side) => bends[i] * side < -.16;
+  const gap = .34, walls = [-1, 1].map(side => line.map((_, i) => inner(i, side) ? null : wallAt(i, side, gap)));
+
+  // The lamps, an even way apart, each reaching over the road from behind the wall. No light is worked out for the
+  // ground while it is drawn: all of it lies in one picture, made here.
   const lamps = [], every = Math.max(8, Math.round(4.5 / step));
-  for (let i = 0; i < count; i += every) {
-    for (const side of [1, -1]) {
-      if (!kerbs[side < 0 ? 0 : 1][i]) continue;
-      const [x, z] = edge(i, side, halfAt(i, side) + .36), [hx, hz] = edge(i, side, Math.max(0, halfAt(i, side) - .7));
-      lamps.push({ x, z, hx, hz });
+  for (let i = 0; i < count && lamps.length < 60; i += every) {
+    for (const side of bends[i] > 0 ? [-1, 1] : [1, -1]) {
+      const foot = wallAt(i, side, .62);
+      if (!foot || !free(foot[0], foot[1], .1, 0)) continue;
+      const [hx, hz] = edge(i, side, Math.max(0, halfAt(i, side) - .5));
+      lamps.push({ x: foot[0], z: foot[1], hx, hz });
       break;
     }
   }
-  // The town far off: dark blocks with lit windows all around.
-  const random = garageRandom(41), xs = line.map(p => p[0]), zs = line.map(p => p[1]);
-  const midX = (Math.min(...xs) + Math.max(...xs)) / 2, midZ = (Math.min(...zs) + Math.max(...zs)) / 2;
-  const far = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs)) / 2;
-  const blocks = [], windows = [];
-  for (let i = 0; i < 64; i++) {
-    const turn = (i + random() * .8) / 64 * Math.PI * 2, away = far + 40 + random() * 70;
-    const wide = 5 + random() * 9, tall = 6 + random() * random() * 34;
-    const cx = midX + Math.cos(turn) * away, cz = midZ + Math.sin(turn) * away, tx = -Math.sin(turn), tz = Math.cos(turn);
-    blocks.push({ away, a: [cx - tx * wide / 2, cz - tz * wide / 2], b: [cx + tx * wide / 2, cz + tz * wide / 2], tall });
-    const tone = random() < .7 ? '255,214,150' : '170,210,255';
-    for (let n = 0; n < 6 + tall * 1.1; n++) {
-      const along = (random() - .5) * wide * .86;
-      windows.push({ x: cx + tx * along, y: 1 + random() * (tall - 1.6), z: cz + tz * along, color: `rgba(${tone},${(.35 + random() * .6).toFixed(2)})` });
+  const lights = lamps.map(({ hx, hz }) => ({ x: hx, y: 2.1, z: hz, reach: 2.5, color: [1, .66, .34] }));
+  const lightOn = (x, y, z, nx = 0, ny = 1, nz = 0) => {
+    const color = [0, 0, 0];
+    for (const lamp of lights) {
+      const dx = lamp.x - x, dy = lamp.y - y, dz = lamp.z - z, apart = dx * dx + dz * dz;
+      if (apart > lamp.reach * lamp.reach * 7) continue;
+      const facing = Math.max(.12, (dx * nx + dy * ny + dz * nz) / Math.sqrt(apart + dy * dy + 1e-6));
+      const level = Math.exp(-apart / (lamp.reach * lamp.reach)) * Math.min(1, facing * 1.15);
+      for (let k = 0; k < 3; k++) color[k] += lamp.color[k] * level;
     }
-  }
-  blocks.sort((a, b) => b.away - a.away);
-
-  // How brightly the lamps light a place on the ground, from 0 in the dark to 1 right under one.
-  const litAt = (x, z) => {
-    let level = 0;
-    for (const lamp of lamps) level += Math.exp(-((lamp.hx - x) ** 2 + (lamp.hz - z) ** 2) / 3.4);
-    return Math.min(1, level);
+    return color;
   };
-  const tone = (dark, lit, level) => `rgb(${dark.map((value, k) => Math.round(value + (lit[k] - value) * level)).join(',')})`;
-  const last = closed ? count : count - 1, next = i => (i + 1) % count;
-  // The road in small pieces, six across, each as bright as the lamps make it there: the light falls off evenly
-  // from piece to piece, with no edge of its own.
-  const across = 6, shades = 24;
-  const lanes = line.map((_, i) => Array.from({ length: across + 1 }, (_, k) => {
-    const out = -halfAt(i, -1) - .16 + (halfAt(i, -1) + halfAt(i, 1) + .32) * k / across;
-    return [line[i][0] + sides[i][0] * out, line[i][1] + sides[i][1] * out];
-  }));
-  const pieces = Array.from({ length: shades }, () => []);
-  for (let i = 0; i < last; i++) {
-    for (let k = 0; k < across; k++) {
-      const [ax, az] = lanes[i][k], [bx, bz] = lanes[next(i)][k + 1];
-      pieces[Math.min(shades - 1, Math.floor(litAt((ax + bx) / 2, (az + bz) / 2) * shades))].push([i, k]);
-    }
+  const night = [.09, .105, .18];
+
+  // The stands go where the slides are deepest, on the outside, with floodlights over them.
+  // They keep clear of where the cameras of the broadcast stand, 1.7 lengths off the line.
+  const stands = [];
+  for (const i of show) {
+    if (stands.length === 3) break;
+    const side = bends[i] > 0 ? -1 : 1, out = Math.max(halfAt(i, side), .9) + 2.05, [x, z] = edge(i, side, out), away = [sides[i][0] * side, sides[i][1] * side];
+    if (stands.some(stand => Math.hypot(stand.x - x, stand.z - z) < 7)) continue;
+    const along = [-away[1], away[0]], spots = [-1.8, -.9, 0, .9, 1.8].flatMap(a => [-.7, 0, .7].map(b => [x + along[0] * a + away[0] * b, z + along[1] * a + away[1] * b]));
+    if (!spots.every(([px, pz]) => free(px, pz, .3, 1.9))) continue;
+    stands.push({ x, z, away, along, i, side });
+    lights.push({ x: x - away[0] * 1.9, y: 2.6, z: z - away[1] * 1.9, reach: 2.7, color: [.62, .74, .95] });
+    lights.push({ x: x - away[0] * .4, y: 2.2, z: z - away[1] * .4, reach: 1.7, color: [.5, .5, .56] });
   }
-  const asphalt = Array.from({ length: shades }, (_, level) => tone([17, 19, 24], [78, 67, 56], (level / (shades - 1)) ** 1.5));
-  // The walls piece by piece, and the lamps: whatever stands up from the ground, to be drawn from the furthest on.
-  const standing = [];
+  // A gate over the straightest stretch of the road, with a sign that glows onto it. From the sofa it hides nothing.
+  const { seat } = room, apart = i => Math.hypot(line[i][0] - seat[0], line[i][1] - seat[2]), middle = line.reduce((sum, _, i) => sum + apart(i), 0) / count;
+  const bent = i => { let sum = 0; for (let k = -12; k <= 12; k++) sum += Math.abs(bends[closed ? (i + k + count) % count : Math.max(0, Math.min(count - 1, i + k))]); return sum; };
+  const gate = line.map((_, i) => i).filter(i => (closed || (i > 16 && i < count - 16)) && [-1, 1].every(side => wallAt(i, side, .5) && free(...wallAt(i, side, .5), .1, 0)) && apart(i) > middle)
+    .sort((a, b) => bent(a) - bent(b))[0];
+  if (gate !== undefined) for (const shift of [-.5, .5]) {
+    const [dx, dz] = [sides[gate][1], -sides[gate][0]];
+    lights.push({ x: line[gate][0] + dx * shift * 1.6, y: 1.1, z: line[gate][1] + dz * shift * 1.6, reach: .95, color: shift < 0 ? [.9, .16, .4] : [.1, .55, .8] });
+  }
+
+  const lit = (tint = [1, 1, 1], more = 1) => (x, y, z, nx = 0, ny = 1, nz = 0) => lightOn(x, y, z, nx, ny, nz).map((value, k) => (value * 1.25 + night[k]) * tint[k] * more);
+  const own = level => () => [level, level, level];
+  // One stretch of an upright strip along the road, seen from the road.
+  const strip = (sheetName, a, b, low, high, [u0, v0, u1, v1], from, to, light, kind) => mesh.quad(sheetName,
+    [[a[0], low, a[1]], [b[0], low, b[1]], [b[0], high, b[1]], [a[0], high, a[1]]], [u0 + (u1 - u0) * from, v0, u0 + (u1 - u0) * to, v1], light, kind);
+  const tall = .2, long = Math.round(2 / step);
   [-1, 1].forEach((side, which) => {
-    const kerb = kerbs[which];
+    const wall = walls[which];
+    const back = (i, by) => [wall[i][0] + sides[i][0] * side * by, wall[i][1] + sides[i][1] * side * by];
     for (let i = 0; i < last; i++) {
       const j = next(i);
-      if (!kerb[i] || !kerb[j]) continue;
-      const level = litAt((kerb[i][0] + kerb[j][0]) / 2, (kerb[i][1] + kerb[j][1]) / 2);
-      const back = k => [kerb[k][0] + sides[k][0] * side * .09, kerb[k][1] + sides[k][1] * side * .09];
-      standing.push({ wall: true, a: kerb[i], b: kerb[j], backA: back(i), backB: back(j),
-        face: tone([30, 33, 40], [112, 101, 90], level), top: tone([46, 50, 58], [150, 138, 124], level), light: i % Math.max(1, Math.round(1.25 / step)) === 0 });
+      if (inner(i, side) || inner(j, side)) {
+        // The kerb rises from the road and drops behind.
+        const near = [i, j].map(k => edge(k, side, halfAt(k, side) - .02)), top = [i, j].map(k => edge(k, side, halfAt(k, side) + .17)), far = [i, j].map(k => edge(k, side, halfAt(k, side) + .25));
+        if (map.inside(...far[0]) > -.12 || map.inside(...far[1]) > -.12) continue;
+        const [u0, v0, u1, v1] = parts.kerb, area = i % 4 > 1 ? [u0, v0, (u0 + u1) / 2, v1] : [(u0 + u1) / 2, v0, u1, v1];
+        const flat = (p, y) => [p[0], y, p[1]];
+        mesh.quad('sheet', [flat(near[0], .003), flat(near[1], .003), flat(top[1], .035), flat(top[0], .035)], area, lit());
+        mesh.quad('sheet', [flat(top[0], .035), flat(top[1], .035), flat(far[1], .003), flat(far[0], .003)], area, lit([.6, .6, .6]));
+      }
+      if (!wall[i] || !wall[j]) continue;
+      const place = Math.floor(i / long), share = i % long / long, ends = side > 0 ? [1 - share, 1 - share - 1 / long] : [share, share + 1 / long];
+      const facing = [-sides[i][0] * side, 0, -sides[i][1] * side], face = (tint, more) => { const light = lit(tint, more); return (x, y, z) => light(x, y, z, ...facing); };
+      // Outside a sharp bend arrows on the wall point the way round, lit from within.
+      const sharp = outer(i, side) && Math.abs(bends[i]) > .3;
+      const dressed = (place + (which ? 1 : 0)) % 2 === 0, area = dressed ? parts[`banner${(place + which * 2) % 6}`] : parts.concrete;
+      if (sharp) strip('sheet', wall[i], wall[j], 0, tall, parts.arrow, i % 8 / 8, i % 8 / 8 + .125, own(.8));
+      else strip('sheet', wall[i], wall[j], 0, tall, area, ...ends, face([1, 1, 1], dressed ? 1.15 : 1));
+      // Where the wall begins and ends, its end is closed.
+      for (const [k, beside] of [[i, closed ? (i + count - 1) % count : i - 1], [j, next(j)]]) {
+        if (!wall[beside] || (!closed && (k === 0 || k === count - 1))) strip('sheet', wall[k], back(k, .1), 0, tall, parts.marker, 0, 1, lit([1, 1, 1], 1.2));
+      }
+      mesh.quad('sheet', [[...wall[i], 0], [...wall[j], 0], [...back(j, .1), 0], [...back(i, .1), 0]].map(([x, z]) => [x, tall, z]), parts.plain, lit([.62, .62, .6]));
+      strip('sheet', back(i, .1), back(j, .1), 0, tall, parts.concrete, ...ends, (x, y, z) => lit([.8, .8, .8])(x, y, z, -facing[0], 0, -facing[2]));
+      blockers.push({ x: (wall[i][0] + wall[j][0]) / 2, z: (wall[i][1] + wall[j][1]) / 2, reach: step * .7 });
+      // Small lamps run along every wall.
+      if (i % Math.max(1, Math.round(1 / step)) === 0) mesh.glow(wall[i][0] + sides[i][0] * side * .05, tall + .025, wall[i][1] + sides[i][1] * side * .05, .075, outer(i, side) ? [1.6, .22, .12] : [1.5, .85, .3]);
     }
   });
-  for (const lamp of lamps) standing.push({ lamp });
-  const high = .2;
-
-  let seen = null;
-  // What is needed to draw on the picture as the camera sees it now.
-  function pencil(ctx, camera, focal, near) {
-    const { width, height } = ctx.canvas;
-    // A shape in the world, cut where it passes behind the eye, as a path on the picture.
-    const trace = points => {
-      let drawn = 0;
-      for (let i = 0; i < points.length; i++) {
-        const a = points[i], b = points[(i + 1) % points.length];
-        if (a[2] >= near) {
-          const x = width / 2 + a[0] * focal / a[2], y = height / 2 - a[1] * focal / a[2];
-          if (drawn++) ctx.lineTo(x, y); else ctx.moveTo(x, y);
-        }
-        if ((a[2] < near) !== (b[2] < near)) {
-          const w = (near - a[2]) / (b[2] - a[2]);
-          const x = width / 2 + (a[0] + (b[0] - a[0]) * w) * focal / near, y = height / 2 - (a[1] + (b[1] - a[1]) * w) * focal / near;
-          if (drawn++) ctx.lineTo(x, y); else ctx.moveTo(x, y);
-        }
-      }
-      if (drawn) ctx.closePath();
-    };
-    const fill = (color, shapes, seam = false) => {
-      ctx.fillStyle = color;
-      ctx.beginPath();
-      for (const shape of shapes) trace(shape);
-      ctx.fill();
-      // Pieces that meet are drawn a hair over each other, so that nothing of what lies under shows between them.
-      if (seam) { ctx.strokeStyle = color; ctx.stroke(); }
-    };
-    const spot = point => point[2] < near ? null : [width / 2 + point[0] * focal / point[2], height / 2 - point[1] * focal / point[2], focal / point[2]];
-    return { width, height, camera, trace, fill, spot };
-  }
-  // One thing that stands, with or without the glow of its lamp.
-  function stand(ctx, { camera, fill, spot }, thing, near, glowing) {
-    if (thing.wall) {
-      const { a, b, backA, backB } = thing;
-      const footA = camera(a[0], 0, a[1]), footB = camera(b[0], 0, b[1]), topA = camera(a[0], high, a[1]), topB = camera(b[0], high, b[1]);
-      if (footA[2] < near && footB[2] < near) return;
-      fill(thing.face, [[footA, footB, topB, topA]], true);
-      fill(thing.top, [[topA, topB, camera(backB[0], high, backB[1]), camera(backA[0], high, backA[1])]], true);
-      if (thing.light) {
-        const at = spot(camera(a[0], high + .035, a[1]));
-        if (at) {
-          const size = Math.max(1.2, Math.min(8, at[2] * .05));
-          ctx.fillStyle = '#ffb347';
-          ctx.fillRect(at[0] - size / 2, at[1] - size / 2, size, size);
-        }
-      }
-      return;
+  const pole = (x, z, high, thick, tint) => mesh.block('sheet', x, z, 0, thick, thick, 0, high, parts.plain, null, lit(tint));
+  const beam = (a, b, thick, light) => {
+    // A bar between two places, as two sheets that cross.
+    const [dx, dz] = [b[0] - a[0], b[2] - a[2]], flat = Math.hypot(dx, dz) || 1, across = [-dz / flat * thick / 2, dx / flat * thick / 2];
+    mesh.quad('sheet', [[a[0], a[1] - thick / 2, a[2]], [b[0], b[1] - thick / 2, b[2]], [b[0], b[1] + thick / 2, b[2]], [a[0], a[1] + thick / 2, a[2]]], parts.plain, light);
+    mesh.quad('sheet', [[a[0] - across[0], a[1], a[2] - across[1]], [b[0] - across[0], b[1], b[2] - across[1]], [b[0] + across[0], b[1], b[2] + across[1]], [a[0] + across[0], a[1], a[2] + across[1]]], parts.plain, light);
+  };
+  for (const { x, z, hx, hz } of lamps) {
+    pole(x, z, 1.7, .05, [.34, .37, .42]);
+    // The arm bends over the road.
+    let from = [x, 1.7, z];
+    for (let k = 1; k <= 4; k++) {
+      const turn = k / 4 * Math.PI / 2, to = [x + (hx - x) * (1 - Math.cos(turn)) , 1.7 + .46 * Math.sin(turn), z + (hz - z) * (1 - Math.cos(turn))];
+      beam(from, to, .036, own(.05));
+      from = to;
     }
-    const { lamp } = thing, foot = camera(lamp.x, 0, lamp.z), top = camera(lamp.x, 2.2, lamp.z), head = camera(lamp.hx, 2.12, lamp.hz);
-    if (top[2] < near || head[2] < near) return;
-    const up = spot(top), light = spot(head), down = spot(foot[2] < near ? top : foot);
-    ctx.lineCap = 'round';
-    ctx.strokeStyle = '#2c3038';
-    ctx.lineWidth = Math.max(1, up[2] * .032);
-    ctx.beginPath();
-    ctx.moveTo(down[0], down[1]);
-    ctx.lineTo(up[0], up[1]);
-    ctx.stroke();
-    ctx.lineWidth = Math.max(1, up[2] * .022);
-    ctx.beginPath();
-    ctx.moveTo(up[0], up[1]);
-    ctx.lineTo(light[0], light[1]);
-    ctx.stroke();
-    if (!glowing) return;
-    const glow = Math.max(3, light[2] * 1.1);
-    ctx.globalCompositeOperation = 'lighter';
-    const shine = ctx.createRadialGradient(light[0], light[1], 0, light[0], light[1], glow);
-    shine.addColorStop(0, 'rgba(255,222,176,1)');
-    shine.addColorStop(.1, 'rgba(255,190,120,.6)');
-    shine.addColorStop(.4, 'rgba(255,160,84,.12)');
-    shine.addColorStop(1, 'rgba(255,150,70,0)');
-    ctx.fillStyle = shine;
-    ctx.fillRect(light[0] - glow, light[1] - glow, glow * 2, glow * 2);
-    ctx.globalCompositeOperation = 'source-over';
+    mesh.block('sheet', hx, hz, Math.atan2(hz - z, hx - x), .26, .1, 2.11, 2.16, parts.plain, parts.plain, own(.06));
+    mesh.glow(hx, 2.09, hz, .2, [5, 3.4, 1.9]);
+    mesh.glow(hx, 2.09, hz, 1.05, [.62, .35, .15]);
+    blockers.push({ x, z, reach: .1 });
   }
 
+  for (const { x, z, away, along } of stands) {
+    const yaw = Math.atan2(along[1], along[0]), spot = (a, b) => [x + along[0] * a + away[0] * b, z + along[1] * a + away[1] * b], wide = 3.8, rows = 6;
+    const front = [-away[0], 0, -away[1]];
+    for (let row = 0; row < rows; row++) {
+      const out = -.72 + row * .24, high = .2 + row * .17, [cx, cz] = spot(0, out + .12);
+      mesh.block('sheet', cx, cz, yaw, wide, .24, 0, high, parts.concrete, parts.plain, lit([.42, .44, .5]));
+      const a = spot(-wide / 2, out + .13), b = spot(wide / 2, out + .13), [u0, v0, u1, v1] = parts[`people${row % 3}`], shift = row % 2 ? 1 : 0;
+      mesh.quad('sheet', [[a[0], high, a[1]], [b[0], high, b[1]], [b[0], high + .3, b[1]], [a[0], high + .3, a[1]]], shift ? [u1, v0, u0, v1] : [u0, v0, u1, v1],
+        (px, py, pz) => lit([1, 1, 1], 1.25)(px, py, pz, ...front));
+    }
+    for (const a of [-wide / 2, 0, wide / 2]) pole(...spot(a, .8), 1.95, .05, [.6, .62, .68]);
+    const roof = [[-wide / 2 - .15, -.75, 2.05], [wide / 2 + .15, -.75, 2.05], [wide / 2 + .15, .9, 1.82], [-wide / 2 - .15, .9, 1.82]].map(([a, b, y]) => { const [px, pz] = spot(a, b); return [px, y, pz]; });
+    mesh.quad('sheet', roof, parts.steel, own(.13));
+    const sign = [spot(-1.25, -.76), spot(1.25, -.76)];
+    // The sign reads from the road, whichever way round the stand was put up.
+    const area = parts.gantry, [u0, v0, u1, v1] = area;
+    mesh.quad('sheet', [[sign[0][0], 1.98, sign[0][1]], [sign[1][0], 1.98, sign[1][1]], [sign[1][0], 2.36, sign[1][1]], [sign[0][0], 2.36, sign[0][1]]], [u0, v0, u1, v1], own(1.5));
+    for (let k = 0; k <= 12; k++) { const [px, pz] = spot(-wide / 2 + wide * k / 12, -.77); mesh.glow(px, 2.0, pz, .09, k % 2 ? [.3, 1.5, 1.8] : [1.8, .4, .9]); }
+    for (const a of [-wide / 2 - .5, wide / 2 + .5]) {
+      const [px, pz] = spot(a, .1);
+      if (!free(px, pz, .1, 0)) continue;
+      pole(px, pz, 3.1, .07, [.4, .42, .48]);
+      mesh.block('sheet', px, pz, yaw, .6, .06, 3, 3.34, parts.plain, parts.plain, own(.08));
+      for (const [k, up] of [[-.2, 3.08], [0, 3.08], [.2, 3.08], [-.2, 3.25], [0, 3.25], [.2, 3.25]]) {
+        const [gx, gz] = [px + along[0] * k - away[0] * .06, pz + along[1] * k - away[1] * .06];
+        mesh.glow(gx, up, gz, .15, [2.6, 2.9, 3.4]);
+      }
+      mesh.glow(px - away[0] * .1, 3.17, pz - away[1] * .1, 1.5, [.34, .4, .52]);
+      blockers.push({ x: px, z: pz, reach: .4 });
+    }
+    // A fence between the people and the road.
+    for (let k = 0; k < 8; k++) {
+      const a = spot(-wide / 2 + wide * k / 8, -1.02), b = spot(-wide / 2 + wide * (k + 1) / 8, -1.02);
+      if (map.inside(...a) > -.3 || map.inside(...b) > -.3) continue;
+      mesh.quad('sheet', [[a[0], .1, a[1]], [b[0], .1, b[1]], [b[0], .62, b[1]], [a[0], .62, a[1]]], parts.mesh, lit([.9, .95, 1]), 'sheer');
+      pole(...a, .64, .025, [.6, .64, .7]);
+    }
+    for (const a of [-1.6, -.8, 0, .8, 1.6]) { const [px, pz] = spot(a, 0); blockers.push({ x: px, z: pz, reach: 1.1 }); }
+  }
+
+  if (gate !== undefined) {
+    const [a, b] = [-1, 1].map(side => wallAt(gate, side, .5)), yaw = Math.atan2(b[1] - a[1], b[0] - a[0]), wide = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], along = [Math.cos(yaw), Math.sin(yaw)], out = [-along[1], along[0]];
+    for (const foot of [a, b]) {
+      mesh.block('sheet', foot[0], foot[1], yaw, .14, .14, 0, 1.5, parts.marker, null, lit([.9, .9, .95]));
+      blockers.push({ x: foot[0], z: foot[1], reach: .15 });
+    }
+    for (const by of [-.09, .09]) {
+      const ends = by < 0 ? [b, a] : [a, b], place = ends.map(([x, z]) => [x + out[0] * by, z + out[1] * by]);
+      mesh.quad('sheet', [[place[0][0], 1.18, place[0][1]], [place[1][0], 1.18, place[1][1]], [place[1][0], 1.56, place[1][1]], [place[0][0], 1.56, place[0][1]]], parts.gantry, own(1.45));
+    }
+    for (let k = 1; k < 8; k++) for (const by of [-.12, .12]) {
+      mesh.glow(a[0] + (b[0] - a[0]) * k / 8 + out[0] * by, 1.14, a[1] + (b[1] - a[1]) * k / 8 + out[1] * by, .12, k < 4 ? [2.2, .5, 1] : [.4, 1.7, 2.3]);
+    }
+    for (let k = 0; k <= 4; k++) blockers.push({ x: mid[0] + along[0] * wide * (k / 4 - .5), z: mid[1] + along[1] * wide * (k / 4 - .5), reach: .4 });
+  }
+
+  // Poles to clip with the nose of the car, at the middle of every bend.
+  for (let i = 0; i < last; i++) {
+    const at = k => bends[closed ? (i + k + count) % count : Math.max(0, Math.min(count - 1, i + k))], side = Math.sign(bends[i]), sharp = Math.abs(bends[i]);
+    if (sharp < .28 || Array.from({ length: 21 }, (_, k) => k - 10).filter(Boolean).some(k => Math.abs(at(k)) > sharp || (Math.abs(at(k)) === sharp && k < 0))) continue;
+    const [x, z] = edge(i, side, halfAt(i, side) + .33);
+    if (map.inside(x, z) > -.25) continue;
+    mesh.block('sheet', x, z, .4, .055, .055, 0, .42, parts.marker, parts.plain, lit([1.2, 1.2, 1.2], 1.4));
+    mesh.glow(x, .45, z, .16, [2.4, .9, .25]);
+    blockers.push({ x, z, reach: .08 });
+  }
+
+  // Boxes from the harbor, stacked about the quay.
+  const paints = [[.75, .18, .12], [.12, .32, .55], [.72, .45, .1], [.14, .42, .32], [.5, .5, .52]];
+  for (let n = 0, tries = 0; n < 26 && tries < 400; tries++) {
+    const x = room.left + 1 + random() * (room.right - room.left - 2), z = room.far + 1 + random() * (room.close - room.far - 2);
+    const rows = 1 + Math.floor(random() * 3), yaw = (random() < .5 ? 0 : Math.PI / 2) + (random() - .5) * .08;
+    if (map.inside(x, z) > -.99 || !free(x, z, 1.7, rows * .6) || stands.some(stand => Math.hypot(stand.x - x, stand.z - z) < 4)) continue;
+    // Kept to the rim, so that the middle of the circuit is open to look over.
+    if (Math.min(x - room.left, room.right - x, z - room.far, room.close - z) > 7) continue;
+    for (let row = 0; row < rows; row++) mesh.block('sheet', x + (random() - .5) * .1, z, yaw, 1.45, .58, row * .6, row * .6 + .59, parts.steel, parts.plain, lit(paints[Math.floor(random() * paints.length)], 2.4));
+    blockers.push({ x, z, reach: .85 });
+    n++;
+  }
+  // Lamps along the edge of the quay.
+  const [cx, cz, hx, hz] = island;
+  for (let k = 0; k < 72; k++) {
+    const turn = k / 72 * Math.PI * 2, far = Math.min((hx + 2.7) / Math.max(1e-6, Math.abs(Math.cos(turn))), (hz + 2.7) / Math.max(1e-6, Math.abs(Math.sin(turn))));
+    mesh.glow(cx + Math.cos(turn) * far, .1, cz + Math.sin(turn) * far, .14, [.25, .9, 1.1]);
+  }
+
+  // The town across the water: towers all around in three rows, each a block with windows, and red lamps on the tallest.
+  const span = Math.max(hx, hz);
+  for (let ring = 0; ring < 3; ring++) {
+    const many = [64, 76, 84][ring];
+    for (let i = 0; i < many; i++) {
+      const turn = (i + random() * .7) / many * Math.PI * 2, far = span + [62, 100, 150][ring] + random() * 24;
+      const wide = 3.5 + random() * 6, high = [2, 4, 8][ring] + random() ** 2.4 * [13, 30, 50][ring];
+      const x = cx + Math.cos(turn) * far, z = cz + Math.sin(turn) * far, u = Math.floor(random() * 32) / 32, v = Math.floor(random() * 32) / 32, bright = [1.5, 1.2, 1][ring] * (.6 + random() * .8);
+      mesh.block('towers', x, z, turn + (random() - .5) * .5, wide, wide * .8, 0, high, (w, h) => [u, v, u + Math.round(w * 2.6) / 32, v + Math.round(h * 2.4) / 32], null, () => [bright, bright, bright]);
+      if (high > 24) mesh.glow(x, high + .5, z, 1.5, [2.2, .12, .1]);
+      else if (random() < .3) mesh.glow(x - Math.cos(turn) * wide * .6, high * (.5 + random() * .4), z - Math.sin(turn) * wide * .6, 1.5, [[2, .3, .9], [.2, 1.3, 1.9], [2, 1, .2]][Math.floor(random() * 3)]);
+    }
+  }
+  // A bridge hung over the bay, and a wheel of lights on the shore.
+  const bay = -.9, bridge = span + 30, over = [Math.cos(bay), Math.sin(bay)], way = [-over[1], over[0]], base = [cx + over[0] * bridge, cz + over[1] * bridge];
+  const deck = k => [base[0] + way[0] * k, base[1] + way[1] * k];
+  mesh.block('sheet', ...base, Math.atan2(way[1], way[0]), 110, 1, 3.2, 3.7, parts.plain, parts.plain, () => [.05, .055, .085]);
+  for (const k of [-20, 20]) {
+    mesh.block('sheet', ...deck(k), Math.atan2(way[1], way[0]), 1, 1.2, 0, 15, parts.plain, parts.plain, () => [.16, .17, .25]);
+    mesh.glow(...[deck(k)].map(([x, z]) => [x, 15.6, z])[0], 1.6, [2.4, .15, .1]);
+  }
+  for (let k = -54; k <= 54; k += 1.5) {
+    const [x, z] = deck(k), hang = Math.abs(k) <= 20 ? 4.6 + (k / 20) ** 2 * 10 : Math.max(3.8, 14.6 - (Math.abs(k) - 20) * .36);
+    mesh.glow(x, hang, z, .5, [1.1, 1.25, 1.6]);
+    if (k % 3 === 0) mesh.glow(x, 3.9, z, .55, [2, 1.1, .45]);
+  }
+  const hub = [cx + Math.cos(bay + 1.5) * (span + 34), 8.6, cz + Math.sin(bay + 1.5) * (span + 34)], around = [-Math.sin(bay + 1.5), Math.cos(bay + 1.5)];
+  for (let k = 0; k < 48; k++) {
+    const turn = k / 48 * Math.PI * 2, color = k % 6 < 3 ? [1.7, .35, 1.1] : [.3, 1.2, 1.8];
+    for (const r of k % 4 ? [7.5] : [7.5, 5.6, 3.7, 1.8]) mesh.glow(hub[0] + around[0] * Math.cos(turn) * r, hub[1] + Math.sin(turn) * r, hub[2] + around[1] * Math.cos(turn) * r, .55, color);
+  }
+  for (const k of [-3, 3]) beam([hub[0] + around[0] * k, 0, hub[2] + around[1] * k], hub, .3, own(.12));
+
+  // The light on the ground, as a picture from above.
+  const size = 192, glowing = new Uint8Array(size * size * 4), left = room.left - 4, front = room.far - 4, broad = room.right - room.left + 8, deep = room.close - room.far + 8;
+  for (let row = 0; row < size; row++) for (let col = 0; col < size; col++) {
+    const rim = Math.min(row, col, size - 1 - row, size - 1 - col) > 0 ? 1 : 0;
+    lightOn(left + (col + .5) / size * broad, 0, front + (row + .5) / size * deep).forEach((value, k) => { glowing[(row * size + col) * 4 + k] = 255 * Math.min(1, Math.sqrt(value / 1.35)) * rim; });
+  }
+  const scene = createReplayScene({ look: replayNightLook, map, mesh, blockers, mirrored: true, uniforms: { island },
+    extra: { width: size, height: size, pixels: glowing, bounds: [left, front, 1 / broad, 1 / deep] },
+    sheets: { sheet: { image: sheet }, towers: { image: paintReplayTowers(), repeats: true } } });
+  if (!scene) return null;
+
+  // People take pictures as a car comes by sideways: the flashes of one moment are the same whenever it is shown.
+  const flashesAt = ({ time = 0, cars = [] }) => {
+    const [car] = cars, flashes = [];
+    if (!car) return flashes;
+    const beat = Math.floor(time * 12);
+    stands.forEach(({ x, z, along, away }, n) => {
+      if (Math.hypot(car.x - x, car.z - z) > 5.5) return;
+      const chance = garageRandom(1 + beat * 31 + n * 977);
+      chance();
+      if (chance() > .6) return;
+      const row = Math.floor(chance() * 6), a = (chance() - .5) * 3.6, b = -.62 + row * .24;
+      flashes.push([x + along[0] * a + away[0] * b, .44 + row * .17, z + along[1] * a + away[1] * b, .34, [4.2, 4.6, 5.4]]);
+    });
+    return flashes;
+  };
   return {
     // No mat lies on this road: the place of the filmed floor is taken by nothing.
     ground: { paint: () => true },
-    // Under a lamp the car is lit warm, and between two it falls into the dark.
-    lightAt(x, z) {
-      const level = litAt(x, z);
-      return [.4 + .6 * level, .4 + .52 * level, .44 + .38 * level];
-    },
-    paintGround(ctx, camera, focal, near, eye) {
-      const pen = pencil(ctx, camera, focal, near), { width, height, fill, spot } = pen;
-      ctx.save();
-      ctx.globalCompositeOperation = 'source-over';
-      ctx.globalAlpha = 1;
-      ctx.lineJoin = 'round';
-      ctx.lineWidth = 1;
-      ctx.fillStyle = '#04060b';
-      ctx.fillRect(0, 0, width, height);
-      // The glow of the town over the horizon, in rings that fade upward.
-      const ring = (high, color) => {
-        const shapes = [], away = 420;
-        for (let i = 0; i < 16; i++) {
-          const a = i / 16 * Math.PI * 2, b = (i + 1) / 16 * Math.PI * 2;
-          shapes.push([camera(eye[0] + Math.cos(a) * away, 0, eye[2] + Math.sin(a) * away), camera(eye[0] + Math.cos(b) * away, 0, eye[2] + Math.sin(b) * away),
-            camera(eye[0] + Math.cos(b) * away, high, eye[2] + Math.sin(b) * away), camera(eye[0] + Math.cos(a) * away, high, eye[2] + Math.sin(a) * away)]);
-        }
-        fill(color, shapes, true);
-      };
-      [[230, '#060812'], [150, '#080b17'], [100, '#0a0e1d'], [64, '#0d1224'], [40, '#11172b'], [24, '#161b32'], [13, '#1c2039'], [6, '#25253f']]
-        .forEach(([high, color]) => ring(high, color));
-      fill('#090c15', blocks.map(({ a, b, tall }) => [camera(a[0], 0, a[1]), camera(b[0], 0, b[1]), camera(b[0], tall, b[1]), camera(a[0], tall, a[1])]));
-      for (const lit of windows) {
-        const at = spot(camera(lit.x, lit.y, lit.z));
-        if (!at) continue;
-        const size = Math.max(1, Math.min(3, at[2] * .5));
-        ctx.fillStyle = lit.color;
-        ctx.fillRect(at[0] - size / 2, at[1] - size / 2, size, size);
-      }
-      // The ground out to the town.
-      const out = 500;
-      fill('#06080c', [[camera(eye[0] - out, 0, eye[2] - out), camera(eye[0] + out, 0, eye[2] - out), camera(eye[0] + out, 0, eye[2] + out), camera(eye[0] - out, 0, eye[2] + out)]]);
-
-      // The road, the darkest pieces first.
-      const lane = lanes.map(row => row.map(([x, z]) => camera(x, 0, z)));
-      pieces.forEach((list, level) => {
-        if (list.length) fill(asphalt[level], list.map(([i, k]) => [lane[i][k], lane[next(i)][k], lane[next(i)][k + 1], lane[i][k + 1]]), true);
-      });
-      // A line at each side, where the road has a side, and a broken one down the middle where it has both.
-      const flat = (side, inward) => line.map((_, i) => { const [x, z] = edge(i, side, halfAt(i, side) - inward); return camera(x, 0, z); });
-      const strip = (a, b, keep) => {
-        const shapes = [];
-        for (let i = 0; i < last; i++) if (keep(i)) shapes.push([a[i], a[next(i)], b[next(i)], b[i]]);
-        return shapes;
-      };
-      const walled = which => i => kerbs[which][i] && kerbs[which][next(i)];
-      ctx.globalAlpha = .6;
-      fill('#d9dade', strip(flat(-1, .13), flat(-1, .07), walled(0)));
-      fill('#d9dade', strip(flat(1, .13), flat(1, .07), walled(1)));
-      const middle = (shift) => line.map((_, i) => {
-        const centre = (halfAt(i, 1) - halfAt(i, -1)) / 2 + shift;
-        return camera(line[i][0] + sides[i][0] * centre, 0, line[i][1] + sides[i][1] * centre);
-      });
-      const dash = Math.max(1, Math.round(.9 / step));
-      fill('#cfc9a6', strip(middle(-.03), middle(.03), i => walled(0)(i) && walled(1)(i) && Math.floor(i / dash) % 3 === 0));
-      ctx.globalAlpha = 1;
-      // What stands on the ground is drawn later, the furthest first, so that the nearer hides it.
-      const depth = thing => thing.wall
-        ? (camera(thing.a[0], 0, thing.a[1])[2] + camera(thing.b[0], 0, thing.b[1])[2]) / 2 : camera(thing.lamp.x, 0, thing.lamp.z)[2];
-      const order = standing.map(thing => ({ thing, far: depth(thing) })).filter(({ far }) => far > -2).sort((a, b) => b.far - a.far);
-      ctx.restore();
-      seen = { order, pen, near, eye };
-      return true;
-    },
-    // After the light of the car's lamps is on the road: the walls and the lamps, which that light is not painted on.
-    paintRoom(ctx) {
-      if (!seen) return;
-      ctx.save();
-      ctx.globalCompositeOperation = 'source-over';
-      ctx.globalAlpha = 1;
-      ctx.lineJoin = 'round';
-      ctx.lineWidth = 1;
-      for (const { thing } of seen.order) stand(ctx, seen.pen, thing, seen.near, true);
-      ctx.restore();
-    },
-    // Once the cars are in the picture: whatever stands between the eye and a car is drawn again, over it.
-    paintFront(ctx, cars) {
-      if (!seen) return;
-      const { order, pen, near, eye } = seen;
-      // Whether a piece of wall hides some of the car: the way from the eye to the car goes through it.
-      const hides = (thing, car) => {
-        const dx = car.x - eye[0], dz = car.z - eye[2], long = Math.hypot(dx, dz);
-        if (long < .01) return false;
-        const sx = thing.b[0] - thing.a[0], sz = thing.b[1] - thing.a[1], length = Math.hypot(sx, sz);
-        const eyeSide = sx * (eye[2] - thing.a[1]) - sz * (eye[0] - thing.a[0]), carSide = sx * (car.z - thing.a[1]) - sz * (car.x - thing.a[0]);
-        if (eyeSide * carSide >= 0 || length < 1e-6) return false;
-        // Where the way from the eye to the car goes through the line of the piece: on the piece itself, or within
-        // a third of a car past either end, for the car is wider than the one point it is taken for. A piece that
-        // runs along beside that way, as the wall a car slides along does, is gone through far from itself, if at
-        // all, and hides nothing.
-        const share = eyeSide / (eyeSide - carSide), x = eye[0] + dx * share, z = eye[2] + dz * share;
-        const along = ((x - thing.a[0]) * sx + (z - thing.a[1]) * sz) / length;
-        return along > -.33 && along < length + .33;
-      };
-      ctx.save();
-      ctx.globalCompositeOperation = 'source-over';
-      ctx.globalAlpha = 1;
-      ctx.lineJoin = 'round';
-      ctx.lineWidth = 1;
-      const far = (x, z) => Math.hypot(x - eye[0], z - eye[2]);
-      for (const { thing } of order) {
-        const [x, z] = thing.wall ? [(thing.a[0] + thing.b[0]) / 2, (thing.a[1] + thing.b[1]) / 2] : [thing.lamp.x, thing.lamp.z];
-        const stands = car => thing.wall ? hides(thing, car) : far(x, z) < far(car.x, car.z) - .3;
-        // What hides one car is not drawn over another that stands before it: a wall between the eye and a car far
-        // off, as one parked beyond the road, lies behind the car that slides along this side of it.
-        const behind = car => {
-          const dx = car.x - eye[0], dz = car.z - eye[2], long = Math.hypot(dx, dz);
-          if (long < .01 || far(x, z) <= long) return false;
-          const deep = ((x - eye[0]) * dx + (z - eye[2]) * dz) / long;
-          return deep > 0 && Math.abs(((z - eye[2]) * dx - (x - eye[0]) * dz) / long) * long / deep < 1.1;
-        };
-        if (cars.some(stands) && !cars.some(car => !stands(car) && behind(car))) stand(ctx, pen, thing, near, false);
-      }
-      ctx.restore();
-    },
-    dispose() {},
-  };
-}
-
-// A rally stage by day, laid along the line that was driven: a road of gravel and earth through grass, with the ruts
-// of the wheels where the car really ran, a wood far off all around and an open sky. Its ground is no shapes of one
-// colour each: every point of the picture is worked out for itself, from a map of the road and from grain that
-// repeats, so that the earth looks like earth however near the eye comes.
-function createReplayDirt(course) {
-  const road = typeof document === 'undefined' ? null : replayRoadLine(course);
-  if (!road) return null;
-  const { line, driven } = road, { sides, halves } = replayRoadShape(road);
-  const canvas = document.createElement('canvas');
-  const gl = canvas.getContext('webgl', { alpha: false, antialias: false, depth: false });
-  if (!gl || gl.isContextLost()) return null;
-  const program = gl.createProgram();
-  const shaders = [
-    [gl.VERTEX_SHADER, `
-      attribute vec3 camera;
-      attribute vec3 place;
-      attribute vec2 uv;
-      uniform vec4 projection;
-      varying vec3 at;
-      varying vec2 st;
-      void main() {
-        gl_Position = vec4(camera.xy * projection.xy, projection.z * camera.z + projection.w, camera.z);
-        at = place;
-        st = uv;
-      }
-    `],
-    [gl.FRAGMENT_SHADER, `
-      #ifdef GL_FRAGMENT_PRECISION_HIGH
-      precision highp float;
-      #else
-      precision mediump float;
-      #endif
-      uniform sampler2D map, grain, wood;
-      uniform vec4 bounds;
-      uniform vec3 eye;
-      uniform vec2 what;
-      varying vec3 at;
-      varying vec2 st;
-      const vec3 haze = vec3(.70, .78, .86);
-      // Darks are let fall deeper and lights stand out, as in sunlight.
-      vec3 deepen(vec3 color) { return mix(color, color * color * (3. - 2. * color), .7); }
-      void main() {
-        if (what.x < .5) {
-          // The sky: pale at the horizon and deep overhead, with clouds drifting flat above.
-          vec3 way = normalize(at - eye);
-          float up = max(way.y, 0.);
-          vec3 color = mix(haze, vec3(.10, .29, .68), pow(up, .55));
-          vec2 over = way.xz / (up + .1) * .11;
-          float cloud = texture2D(grain, over).b * .62 + texture2D(grain, over * 3.1 + .4).g * .38;
-          // Each cloud is white above and grey beneath, where it is thick.
-          float thick = smoothstep(.5, .72, cloud);
-          color = mix(color, mix(vec3(1., .99, .96), vec3(.62, .66, .73), smoothstep(.66, .9, cloud)), thick * .9 * smoothstep(.02, .2, up));
-          gl_FragColor = vec4(color, 1.);
-        } else if (what.x < 1.5) {
-          vec2 p = at.xz;
-          float far = length(at - eye);
-          vec4 m = texture2D(map, (p - bounds.xy) * bounds.zw);
-          vec4 fine = texture2D(grain, p * .83), mid = texture2D(grain, p * .137 + .31), wide = texture2D(grain, p * .029 + .7);
-          // Near the eye the grains themselves show. Far off they are too small to.
-          float close = 1. - smoothstep(4., 16., far);
-          // The road has a rough edge: the grass has grown in here and the gravel been thrown far out there, in
-          // bays and tongues of every size.
-          vec4 part = texture2D(grain, p * .41 + .13);
-          float ragged = (mid.g - .5) * .62 + (part.b - .5) * .5 + (part.g - .5) * .3 + (fine.r - .5) * .26 * close;
-          float onRoad = smoothstep(.42, .58, m.r + ragged);
-          vec3 earth = mix(vec3(.30, .21, .13), vec3(.70, .55, .36), mid.b * .55 + wide.g * .45);
-          earth *= .88 + .24 * mix(.5, fine.r, close);
-          // Where the wheels run the earth is packed dark and smooth, and loose stones lie everywhere else.
-          float rut = min(1., m.g * 1.25) * (.75 + .25 * mid.g);
-          earth = mix(earth, vec3(.20, .14, .09) * (.9 + .2 * fine.g), rut * .78);
-          earth += vec3(.3, .28, .25) * smoothstep(.55, .9, fine.a) * (1. - rut) * close;
-          vec3 grass = mix(vec3(.07, .16, .04), vec3(.36, .44, .13), mid.g * .6 + wide.b * .4);
-          grass = mix(grass, vec3(.5, .42, .22), smoothstep(.56, .8, wide.g) * .7);
-          grass *= .6 + .8 * mix(.5, fine.g, close);
-          // Right at the edge of the road the ground is bare and dark, in the shadow of the grass.
-          float verge = onRoad * (1. - onRoad) * 4.;
-          vec3 color = deepen(mix(grass, earth, onRoad) * (1. - .4 * verge));
-          gl_FragColor = vec4(mix(color, haze, 1. - exp(-far * .0055)), 1.);
-        } else {
-          // The wood, paler the further off it stands.
-          vec4 tree = texture2D(wood, st);
-          gl_FragColor = vec4(mix(deepen(tree.rgb), haze, what.y), tree.a);
-        }
-      }
-    `],
-  ].map(([type, code]) => {
-    const shader = gl.createShader(type);
-    gl.shaderSource(shader, code);
-    gl.compileShader(shader);
-    gl.attachShader(program, shader);
-    return shader;
-  });
-  gl.linkProgram(program);
-  for (const shader of shaders) gl.deleteShader(shader);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    gl.deleteProgram(program);
-    return null;
-  }
-  gl.useProgram(program);
-
-  // The map of the road, seen from above: how much each place is road, and how much the wheels have run on it.
-  const xs = line.map(point => point[0]), zs = line.map(point => point[1]), margin = 5;
-  const left = Math.min(...xs) - margin, front = Math.min(...zs) - margin;
-  const wide = Math.max(...xs) + margin - left, deep = Math.max(...zs) + margin - front;
-  const density = Math.min(40, 1024 / Math.max(wide, deep));
-  const sheet = Object.assign(document.createElement('canvas'), { width: Math.ceil(wide * density), height: Math.ceil(deep * density) });
-  const pen = sheet.getContext('2d');
-  const spot = (x, z) => [(x - left) * density, (z - front) * density];
-  pen.fillStyle = '#000';
-  pen.fillRect(0, 0, sheet.width, sheet.height);
-  pen.globalCompositeOperation = 'lighten';
-  line.forEach(([x, z], i) => {
-    const half = (halves[0][i] + halves[1][i]) / 2 - .15, shift = (halves[1][i] - halves[0][i]) / 2;
-    const [cx, cy] = spot(x + sides[i][0] * shift, z + sides[i][1] * shift), reach = (half + .9) * density;
-    const fade = pen.createRadialGradient(cx, cy, 0, cx, cy, reach);
-    fade.addColorStop(0, '#f00');
-    fade.addColorStop(Math.max(0, (half - .6) / (half + .9)), '#f00');
-    fade.addColorStop(1, '#000');
-    pen.fillStyle = fade;
-    pen.fillRect(cx - reach, cy - reach, reach * 2, reach * 2);
-  });
-  // The ruts: a pair along the middle of the road, as any car leaves, and a pair wherever this car ran, each pass
-  // packing the earth a little more.
-  pen.globalCompositeOperation = 'lighter';
-  pen.lineCap = pen.lineJoin = 'round';
-  const tracks = (points, strength, across) => {
-    for (const side of [-1, 1]) {
-      pen.strokeStyle = `rgb(0,${Math.round(255 * strength)},0)`;
-      pen.lineWidth = across * density;
-      pen.beginPath();
-      let before = null;
-      points.forEach(([x, z], i) => {
-        const [ax, az] = points[Math.max(0, i - 1)], [bx, bz] = points[Math.min(points.length - 1, i + 1)], long = Math.hypot(bx - ax, bz - az) || 1;
-        const here = spot(x - (bz - az) / long * side * .18, z + (bx - ax) / long * side * .18);
-        if (before && Math.hypot(x - before[0], z - before[1]) < 1.2) pen.lineTo(...here); else pen.moveTo(...here);
-        before = [x, z];
-      });
-      pen.stroke();
-    }
-  };
-  tracks(road.closed ? [...line, line[0]] : line, .34, .16);
-  tracks(driven, .16, .11);
-
-  // Grain that repeats without a seam: fine, middling and broad, and stones strewn thinly.
-  const size = 256, grains = new Uint8Array(size * size * 4), random = garageRandom(97);
-  const rough = cells => {
-    const values = Array.from({ length: cells * cells }, () => random());
-    return (x, y) => {
-      const u = x / size * cells, v = y / size * cells, i = Math.floor(u), j = Math.floor(v);
-      const fx = (u - i) ** 2 * (3 - 2 * (u - i)), fy = (v - j) ** 2 * (3 - 2 * (v - j));
-      const value = (a, b) => values[(b % cells) * cells + a % cells];
-      return (value(i, j) * (1 - fx) + value(i + 1, j) * fx) * (1 - fy) + (value(i, j + 1) * (1 - fx) + value(i + 1, j + 1) * fx) * fy;
-    };
-  };
-  const layers = [[rough(128), rough(64)], [rough(32), rough(16)], [rough(8), rough(4)]];
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const i = (y * size + x) * 4;
-      layers.forEach(([small, large], channel) => { grains[i + channel] = Math.round(255 * (small(x, y) * .45 + large(x, y) * .55)); });
-      grains[i + 3] = random() > .93 ? Math.round(120 + random() * 135) : 0;
-    }
-  }
-
-  // The wood as it shows over the fields: firs side by side, with the brush under them.
-  const firs = Object.assign(document.createElement('canvas'), { width: 1024, height: 128 }), brush = firs.getContext('2d');
-  for (let layer = 0; layer < 2; layer++) {
-    for (let n = 0; n < 70; n++) {
-      const x = random() * 1024, tall = (layer ? 50 : 70) + random() * (layer ? 50 : 58), half = tall * (.17 + random() * .07), green = random();
-      brush.fillStyle = `rgb(${Math.round((layer ? 20 : 44) + green * 22)},${Math.round((layer ? 44 : 74) + green * 30)},${Math.round((layer ? 24 : 44) + green * 14)})`;
-      // Drawn again a sheet to either side, so that the wood goes round without a seam.
-      for (const shift of [-1024, 0, 1024]) {
-        for (const [from, to, share] of [[.05, .55, 1], [.3, .78, .74], [.55, 1, .46]]) {
-          brush.beginPath();
-          brush.moveTo(x + shift - half * share, 128 - tall * from);
-          brush.lineTo(x + shift + half * share, 128 - tall * from);
-          brush.lineTo(x + shift, 128 - tall * to);
-          brush.fill();
-        }
-      }
-    }
-    brush.fillStyle = layer ? '#14301a' : '#2c4a2c';
-    brush.fillRect(0, 128 - (layer ? 16 : 26), 1024, 26);
-  }
-
-  const textures = [[sheet, false, 'map'], [null, true, 'grain'], [firs, true, 'wood']].map(([image, repeats, name], unit) => {
-    const texture = gl.createTexture();
-    gl.activeTexture(gl.TEXTURE0 + unit);
-    gl.bindTexture(gl.TEXTURE_2D, texture);
-    if (image) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
-    else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, size, size, 0, gl.RGBA, gl.UNSIGNED_BYTE, grains);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, repeats ? gl.REPEAT : gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, repeats && !image ? gl.REPEAT : gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    // Grain seen from far off would glitter. It is taken smaller there.
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, repeats ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
-    if (repeats) gl.generateMipmap(gl.TEXTURE_2D);
-    gl.uniform1i(gl.getUniformLocation(program, name), unit);
-    return texture;
-  });
-  sheet.width = sheet.height = firs.width = firs.height = 0;
-
-  const turns = 32, vertices = new Float32Array((turns + 1) * 2 * 8), buffer = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-  gl.bufferData(gl.ARRAY_BUFFER, vertices.byteLength, gl.DYNAMIC_DRAW);
-  for (const [attribute, count, offset] of [['camera', 3, 0], ['place', 3, 12], ['uv', 2, 24]]) {
-    const location = gl.getAttribLocation(program, attribute);
-    gl.vertexAttribPointer(location, count, gl.FLOAT, false, 32, offset);
-    gl.enableVertexAttribArray(location);
-  }
-  const uniform = name => gl.getUniformLocation(program, name);
-  const projection = uniform('projection'), eyeAt = uniform('eye'), what = uniform('what');
-  gl.uniform4f(uniform('bounds'), left, front, 1 / wide, 1 / deep);
-  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-  const midX = left + wide / 2, midZ = front + deep / 2, around = Math.max(wide, deep) / 2;
-
-  return {
-    // No mat lies on this road: the place of the filmed floor is taken by nothing.
-    ground: { paint: () => true },
-    // By day the lamps of a car throw no light on the ground that could be seen.
-    day: true,
-    lightAt: () => [1, .97, .9],
-    paintGround(ctx, camera, focal, near, eye) {
-      if (gl.isContextLost()) return false;
-      const { width, height } = ctx.canvas;
-      if (canvas.width !== width || canvas.height !== height) {
-        canvas.width = width;
-        canvas.height = height;
-      }
-      const far = 4000;
-      gl.viewport(0, 0, width, height);
-      gl.uniform4f(projection, 2 * focal / width, 2 * focal / height, (far + near) / (far - near), -2 * far * near / (far - near));
-      gl.uniform3f(eyeAt, eye[0], eye[1], eye[2]);
-      let filled = 0;
-      const put = (x, y, z, u = 0, v = 0) => {
-        vertices.set(camera(x, y, z), filled);
-        vertices.set([x, y, z, u, v], filled + 3);
-        filled += 8;
-      };
-      const draw = (kind, fade = 0) => {
-        gl.uniform2f(what, kind, fade);
-        gl.bufferSubData(gl.ARRAY_BUFFER, 0, vertices.subarray(0, filled));
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, filled / 8);
-        filled = 0;
-      };
-      // A ring of upright sheets about a middle: the sky about the eye, and the wood about the road.
-      const ring = (cx, cz, away, low, high, repeat) => {
-        for (let i = 0; i <= turns; i++) {
-          const turn = i / turns * Math.PI * 2, x = cx + Math.cos(turn) * away, z = cz + Math.sin(turn) * away;
-          put(x, high, z, i / turns * repeat, 0);
-          put(x, low, z, i / turns * repeat, 1);
-        }
-      };
-      gl.disable(gl.BLEND);
-      ring(eye[0], eye[2], 600, -80, 2400, 0);
-      draw(0);
-      const out = 900;
-      put(eye[0] - out, 0, eye[2] - out);
-      put(eye[0] + out, 0, eye[2] - out);
-      put(eye[0] - out, 0, eye[2] + out);
-      put(eye[0] + out, 0, eye[2] + out);
-      draw(1);
-      gl.enable(gl.BLEND);
-      for (const [away, tall, fade] of [[around + 150, 17, .34], [around + 70, 9.5, .06]]) {
-        ring(midX, midZ, away, 0, tall, Math.max(1, Math.round(Math.PI * 2 * away / (tall * 8))));
-        draw(2, fade);
-      }
-      ctx.save();
-      ctx.globalCompositeOperation = 'source-over';
-      ctx.globalAlpha = 1;
-      ctx.drawImage(canvas, 0, 0);
-      ctx.restore();
-      return true;
-    },
+    // The lamps of the cars are part of the light here.
+    ownBeams: true,
+    // Under a lamp the car is lit warm, before a stand white, and between them it falls into the dark.
+    lightAt: (x, z) => lightOn(x, .2, z).map((value, k) => Math.min(1.2, [.5, .52, .6][k] + value * [.72, .7, .66][k])),
+    paintGround: (ctx, camera, focal, near, eye, moment) => scene.paint(ctx, camera, focal, eye, moment, flashesAt(moment ?? {})),
     paintRoom() {},
-    paintFront() {},
-    dispose() {
-      for (const texture of textures) gl.deleteTexture(texture);
-      gl.deleteBuffer(buffer);
-      gl.deleteProgram(program);
-      gl.getExtension('WEBGL_lose_context')?.loseContext();
-    },
+    paintFront: scene.paintFront,
+    dispose: scene.dispose,
   };
 }

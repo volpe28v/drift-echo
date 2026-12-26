@@ -8853,7 +8853,544 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
   };
 }
 
-// A road at night, laid along the line that was driven: the car slides where it slid, and the place around it is
+// What the places that are laid along a drive are drawn with: a scene that stands still, handed to the graphics card
+// once, so that a picture of it costs a phone little more than telling where the eye is. The light of lamps and sun is
+// worked out while the place is made and lies in its colors. Only the lamps of the cars are worked out as they move.
+// One unit is the length of the car.
+
+// What every shader of a scene shares. Colors are light, and `film` brings them onto the picture as a film would:
+// what is bright runs softly into white.
+const replaySceneCommon = `
+  #ifdef GL_FRAGMENT_PRECISION_HIGH
+  precision highp float;
+  #else
+  precision mediump float;
+  #endif
+  uniform vec3 eye;
+  uniform float pixel, time;
+  // Each car: where it is, and which way it points. How strongly its lamps shine.
+  uniform vec4 cars[2];
+  uniform vec2 shine;
+  uniform sampler2D grain;
+  vec3 film(vec3 light) {
+    light = max(light, 0.);
+    return clamp(light * (2.51 * light + .03) / (light * (2.43 * light + .59) + .14), 0., 1.);
+  }
+  // The light a car throws on a place: two white cones ahead of it, and a red glow behind.
+  vec3 lampsOf(vec4 car, float power, vec3 place) {
+    if (power <= 0.) return vec3(0.);
+    vec2 apart = place.xz - car.xy;
+    float ahead = dot(apart, car.zw) - .46, aside = abs(dot(apart, vec2(-car.w, car.z)));
+    float reach = max(ahead, .001), spread = (aside - .1) / (reach + .16);
+    float cone = smoothstep(.5, .04, spread) * smoothstep(0., .25, ahead) / (1. + reach * reach * .28);
+    cone *= smoothstep(1.3, .2, place.y / (.3 + reach * .22));
+    float red = exp(-dot(apart + car.zw * .62, apart + car.zw * .62) * 3.6 - place.y * 3.);
+    return power * (vec3(1., .94, .82) * cone * 1.25 + vec3(1., .05, .02) * red * .55);
+  }
+  vec3 carLamps(vec3 place) { return lampsOf(cars[0], shine.x, place) + lampsOf(cars[1], shine.y, place); }
+`;
+
+const replaySceneVertex = `
+  attribute vec3 place;
+  attribute vec2 uv;
+  attribute vec3 light;
+  uniform mat4 view;
+  uniform float mirrored;
+  varying vec3 at, lit;
+  varying vec2 st;
+  void main() {
+    gl_Position = view * vec4(place.x, place.y * mirrored, place.z, 1.);
+    at = place;
+    st = uv;
+    lit = light;
+  }
+`;
+
+// The glows turn to the eye wherever it is. On wet ground they are drawn out toward it.
+const replayGlowVertex = `
+  attribute vec3 place;
+  attribute vec2 uv;
+  attribute vec3 light;
+  uniform mat4 view;
+  uniform vec2 lens;
+  uniform float mirrored, pixel;
+  varying vec3 lit;
+  varying vec2 st;
+  void main() {
+    vec4 middle = view * vec4(place.x, place.y * mirrored, place.z, 1.);
+    float size = abs(uv.x), least = middle.w * pixel * 1.6;
+    lit = light * min(1., size / least);
+    size = max(size, least);
+    st = sign(uv);
+    middle.xy += st * vec2(1., mirrored < 0. ? 2.6 : 1.) * size * lens;
+    gl_Position = middle;
+  }
+`;
+const replayGlowFragment = `
+  precision mediump float;
+  varying vec3 lit;
+  varying vec2 st;
+  void main() {
+    float away = dot(st, st);
+    // Light alone: it is added to what is there and hides nothing.
+    gl_FragColor = vec4(lit * (exp(-away * 26.) + .22 * exp(-away * 4.5)) * max(0., 1. - away), 0.);
+  }
+`;
+
+const replaySkyVertex = `
+  attribute vec2 corner;
+  uniform mat3 look;
+  varying vec3 way;
+  void main() {
+    way = look * vec3(corner, 1.);
+    gl_Position = vec4(corner, .9999, 1.);
+  }
+`;
+
+// What stands: its picture in the light that was worked out for it, and in that of the cars. `ahead` is given where
+// only what stands before a car is wanted, to be laid over the car: every point of it is asked for itself whether the
+// way from the eye meets it before the car.
+const replaySolidFragment = `
+  varying vec3 at, lit;
+  varying vec2 st;
+  uniform sampler2D sheet;
+  uniform float cut;
+  #ifdef FRONT
+  uniform vec4 ahead;
+  uniform vec2 sizes;
+  float entered(vec4 car, float size) {
+    vec3 from = eye - vec3(car.x, .16 * size, car.y), way = at - eye;
+    vec3 start = vec3(dot(from.xz, car.zw), from.y, dot(from.xz, vec2(-car.w, car.z)));
+    vec3 go = vec3(dot(way.xz, car.zw), way.y, dot(way.xz, vec2(-car.w, car.z))) + vec3(1e-5);
+    vec3 half_ = vec3(.55, .2, .27) * size, a = (-half_ - start) / go, b = (half_ - start) / go;
+    vec3 low = min(a, b), high = max(a, b);
+    float first = max(max(low.x, low.y), low.z), last = min(min(high.x, high.y), high.z);
+    return size > 0. && first < last && last > 0. ? max(first, 0.) : -1.;
+  }
+  #endif
+  void main() {
+    #ifdef FRONT
+    float one = entered(cars[0], sizes.x), two = entered(cars[1], sizes.y);
+    if (one < 0. && two < 0.) { if (dot(at.xz - eye.xz, ahead.xy) > ahead.z - .4) discard; }
+    else if ((one >= 0. && one < 1.) || (two >= 0. && two < 1.)) discard;
+    #endif
+    vec4 color = texture2D(sheet, st);
+    if (color.a < cut) discard;
+    if (cut > .1) color.a = 1.;
+    vec3 way = at - eye;
+    float far = length(way);
+    vec3 light = color.rgb * (lit + carLamps(at));
+    gl_FragColor = vec4(film(hazed(light, way / far, far)) * color.a, color.a);
+  }
+`;
+
+// Rough grain that repeats without a seam: fine, middling and broad, and stones strewn thinly.
+function replayGrain(size = 256, seed = 97) {
+  const grains = new Uint8Array(size * size * 4), random = garageRandom(seed);
+  const layer = cells => {
+    const values = Float32Array.from({ length: cells * cells }, () => random()), field = new Float32Array(size * size);
+    for (let y = 0; y < size; y++) {
+      const v = y / size * cells, j = Math.floor(v), dv = v - j, fy = dv * dv * (3 - 2 * dv), above = j * cells, below = (j + 1) % cells * cells;
+      for (let x = 0; x < size; x++) {
+        const u = x / size * cells, i = Math.floor(u), du = u - i, fx = du * du * (3 - 2 * du), k = (i + 1) % cells;
+        field[y * size + x] = (values[above + i] * (1 - fx) + values[above + k] * fx) * (1 - fy) +
+          (values[below + i] * (1 - fx) + values[below + k] * fx) * fy;
+      }
+    }
+    return field;
+  };
+  [[128, 64], [32, 16], [8, 4]].forEach(([small, large], channel) => {
+    const a = layer(small), b = layer(large);
+    for (let i = 0; i < a.length; i++) grains[i * 4 + channel] = 255 * (a[i] * .45 + b[i] * .55);
+  });
+  for (let i = 3; i < grains.length; i += 4) grains[i] = random() > .93 ? 120 + random() * 135 : 0;
+  return { width: size, height: size, pixels: grains };
+}
+
+// Gathers the corners of what stands in a scene. A group shares one picture and one way of being drawn: `solid` hides
+// what is behind it, `sheer` lets it through, and a `glow` is light alone.
+function createReplayMesh() {
+  const groups = new Map();
+  const into = (sheet, kind) => {
+    const name = `${kind} ${sheet}`;
+    if (!groups.has(name)) groups.set(name, { sheet, kind, values: [] });
+    return groups.get(name).values;
+  };
+  // `light` is one color for the whole, or tells the color of each corner from where it is.
+  const quad = (sheet, corners, [u0, v0, u1, v1], light, kind = 'solid') => {
+    const values = into(sheet, kind), shades = typeof light === 'function' ? corners.map(corner => light(...corner)) : null;
+    for (const i of [0, 1, 2, 0, 2, 3]) {
+      const [x, y, z] = corners[i], [r, g, b] = shades ? shades[i] : light;
+      values.push(x, y, z, i === 0 || i === 3 ? u0 : u1, i < 2 ? v1 : v0, r, g, b);
+    }
+  };
+  return {
+    groups,
+    quad,
+    // A block on the ground, turned by `yaw`: four sides and a top. `light` is asked with the way each side faces.
+    block(sheet, x, z, yaw, long, deep, low, high, side, top, light) {
+      const cos = Math.cos(yaw), sin = Math.sin(yaw);
+      const spot = (along, across) => [x + cos * along - sin * across, z + sin * along + cos * across];
+      const feet = [spot(-long / 2, -deep / 2), spot(long / 2, -deep / 2), spot(long / 2, deep / 2), spot(-long / 2, deep / 2)];
+      const faces = [[sin, -cos], [cos, sin], [-sin, cos], [-cos, -sin]];
+      faces.forEach(([nx, nz], i) => {
+        const [ax, az] = feet[i], [bx, bz] = feet[(i + 1) % 4];
+        const area = typeof side === 'function' ? side(i % 2 ? deep : long, high - low) : side;
+        quad(sheet, [[ax, low, az], [bx, low, bz], [bx, high, bz], [ax, high, az]], area, (px, py, pz) => light(px, py, pz, nx, 0, nz));
+      });
+      if (top) quad(sheet, feet.map(([px, pz]) => [px, high, pz]), top, (px, py, pz) => light(px, py, pz, 0, 1, 0));
+    },
+    glow(x, y, z, size, [r, g, b]) {
+      const values = into('', 'glow');
+      for (const [u, v] of [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]]) values.push(x, y, z, u * size, v * size, r, g, b);
+    },
+  };
+}
+
+// How the road lies about every place near it, as a picture from above. The first channel tells how far a place is
+// inside the edge of the road, from black at .7 of a length outside it to white at .7 inside. The road may cross
+// itself or run over the same ground many times: all of it is one surface. `tracks` paints the other channels.
+function replayRoadMap(road, shape, tracks, margin = 3) {
+  const { line, closed } = road, { sides, halves } = shape;
+  const xs = line.map(point => point[0]), zs = line.map(point => point[1]);
+  const left = Math.min(...xs) - margin, front = Math.min(...zs) - margin;
+  const wide = Math.max(...xs) + margin - left, deep = Math.max(...zs) + margin - front;
+  const density = Math.min(40, 1024 / Math.max(wide, deep));
+  const width = Math.max(2, Math.ceil(wide * density)), height = Math.max(2, Math.ceil(deep * density));
+  const sheet = Object.assign(document.createElement('canvas'), { width, height }), pen = sheet.getContext('2d', { willReadFrequently: true });
+  pen.fillStyle = '#000';
+  pen.fillRect(0, 0, width, height);
+  pen.globalCompositeOperation = 'lighter';
+  pen.lineCap = pen.lineJoin = 'round';
+  tracks(pen, (x, z) => [(x - left) * density, (z - front) * density], density);
+  const pixels = new Uint8Array(pen.getImageData(0, 0, width, height).data.buffer);
+  sheet.width = sheet.height = 0;
+  const inside = new Float32Array(width * height).fill(-1), count = line.length;
+  const stamp = (x, z, half) => {
+    const reach = half + 1, px = (x - left) * density, py = (z - front) * density, across = reach * density;
+    for (let row = Math.max(0, Math.floor(py - across)); row <= Math.min(height - 1, py + across); row++) {
+      for (let col = Math.max(0, Math.floor(px - across)); col <= Math.min(width - 1, px + across); col++) {
+        const within = half - Math.sqrt((col + .5 - px) ** 2 + (row + .5 - py) ** 2) / density, i = row * width + col;
+        if (within > inside[i]) inside[i] = within;
+      }
+    }
+  };
+  for (let i = 0; i < count; i++) {
+    const j = closed ? (i + 1) % count : Math.min(count - 1, i + 1);
+    for (const share of [0, .5]) {
+      const near = halves[0][i] + (halves[0][j] - halves[0][i]) * share, far = halves[1][i] + (halves[1][j] - halves[1][i]) * share;
+      const shift = (far - near) / 2, along = [0, 1].map(k => line[i][k] + (line[j][k] - line[i][k]) * share + sides[i][k] * shift);
+      stamp(along[0], along[1], (near + far) / 2);
+    }
+  }
+  for (let i = 0; i < inside.length; i++) pixels[i * 4] = Math.max(0, Math.min(255, 127.5 + 127.5 * inside[i] / .7));
+  const texel = (x, z) => {
+    const col = Math.floor((x - left) * density), row = Math.floor((z - front) * density);
+    return col < 0 || row < 0 || col >= width || row >= height ? -1 : row * width + col;
+  };
+  return { width, height, pixels, bounds: [left, front, 1 / (width / density), 1 / (height / density)], texel,
+    // How far inside the edge of the road a place is, in lengths: below nothing outside it, and never below -1.
+    inside: (x, z) => { const i = texel(x, z); return i < 0 ? -1 : inside[i]; } };
+}
+
+// Which way the road bends at each place and how sharply, in turns of the way for each length along it: above nothing
+// to the side that is counted up.
+function replayRoadBends({ line, closed, step }, reach = Math.round(.75 / step)) {
+  const count = line.length, at = i => line[closed ? (i + count * 4) % count : Math.max(0, Math.min(count - 1, i))];
+  return line.map((_, i) => {
+    const [ax, az] = at(i - reach), [bx, bz] = at(i), [cx, cz] = at(i + reach);
+    const before = Math.atan2(bz - az, bx - ax), after = Math.atan2(cz - bz, cx - bx);
+    return Math.atan2(Math.sin(after - before), Math.cos(after - before)) / (reach * step);
+  });
+}
+
+// Whether something may stand at a place: off the road, out of the way of whoever sits on the sofa or stands before
+// it, and low enough there for them to see over it.
+function replayRoomFor(course, map) {
+  const room = replayRoomAround(course), [seatX, seatY, seatZ] = room.seat;
+  const xs = course.points.map(point => point.x), zs = course.points.map(point => point.z);
+  const midX = (Math.min(...xs) + Math.max(...xs)) / 2, midZ = (Math.min(...zs) + Math.max(...zs)) / 2;
+  const wide = Math.abs(seatX - midX) < Math.abs(seatZ - midZ), rim = wide ? Math.max(...zs) : Math.max(...xs);
+  return (x, z, reach, high) => {
+    for (let turn = 0; turn < 8; turn++) if (map.inside(x + Math.cos(turn * Math.PI / 4) * reach, z + Math.sin(turn * Math.PI / 4) * reach) > -.12) return false;
+    if (map.inside(x, z) > -.12) return false;
+    if (Math.hypot(x - seatX, z - seatZ) < reach + 2.2 || Math.hypot(x - room.park.x, z - room.park.z) < reach + 1.2 ||
+      Math.hypot(x - room.stand[0], z - room.stand[1]) < reach + 1.2) return false;
+    const out = (wide ? z : x) - rim, along = Math.abs((wide ? x - seatX : z - seatZ));
+    return !(out > -1 && along < 9 && high > Math.max(.3, seatY * (out + .6) / 7 * .8));
+  };
+}
+
+// Puts a scene on the graphics card and tells how it is painted. `look` is the shading that is the place's own: the
+// `sky` it lies under, how the air veils what is far (`hazed`), and its `ground`. Null where it cannot be drawn.
+function createReplayScene({ look, sheets, mesh, map, extra = null, mirrored = false, out = 700, blockers = [], uniforms = {} }) {
+  const canvas = document.createElement('canvas');
+  const gl = canvas.getContext('webgl', { alpha: true, antialias: true, depth: true });
+  if (!gl || gl.isContextLost()) return null;
+  const release = () => gl.getExtension('WEBGL_lose_context')?.loseContext();
+  const programs = [];
+  const build = (vertex, fragment, places) => {
+    const program = gl.createProgram();
+    for (const [type, code] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]]) {
+      const shader = gl.createShader(type);
+      gl.shaderSource(shader, code);
+      gl.compileShader(shader);
+      gl.attachShader(program, shader);
+      gl.deleteShader(shader);
+    }
+    places.forEach((name, i) => gl.bindAttribLocation(program, i, name));
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      console.warn('A scene could not be drawn:', gl.getAttachedShaders(program).map(shader => gl.getShaderInfoLog(shader)).join(' '));
+      return null;
+    }
+    const known = new Map(), at = name => { if (!known.has(name)) known.set(name, gl.getUniformLocation(program, name)); return known.get(name); };
+    programs.push(program);
+    return { program, at };
+  };
+  // The ground is only told of in the shader that draws it: it reads pictures the others are not given.
+  const standing = look.slice(0, look.indexOf('//GROUND'));
+  const corners = ['place', 'uv', 'light'];
+  const sky = build(replaySkyVertex, `${replaySceneCommon}${standing}
+    varying vec3 way;
+    void main() { gl_FragColor = vec4(film(sky(normalize(way))), 1.); }`, ['corner']);
+  const ground = build(replaySceneVertex, `${replaySceneCommon}
+    uniform sampler2D map, extra;
+    uniform vec4 bounds, extraBounds;
+    varying vec3 at;
+    ${look}
+    void main() { gl_FragColor = ground(at); }`, corners);
+  const solid = build(replaySceneVertex, replaySceneCommon + standing + replaySolidFragment, corners);
+  const front = build(replaySceneVertex, '#define FRONT\n' + replaySceneCommon + standing + replaySolidFragment, corners);
+  const glow = build(replayGlowVertex, replayGlowFragment, corners);
+  if (!sky || !ground || !solid || !front || !glow) {
+    release();
+    return null;
+  }
+
+  const textures = new Map(), units = { grain: 0, map: 1, extra: 2, sheet: 3 };
+  const finest = gl.getExtension('EXT_texture_filter_anisotropic');
+  const load = (name, image, repeats, small) => {
+    const texture = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE0 + (units[name] ?? units.sheet));
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    if (image.pixels) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, image.width, image.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, image.pixels);
+    else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
+    const wrap = repeats ? gl.REPEAT : gl.CLAMP_TO_EDGE;
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    // Seen from far off a picture would glitter. It is taken smaller there.
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, small ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+    if (small) {
+      gl.generateMipmap(gl.TEXTURE_2D);
+      if (finest) gl.texParameterf(gl.TEXTURE_2D, finest.TEXTURE_MAX_ANISOTROPY_EXT, 4);
+    }
+    textures.set(name, texture);
+  };
+  load('grain', replayGrain(), true, true);
+  load('map', map, false, false);
+  if (extra) load('extra', extra, false, false);
+  for (const [name, { image, repeats }] of Object.entries(sheets)) {
+    load(name, image, repeats, true);
+    if (image.getContext) image.width = image.height = 0;
+  }
+
+  // Everything that stands, one group after the other, and the ground and the sky after them.
+  const order = { solid: 0, sheer: 1, glow: 2 };
+  const groups = [...mesh.groups.values()].sort((a, b) => order[a.kind] - order[b.kind]);
+  let first = 0;
+  const lists = groups.map(({ sheet, kind, values }) => {
+    const list = { sheet, kind, first, count: values.length / 8 };
+    first += list.count;
+    return list;
+  });
+  const values = new Float32Array((first + 6) * 8);
+  for (const [i, { values: own }] of groups.entries()) values.set(own, lists[i].first * 8);
+  const { bounds } = map, midX = bounds[0] + .5 / bounds[2], midZ = bounds[1] + .5 / bounds[3];
+  [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]].forEach(([x, z], i) => values.set([midX + x * out, 0, midZ + z * out], (first + i) * 8));
+  const buffer = gl.createBuffer(), corner = gl.createBuffer(), passing = gl.createBuffer(), most = 16;
+  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+  gl.bufferData(gl.ARRAY_BUFFER, values, gl.STATIC_DRAW);
+  gl.bindBuffer(gl.ARRAY_BUFFER, corner);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  gl.bindBuffer(gl.ARRAY_BUFFER, passing);
+  gl.bufferData(gl.ARRAY_BUFFER, most * 6 * 32, gl.DYNAMIC_DRAW);
+  const point = from => {
+    gl.bindBuffer(gl.ARRAY_BUFFER, from);
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 32, 0);
+    gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 32, 12);
+    gl.vertexAttribPointer(2, 3, gl.FLOAT, false, 32, 20);
+    gl.enableVertexAttribArray(1);
+    gl.enableVertexAttribArray(2);
+  };
+  gl.enableVertexAttribArray(0);
+  gl.enable(gl.DEPTH_TEST);
+  gl.depthFunc(gl.LEQUAL);
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+
+  const near = .1, distant = 1200;
+  let seen = null;
+  function use({ program, at }, picture) {
+    gl.useProgram(program);
+    gl.uniformMatrix4fv(at('view'), false, picture.view);
+    gl.uniform3fv(at('eye'), picture.eye);
+    gl.uniform1f(at('pixel'), picture.pixel);
+    gl.uniform1f(at('time'), picture.time);
+    gl.uniform4fv(at('cars[0]'), picture.cars);
+    gl.uniform2fv(at('shine'), picture.shine);
+    for (const [name, unit] of Object.entries(units)) if (at(name)) gl.uniform1i(at(name), unit);
+    for (const [name, value] of Object.entries(uniforms)) if (at(name)) gl[`uniform${value.length}fv`](at(name), value);
+    return at;
+  }
+  function stand(program, picture, flip, kinds) {
+    const at = use(program, picture);
+    gl.uniform1f(at('mirrored'), flip);
+    for (const { sheet, kind, first: from, count } of lists) {
+      if (!kinds.includes(kind)) continue;
+      gl.activeTexture(gl.TEXTURE0 + units.sheet);
+      gl.bindTexture(gl.TEXTURE_2D, textures.get(sheet));
+      gl.uniform1f(at('cut'), kind === 'solid' ? .4 : .004);
+      gl.depthMask(kind === 'solid');
+      gl.drawArrays(gl.TRIANGLES, from, count);
+    }
+    gl.depthMask(true);
+    return at;
+  }
+  function shineGlows(picture, flip, flashes) {
+    const at = use(glow, picture);
+    gl.uniform1f(at('mirrored'), flip);
+    gl.uniform2fv(at('lens'), picture.lens);
+    gl.depthMask(false);
+    for (const { kind, first: from, count } of lists) if (kind === 'glow') gl.drawArrays(gl.TRIANGLES, from, count);
+    if (flashes) {
+      point(passing);
+      gl.drawArrays(gl.TRIANGLES, 0, flashes);
+      point(buffer);
+    }
+    gl.depthMask(true);
+  }
+
+  return {
+    // Paints the whole place, and keeps how it was seen for what is laid over the cars after. `moment` tells the time,
+    // the cars and whether their lamps are lit. `flashes` are glows of this one picture.
+    paint(ctx, camera, focal, eye, moment = {}, flashes = []) {
+      if (gl.isContextLost()) return false;
+      const { width, height } = ctx.canvas;
+      // The canvas only ever grows: a small picture is drawn in its corner, and no picture costs a new canvas.
+      if (canvas.width < width || canvas.height < height) {
+        canvas.width = Math.max(canvas.width, width);
+        canvas.height = Math.max(canvas.height, height);
+      }
+      // The camera turns and moves a place, and no more: what it does to three steps is what it does to all.
+      const from = camera(0, 0, 0), [x, y, z] = [camera(1, 0, 0), camera(0, 1, 0), camera(0, 0, 1)].map(step => step.map((value, i) => value - from[i]));
+      const lens = [2 * focal / width, 2 * focal / height], depth = (distant + near) / (distant - near), shift = -2 * distant * near / (distant - near);
+      const column = ([a, b, c], w) => [a * lens[0], b * lens[1], c * depth + w, c];
+      const view = new Float32Array([...column(x, 0), ...column(y, 0), ...column(z, 0), ...column(from, shift)]);
+      const { time = 0, cars: driven = [], lights = false, scale = 1 } = moment;
+      const cars = new Float32Array(8);
+      driven.slice(0, 2).forEach((car, i) => cars.set([car.x, car.z, Math.cos(car.heading), Math.sin(car.heading)], i * 4));
+      const picture = { view, eye, lens, pixel: 1 / focal, time, cars, shine: driven.slice(0, 2).map(car => lights && !car.still ? 1 : 0).concat([0, 0]).slice(0, 2) };
+      gl.viewport(0, canvas.height - height, width, height);
+      gl.disable(gl.SCISSOR_TEST);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+      const above = use(sky, picture);
+      gl.uniformMatrix3fv(above('look'), false, [x, y, z].map(step => step[0] / lens[0])
+        .concat([x, y, z].map(step => step[1] / lens[1]), [x, y, z].map(step => step[2])));
+      gl.disableVertexAttribArray(1);
+      gl.disableVertexAttribArray(2);
+      gl.bindBuffer(gl.ARRAY_BUFFER, corner);
+      gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 8, 0);
+      gl.disable(gl.DEPTH_TEST);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.enable(gl.DEPTH_TEST);
+
+      let lit = 0;
+      if (flashes.length) {
+        const bright = createReplayMesh();
+        for (const flash of flashes.slice(0, most)) bright.glow(...flash);
+        const own = new Float32Array(bright.groups.values().next().value.values);
+        gl.bindBuffer(gl.ARRAY_BUFFER, passing);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, own);
+        lit = own.length / 8;
+      }
+      point(buffer);
+      // Wet ground shows all that stands on it upside down. That is drawn first, and the ground over it lets through
+      // as much of it as it is wet.
+      if (mirrored) {
+        stand(solid, picture, -1, ['solid']);
+        shineGlows(picture, -1, lit);
+      }
+      const below = use(ground, picture);
+      gl.uniform1f(below('mirrored'), 1);
+      gl.uniform4fv(below('bounds'), bounds);
+      if (extra) gl.uniform4fv(below('extraBounds'), extra.bounds);
+      gl.drawArrays(gl.TRIANGLES, first, 6);
+      stand(solid, picture, 1, ['solid', 'sheer']);
+      shineGlows(picture, 1, lit);
+      seen = { picture, camera, focal, width, height, driven, scale };
+      ctx.save();
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1;
+      ctx.drawImage(canvas, 0, 0, width, height, 0, 0, width, height);
+      ctx.restore();
+      return true;
+    },
+    // Once the cars are in the picture: what stands between the eye and a car is laid over it again. Most often
+    // nothing does, and nothing is drawn.
+    paintFront(ctx, cars) {
+      if (!seen || gl.isContextLost()) return false;
+      const { picture, camera, focal, width, height, scale } = seen, { eye } = picture;
+      let left = width, right = 0, high = height, low = 0;
+      for (const car of cars) {
+        const dx = car.x - eye[0], dz = car.z - eye[2], long = Math.hypot(dx, dz), [x, y, z] = camera(car.x, .3 * scale, car.z);
+        // As far about the car as its smoke may hang.
+        const reach = 2.4 * scale;
+        if (long < .4 || z < near) continue;
+        const hidden = blockers.some(({ x: bx, z: bz, reach: wide }) => {
+          const along = ((bx - eye[0]) * dx + (bz - eye[2]) * dz) / long, across = Math.abs((bz - eye[2]) * dx - (bx - eye[0]) * dz) / long;
+          return along > -wide && along - wide < long && across < wide + reach * Math.max(.15, Math.min(1, along / long));
+        });
+        if (!hidden) continue;
+        const size = z > reach ? reach * focal / z : width;
+        left = Math.min(left, width / 2 + x * focal / z - size);
+        right = Math.max(right, width / 2 + x * focal / z + size);
+        high = Math.min(high, height / 2 - y * focal / z - size);
+        low = Math.max(low, height / 2 - y * focal / z + size);
+      }
+      left = Math.max(0, Math.floor(left)); right = Math.min(width, Math.ceil(right));
+      high = Math.max(0, Math.floor(high)); low = Math.min(height, Math.ceil(low));
+      if (right <= left || low <= high) return false;
+      gl.enable(gl.SCISSOR_TEST);
+      gl.viewport(0, canvas.height - height, width, height);
+      gl.scissor(left, canvas.height - low, right - left, low - high);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      point(buffer);
+      const [main] = cars, dx = main.x - eye[0], dz = main.z - eye[2], long = Math.hypot(dx, dz) || 1;
+      const at = use(front, picture);
+      gl.uniform4f(at('ahead'), dx / long, dz / long, long, 0);
+      gl.uniform2f(at('sizes'), scale, cars.length > 1 ? scale : 0);
+      stand(front, picture, 1, ['solid', 'sheer']);
+      gl.disable(gl.SCISSOR_TEST);
+      ctx.save();
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = 1;
+      ctx.drawImage(canvas, left, high, right - left, low - high, left, high, right - left, low - high);
+      ctx.restore();
+      return true;
+    },
+    dispose() {
+      for (const texture of textures.values()) gl.deleteTexture(texture);
+      for (const held of [buffer, corner, passing]) gl.deleteBuffer(held);
+      for (const program of programs) gl.deleteProgram(program);
+      release();
+    },
+  };
+}
+
+// A circuit at night, laid along the line that was driven: the car slides where it slid, and the place around it is
 // another one. One unit is the length of the car, so a car of full size makes a lane about .8 wide and a lamp 2.2 high.
 
 // The middle of the road: the driver's own lap where the drive goes round, and the way it went where it does not.
@@ -8932,572 +9469,1148 @@ function replayRoadShape(road) {
   return { sides, edge, halves };
 }
 
+// The rubber and the ruts that the car itself left: a stroke for each wheel wherever it ran, as strong as `strength`
+// makes it for the angle the car slid at there, in degrees.
+function replayWheelTracks(course, pen, spot, density, across, strength) {
+  const slides = driveSlides(course), { points } = course, size = course.carScale || 1;
+  const wheel = (point, along, aside) => spot(point.x + (Math.cos(point.heading) * along - Math.sin(point.heading) * aside) * size,
+    point.z + (Math.sin(point.heading) * along + Math.cos(point.heading) * aside) * size);
+  for (let i = 1; i < points.length; i++) {
+    const from = points[i - 1], to = points[i];
+    if (to.t - from.t > .2 || Math.hypot(to.x - from.x, to.z - from.z) > 1.2) continue;
+    for (const [along, share] of [[-.31, 1], [.31, .35]]) {
+      const color = strength(Math.abs(slides[i] ?? 0), share);
+      if (!color) continue;
+      pen.strokeStyle = color;
+      pen.lineWidth = Math.max(1, across * size * density);
+      for (const aside of [-.18, .18]) {
+        pen.beginPath();
+        pen.moveTo(...wheel(from, along, aside));
+        pen.lineTo(...wheel(to, along, aside));
+        pen.stroke();
+      }
+    }
+  }
+}
+
+// Where along the road the car slid deepest: the places worth a stand of people, deepest first.
+function replayShowPlaces(course, { line, step, closed }) {
+  const slides = driveSlides(course), deep = new Float32Array(line.length), runs = new Float32Array(line.length);
+  course.points.forEach((point, i) => {
+    if (slides[i] === null) return;
+    let nearest = 0, least = Infinity;
+    for (let k = 0; k < line.length; k++) {
+      const apart = (line[k][0] - point.x) ** 2 + (line[k][1] - point.z) ** 2;
+      if (apart < least) [nearest, least] = [k, apart];
+    }
+    if (least < 4) { deep[nearest] += Math.abs(slides[i]); runs[nearest]++; }
+  });
+  const reach = Math.round(1.5 / step), count = line.length;
+  const even = line.map((_, i) => {
+    let sum = 0, n = 0;
+    for (let k = -reach; k <= reach; k++) {
+      const j = closed ? (i + k + count) % count : Math.max(0, Math.min(count - 1, i + k));
+      sum += deep[j]; n += runs[j];
+    }
+    return n ? sum / n : 0;
+  });
+  return line.map((_, i) => i).sort((a, b) => even[b] - even[a]);
+}
+
+const replayNightLook = `
+  const vec3 mist = vec3(.034, .036, .085);
+  // The sky over a town at night: its lights glow up from the horizon, warm on one side and violet on the other, and
+  // under the horizon the same sky lies in the water.
+  vec3 sky(vec3 way) {
+    float up = abs(way.y), side = .5 + .5 * dot(normalize(way.xz + 1e-4), vec2(.8, -.6));
+    vec3 glow = mix(vec3(.17, .055, .20), vec3(.42, .17, .08), side);
+    vec3 color = mix(vec3(.006, .010, .034), vec3(.022, .028, .095), exp(-up * 3.2)) + glow * exp(-up * 9.);
+    vec2 over = way.xz / (up + .14);
+    float cloud = smoothstep(.5, .8, texture2D(grain, over * .05).b * .65 + texture2D(grain, over * .17 + .3).g * .35);
+    color += (glow * .34 + vec3(.012, .014, .034)) * cloud * smoothstep(.02, .25, up) * exp(-up * 1.6);
+    float star = texture2D(grain, over * .55).a * texture2D(grain, over * .31 + .5).a;
+    color += vec3(.75, .85, 1.) * smoothstep(.45, .8, star) * (1. - cloud) * smoothstep(.16, .5, up) * .8;
+    float moon = dot(way * vec3(1., sign(way.y), 1.), normalize(vec3(-.55, .42, .62)));
+    color += vec3(1., .93, .8) * smoothstep(.99955, .9997, moon) * 1.6 + vec3(.16, .17, .26) * exp((moon - 1.) * 260.);
+    return color;
+  }
+  vec3 hazed(vec3 light, vec3 way, float far) { return mix(light, mist, 1. - exp(-far * .0042)); }
+  //GROUND
+  uniform vec4 island;
+  vec4 ground(vec3 at) {
+    vec2 p = at.xz;
+    vec3 way = at - eye;
+    float far = length(way);
+    way /= far;
+    float blur = max(.004, far * pixel / max(.06, -way.y) * .7), grazing = pow(1. + way.y, 4.);
+    vec4 m = texture2D(map, (p - bounds.xy) * bounds.zw);
+    float inside = (m.r - .5) * 1.4;
+    vec4 fine = texture2D(grain, p * 1.7), mid = texture2D(grain, p * .21 + .31), wide = texture2D(grain, p * .043 + .7);
+    float close = 1. - smoothstep(3., 13., far);
+    vec3 lamp = texture2D(extra, (p - extraBounds.xy) * extraBounds.zw).rgb;
+    lamp = lamp * lamp * 2.6;
+    vec3 own = carLamps(vec3(p.x, 0., p.y));
+    float shore = length(max(abs(p - island.xy) - island.zw, 0.)) - 3.;
+
+    // Asphalt: old and new stretches, the stones in it, and water standing where it dips.
+    float road = smoothstep(-blur, blur, inside);
+    vec3 tar = vec3(.055, .058, .066) * (.72 + .56 * mid.g) * (.8 + .4 * wide.b) * (1. + (fine.r - .5) * 1.1 * close);
+    tar += vec3(.05) * smoothstep(.62, .95, fine.a) * close;
+    float seam = abs(texture2D(grain, p * .09 + .15).g - .5);
+    tar *= 1. - .22 * smoothstep(.010 + blur * .1, .003, seam);
+    // The apron about it: slabs of concrete with joints between them, and bands of paint along the road.
+    vec2 slab = abs(fract(p / 1.6) - .5) * 1.6;
+    float joint = smoothstep(.8 - .022 - blur, .8 - .008, max(slab.x, slab.y));
+    vec3 stone = vec3(.105, .105, .112) * (.7 + .35 * mid.g + .3 * wide.g) * (1. + (fine.g - .5) * .5 * close) * (1. - .55 * joint);
+    float band = smoothstep(-.62 - blur, -.62 + blur, inside) * smoothstep(-.34 + blur, -.34 - blur, inside);
+    stone = mix(stone, vec3(.03, .17, .20) * (.7 + .6 * mid.g), band * .75);
+    // The lines at the edges of the road, worn through where the wheels cross them.
+    float line = smoothstep(.055 - blur, .055 + blur, inside) * smoothstep(.115 + blur, .115 - blur, inside);
+    vec3 color = mix(stone, tar, road);
+    color = mix(color, vec3(.62, .63, .62), line * (.55 + .45 * mid.g) * (1. - m.g * .5));
+    // Rubber lies where the car slid: black, and smooth enough to shine.
+    float rubber = min(1., m.g * 1.2) * road * (.72 + .5 * (fine.g - .5) * close + .2 * mid.b);
+    color *= 1. - .82 * rubber;
+
+    float pool = smoothstep(.50, .66, mid.b * .5 + wide.g * .5 + (mid.g - .5) * .3);
+    float wet = mix(mix(.10, .20, mid.g), mix(.30, .86, pool), road) + rubber * .12;
+    wet *= .30 + .70 * grazing;
+    vec3 light = color * (mix(vec3(.30, .34, .54), vec3(.17, .20, .34), road) + lamp) + color * own * 4.6;
+    // The lamps of the car stand in the wet road as streaks.
+    light += own * wet * .3;
+
+    // Past the quay lies the bay, and the town in it.
+    if (shore > -.25) {
+      float quay = smoothstep(-.18, -.16, shore) * smoothstep(-.0, -.02, shore);
+      light = mix(light, vec3(.5, .42, .2) * (.25 + lamp), quay);
+      float sea = smoothstep(-.01, .01, shore);
+      vec2 drift = vec2(time * .012, time * .007);
+      vec4 swell = texture2D(grain, p * vec2(.10, .045) + drift), chop = texture2D(grain, p * .31 - drift * 2.);
+      float ripple = (swell.g + chop.g - 1.) * (1. - smoothstep(20., 160., far) * .7);
+      light = mix(light, vec3(.004, .010, .022) + sky(vec3(way.x, .12, way.z)) * .12 * (1. + ripple * 2.), sea);
+      wet = mix(wet, clamp(.52 + .36 * grazing + ripple * 1.1, .12, .93), sea);
+      road *= 1. - sea;
+    }
+    light = mix(light, mist, 1. - exp(-far * .0042));
+    return vec4(film(light), 1. - wet);
+  }
+`;
+
+// The pictures that what stands about the circuit is dressed in, all on one sheet of 1024. Each is told by where it
+// lies: from the left, from the top, to the right and to the bottom, in shares of the sheet.
+function paintReplayNightSheet() {
+  const size = 1024, canvas = Object.assign(document.createElement('canvas'), { width: size, height: size }), pen = canvas.getContext('2d');
+  const random = garageRandom(53), parts = {};
+  const part = (name, x, y, w, h, draw) => {
+    pen.save();
+    pen.beginPath();
+    pen.rect(x, y, w, h);
+    pen.clip();
+    pen.translate(x, y);
+    draw(w, h);
+    pen.restore();
+    parts[name] = [(x + 2) / size, (y + 2) / size, (x + w - 2) / size, (y + h - 2) / size];
+  };
+  const speckle = (w, h, amount, colors) => {
+    for (let i = 0; i < amount; i++) {
+      pen.fillStyle = colors[Math.floor(random() * colors.length)];
+      pen.fillRect(random() * w, random() * h, 1 + random() * 5, 1 + random() * 3);
+    }
+  };
+  part('concrete', 0, 0, 256, 64, (w, h) => {
+    pen.fillStyle = '#a5a39c';
+    pen.fillRect(0, 0, w, h);
+    speckle(w, h, 700, ['rgba(255,255,255,.08)', 'rgba(40,36,30,.10)', 'rgba(90,80,66,.10)']);
+    for (let i = 0; i < 18; i++) {
+      pen.fillStyle = 'rgba(40,34,26,.12)';
+      pen.fillRect(random() * w, 0, 2 + random() * 6, h * (.3 + random() * .7));
+    }
+    // Where cars have rubbed along it.
+    for (let i = 0; i < 8; i++) {
+      pen.fillStyle = 'rgba(14,14,18,.32)';
+      pen.fillRect(random() * w, h * (.45 + random() * .3), 30 + random() * 90, 2 + random() * 3);
+    }
+    pen.fillStyle = 'rgba(20,18,16,.6)';
+    pen.fillRect(0, 0, 3, h);
+    pen.fillRect(0, h - 7, w, 7);
+    pen.fillStyle = 'rgba(255,255,255,.35)';
+    pen.fillRect(0, 0, w, 3);
+  });
+  part('kerb', 256, 0, 128, 64, (w, h) => {
+    pen.fillStyle = '#e4e2da';
+    pen.fillRect(0, 0, w, h);
+    pen.fillStyle = '#c21f1f';
+    pen.fillRect(0, 0, w / 2, h);
+    speckle(w, h, 160, ['rgba(20,18,18,.18)', 'rgba(20,18,18,.3)']);
+  });
+  part('plain', 384, 0, 32, 32, (w, h) => { pen.fillStyle = '#fff'; pen.fillRect(0, 0, w, h); });
+  part('steel', 416, 0, 96, 64, (w, h) => {
+    for (let x = 0; x < w; x++) {
+      const shade = 128 + 60 * Math.sin(x / w * Math.PI * 12);
+      pen.fillStyle = `rgb(${shade},${shade},${shade})`;
+      pen.fillRect(x, 0, 1, h);
+    }
+    pen.fillStyle = 'rgba(0,0,0,.4)';
+    pen.fillRect(0, 0, w, 4);
+    pen.fillRect(0, h - 5, w, 5);
+  });
+  part('arrow', 512, 0, 128, 64, (w, h) => {
+    pen.fillStyle = '#17191f';
+    pen.fillRect(0, 0, w, h);
+    pen.strokeStyle = '#ffd21f';
+    pen.lineWidth = 15;
+    for (const x of [14, 54, 94]) {
+      pen.beginPath();
+      pen.moveTo(x, 6);
+      pen.lineTo(x + 24, h / 2);
+      pen.lineTo(x, h - 6);
+      pen.stroke();
+    }
+  });
+  part('mesh', 640, 0, 128, 64, (w, h) => {
+    pen.strokeStyle = 'rgba(190,200,214,.62)';
+    pen.lineWidth = 1.6;
+    for (let x = -h; x < w + h; x += 10.667) {
+      pen.beginPath();
+      pen.moveTo(x, 0); pen.lineTo(x + h, h);
+      pen.moveTo(x + h, 0); pen.lineTo(x, h);
+      pen.stroke();
+    }
+  });
+  const word = (text, x, y, height, wide, fill) => {
+    pen.font = `italic 900 ${height}px "Arial Black", "Helvetica Neue", Arial, sans-serif`;
+    pen.textAlign = 'center';
+    pen.textBaseline = 'middle';
+    pen.fillStyle = fill;
+    pen.fillText(text, x, y, wide);
+  };
+  [['DRIFT ECHO', '#0f1218', '#ff5a36'], ['SIDEWAYS', '#f0ede2', '#14161c'], ['1/28 NIGHT RUN', '#0c4a6b', '#f4f7fa'],
+    ['HOLD THE ANGLE', '#c8261f', '#fff4e0'], ['ECHO TIRE', '#f3c515', '#17140a'], ['LATE ENTRY', '#3c1a63', '#7df4ff']].forEach(([text, back, ink], i) => {
+    part(`banner${i}`, i % 2 * 512, 64 + Math.floor(i / 2) * 64, 512, 64, (w, h) => {
+      pen.fillStyle = back;
+      pen.fillRect(0, 0, w, h);
+      pen.fillStyle = ink;
+      pen.globalAlpha = .85;
+      for (const x of [10, 24, w - 24, w - 38]) {
+        pen.beginPath();
+        pen.moveTo(x + 14, 0); pen.lineTo(x + 22, 0); pen.lineTo(x + 6, h); pen.lineTo(x - 2, h);
+        pen.fill();
+      }
+      pen.globalAlpha = 1;
+      word(text, w / 2, h / 2 + 3, 50, w - 110, ink);
+      speckle(w, h, 90, ['rgba(20,18,18,.2)']);
+    });
+  });
+  // The people of the stands: rows of heads and shoulders, some with an arm up or a light in the hand.
+  for (let row = 0; row < 3; row++) {
+    part(`people${row}`, 0, 256 + row * 64, 512, 64, (w, h) => {
+      const coats = ['#c9423a', '#e8e2d2', '#33507e', '#d99a2b', '#3f7d5a', '#7a4a8c', '#222730', '#8fa6b8', '#b5563c'];
+      for (let x = 6; x < w - 8; x += 11 + random() * 9) {
+        const tall = h * (.62 + random() * .22), wide = 9 + random() * 3, y = h - tall;
+        pen.fillStyle = coats[Math.floor(random() * coats.length)];
+        pen.fillRect(x - wide / 2, y + 11, wide, tall);
+        if (random() < .3) pen.fillRect(x + (random() < .5 ? -1 : .6) * wide / 1.6, y - 5, 3, 20);
+        pen.fillStyle = ['#e2b592', '#c98f68', '#8f5f43'][Math.floor(random() * 3)];
+        pen.beginPath();
+        pen.arc(x, y + 6, 4.6, 0, Math.PI * 2);
+        pen.fill();
+        pen.fillStyle = random() < .4 ? coats[Math.floor(random() * coats.length)] : '#1c1614';
+        pen.fillRect(x - 5, y, 10, 5);
+      }
+    });
+  }
+  part('gantry', 512, 256, 512, 96, (w, h) => {
+    pen.fillStyle = '#0b0d12';
+    pen.fillRect(0, 0, w, h);
+    const stripe = pen.createLinearGradient(0, 0, w, 0);
+    stripe.addColorStop(0, '#ff3c6e');
+    stripe.addColorStop(.5, '#ff9a3c');
+    stripe.addColorStop(1, '#2fe0ff');
+    pen.fillStyle = stripe;
+    pen.fillRect(0, 0, w, 6);
+    pen.fillRect(0, h - 6, w, 6);
+    word('DRIFT ECHO', w / 2, h / 2 + 3, 68, w - 60, stripe);
+  });
+  part('truss', 512, 352, 256, 48, (w, h) => {
+    pen.strokeStyle = '#c4cad4';
+    pen.lineWidth = 6;
+    pen.strokeRect(-6, 4, w + 12, h - 8);
+    pen.lineWidth = 4;
+    pen.beginPath();
+    for (let x = 0; x <= w; x += 32) pen[x ? 'lineTo' : 'moveTo'](x, x / 32 % 2 ? 5 : h - 5);
+    pen.stroke();
+  });
+  part('marker', 768, 352, 64, 48, (w, h) => {
+    ['#ff6a1f', '#f6f2e8', '#ff6a1f', '#f6f2e8'].forEach((color, i) => { pen.fillStyle = color; pen.fillRect(0, i * h / 4, w, h / 4 + 1); });
+  });
+  return { canvas, parts };
+}
+
+// Walls of windows, some lit: a tower is a piece of this picture as large as the tower. It repeats without a seam.
+function paintReplayTowers() {
+  const canvas = Object.assign(document.createElement('canvas'), { width: 512, height: 512 }), pen = canvas.getContext('2d'), random = garageRandom(71);
+  pen.fillStyle = '#07090f';
+  pen.fillRect(0, 0, 512, 512);
+  for (let row = 0; row < 32; row++) {
+    // Whole floors are lit, or dark.
+    const floor = random();
+    for (let col = 0; col < 32; col++) {
+      const lit = random() < (floor < .2 ? .75 : floor < .55 ? .1 : .36), warm = random();
+      pen.fillStyle = lit ? (warm < .62 ? `rgba(255,${190 + random() * 40},${110 + random() * 60},${.45 + random() * .55})`
+        : `rgba(${150 + random() * 60},${205 + random() * 40},255,${.35 + random() * .5})`) : `rgba(70,84,120,${.1 + random() * .12})`;
+      pen.fillRect(col * 16 + 3, row * 16 + 4, 10, 8);
+    }
+  }
+  return canvas;
+}
+
 function createReplayRoad(course) {
-  const road = replayRoadLine(course);
+  const road = typeof document === 'undefined' ? null : replayRoadLine(course, .125);
   if (!road) return null;
-  const { line, closed, step } = road, count = line.length, { sides, edge, halves } = replayRoadShape(road);
-  const halfAt = (i, side) => halves[side < 0 ? 0 : 1][i];
-  const kerbs = [-1, 1].map(side => line.map((_, i) => {
-    const out = halfAt(i, side) + .16, [x, z] = edge(i, side, out);
-    // A wall stands only where no stretch of the road runs: not its own, and not another that passes close by.
-    return line.every(([px, pz], j) => {
-      const across = (x - px) * sides[j][0] + (z - pz) * sides[j][1];
-      return Math.hypot(x - px, z - pz) >= Math.min(out, halfAt(j, across < 0 ? -1 : 1) + .1) - .05;
-    }) ? [x, z] : null;
-  }));
-  // Lamps stand along one side, an even way apart, each reaching over the road.
+  const { line, closed, step } = road, count = line.length, shape = replayRoadShape(road), { sides, edge, halves } = shape;
+  const last = closed ? count : count - 1, next = i => (i + 1) % count, random = garageRandom(41);
+  const halfAt = (i, side) => halves[side < 0 ? 0 : 1][i], bends = replayRoadBends(road), show = replayShowPlaces(course, road);
+  const map = replayRoadMap(road, shape, (pen, spot, density) => replayWheelTracks(course, pen, spot, density, .085,
+    (slide, share) => slide > 10 ? `rgb(0,${Math.round(Math.min(1, (slide - 10) / 40) * share * 92)},0)` : null));
+  const free = replayRoomFor(course, map), room = replayRoomAround(course);
+  const island = [(room.left + room.right) / 2, (room.far + room.close) / 2, (room.right - room.left) / 2 - 1, (room.close - room.far) / 2 - 1];
+  const { canvas: sheet, parts } = paintReplayNightSheet(), mesh = createReplayMesh(), blockers = [];
+
+  // Where a wall may stand: `out` lengths off the edge of the road, and no stretch of road there.
+  const wallAt = (i, side, out) => {
+    const [x, z] = edge(i, side, halfAt(i, side) + out);
+    return map.inside(x, z) < -out + .12 ? [x, z] : null;
+  };
+  // Outside a bend, and along a straight, a wall. Inside a bend the road is left open, with a kerb to cut over.
+  const inner = (i, side) => bends[i] * side > .16, outer = (i, side) => bends[i] * side < -.16;
+  const gap = .34, walls = [-1, 1].map(side => line.map((_, i) => inner(i, side) ? null : wallAt(i, side, gap)));
+
+  // The lamps, an even way apart, each reaching over the road from behind the wall. No light is worked out for the
+  // ground while it is drawn: all of it lies in one picture, made here.
   const lamps = [], every = Math.max(8, Math.round(4.5 / step));
-  for (let i = 0; i < count; i += every) {
-    for (const side of [1, -1]) {
-      if (!kerbs[side < 0 ? 0 : 1][i]) continue;
-      const [x, z] = edge(i, side, halfAt(i, side) + .36), [hx, hz] = edge(i, side, Math.max(0, halfAt(i, side) - .7));
-      lamps.push({ x, z, hx, hz });
+  for (let i = 0; i < count && lamps.length < 60; i += every) {
+    for (const side of bends[i] > 0 ? [-1, 1] : [1, -1]) {
+      const foot = wallAt(i, side, .62);
+      if (!foot || !free(foot[0], foot[1], .1, 0)) continue;
+      const [hx, hz] = edge(i, side, Math.max(0, halfAt(i, side) - .5));
+      lamps.push({ x: foot[0], z: foot[1], hx, hz });
       break;
     }
   }
-  // The town far off: dark blocks with lit windows all around.
-  const random = garageRandom(41), xs = line.map(p => p[0]), zs = line.map(p => p[1]);
-  const midX = (Math.min(...xs) + Math.max(...xs)) / 2, midZ = (Math.min(...zs) + Math.max(...zs)) / 2;
-  const far = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs)) / 2;
-  const blocks = [], windows = [];
-  for (let i = 0; i < 64; i++) {
-    const turn = (i + random() * .8) / 64 * Math.PI * 2, away = far + 40 + random() * 70;
-    const wide = 5 + random() * 9, tall = 6 + random() * random() * 34;
-    const cx = midX + Math.cos(turn) * away, cz = midZ + Math.sin(turn) * away, tx = -Math.sin(turn), tz = Math.cos(turn);
-    blocks.push({ away, a: [cx - tx * wide / 2, cz - tz * wide / 2], b: [cx + tx * wide / 2, cz + tz * wide / 2], tall });
-    const tone = random() < .7 ? '255,214,150' : '170,210,255';
-    for (let n = 0; n < 6 + tall * 1.1; n++) {
-      const along = (random() - .5) * wide * .86;
-      windows.push({ x: cx + tx * along, y: 1 + random() * (tall - 1.6), z: cz + tz * along, color: `rgba(${tone},${(.35 + random() * .6).toFixed(2)})` });
+  const lights = lamps.map(({ hx, hz }) => ({ x: hx, y: 2.1, z: hz, reach: 2.5, color: [1, .66, .34] }));
+  const lightOn = (x, y, z, nx = 0, ny = 1, nz = 0) => {
+    const color = [0, 0, 0];
+    for (const lamp of lights) {
+      const dx = lamp.x - x, dy = lamp.y - y, dz = lamp.z - z, apart = dx * dx + dz * dz;
+      if (apart > lamp.reach * lamp.reach * 7) continue;
+      const facing = Math.max(.12, (dx * nx + dy * ny + dz * nz) / Math.sqrt(apart + dy * dy + 1e-6));
+      const level = Math.exp(-apart / (lamp.reach * lamp.reach)) * Math.min(1, facing * 1.15);
+      for (let k = 0; k < 3; k++) color[k] += lamp.color[k] * level;
     }
-  }
-  blocks.sort((a, b) => b.away - a.away);
-
-  // How brightly the lamps light a place on the ground, from 0 in the dark to 1 right under one.
-  const litAt = (x, z) => {
-    let level = 0;
-    for (const lamp of lamps) level += Math.exp(-((lamp.hx - x) ** 2 + (lamp.hz - z) ** 2) / 3.4);
-    return Math.min(1, level);
+    return color;
   };
-  const tone = (dark, lit, level) => `rgb(${dark.map((value, k) => Math.round(value + (lit[k] - value) * level)).join(',')})`;
-  const last = closed ? count : count - 1, next = i => (i + 1) % count;
-  // The road in small pieces, six across, each as bright as the lamps make it there: the light falls off evenly
-  // from piece to piece, with no edge of its own.
-  const across = 6, shades = 24;
-  const lanes = line.map((_, i) => Array.from({ length: across + 1 }, (_, k) => {
-    const out = -halfAt(i, -1) - .16 + (halfAt(i, -1) + halfAt(i, 1) + .32) * k / across;
-    return [line[i][0] + sides[i][0] * out, line[i][1] + sides[i][1] * out];
-  }));
-  const pieces = Array.from({ length: shades }, () => []);
-  for (let i = 0; i < last; i++) {
-    for (let k = 0; k < across; k++) {
-      const [ax, az] = lanes[i][k], [bx, bz] = lanes[next(i)][k + 1];
-      pieces[Math.min(shades - 1, Math.floor(litAt((ax + bx) / 2, (az + bz) / 2) * shades))].push([i, k]);
-    }
+  const night = [.09, .105, .18];
+
+  // The stands go where the slides are deepest, on the outside, with floodlights over them.
+  // They keep clear of where the cameras of the broadcast stand, 1.7 lengths off the line.
+  const stands = [];
+  for (const i of show) {
+    if (stands.length === 3) break;
+    const side = bends[i] > 0 ? -1 : 1, out = Math.max(halfAt(i, side), .9) + 2.05, [x, z] = edge(i, side, out), away = [sides[i][0] * side, sides[i][1] * side];
+    if (stands.some(stand => Math.hypot(stand.x - x, stand.z - z) < 7)) continue;
+    const along = [-away[1], away[0]], spots = [-1.8, -.9, 0, .9, 1.8].flatMap(a => [-.7, 0, .7].map(b => [x + along[0] * a + away[0] * b, z + along[1] * a + away[1] * b]));
+    if (!spots.every(([px, pz]) => free(px, pz, .3, 1.9))) continue;
+    stands.push({ x, z, away, along, i, side });
+    lights.push({ x: x - away[0] * 1.9, y: 2.6, z: z - away[1] * 1.9, reach: 2.7, color: [.62, .74, .95] });
+    lights.push({ x: x - away[0] * .4, y: 2.2, z: z - away[1] * .4, reach: 1.7, color: [.5, .5, .56] });
   }
-  const asphalt = Array.from({ length: shades }, (_, level) => tone([17, 19, 24], [78, 67, 56], (level / (shades - 1)) ** 1.5));
-  // The walls piece by piece, and the lamps: whatever stands up from the ground, to be drawn from the furthest on.
-  const standing = [];
+  // A gate over the straightest stretch of the road, with a sign that glows onto it. From the sofa it hides nothing.
+  const { seat } = room, apart = i => Math.hypot(line[i][0] - seat[0], line[i][1] - seat[2]), middle = line.reduce((sum, _, i) => sum + apart(i), 0) / count;
+  const bent = i => { let sum = 0; for (let k = -12; k <= 12; k++) sum += Math.abs(bends[closed ? (i + k + count) % count : Math.max(0, Math.min(count - 1, i + k))]); return sum; };
+  const gate = line.map((_, i) => i).filter(i => (closed || (i > 16 && i < count - 16)) && [-1, 1].every(side => wallAt(i, side, .5) && free(...wallAt(i, side, .5), .1, 0)) && apart(i) > middle)
+    .sort((a, b) => bent(a) - bent(b))[0];
+  if (gate !== undefined) for (const shift of [-.5, .5]) {
+    const [dx, dz] = [sides[gate][1], -sides[gate][0]];
+    lights.push({ x: line[gate][0] + dx * shift * 1.6, y: 1.1, z: line[gate][1] + dz * shift * 1.6, reach: .95, color: shift < 0 ? [.9, .16, .4] : [.1, .55, .8] });
+  }
+
+  const lit = (tint = [1, 1, 1], more = 1) => (x, y, z, nx = 0, ny = 1, nz = 0) => lightOn(x, y, z, nx, ny, nz).map((value, k) => (value * 1.25 + night[k]) * tint[k] * more);
+  const own = level => () => [level, level, level];
+  // One stretch of an upright strip along the road, seen from the road.
+  const strip = (sheetName, a, b, low, high, [u0, v0, u1, v1], from, to, light, kind) => mesh.quad(sheetName,
+    [[a[0], low, a[1]], [b[0], low, b[1]], [b[0], high, b[1]], [a[0], high, a[1]]], [u0 + (u1 - u0) * from, v0, u0 + (u1 - u0) * to, v1], light, kind);
+  const tall = .2, long = Math.round(2 / step);
   [-1, 1].forEach((side, which) => {
-    const kerb = kerbs[which];
+    const wall = walls[which];
+    const back = (i, by) => [wall[i][0] + sides[i][0] * side * by, wall[i][1] + sides[i][1] * side * by];
     for (let i = 0; i < last; i++) {
       const j = next(i);
-      if (!kerb[i] || !kerb[j]) continue;
-      const level = litAt((kerb[i][0] + kerb[j][0]) / 2, (kerb[i][1] + kerb[j][1]) / 2);
-      const back = k => [kerb[k][0] + sides[k][0] * side * .09, kerb[k][1] + sides[k][1] * side * .09];
-      standing.push({ wall: true, a: kerb[i], b: kerb[j], backA: back(i), backB: back(j),
-        face: tone([30, 33, 40], [112, 101, 90], level), top: tone([46, 50, 58], [150, 138, 124], level), light: i % Math.max(1, Math.round(1.25 / step)) === 0 });
+      if (inner(i, side) || inner(j, side)) {
+        // The kerb rises from the road and drops behind.
+        const near = [i, j].map(k => edge(k, side, halfAt(k, side) - .02)), top = [i, j].map(k => edge(k, side, halfAt(k, side) + .17)), far = [i, j].map(k => edge(k, side, halfAt(k, side) + .25));
+        if (map.inside(...far[0]) > -.12 || map.inside(...far[1]) > -.12) continue;
+        const [u0, v0, u1, v1] = parts.kerb, area = i % 4 > 1 ? [u0, v0, (u0 + u1) / 2, v1] : [(u0 + u1) / 2, v0, u1, v1];
+        const flat = (p, y) => [p[0], y, p[1]];
+        mesh.quad('sheet', [flat(near[0], .003), flat(near[1], .003), flat(top[1], .035), flat(top[0], .035)], area, lit());
+        mesh.quad('sheet', [flat(top[0], .035), flat(top[1], .035), flat(far[1], .003), flat(far[0], .003)], area, lit([.6, .6, .6]));
+      }
+      if (!wall[i] || !wall[j]) continue;
+      const place = Math.floor(i / long), share = i % long / long, ends = side > 0 ? [1 - share, 1 - share - 1 / long] : [share, share + 1 / long];
+      const facing = [-sides[i][0] * side, 0, -sides[i][1] * side], face = (tint, more) => { const light = lit(tint, more); return (x, y, z) => light(x, y, z, ...facing); };
+      // Outside a sharp bend arrows on the wall point the way round, lit from within.
+      const sharp = outer(i, side) && Math.abs(bends[i]) > .3;
+      const dressed = (place + (which ? 1 : 0)) % 2 === 0, area = dressed ? parts[`banner${(place + which * 2) % 6}`] : parts.concrete;
+      if (sharp) strip('sheet', wall[i], wall[j], 0, tall, parts.arrow, i % 8 / 8, i % 8 / 8 + .125, own(.8));
+      else strip('sheet', wall[i], wall[j], 0, tall, area, ...ends, face([1, 1, 1], dressed ? 1.15 : 1));
+      // Where the wall begins and ends, its end is closed.
+      for (const [k, beside] of [[i, closed ? (i + count - 1) % count : i - 1], [j, next(j)]]) {
+        if (!wall[beside] || (!closed && (k === 0 || k === count - 1))) strip('sheet', wall[k], back(k, .1), 0, tall, parts.marker, 0, 1, lit([1, 1, 1], 1.2));
+      }
+      mesh.quad('sheet', [[...wall[i], 0], [...wall[j], 0], [...back(j, .1), 0], [...back(i, .1), 0]].map(([x, z]) => [x, tall, z]), parts.plain, lit([.62, .62, .6]));
+      strip('sheet', back(i, .1), back(j, .1), 0, tall, parts.concrete, ...ends, (x, y, z) => lit([.8, .8, .8])(x, y, z, -facing[0], 0, -facing[2]));
+      blockers.push({ x: (wall[i][0] + wall[j][0]) / 2, z: (wall[i][1] + wall[j][1]) / 2, reach: step * .7 });
+      // Small lamps run along every wall.
+      if (i % Math.max(1, Math.round(1 / step)) === 0) mesh.glow(wall[i][0] + sides[i][0] * side * .05, tall + .025, wall[i][1] + sides[i][1] * side * .05, .075, outer(i, side) ? [1.6, .22, .12] : [1.5, .85, .3]);
     }
   });
-  for (const lamp of lamps) standing.push({ lamp });
-  const high = .2;
-
-  let seen = null;
-  // What is needed to draw on the picture as the camera sees it now.
-  function pencil(ctx, camera, focal, near) {
-    const { width, height } = ctx.canvas;
-    // A shape in the world, cut where it passes behind the eye, as a path on the picture.
-    const trace = points => {
-      let drawn = 0;
-      for (let i = 0; i < points.length; i++) {
-        const a = points[i], b = points[(i + 1) % points.length];
-        if (a[2] >= near) {
-          const x = width / 2 + a[0] * focal / a[2], y = height / 2 - a[1] * focal / a[2];
-          if (drawn++) ctx.lineTo(x, y); else ctx.moveTo(x, y);
-        }
-        if ((a[2] < near) !== (b[2] < near)) {
-          const w = (near - a[2]) / (b[2] - a[2]);
-          const x = width / 2 + (a[0] + (b[0] - a[0]) * w) * focal / near, y = height / 2 - (a[1] + (b[1] - a[1]) * w) * focal / near;
-          if (drawn++) ctx.lineTo(x, y); else ctx.moveTo(x, y);
-        }
-      }
-      if (drawn) ctx.closePath();
-    };
-    const fill = (color, shapes, seam = false) => {
-      ctx.fillStyle = color;
-      ctx.beginPath();
-      for (const shape of shapes) trace(shape);
-      ctx.fill();
-      // Pieces that meet are drawn a hair over each other, so that nothing of what lies under shows between them.
-      if (seam) { ctx.strokeStyle = color; ctx.stroke(); }
-    };
-    const spot = point => point[2] < near ? null : [width / 2 + point[0] * focal / point[2], height / 2 - point[1] * focal / point[2], focal / point[2]];
-    return { width, height, camera, trace, fill, spot };
-  }
-  // One thing that stands, with or without the glow of its lamp.
-  function stand(ctx, { camera, fill, spot }, thing, near, glowing) {
-    if (thing.wall) {
-      const { a, b, backA, backB } = thing;
-      const footA = camera(a[0], 0, a[1]), footB = camera(b[0], 0, b[1]), topA = camera(a[0], high, a[1]), topB = camera(b[0], high, b[1]);
-      if (footA[2] < near && footB[2] < near) return;
-      fill(thing.face, [[footA, footB, topB, topA]], true);
-      fill(thing.top, [[topA, topB, camera(backB[0], high, backB[1]), camera(backA[0], high, backA[1])]], true);
-      if (thing.light) {
-        const at = spot(camera(a[0], high + .035, a[1]));
-        if (at) {
-          const size = Math.max(1.2, Math.min(8, at[2] * .05));
-          ctx.fillStyle = '#ffb347';
-          ctx.fillRect(at[0] - size / 2, at[1] - size / 2, size, size);
-        }
-      }
-      return;
+  const pole = (x, z, high, thick, tint) => mesh.block('sheet', x, z, 0, thick, thick, 0, high, parts.plain, null, lit(tint));
+  const beam = (a, b, thick, light) => {
+    // A bar between two places, as two sheets that cross.
+    const [dx, dz] = [b[0] - a[0], b[2] - a[2]], flat = Math.hypot(dx, dz) || 1, across = [-dz / flat * thick / 2, dx / flat * thick / 2];
+    mesh.quad('sheet', [[a[0], a[1] - thick / 2, a[2]], [b[0], b[1] - thick / 2, b[2]], [b[0], b[1] + thick / 2, b[2]], [a[0], a[1] + thick / 2, a[2]]], parts.plain, light);
+    mesh.quad('sheet', [[a[0] - across[0], a[1], a[2] - across[1]], [b[0] - across[0], b[1], b[2] - across[1]], [b[0] + across[0], b[1], b[2] + across[1]], [a[0] + across[0], a[1], a[2] + across[1]]], parts.plain, light);
+  };
+  for (const { x, z, hx, hz } of lamps) {
+    pole(x, z, 1.7, .05, [.34, .37, .42]);
+    // The arm bends over the road.
+    let from = [x, 1.7, z];
+    for (let k = 1; k <= 4; k++) {
+      const turn = k / 4 * Math.PI / 2, to = [x + (hx - x) * (1 - Math.cos(turn)) , 1.7 + .46 * Math.sin(turn), z + (hz - z) * (1 - Math.cos(turn))];
+      beam(from, to, .036, own(.05));
+      from = to;
     }
-    const { lamp } = thing, foot = camera(lamp.x, 0, lamp.z), top = camera(lamp.x, 2.2, lamp.z), head = camera(lamp.hx, 2.12, lamp.hz);
-    if (top[2] < near || head[2] < near) return;
-    const up = spot(top), light = spot(head), down = spot(foot[2] < near ? top : foot);
-    ctx.lineCap = 'round';
-    ctx.strokeStyle = '#2c3038';
-    ctx.lineWidth = Math.max(1, up[2] * .032);
-    ctx.beginPath();
-    ctx.moveTo(down[0], down[1]);
-    ctx.lineTo(up[0], up[1]);
-    ctx.stroke();
-    ctx.lineWidth = Math.max(1, up[2] * .022);
-    ctx.beginPath();
-    ctx.moveTo(up[0], up[1]);
-    ctx.lineTo(light[0], light[1]);
-    ctx.stroke();
-    if (!glowing) return;
-    const glow = Math.max(3, light[2] * 1.1);
-    ctx.globalCompositeOperation = 'lighter';
-    const shine = ctx.createRadialGradient(light[0], light[1], 0, light[0], light[1], glow);
-    shine.addColorStop(0, 'rgba(255,222,176,1)');
-    shine.addColorStop(.1, 'rgba(255,190,120,.6)');
-    shine.addColorStop(.4, 'rgba(255,160,84,.12)');
-    shine.addColorStop(1, 'rgba(255,150,70,0)');
-    ctx.fillStyle = shine;
-    ctx.fillRect(light[0] - glow, light[1] - glow, glow * 2, glow * 2);
-    ctx.globalCompositeOperation = 'source-over';
+    mesh.block('sheet', hx, hz, Math.atan2(hz - z, hx - x), .26, .1, 2.11, 2.16, parts.plain, parts.plain, own(.06));
+    mesh.glow(hx, 2.09, hz, .2, [5, 3.4, 1.9]);
+    mesh.glow(hx, 2.09, hz, 1.05, [.62, .35, .15]);
+    blockers.push({ x, z, reach: .1 });
   }
 
+  for (const { x, z, away, along } of stands) {
+    const yaw = Math.atan2(along[1], along[0]), spot = (a, b) => [x + along[0] * a + away[0] * b, z + along[1] * a + away[1] * b], wide = 3.8, rows = 6;
+    const front = [-away[0], 0, -away[1]];
+    for (let row = 0; row < rows; row++) {
+      const out = -.72 + row * .24, high = .2 + row * .17, [cx, cz] = spot(0, out + .12);
+      mesh.block('sheet', cx, cz, yaw, wide, .24, 0, high, parts.concrete, parts.plain, lit([.42, .44, .5]));
+      const a = spot(-wide / 2, out + .13), b = spot(wide / 2, out + .13), [u0, v0, u1, v1] = parts[`people${row % 3}`], shift = row % 2 ? 1 : 0;
+      mesh.quad('sheet', [[a[0], high, a[1]], [b[0], high, b[1]], [b[0], high + .3, b[1]], [a[0], high + .3, a[1]]], shift ? [u1, v0, u0, v1] : [u0, v0, u1, v1],
+        (px, py, pz) => lit([1, 1, 1], 1.25)(px, py, pz, ...front));
+    }
+    for (const a of [-wide / 2, 0, wide / 2]) pole(...spot(a, .8), 1.95, .05, [.6, .62, .68]);
+    const roof = [[-wide / 2 - .15, -.75, 2.05], [wide / 2 + .15, -.75, 2.05], [wide / 2 + .15, .9, 1.82], [-wide / 2 - .15, .9, 1.82]].map(([a, b, y]) => { const [px, pz] = spot(a, b); return [px, y, pz]; });
+    mesh.quad('sheet', roof, parts.steel, own(.13));
+    const sign = [spot(-1.25, -.76), spot(1.25, -.76)];
+    // The sign reads from the road, whichever way round the stand was put up.
+    const area = parts.gantry, [u0, v0, u1, v1] = area;
+    mesh.quad('sheet', [[sign[0][0], 1.98, sign[0][1]], [sign[1][0], 1.98, sign[1][1]], [sign[1][0], 2.36, sign[1][1]], [sign[0][0], 2.36, sign[0][1]]], [u0, v0, u1, v1], own(1.5));
+    for (let k = 0; k <= 12; k++) { const [px, pz] = spot(-wide / 2 + wide * k / 12, -.77); mesh.glow(px, 2.0, pz, .09, k % 2 ? [.3, 1.5, 1.8] : [1.8, .4, .9]); }
+    for (const a of [-wide / 2 - .5, wide / 2 + .5]) {
+      const [px, pz] = spot(a, .1);
+      if (!free(px, pz, .1, 0)) continue;
+      pole(px, pz, 3.1, .07, [.4, .42, .48]);
+      mesh.block('sheet', px, pz, yaw, .6, .06, 3, 3.34, parts.plain, parts.plain, own(.08));
+      for (const [k, up] of [[-.2, 3.08], [0, 3.08], [.2, 3.08], [-.2, 3.25], [0, 3.25], [.2, 3.25]]) {
+        const [gx, gz] = [px + along[0] * k - away[0] * .06, pz + along[1] * k - away[1] * .06];
+        mesh.glow(gx, up, gz, .15, [2.6, 2.9, 3.4]);
+      }
+      mesh.glow(px - away[0] * .1, 3.17, pz - away[1] * .1, 1.5, [.34, .4, .52]);
+      blockers.push({ x: px, z: pz, reach: .4 });
+    }
+    // A fence between the people and the road.
+    for (let k = 0; k < 8; k++) {
+      const a = spot(-wide / 2 + wide * k / 8, -1.02), b = spot(-wide / 2 + wide * (k + 1) / 8, -1.02);
+      if (map.inside(...a) > -.3 || map.inside(...b) > -.3) continue;
+      mesh.quad('sheet', [[a[0], .1, a[1]], [b[0], .1, b[1]], [b[0], .62, b[1]], [a[0], .62, a[1]]], parts.mesh, lit([.9, .95, 1]), 'sheer');
+      pole(...a, .64, .025, [.6, .64, .7]);
+    }
+    for (const a of [-1.6, -.8, 0, .8, 1.6]) { const [px, pz] = spot(a, 0); blockers.push({ x: px, z: pz, reach: 1.1 }); }
+  }
+
+  if (gate !== undefined) {
+    const [a, b] = [-1, 1].map(side => wallAt(gate, side, .5)), yaw = Math.atan2(b[1] - a[1], b[0] - a[0]), wide = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], along = [Math.cos(yaw), Math.sin(yaw)], out = [-along[1], along[0]];
+    for (const foot of [a, b]) {
+      mesh.block('sheet', foot[0], foot[1], yaw, .14, .14, 0, 1.5, parts.marker, null, lit([.9, .9, .95]));
+      blockers.push({ x: foot[0], z: foot[1], reach: .15 });
+    }
+    for (const by of [-.09, .09]) {
+      const ends = by < 0 ? [b, a] : [a, b], place = ends.map(([x, z]) => [x + out[0] * by, z + out[1] * by]);
+      mesh.quad('sheet', [[place[0][0], 1.18, place[0][1]], [place[1][0], 1.18, place[1][1]], [place[1][0], 1.56, place[1][1]], [place[0][0], 1.56, place[0][1]]], parts.gantry, own(1.45));
+    }
+    for (let k = 1; k < 8; k++) for (const by of [-.12, .12]) {
+      mesh.glow(a[0] + (b[0] - a[0]) * k / 8 + out[0] * by, 1.14, a[1] + (b[1] - a[1]) * k / 8 + out[1] * by, .12, k < 4 ? [2.2, .5, 1] : [.4, 1.7, 2.3]);
+    }
+    for (let k = 0; k <= 4; k++) blockers.push({ x: mid[0] + along[0] * wide * (k / 4 - .5), z: mid[1] + along[1] * wide * (k / 4 - .5), reach: .4 });
+  }
+
+  // Poles to clip with the nose of the car, at the middle of every bend.
+  for (let i = 0; i < last; i++) {
+    const at = k => bends[closed ? (i + k + count) % count : Math.max(0, Math.min(count - 1, i + k))], side = Math.sign(bends[i]), sharp = Math.abs(bends[i]);
+    if (sharp < .28 || Array.from({ length: 21 }, (_, k) => k - 10).filter(Boolean).some(k => Math.abs(at(k)) > sharp || (Math.abs(at(k)) === sharp && k < 0))) continue;
+    const [x, z] = edge(i, side, halfAt(i, side) + .33);
+    if (map.inside(x, z) > -.25) continue;
+    mesh.block('sheet', x, z, .4, .055, .055, 0, .42, parts.marker, parts.plain, lit([1.2, 1.2, 1.2], 1.4));
+    mesh.glow(x, .45, z, .16, [2.4, .9, .25]);
+    blockers.push({ x, z, reach: .08 });
+  }
+
+  // Boxes from the harbor, stacked about the quay.
+  const paints = [[.75, .18, .12], [.12, .32, .55], [.72, .45, .1], [.14, .42, .32], [.5, .5, .52]];
+  for (let n = 0, tries = 0; n < 26 && tries < 400; tries++) {
+    const x = room.left + 1 + random() * (room.right - room.left - 2), z = room.far + 1 + random() * (room.close - room.far - 2);
+    const rows = 1 + Math.floor(random() * 3), yaw = (random() < .5 ? 0 : Math.PI / 2) + (random() - .5) * .08;
+    if (map.inside(x, z) > -.99 || !free(x, z, 1.7, rows * .6) || stands.some(stand => Math.hypot(stand.x - x, stand.z - z) < 4)) continue;
+    // Kept to the rim, so that the middle of the circuit is open to look over.
+    if (Math.min(x - room.left, room.right - x, z - room.far, room.close - z) > 7) continue;
+    for (let row = 0; row < rows; row++) mesh.block('sheet', x + (random() - .5) * .1, z, yaw, 1.45, .58, row * .6, row * .6 + .59, parts.steel, parts.plain, lit(paints[Math.floor(random() * paints.length)], 2.4));
+    blockers.push({ x, z, reach: .85 });
+    n++;
+  }
+  // Lamps along the edge of the quay.
+  const [cx, cz, hx, hz] = island;
+  for (let k = 0; k < 72; k++) {
+    const turn = k / 72 * Math.PI * 2, far = Math.min((hx + 2.7) / Math.max(1e-6, Math.abs(Math.cos(turn))), (hz + 2.7) / Math.max(1e-6, Math.abs(Math.sin(turn))));
+    mesh.glow(cx + Math.cos(turn) * far, .1, cz + Math.sin(turn) * far, .14, [.25, .9, 1.1]);
+  }
+
+  // The town across the water: towers all around in three rows, each a block with windows, and red lamps on the tallest.
+  const span = Math.max(hx, hz);
+  for (let ring = 0; ring < 3; ring++) {
+    const many = [64, 76, 84][ring];
+    for (let i = 0; i < many; i++) {
+      const turn = (i + random() * .7) / many * Math.PI * 2, far = span + [62, 100, 150][ring] + random() * 24;
+      const wide = 3.5 + random() * 6, high = [2, 4, 8][ring] + random() ** 2.4 * [13, 30, 50][ring];
+      const x = cx + Math.cos(turn) * far, z = cz + Math.sin(turn) * far, u = Math.floor(random() * 32) / 32, v = Math.floor(random() * 32) / 32, bright = [1.5, 1.2, 1][ring] * (.6 + random() * .8);
+      mesh.block('towers', x, z, turn + (random() - .5) * .5, wide, wide * .8, 0, high, (w, h) => [u, v, u + Math.round(w * 2.6) / 32, v + Math.round(h * 2.4) / 32], null, () => [bright, bright, bright]);
+      if (high > 24) mesh.glow(x, high + .5, z, 1.5, [2.2, .12, .1]);
+      else if (random() < .3) mesh.glow(x - Math.cos(turn) * wide * .6, high * (.5 + random() * .4), z - Math.sin(turn) * wide * .6, 1.5, [[2, .3, .9], [.2, 1.3, 1.9], [2, 1, .2]][Math.floor(random() * 3)]);
+    }
+  }
+  // A bridge hung over the bay, and a wheel of lights on the shore.
+  const bay = -.9, bridge = span + 30, over = [Math.cos(bay), Math.sin(bay)], way = [-over[1], over[0]], base = [cx + over[0] * bridge, cz + over[1] * bridge];
+  const deck = k => [base[0] + way[0] * k, base[1] + way[1] * k];
+  mesh.block('sheet', ...base, Math.atan2(way[1], way[0]), 110, 1, 3.2, 3.7, parts.plain, parts.plain, () => [.05, .055, .085]);
+  for (const k of [-20, 20]) {
+    mesh.block('sheet', ...deck(k), Math.atan2(way[1], way[0]), 1, 1.2, 0, 15, parts.plain, parts.plain, () => [.16, .17, .25]);
+    mesh.glow(...[deck(k)].map(([x, z]) => [x, 15.6, z])[0], 1.6, [2.4, .15, .1]);
+  }
+  for (let k = -54; k <= 54; k += 1.5) {
+    const [x, z] = deck(k), hang = Math.abs(k) <= 20 ? 4.6 + (k / 20) ** 2 * 10 : Math.max(3.8, 14.6 - (Math.abs(k) - 20) * .36);
+    mesh.glow(x, hang, z, .5, [1.1, 1.25, 1.6]);
+    if (k % 3 === 0) mesh.glow(x, 3.9, z, .55, [2, 1.1, .45]);
+  }
+  const hub = [cx + Math.cos(bay + 1.5) * (span + 34), 8.6, cz + Math.sin(bay + 1.5) * (span + 34)], around = [-Math.sin(bay + 1.5), Math.cos(bay + 1.5)];
+  for (let k = 0; k < 48; k++) {
+    const turn = k / 48 * Math.PI * 2, color = k % 6 < 3 ? [1.7, .35, 1.1] : [.3, 1.2, 1.8];
+    for (const r of k % 4 ? [7.5] : [7.5, 5.6, 3.7, 1.8]) mesh.glow(hub[0] + around[0] * Math.cos(turn) * r, hub[1] + Math.sin(turn) * r, hub[2] + around[1] * Math.cos(turn) * r, .55, color);
+  }
+  for (const k of [-3, 3]) beam([hub[0] + around[0] * k, 0, hub[2] + around[1] * k], hub, .3, own(.12));
+
+  // The light on the ground, as a picture from above.
+  const size = 192, glowing = new Uint8Array(size * size * 4), left = room.left - 4, front = room.far - 4, broad = room.right - room.left + 8, deep = room.close - room.far + 8;
+  for (let row = 0; row < size; row++) for (let col = 0; col < size; col++) {
+    const rim = Math.min(row, col, size - 1 - row, size - 1 - col) > 0 ? 1 : 0;
+    lightOn(left + (col + .5) / size * broad, 0, front + (row + .5) / size * deep).forEach((value, k) => { glowing[(row * size + col) * 4 + k] = 255 * Math.min(1, Math.sqrt(value / 1.35)) * rim; });
+  }
+  const scene = createReplayScene({ look: replayNightLook, map, mesh, blockers, mirrored: true, uniforms: { island },
+    extra: { width: size, height: size, pixels: glowing, bounds: [left, front, 1 / broad, 1 / deep] },
+    sheets: { sheet: { image: sheet }, towers: { image: paintReplayTowers(), repeats: true } } });
+  if (!scene) return null;
+
+  // People take pictures as a car comes by sideways: the flashes of one moment are the same whenever it is shown.
+  const flashesAt = ({ time = 0, cars = [] }) => {
+    const [car] = cars, flashes = [];
+    if (!car) return flashes;
+    const beat = Math.floor(time * 12);
+    stands.forEach(({ x, z, along, away }, n) => {
+      if (Math.hypot(car.x - x, car.z - z) > 5.5) return;
+      const chance = garageRandom(1 + beat * 31 + n * 977);
+      chance();
+      if (chance() > .6) return;
+      const row = Math.floor(chance() * 6), a = (chance() - .5) * 3.6, b = -.62 + row * .24;
+      flashes.push([x + along[0] * a + away[0] * b, .44 + row * .17, z + along[1] * a + away[1] * b, .34, [4.2, 4.6, 5.4]]);
+    });
+    return flashes;
+  };
   return {
     // No mat lies on this road: the place of the filmed floor is taken by nothing.
     ground: { paint: () => true },
-    // Under a lamp the car is lit warm, and between two it falls into the dark.
-    lightAt(x, z) {
-      const level = litAt(x, z);
-      return [.4 + .6 * level, .4 + .52 * level, .44 + .38 * level];
-    },
-    paintGround(ctx, camera, focal, near, eye) {
-      const pen = pencil(ctx, camera, focal, near), { width, height, fill, spot } = pen;
-      ctx.save();
-      ctx.globalCompositeOperation = 'source-over';
-      ctx.globalAlpha = 1;
-      ctx.lineJoin = 'round';
-      ctx.lineWidth = 1;
-      ctx.fillStyle = '#04060b';
-      ctx.fillRect(0, 0, width, height);
-      // The glow of the town over the horizon, in rings that fade upward.
-      const ring = (high, color) => {
-        const shapes = [], away = 420;
-        for (let i = 0; i < 16; i++) {
-          const a = i / 16 * Math.PI * 2, b = (i + 1) / 16 * Math.PI * 2;
-          shapes.push([camera(eye[0] + Math.cos(a) * away, 0, eye[2] + Math.sin(a) * away), camera(eye[0] + Math.cos(b) * away, 0, eye[2] + Math.sin(b) * away),
-            camera(eye[0] + Math.cos(b) * away, high, eye[2] + Math.sin(b) * away), camera(eye[0] + Math.cos(a) * away, high, eye[2] + Math.sin(a) * away)]);
-        }
-        fill(color, shapes, true);
-      };
-      [[230, '#060812'], [150, '#080b17'], [100, '#0a0e1d'], [64, '#0d1224'], [40, '#11172b'], [24, '#161b32'], [13, '#1c2039'], [6, '#25253f']]
-        .forEach(([high, color]) => ring(high, color));
-      fill('#090c15', blocks.map(({ a, b, tall }) => [camera(a[0], 0, a[1]), camera(b[0], 0, b[1]), camera(b[0], tall, b[1]), camera(a[0], tall, a[1])]));
-      for (const lit of windows) {
-        const at = spot(camera(lit.x, lit.y, lit.z));
-        if (!at) continue;
-        const size = Math.max(1, Math.min(3, at[2] * .5));
-        ctx.fillStyle = lit.color;
-        ctx.fillRect(at[0] - size / 2, at[1] - size / 2, size, size);
-      }
-      // The ground out to the town.
-      const out = 500;
-      fill('#06080c', [[camera(eye[0] - out, 0, eye[2] - out), camera(eye[0] + out, 0, eye[2] - out), camera(eye[0] + out, 0, eye[2] + out), camera(eye[0] - out, 0, eye[2] + out)]]);
-
-      // The road, the darkest pieces first.
-      const lane = lanes.map(row => row.map(([x, z]) => camera(x, 0, z)));
-      pieces.forEach((list, level) => {
-        if (list.length) fill(asphalt[level], list.map(([i, k]) => [lane[i][k], lane[next(i)][k], lane[next(i)][k + 1], lane[i][k + 1]]), true);
-      });
-      // A line at each side, where the road has a side, and a broken one down the middle where it has both.
-      const flat = (side, inward) => line.map((_, i) => { const [x, z] = edge(i, side, halfAt(i, side) - inward); return camera(x, 0, z); });
-      const strip = (a, b, keep) => {
-        const shapes = [];
-        for (let i = 0; i < last; i++) if (keep(i)) shapes.push([a[i], a[next(i)], b[next(i)], b[i]]);
-        return shapes;
-      };
-      const walled = which => i => kerbs[which][i] && kerbs[which][next(i)];
-      ctx.globalAlpha = .6;
-      fill('#d9dade', strip(flat(-1, .13), flat(-1, .07), walled(0)));
-      fill('#d9dade', strip(flat(1, .13), flat(1, .07), walled(1)));
-      const middle = (shift) => line.map((_, i) => {
-        const centre = (halfAt(i, 1) - halfAt(i, -1)) / 2 + shift;
-        return camera(line[i][0] + sides[i][0] * centre, 0, line[i][1] + sides[i][1] * centre);
-      });
-      const dash = Math.max(1, Math.round(.9 / step));
-      fill('#cfc9a6', strip(middle(-.03), middle(.03), i => walled(0)(i) && walled(1)(i) && Math.floor(i / dash) % 3 === 0));
-      ctx.globalAlpha = 1;
-      // What stands on the ground is drawn later, the furthest first, so that the nearer hides it.
-      const depth = thing => thing.wall
-        ? (camera(thing.a[0], 0, thing.a[1])[2] + camera(thing.b[0], 0, thing.b[1])[2]) / 2 : camera(thing.lamp.x, 0, thing.lamp.z)[2];
-      const order = standing.map(thing => ({ thing, far: depth(thing) })).filter(({ far }) => far > -2).sort((a, b) => b.far - a.far);
-      ctx.restore();
-      seen = { order, pen, near, eye };
-      return true;
-    },
-    // After the light of the car's lamps is on the road: the walls and the lamps, which that light is not painted on.
-    paintRoom(ctx) {
-      if (!seen) return;
-      ctx.save();
-      ctx.globalCompositeOperation = 'source-over';
-      ctx.globalAlpha = 1;
-      ctx.lineJoin = 'round';
-      ctx.lineWidth = 1;
-      for (const { thing } of seen.order) stand(ctx, seen.pen, thing, seen.near, true);
-      ctx.restore();
-    },
-    // Once the cars are in the picture: whatever stands between the eye and a car is drawn again, over it.
-    paintFront(ctx, cars) {
-      if (!seen) return;
-      const { order, pen, near, eye } = seen;
-      // Whether a piece of wall hides some of the car: the way from the eye to the car goes through it.
-      const hides = (thing, car) => {
-        const dx = car.x - eye[0], dz = car.z - eye[2], long = Math.hypot(dx, dz);
-        if (long < .01) return false;
-        const sx = thing.b[0] - thing.a[0], sz = thing.b[1] - thing.a[1], length = Math.hypot(sx, sz);
-        const eyeSide = sx * (eye[2] - thing.a[1]) - sz * (eye[0] - thing.a[0]), carSide = sx * (car.z - thing.a[1]) - sz * (car.x - thing.a[0]);
-        if (eyeSide * carSide >= 0 || length < 1e-6) return false;
-        // Where the way from the eye to the car goes through the line of the piece: on the piece itself, or within
-        // a third of a car past either end, for the car is wider than the one point it is taken for. A piece that
-        // runs along beside that way, as the wall a car slides along does, is gone through far from itself, if at
-        // all, and hides nothing.
-        const share = eyeSide / (eyeSide - carSide), x = eye[0] + dx * share, z = eye[2] + dz * share;
-        const along = ((x - thing.a[0]) * sx + (z - thing.a[1]) * sz) / length;
-        return along > -.33 && along < length + .33;
-      };
-      ctx.save();
-      ctx.globalCompositeOperation = 'source-over';
-      ctx.globalAlpha = 1;
-      ctx.lineJoin = 'round';
-      ctx.lineWidth = 1;
-      const far = (x, z) => Math.hypot(x - eye[0], z - eye[2]);
-      for (const { thing } of order) {
-        const [x, z] = thing.wall ? [(thing.a[0] + thing.b[0]) / 2, (thing.a[1] + thing.b[1]) / 2] : [thing.lamp.x, thing.lamp.z];
-        const stands = car => thing.wall ? hides(thing, car) : far(x, z) < far(car.x, car.z) - .3;
-        // What hides one car is not drawn over another that stands before it: a wall between the eye and a car far
-        // off, as one parked beyond the road, lies behind the car that slides along this side of it.
-        const behind = car => {
-          const dx = car.x - eye[0], dz = car.z - eye[2], long = Math.hypot(dx, dz);
-          if (long < .01 || far(x, z) <= long) return false;
-          const deep = ((x - eye[0]) * dx + (z - eye[2]) * dz) / long;
-          return deep > 0 && Math.abs(((z - eye[2]) * dx - (x - eye[0]) * dz) / long) * long / deep < 1.1;
-        };
-        if (cars.some(stands) && !cars.some(car => !stands(car) && behind(car))) stand(ctx, pen, thing, near, false);
-      }
-      ctx.restore();
-    },
-    dispose() {},
+    // The lamps of the cars are part of the light here.
+    ownBeams: true,
+    // Under a lamp the car is lit warm, before a stand white, and between them it falls into the dark.
+    lightAt: (x, z) => lightOn(x, .2, z).map((value, k) => Math.min(1.2, [.5, .52, .6][k] + value * [.72, .7, .66][k])),
+    paintGround: (ctx, camera, focal, near, eye, moment) => scene.paint(ctx, camera, focal, eye, moment, flashesAt(moment ?? {})),
+    paintRoom() {},
+    paintFront: scene.paintFront,
+    dispose: scene.dispose,
   };
 }
 
-// A rally stage by day, laid along the line that was driven: a road of gravel and earth through grass, with the ruts
-// of the wheels where the car really ran, a wood far off all around and an open sky. Its ground is no shapes of one
-// colour each: every point of the picture is worked out for itself, from a map of the road and from grain that
-// repeats, so that the earth looks like earth however near the eye comes.
-function createReplayDirt(course) {
-  const road = typeof document === 'undefined' ? null : replayRoadLine(course);
-  if (!road) return null;
-  const { line, driven } = road, { sides, halves } = replayRoadShape(road);
-  const canvas = document.createElement('canvas');
-  const gl = canvas.getContext('webgl', { alpha: false, antialias: false, depth: false });
-  if (!gl || gl.isContextLost()) return null;
-  const program = gl.createProgram();
-  const shaders = [
-    [gl.VERTEX_SHADER, `
-      attribute vec3 camera;
-      attribute vec3 place;
-      attribute vec2 uv;
-      uniform vec4 projection;
-      varying vec3 at;
-      varying vec2 st;
-      void main() {
-        gl_Position = vec4(camera.xy * projection.xy, projection.z * camera.z + projection.w, camera.z);
-        at = place;
-        st = uv;
-      }
-    `],
-    [gl.FRAGMENT_SHADER, `
-      #ifdef GL_FRAGMENT_PRECISION_HIGH
-      precision highp float;
-      #else
-      precision mediump float;
-      #endif
-      uniform sampler2D map, grain, wood;
-      uniform vec4 bounds;
-      uniform vec3 eye;
-      uniform vec2 what;
-      varying vec3 at;
-      varying vec2 st;
-      const vec3 haze = vec3(.70, .78, .86);
-      // Darks are let fall deeper and lights stand out, as in sunlight.
-      vec3 deepen(vec3 color) { return mix(color, color * color * (3. - 2. * color), .7); }
-      void main() {
-        if (what.x < .5) {
-          // The sky: pale at the horizon and deep overhead, with clouds drifting flat above.
-          vec3 way = normalize(at - eye);
-          float up = max(way.y, 0.);
-          vec3 color = mix(haze, vec3(.10, .29, .68), pow(up, .55));
-          vec2 over = way.xz / (up + .1) * .11;
-          float cloud = texture2D(grain, over).b * .62 + texture2D(grain, over * 3.1 + .4).g * .38;
-          // Each cloud is white above and grey beneath, where it is thick.
-          float thick = smoothstep(.5, .72, cloud);
-          color = mix(color, mix(vec3(1., .99, .96), vec3(.62, .66, .73), smoothstep(.66, .9, cloud)), thick * .9 * smoothstep(.02, .2, up));
-          gl_FragColor = vec4(color, 1.);
-        } else if (what.x < 1.5) {
-          vec2 p = at.xz;
-          float far = length(at - eye);
-          vec4 m = texture2D(map, (p - bounds.xy) * bounds.zw);
-          vec4 fine = texture2D(grain, p * .83), mid = texture2D(grain, p * .137 + .31), wide = texture2D(grain, p * .029 + .7);
-          // Near the eye the grains themselves show. Far off they are too small to.
-          float close = 1. - smoothstep(4., 16., far);
-          // The road has a rough edge: the grass has grown in here and the gravel been thrown far out there, in
-          // bays and tongues of every size.
-          vec4 part = texture2D(grain, p * .41 + .13);
-          float ragged = (mid.g - .5) * .62 + (part.b - .5) * .5 + (part.g - .5) * .3 + (fine.r - .5) * .26 * close;
-          float onRoad = smoothstep(.42, .58, m.r + ragged);
-          vec3 earth = mix(vec3(.30, .21, .13), vec3(.70, .55, .36), mid.b * .55 + wide.g * .45);
-          earth *= .88 + .24 * mix(.5, fine.r, close);
-          // Where the wheels run the earth is packed dark and smooth, and loose stones lie everywhere else.
-          float rut = min(1., m.g * 1.25) * (.75 + .25 * mid.g);
-          earth = mix(earth, vec3(.20, .14, .09) * (.9 + .2 * fine.g), rut * .78);
-          earth += vec3(.3, .28, .25) * smoothstep(.55, .9, fine.a) * (1. - rut) * close;
-          vec3 grass = mix(vec3(.07, .16, .04), vec3(.36, .44, .13), mid.g * .6 + wide.b * .4);
-          grass = mix(grass, vec3(.5, .42, .22), smoothstep(.56, .8, wide.g) * .7);
-          grass *= .6 + .8 * mix(.5, fine.g, close);
-          // Right at the edge of the road the ground is bare and dark, in the shadow of the grass.
-          float verge = onRoad * (1. - onRoad) * 4.;
-          vec3 color = deepen(mix(grass, earth, onRoad) * (1. - .4 * verge));
-          gl_FragColor = vec4(mix(color, haze, 1. - exp(-far * .0055)), 1.);
-        } else {
-          // The wood, paler the further off it stands.
-          vec4 tree = texture2D(wood, st);
-          gl_FragColor = vec4(mix(deepen(tree.rgb), haze, what.y), tree.a);
-        }
-      }
-    `],
-  ].map(([type, code]) => {
-    const shader = gl.createShader(type);
-    gl.shaderSource(shader, code);
-    gl.compileShader(shader);
-    gl.attachShader(program, shader);
-    return shader;
-  });
-  gl.linkProgram(program);
-  for (const shader of shaders) gl.deleteShader(shader);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    gl.deleteProgram(program);
-    return null;
-  }
-  gl.useProgram(program);
+// A rally stage late in the day, laid along the line that was driven: gravel and earth through a wood in autumn, with
+// the ruts where the car really ran and the banks it threw up outside its bends. The sun stands low, so that the
+// trees lay long shadows over the road and the dust is lit through.
 
-  // The map of the road, seen from above: how much each place is road, and how much the wheels have run on it.
-  const xs = line.map(point => point[0]), zs = line.map(point => point[1]), margin = 5;
-  const left = Math.min(...xs) - margin, front = Math.min(...zs) - margin;
-  const wide = Math.max(...xs) + margin - left, deep = Math.max(...zs) + margin - front;
-  const density = Math.min(40, 1024 / Math.max(wide, deep));
-  const sheet = Object.assign(document.createElement('canvas'), { width: Math.ceil(wide * density), height: Math.ceil(deep * density) });
-  const pen = sheet.getContext('2d');
-  const spot = (x, z) => [(x - left) * density, (z - front) * density];
-  pen.fillStyle = '#000';
-  pen.fillRect(0, 0, sheet.width, sheet.height);
-  pen.globalCompositeOperation = 'lighten';
-  line.forEach(([x, z], i) => {
-    const half = (halves[0][i] + halves[1][i]) / 2 - .15, shift = (halves[1][i] - halves[0][i]) / 2;
-    const [cx, cy] = spot(x + sides[i][0] * shift, z + sides[i][1] * shift), reach = (half + .9) * density;
-    const fade = pen.createRadialGradient(cx, cy, 0, cx, cy, reach);
-    fade.addColorStop(0, '#f00');
-    fade.addColorStop(Math.max(0, (half - .6) / (half + .9)), '#f00');
-    fade.addColorStop(1, '#000');
-    pen.fillStyle = fade;
-    pen.fillRect(cx - reach, cy - reach, reach * 2, reach * 2);
-  });
-  // The ruts: a pair along the middle of the road, as any car leaves, and a pair wherever this car ran, each pass
-  // packing the earth a little more.
-  pen.globalCompositeOperation = 'lighter';
-  pen.lineCap = pen.lineJoin = 'round';
-  const tracks = (points, strength, across) => {
-    for (const side of [-1, 1]) {
-      pen.strokeStyle = `rgb(0,${Math.round(255 * strength)},0)`;
-      pen.lineWidth = across * density;
+// Toward the sun, and how far a shadow falls for each length that throws it.
+const replayDirtSun = [-.62, .36, -.70], replayDirtShade = Math.hypot(replayDirtSun[0], replayDirtSun[2]) / replayDirtSun[1];
+
+const replayDirtLook = `
+  const vec3 sun = vec3(-.619, .359, -.699);
+  // The air between is gold toward the sun and blue away from it.
+  vec3 veil(vec3 way) {
+    float toward = max(dot(normalize(vec3(way.x, 0., way.z) + 1e-4), normalize(vec3(sun.x, 0., sun.z))), 0.);
+    return mix(vec3(.36, .44, .56), vec3(1.05, .72, .42), toward * toward * .85);
+  }
+  vec3 sky(vec3 way) {
+    float up = max(way.y, 0.), toward = max(dot(way, sun), 0.);
+    vec3 color = mix(veil(way) * 1.05, vec3(.075, .19, .47), smoothstep(0., .62, pow(up, .75)));
+    vec2 over = way.xz / (up + .12) * .085;
+    vec4 broad = texture2D(grain, over), small = texture2D(grain, over * 3.3 + .4);
+    float cloud = broad.b * .62 + small.g * .3 + small.r * .08;
+    // Each cloud is bright at the rim turned to the sun, and grey-blue where it is thick.
+    float toSun = texture2D(grain, over + sun.xz * .012).b * .62 + small.g * .3 + small.r * .08;
+    float thick = smoothstep(.49, .7, cloud), rim = clamp((cloud - toSun) * 9. + .5, 0., 1.);
+    vec3 body = mix(vec3(.40, .42, .52), vec3(1.35, 1.02, .74), rim * (.55 + .45 * toward));
+    color = mix(color, body, thick * .88 * smoothstep(.015, .16, up));
+    color += vec3(1.3, .72, .30) * pow(toward, 9.) * .42 + vec3(1.5, 1.1, .7) * pow(toward, 90.) * .7;
+    color += vec3(7., 5.6, 3.8) * smoothstep(.9988, .9994, toward) * (1. - thick * .7);
+    return color;
+  }
+  vec3 hazed(vec3 light, vec3 way, float far) { return mix(light, veil(way), 1. - exp(-far * .0062)); }
+  //GROUND
+  vec4 ground(vec3 at) {
+    vec2 p = at.xz;
+    vec3 way = at - eye;
+    float far = length(way);
+    way /= far;
+    vec4 m = texture2D(map, (p - bounds.xy) * bounds.zw);
+    vec4 fine = texture2D(grain, p * 1.13), tiny = texture2D(grain, p * 3.7 + .2), mid = texture2D(grain, p * .163 + .31);
+    vec4 wide = texture2D(grain, p * .031 + .7), part = texture2D(grain, p * .43 + .13);
+    // Near the eye the grains themselves show. Far off they are too small to.
+    float close = 1. - smoothstep(3., 14., far), closer = 1. - smoothstep(1., 5., far);
+    float inside = (m.r - .5) * 1.4;
+    // The road has a rough edge: the grass has grown in here and the gravel been thrown far out there.
+    float ragged = (mid.g - .5) * .34 + (part.b - .5) * .28 + (part.g - .5) * .22 + (fine.r - .5) * .2 * close;
+    float onRoad = smoothstep(-.10, .06, inside + ragged);
+    // Loose gravel lies pale at the sides and in the middle. Where the wheels ran the earth is packed dark.
+    vec3 loose = mix(vec3(.23, .155, .100), vec3(.44, .335, .235), mid.b * .5 + wide.g * .35 + part.g * .15);
+    float rut = min(1., m.g * 1.5) * (.7 + .4 * mid.g);
+    vec3 packed_ = mix(vec3(.105, .068, .043), vec3(.18, .122, .080), part.g);
+    vec3 earth = mix(loose, packed_, min(1., rut));
+    // The ground is lit as if it were as rough as it looks: a step toward the sun tells which way it leans.
+    vec2 toward = -sun.xz * .016;
+    float lean = (fine.r - texture2D(grain, p * 1.13 + toward * 1.13).r) * close * .5 + (tiny.r - texture2D(grain, (p + toward * .3) * 3.7 + .2).r) * closer * .5;
+    lean += (texture2D(map, (p - bounds.xy + toward * 2.4) * bounds.zw).g - m.g) * 1.5;
+    float stones = smoothstep(.5, .85, fine.a) * (1. - rut * .8) * close + smoothstep(.55, .9, tiny.a) * closer * .6;
+    earth = mix(earth, vec3(.60, .52, .43) * (.75 + .5 * tiny.g), stones * .55);
+    vec3 grass = mix(vec3(.050, .072, .022), vec3(.155, .150, .058), mid.g * .55 + wide.b * .5);
+    grass = mix(grass, vec3(.27, .195, .095), smoothstep(.5, .78, wide.g * .6 + part.b * .4) * .8);
+    grass *= .55 + .9 * mix(.5, fine.g * .6 + tiny.r * .4, close);
+    // Leaves have fallen on the grass, and blown to the edge of the road.
+    float leaf = smoothstep(.45, .8, tiny.a) * closer + smoothstep(.45, .8, fine.a) * close * .7;
+    grass = mix(grass, mix(vec3(.62, .22, .04), vec3(.72, .46, .07), part.r), leaf * .75);
+    float verge = onRoad * (1. - onRoad) * 4.;
+    vec3 color = mix(grass, earth, onRoad) * (1. - .42 * verge);
+    float lit = m.b < .002 ? 1. : 1. - m.b;
+    // Water stands in the deepest ruts and shows the sky.
+    vec3 light = color * (vec3(.30, .37, .52) + vec3(2.05, 1.42, .80) * lit * clamp(.62 + lean * 2.4, .1, 1.5));
+    float puddle = smoothstep(.63, .70, wide.b * .45 + mid.b * .55 + rut * .05) * smoothstep(.1, .34, inside);
+    float grazing = pow(1. + way.y, 4.);
+    vec3 sheen = sky(normalize(vec3(way.x, max(-way.y, .02) + (part.g - .5) * .05, way.z)));
+    light = mix(light, mix(vec3(.060, .043, .028), min(sheen, vec3(1.25, 1.05, .85)), .10 + .62 * grazing), puddle * .9);
+    // Dry grass shines where one looks toward the sun through it.
+    light += (1. - onRoad) * vec3(.5, .34, .1) * pow(max(dot(way, sun * vec3(1., -.2, 1.)), 0.), 6.) * lit * .5;
+    return vec4(film(hazed(light, way, far)), 1.);
+  }
+`;
+
+// The pictures that what stands about the stage is dressed in, on one sheet of 1024.
+function paintReplayDirtSheet() {
+  const size = 1024, canvas = Object.assign(document.createElement('canvas'), { width: size, height: size }), pen = canvas.getContext('2d');
+  const random = garageRandom(29), parts = {};
+  const part = (name, x, y, w, h, draw) => {
+    pen.save();
+    pen.beginPath();
+    pen.rect(x, y, w, h);
+    pen.clip();
+    pen.translate(x, y);
+    draw(w, h);
+    pen.restore();
+    parts[name] = [(x + 2) / size, (y + 2) / size, (x + w - 2) / size, (y + h - 2) / size];
+  };
+  // Leaves in clumps, lit from the upper left and dark within.
+  const clump = (x, y, r, hue, spread, amount) => {
+    for (let i = 0; i < amount; i++) {
+      const turn = random() * Math.PI * 2, out = Math.sqrt(random()) * r, dx = Math.cos(turn) * out, dy = Math.sin(turn) * out;
+      const bright = 20 + 26 * (.5 - (dx + dy * 1.5) / r / 3.4) + random() * 14;
+      pen.fillStyle = `hsl(${hue + (random() - .5) * spread},${44 + random() * 20}%,${bright * .86}%)`;
       pen.beginPath();
-      let before = null;
-      points.forEach(([x, z], i) => {
-        const [ax, az] = points[Math.max(0, i - 1)], [bx, bz] = points[Math.min(points.length - 1, i + 1)], long = Math.hypot(bx - ax, bz - az) || 1;
-        const here = spot(x - (bz - az) / long * side * .18, z + (bx - ax) / long * side * .18);
-        if (before && Math.hypot(x - before[0], z - before[1]) < 1.2) pen.lineTo(...here); else pen.moveTo(...here);
-        before = [x, z];
-      });
+      pen.ellipse(x + dx, y + dy, 2.6 + random() * 3.4, 1.8 + random() * 2.2, random() * 3, 0, Math.PI * 2);
+      pen.fill();
+    }
+  };
+  // Birches and maples in the colors of autumn.
+  [[42, 18], [24, 18], [70, 30]].forEach(([hue, spread], n) => part(`tree${n}`, n * 192, 0, 192, 320, (w, h) => {
+    const trunk = n === 0 ? '#c9c2b2' : '#4a3626';
+    pen.strokeStyle = trunk;
+    pen.lineCap = 'round';
+    pen.lineWidth = 9;
+    pen.beginPath();
+    pen.moveTo(w / 2, h);
+    pen.quadraticCurveTo(w / 2 + 6, h * .6, w / 2 - 2, h * .2);
+    pen.stroke();
+    for (let i = 0; i < 9; i++) {
+      const y = h * (.3 + i * .045), way = i % 2 ? 1 : -1;
+      pen.lineWidth = 4 - i * .25;
+      pen.beginPath();
+      pen.moveTo(w / 2, y + 26);
+      pen.lineTo(w / 2 + way * (26 + random() * 34), y - 8 - random() * 16);
       pen.stroke();
     }
-  };
-  tracks(road.closed ? [...line, line[0]] : line, .34, .16);
-  tracks(driven, .16, .11);
-
-  // Grain that repeats without a seam: fine, middling and broad, and stones strewn thinly.
-  const size = 256, grains = new Uint8Array(size * size * 4), random = garageRandom(97);
-  const rough = cells => {
-    const values = Array.from({ length: cells * cells }, () => random());
-    return (x, y) => {
-      const u = x / size * cells, v = y / size * cells, i = Math.floor(u), j = Math.floor(v);
-      const fx = (u - i) ** 2 * (3 - 2 * (u - i)), fy = (v - j) ** 2 * (3 - 2 * (v - j));
-      const value = (a, b) => values[(b % cells) * cells + a % cells];
-      return (value(i, j) * (1 - fx) + value(i + 1, j) * fx) * (1 - fy) + (value(i, j + 1) * (1 - fx) + value(i + 1, j + 1) * fx) * fy;
-    };
-  };
-  const layers = [[rough(128), rough(64)], [rough(32), rough(16)], [rough(8), rough(4)]];
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const i = (y * size + x) * 4;
-      layers.forEach(([small, large], channel) => { grains[i + channel] = Math.round(255 * (small(x, y) * .45 + large(x, y) * .55)); });
-      grains[i + 3] = random() > .93 ? Math.round(120 + random() * 135) : 0;
+    if (n === 0) for (let i = 0; i < 22; i++) { pen.fillStyle = '#2c2620'; pen.fillRect(w / 2 - 4 + random() * 5, h * (.55 + random() * .44), 3 + random() * 4, 2); }
+    for (let i = 0; i < 26; i++) {
+      const up = random(), half = w * .40 * Math.sin(Math.PI * (.16 + up * .8));
+      clump(w / 2 + (random() - .5) * 2 * half * .8, 26 + (1 - up) * h * .56, 17 + random() * 15, hue, spread, 78);
     }
-  }
-
-  // The wood as it shows over the fields: firs side by side, with the brush under them.
-  const firs = Object.assign(document.createElement('canvas'), { width: 1024, height: 128 }), brush = firs.getContext('2d');
-  for (let layer = 0; layer < 2; layer++) {
-    for (let n = 0; n < 70; n++) {
-      const x = random() * 1024, tall = (layer ? 50 : 70) + random() * (layer ? 50 : 58), half = tall * (.17 + random() * .07), green = random();
-      brush.fillStyle = `rgb(${Math.round((layer ? 20 : 44) + green * 22)},${Math.round((layer ? 44 : 74) + green * 30)},${Math.round((layer ? 24 : 44) + green * 14)})`;
-      // Drawn again a sheet to either side, so that the wood goes round without a seam.
-      for (const shift of [-1024, 0, 1024]) {
-        for (const [from, to, share] of [[.05, .55, 1], [.3, .78, .74], [.55, 1, .46]]) {
-          brush.beginPath();
-          brush.moveTo(x + shift - half * share, 128 - tall * from);
-          brush.lineTo(x + shift + half * share, 128 - tall * from);
-          brush.lineTo(x + shift, 128 - tall * to);
-          brush.fill();
-        }
+  }));
+  // Firs, dark among them.
+  [0, 1].forEach(n => part(`fir${n}`, 576 + n * 160, 0, 160, 320, (w, h) => {
+    pen.fillStyle = '#33261b';
+    pen.fillRect(w / 2 - 4, h * .8, 8, h * .2);
+    for (let row = 0; row < 26; row++) {
+      const y = 8 + row / 26 * h * .87, half = 5 + row / 26 * w * .43 * (.86 + .14 * Math.sin(row * 2.4));
+      for (let i = 0; i < 12 + row * 2.4; i++) {
+        const dx = (random() * 2 - 1) * half, bright = 12 + 13 * (.5 - dx / half / 2) + random() * 9;
+        pen.strokeStyle = `hsl(${104 + random() * 34 + n * 10},${26 + random() * 16}%,${bright}%)`;
+        pen.lineWidth = 2.4;
+        pen.beginPath();
+        pen.moveTo(w / 2 + dx * .5, y);
+        pen.lineTo(w / 2 + dx, y + 9 + Math.abs(dx) * .22 + random() * 5);
+        pen.stroke();
       }
     }
-    brush.fillStyle = layer ? '#14301a' : '#2c4a2c';
-    brush.fillRect(0, 128 - (layer ? 16 : 26), 1024, 26);
-  }
-
-  const textures = [[sheet, false, 'map'], [null, true, 'grain'], [firs, true, 'wood']].map(([image, repeats, name], unit) => {
-    const texture = gl.createTexture();
-    gl.activeTexture(gl.TEXTURE0 + unit);
-    gl.bindTexture(gl.TEXTURE_2D, texture);
-    if (image) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
-    else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, size, size, 0, gl.RGBA, gl.UNSIGNED_BYTE, grains);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, repeats ? gl.REPEAT : gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, repeats && !image ? gl.REPEAT : gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    // Grain seen from far off would glitter. It is taken smaller there.
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, repeats ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
-    if (repeats) gl.generateMipmap(gl.TEXTURE_2D);
-    gl.uniform1i(gl.getUniformLocation(program, name), unit);
-    return texture;
+  }));
+  part('grass', 896, 0, 128, 64, (w, h) => {
+    for (let i = 0; i < 120; i++) {
+      const x = 14 + random() * (w - 28), tall = h * (.45 + random() * .52), bend = (random() - .5) * 26;
+      pen.strokeStyle = `hsl(${40 + random() * 38},${28 + random() * 18}%,${18 + random() * 26}%)`;
+      pen.lineWidth = 2.2;
+      pen.beginPath();
+      pen.moveTo(x, h);
+      pen.quadraticCurveTo(x, h - tall * .6, x + bend, h - tall);
+      pen.stroke();
+    }
   });
-  sheet.width = sheet.height = firs.width = firs.height = 0;
+  part('bush', 896, 64, 128, 96, (w, h) => { for (let i = 0; i < 12; i++) clump(20 + random() * (w - 40), h * .42 + random() * h * .42, 15, [24, 48, 84][i % 3], 22, 70); });
+  part('rock', 896, 160, 96, 64, (w, h) => {
+    pen.fillStyle = '#6e6458';
+    pen.beginPath();
+    pen.moveTo(6, h); pen.lineTo(14, h * .45); pen.lineTo(36, h * .12); pen.lineTo(64, h * .2); pen.lineTo(86, h * .55); pen.lineTo(91, h);
+    pen.fill();
+    pen.fillStyle = '#a89a86';
+    pen.beginPath();
+    pen.moveTo(14, h * .45); pen.lineTo(36, h * .12); pen.lineTo(46, h * .5); pen.lineTo(22, h * .8);
+    pen.fill();
+    pen.fillStyle = '#4a4239';
+    pen.beginPath();
+    pen.moveTo(64, h * .2); pen.lineTo(86, h * .55); pen.lineTo(91, h); pen.lineTo(56, h);
+    pen.fill();
+  });
+  part('plain', 992, 160, 32, 32, (w, h) => { pen.fillStyle = '#fff'; pen.fillRect(0, 0, w, h); });
+  part('tape', 896, 224, 128, 16, (w, h) => { for (let i = 0; i < 8; i++) { pen.fillStyle = i % 2 ? '#f4f0e6' : '#d8261c'; pen.fillRect(i * 16, 0, 17, h); } });
+  part('bale', 896, 240, 128, 64, (w, h) => {
+    pen.fillStyle = '#b58c42';
+    pen.fillRect(0, 0, w, h);
+    for (let i = 0; i < 520; i++) {
+      pen.strokeStyle = `hsl(${38 + random() * 12},${46 + random() * 20}%,${36 + random() * 34}%)`;
+      pen.beginPath();
+      const x = random() * w, y = random() * h;
+      pen.moveTo(x, y);
+      pen.lineTo(x + (random() - .5) * 22, y + (random() - .5) * 8);
+      pen.stroke();
+    }
+    pen.fillStyle = '#6b4a1c';
+    pen.fillRect(30, 0, 3, h);
+    pen.fillRect(94, 0, 3, h);
+  });
+  const word = (text, w, h, height, fill) => {
+    pen.font = `italic 900 ${height}px "Arial Black", "Helvetica Neue", Arial, sans-serif`;
+    pen.textAlign = 'center';
+    pen.textBaseline = 'middle';
+    pen.fillStyle = fill;
+    pen.fillText(text, w / 2, h / 2 + 3, w - 60);
+  };
+  part('arch', 0, 320, 512, 96, (w, h) => {
+    pen.fillStyle = '#d9401f';
+    pen.fillRect(0, 0, w, h);
+    pen.fillStyle = '#f6efe0';
+    pen.fillRect(0, h - 12, w, 12);
+    word('DRIFT ECHO RALLY', w, h - 10, 58, '#fff6e2');
+  });
+  [['GRAVEL HEARTS', '#123c5a', '#f2f4f0'], ['ECHO TIRE', '#f0c01a', '#1a150a'], ['FULL SEND STAGE', '#f2eee2', '#a82a18']].forEach(([text, back, ink], i) => part(`banner${i}`, 0, 416 + i * 64, 512, 64, (w, h) => {
+    pen.fillStyle = back;
+    pen.fillRect(0, 0, w, h);
+    word(text, w, h, 46, ink);
+  }));
+  part('arrow', 512, 320, 96, 96, (w, h) => {
+    pen.fillStyle = '#f2c316';
+    pen.fillRect(0, 0, w, h);
+    pen.strokeStyle = '#14120e';
+    pen.lineWidth = 17;
+    for (const x of [16, 50]) { pen.beginPath(); pen.moveTo(x, 12); pen.lineTo(x + 30, h / 2); pen.lineTo(x, h - 12); pen.stroke(); }
+  });
+  // The people at the side of the stage.
+  for (let n = 0; n < 4; n++) part(`person${n}`, 512 + n * 64, 416, 64, 160, (w, h) => {
+    const coat = ['#b8322a', '#28507c', '#d9942a', '#3c6b46'][n], x = w / 2;
+    pen.fillStyle = ['#2a2c38', '#4a3c2e', '#24303c', '#3a3330'][n];
+    pen.fillRect(x - 11, h * .52, 9, h * .48);
+    pen.fillRect(x + 2, h * .52, 9, h * .48);
+    pen.fillStyle = coat;
+    pen.beginPath();
+    pen.moveTo(x - 15, h * .22); pen.lineTo(x + 15, h * .22); pen.lineTo(x + 14, h * .58); pen.lineTo(x - 14, h * .58);
+    pen.fill();
+    pen.strokeStyle = coat;
+    pen.lineWidth = 8;
+    pen.lineCap = 'round';
+    for (const side of [-1, 1]) {
+      const raised = (n + (side > 0 ? 1 : 0)) % 3 === 0;
+      pen.beginPath();
+      pen.moveTo(x + side * 14, h * .26);
+      pen.lineTo(x + side * 22, h * (raised ? .14 : .4));
+      pen.lineTo(x + side * (raised ? 19 : 14), h * (raised ? .03 : .48));
+      pen.stroke();
+    }
+    pen.fillStyle = '#d8a47e';
+    pen.beginPath();
+    pen.arc(x, h * .13, 11, 0, Math.PI * 2);
+    pen.fill();
+    pen.fillStyle = ['#e8e0cc', '#1c1a18', '#b8322a', '#d9942a'][n];
+    pen.beginPath();
+    pen.arc(x, h * .115, 11.6, Math.PI, 0);
+    pen.fill();
+  });
+  // The wood where it is too far off to tell its trees apart. It goes round without a seam.
+  part('wood', 0, 640, 1024, 160, (w, h) => {
+    for (let layer = 0; layer < 3; layer++) for (let n = 0; n < 150; n++) {
+      const x = random() * w, tall = h * ([.78, .6, .42][layer] + random() * .2), fir = random() < .5, dim = [.62, .8, 1][layer];
+      const color = fir ? `hsl(${110 + random() * 30},26%,${(12 + random() * 10) * dim + 5}%)` : `hsl(${22 + random() * 38},${48 + random() * 20}%,${(24 + random() * 18) * dim}%)`;
+      pen.fillStyle = color;
+      for (const shift of [-w, 0, w]) {
+        pen.beginPath();
+        if (fir) { pen.moveTo(x + shift, h - tall); pen.lineTo(x + shift + tall * .2, h); pen.lineTo(x + shift - tall * .2, h); }
+        else pen.ellipse(x + shift, h - tall * .58, tall * .24, tall * .42, 0, 0, Math.PI * 2);
+        pen.fill();
+      }
+    }
+    pen.fillStyle = '#2c2412';
+    pen.fillRect(0, h - 18, w, 18);
+  });
+  parts.wood[0] = 0;
+  parts.wood[2] = 1;
+  return { canvas, parts };
+}
 
-  const turns = 32, vertices = new Float32Array((turns + 1) * 2 * 8), buffer = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-  gl.bufferData(gl.ARRAY_BUFFER, vertices.byteLength, gl.DYNAMIC_DRAW);
-  for (const [attribute, count, offset] of [['camera', 3, 0], ['place', 3, 12], ['uv', 2, 24]]) {
-    const location = gl.getAttribLocation(program, attribute);
-    gl.vertexAttribPointer(location, count, gl.FLOAT, false, 32, offset);
-    gl.enableVertexAttribArray(location);
+// Earth and turf for what rises from the ground. It repeats without a seam.
+function paintReplayEarth(low, high, seed) {
+  const grain = replayGrain(256, seed), { pixels } = grain;
+  for (let i = 0; i < pixels.length; i += 4) {
+    const level = (pixels[i] * .45 + pixels[i + 1] * .35 + pixels[i + 2] * .2) / 255;
+    for (let k = 0; k < 3; k++) pixels[i + k] = low[k] + (high[k] - low[k]) * Math.max(0, Math.min(1, (level - .25) * 2));
+    pixels[i + 3] = 255;
   }
-  const uniform = name => gl.getUniformLocation(program, name);
-  const projection = uniform('projection'), eyeAt = uniform('eye'), what = uniform('what');
-  gl.uniform4f(uniform('bounds'), left, front, 1 / wide, 1 / deep);
-  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-  const midX = left + wide / 2, midZ = front + deep / 2, around = Math.max(wide, deep) / 2;
+  return grain;
+}
 
+function createReplayDirt(course) {
+  const road = typeof document === 'undefined' ? null : replayRoadLine(course, .125);
+  if (!road) return null;
+  const { line, closed, step } = road, count = line.length, shape = replayRoadShape(road), { sides, edge, halves } = shape;
+  const last = closed ? count : count - 1, next = i => (i + 1) % count, random = garageRandom(67);
+  const halfAt = (i, side) => halves[side < 0 ? 0 : 1][i], bends = replayRoadBends(road), show = replayShowPlaces(course, road);
+  const [sunX, sunY, sunZ] = replayDirtSun, room = replayRoomAround(course);
+  const midX = (room.left + room.right) / 2, midZ = (room.far + room.close) / 2, span = Math.max(room.right - room.left, room.close - room.far) / 2;
+  const clear = replayRoadMap(road, shape, () => {}, 3), free = replayRoomFor(course, clear);
+  const { canvas: sheet, parts } = paintReplayDirtSheet(), mesh = createReplayMesh(), blockers = [], shadows = [];
+
+  // What the sun does to a side that faces some way. The rest is the light of the sky.
+  const sunOn = (tint = [1, 1, 1], more = 1) => (x, y, z, nx = 0, ny = 1, nz = 0) => {
+    const facing = Math.max(0, nx * sunX + ny * sunY + nz * sunZ), sky = .75 + .25 * ny;
+    return [(.32 * sky + 1.95 * facing) * tint[0] * more, (.38 * sky + 1.36 * facing) * tint[1] * more, (.50 * sky + .80 * facing) * tint[2] * more];
+  };
+  const even = (level, tint = [1, 1, 1]) => () => [1.18 * level * tint[0], .98 * level * tint[1], .78 * level * tint[2]];
+  // A flat picture that stands on the ground. Two that cross make a tree that is one from every side.
+  const card = (name, x, z, yaw, wide, high, light, low = 0) => {
+    const dx = Math.cos(yaw) * wide / 2, dz = Math.sin(yaw) * wide / 2;
+    mesh.quad('sheet', [[x - dx, low, z - dz], [x + dx, low, z + dz], [x + dx, low + high, z + dz], [x - dx, low + high, z - dz]], parts[name], light);
+  };
+  const strip = (name, a, b, low, high, from, to, light) => {
+    const [u0, v0, u1, v1] = parts[name];
+    mesh.quad('sheet', [[a[0], low, a[1]], [b[0], low, b[1]], [b[0], high, b[1]], [a[0], high, a[1]]], [u0 + (u1 - u0) * from, v0, u0 + (u1 - u0) * to, v1], light);
+  };
+  const stake = (x, z, high, thick = .03, tint = [.42, .30, .19]) => mesh.block('sheet', x, z, .3, thick, thick, 0, high, parts.plain, null, sunOn(tint));
+
+  // Banks outside the bends, where the wheels have thrown the earth up: a ridge along the edge of the road, that
+  // swells with the bend and dies away with it.
+  const rise = [-1, 1].map(side => {
+    const wanted = line.map((_, i) => Math.max(0, Math.min(1, (-bends[i] * side - .10) / .3)));
+    return wanted.map((_, i) => {
+      let sum = 0;
+      for (let k = -8; k <= 8; k++) sum += wanted[closed ? (i + k + count) % count : Math.max(0, Math.min(count - 1, i + k))];
+      return sum / 17 * .17;
+    });
+  });
+  const rim = [[-.02, 0], [.10, .55], [.22, 1], [.36, .72], [.62, 0]];
+  [-1, 1].forEach((side, which) => {
+    for (let i = 0; i < last; i++) {
+      const j = next(i);
+      if (rise[which][i] < .004 && rise[which][j] < .004) continue;
+      if ([i, j].some(k => clear.inside(...edge(k, side, halfAt(k, side) + .62)) > -.55)) continue;
+      const row = k => rim.map(([out, up]) => { const [x, z] = edge(k, side, halfAt(k, side) + (out + .03 * Math.sin(k * .9)) * Math.min(1, rise[which][k] / .07)); return [x, .002 + rise[which][k] * up * (.86 + .14 * Math.sin(k * 1.7) * Math.sin(k * .53)), z]; });
+      const a = row(i), b = row(j);
+      for (let k = 0; k < rim.length - 1; k++) {
+        const slope = (a[k + 1][1] - a[k][1]) / (rim[k + 1][0] - rim[k][0]), long = Math.hypot(slope, 1);
+        const normal = [-slope / long * sides[i][0] * side, 1 / long, -slope / long * sides[i][1] * side], light = sunOn(k > 2 ? [.42, .44, .30] : [.74, .70, .66]);
+        mesh.quad('earth', [a[k], b[k], b[k + 1], a[k + 1]], [i * step * 1.5, k * .3, (i + 1) * step * 1.5, k * .3 + .3], (x, y, z) => light(x, y, z, ...normal));
+      }
+      if (i % 2 === 0) blockers.push({ x: a[2][0], z: a[2][2], reach: .3 });
+    }
+  });
+
+  // People stand where the car slid deepest, behind tape, with banners before them.
+  const crowds = [];
+  for (const i of show) {
+    if (crowds.length === 4) break;
+    const side = bends[i] > 0 ? -1 : 1, away = [sides[i][0] * side, sides[i][1] * side], along = [-away[1], away[0]], [x, z] = edge(i, side, halfAt(i, side) + 1.5);
+    if (crowds.some(crowd => Math.hypot(crowd.x - x, crowd.z - z) < 6)) continue;
+    const spot = (a, b) => [x + along[0] * a + away[0] * b, z + along[1] * a + away[1] * b];
+    if (![-1.6, -.8, 0, .8, 1.6].every(a => free(...spot(a, 0), .4, .5))) continue;
+    crowds.push({ x, z });
+    const yaw = Math.atan2(along[1], along[0]);
+    for (let n = 0; n < 17; n++) {
+      const a = -1.7 + n * .2125 + (random() - .5) * .1, b = (n % 3) * .2 + (random() - .5) * .1, [px, pz] = spot(a, b), high = .37 + random() * .07;
+      card(`person${Math.floor(random() * 4)}`, px, pz, yaw + (random() - .5) * .5, high * .4, high, even(.9 + random() * .35));
+      shadows.push({ x: px, z: pz, high, wide: .11, dark: .55 });
+    }
+    for (let n = 0; n < 2; n++) {
+      const a = spot(-1.75 + n * 1.8, -.36), b = spot(-.05 + n * 1.8, -.36), dark = Math.max(0, -(away[0] * sunX + away[1] * sunZ));
+      strip(`banner${(crowds.length + n) % 3}`, a, b, .03, .24, 0, 1, even(.62 + dark * .75));
+      stake(...a, .27);
+      stake(...b, .27);
+    }
+    for (const a of [-1.2, 0, 1.2]) blockers.push({ x: spot(a, 0)[0], z: spot(a, 0)[1], reach: .8 });
+  }
+  const crowded = (x, z, reach) => crowds.some(crowd => Math.hypot(crowd.x - x, crowd.z - z) < reach);
+
+  // Tape from stake to stake along the straights, bales inside the bends, and arrows before the sharp ones.
+  [-1, 1].forEach(side => {
+    let before = null;
+    for (let i = 0; i < last; i += 8) {
+      const [x, z] = edge(i, side, halfAt(i, side) + .8), bend = bends[i] * side;
+      const stands = bend > -.12 && bend < .2 && clear.inside(x, z) < -.68 && free(x, z, .1, 0) && !crowded(x, z, 2.6) && Math.sin(i * .021 + side) > -.35;
+      if (stands) {
+        stake(x, z, .26);
+        if (before) {
+          const middle = [(x + before[0]) / 2, (z + before[1]) / 2];
+          for (const [a, b, p, q] of [[before, middle, .235, .205], [middle, [x, z], .205, .235]]) {
+            const [u0, v0, u1, v1] = parts.tape;
+            mesh.quad('sheet', [[a[0], p - .022, a[1]], [b[0], q - .022, b[1]], [b[0], q, b[1]], [a[0], p, a[1]]], [u0, v0, u1, v1], even(1));
+          }
+        }
+      }
+      before = stands ? [x, z] : null;
+    }
+    for (let i = 0; i < last; i += 4) {
+      const bend = bends[i] * side, yaw = Math.atan2(sides[i][0], -sides[i][1]);
+      if (bend > .34 && i % 8 === 0) {
+        const [x, z] = edge(i, side, halfAt(i, side) + .42);
+        if (clear.inside(x, z) > -.38) continue;
+        mesh.block('sheet', x, z, yaw + .12 * Math.sin(i), .34, .17, 0, .17, parts.bale, parts.bale, sunOn());
+        if (i % 16 === 0) mesh.block('sheet', x, z, yaw + .3, .34, .17, .17, .33, parts.bale, parts.bale, sunOn());
+        shadows.push({ x, z, high: .22, wide: .3, dark: .6 });
+        blockers.push({ x, z, reach: .25 });
+      } else if (bend < -.3 && i % 12 === 0) {
+        const at = [i, next(i)].map(k => edge(k, side, halfAt(k, side) + .8)), [[ax, az], [bx, bz]] = at, long = Math.hypot(bx - ax, bz - az) || 1;
+        if (clear.inside(ax, az) > -.68 || crowded(ax, az, 1.5)) continue;
+        const dx = (bx - ax) / long * .13, dz = (bz - az) / long * .13;
+        strip('arrow', [ax - dx, az - dz], [ax + dx, az + dz], .22, .46, 0, 1, even(1.1));
+        stake(ax, az, .24);
+        blockers.push({ x: ax, z: az, reach: .16 });
+      }
+    }
+  });
+
+  // An arch over the straightest stretch that is not between the sofa and the rest of the road.
+  const { seat } = room, apart = i => Math.hypot(line[i][0] - seat[0], line[i][1] - seat[2]), middle = line.reduce((sum, _, i) => sum + apart(i), 0) / count;
+  const bent = i => { let sum = 0; for (let k = -12; k <= 12; k++) sum += Math.abs(bends[closed ? (i + k + count) % count : Math.max(0, Math.min(count - 1, i + k))]); return sum; };
+  const gate = line.map((_, i) => i).filter(i => (closed || (i > 16 && i < count - 16)) && [-1, 1].every(side => { const [x, z] = edge(i, side, halfAt(i, side) + .5); return clear.inside(x, z) < -.42 && free(x, z, .1, 0); }) && apart(i) > middle)
+    .sort((a, b) => bent(a) - bent(b))[0];
+  if (gate !== undefined) {
+    const [a, b] = [-1, 1].map(side => edge(gate, side, halfAt(gate, side) + .5)), yaw = Math.atan2(b[1] - a[1], b[0] - a[0]), out = [-Math.sin(yaw), Math.cos(yaw)];
+    for (const foot of [a, b]) {
+      mesh.block('sheet', ...foot, yaw, .24, .24, 0, 1.3, parts.plain, null, sunOn([.85, .22, .10]));
+      shadows.push({ x: foot[0], z: foot[1], high: 1.3, wide: .24, dark: .6 });
+      blockers.push({ x: foot[0], z: foot[1], reach: .2 });
+    }
+    for (const by of [-.12, .12]) {
+      const [p, q] = (by < 0 ? [b, a] : [a, b]).map(([x, z]) => [x + out[0] * by, z + out[1] * by]), face = Math.sign(by) * (out[0] * sunX + out[1] * sunZ);
+      strip('arch', p, q, 1.02, 1.44, 0, 1, even(.6 + Math.max(0, face) * .8));
+    }
+    const wide = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    mesh.block('sheet', (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, yaw, wide + .24, .238, 1.02, 1.439, parts.plain, parts.plain, sunOn([.85, .22, .10]));
+    for (let k = 0; k <= 5; k++) {
+      const [x, z] = [0, 1].map(axis => a[axis] + (b[axis] - a[axis]) * k / 5);
+      blockers.push({ x, z, reach: .35 });
+      shadows.push({ x, z, from: 1.02, high: 1.44, wide: wide / 5, dark: .5 });
+    }
+  }
+
+  // The trees: thinly by the road, thick further out. A wood that grew by chance has clearings in it.
+  const trees = [], reach = span + 26;
+  const thicket = (x, z) => .5 + .5 * Math.sin(x * .31 + 1.3 * Math.sin(z * .23)) * Math.cos(z * .27 + Math.sin(x * .19) * 1.7);
+  for (let tries = 0; trees.length < 620 && tries < 9000; tries++) {
+    const turn = random() * Math.PI * 2, out = Math.sqrt(random()) * reach, x = midX + Math.cos(turn) * out, z = midZ + Math.sin(turn) * out;
+    const inRoom = x > room.left && x < room.right && z > room.far && z < room.close;
+    if (inRoom && random() > .16 + .3 * thicket(x, z)) continue;
+    if (!inRoom && random() > .35 + .65 * thicket(x, z)) continue;
+    const fir = random() < .42, high = (fir ? 2.3 : 1.9) + random() * 1.5;
+    if (clear.inside(x, z) > -.99 || !free(x, z, inRoom ? 1.25 : .9, inRoom ? high : 0) || crowded(x, z, 2.3)) continue;
+    if (trees.some(tree => Math.abs(tree.x - x) < .55 && Math.abs(tree.z - z) < .55)) continue;
+    trees.push({ x, z, high });
+    const name = fir ? `fir${Math.floor(random() * 2)}` : `tree${Math.floor(random() * 3)}`, wide = high * (fir ? .46 : .6), yaw = random() * Math.PI, bright = .92 + random() * .4;
+    for (const more of [0, Math.PI / 2]) {
+      const facing = Math.abs(Math.sin(yaw + more) * -sunX + Math.cos(yaw + more) * sunZ);
+      // Dark at the foot, where the others stand about it.
+      card(name, x, z, yaw + more, wide, high, (px, py) => even(bright * (.74 + .34 * facing) * (py > .1 ? 1.12 : .55))());
+    }
+    if (inRoom || Math.hypot(x - midX, z - midZ) < span + 8) shadows.push({ x, z, from: high * .22, high: high * .96, wide: wide * .72, dark: .62, trunk: .07 });
+    if (inRoom) blockers.push({ x, z, reach: wide * .5 });
+  }
+  // Grass and bushes along the road and over the fields, and rocks at its edge.
+  for (let n = 0, tries = 0; n < 1100 && tries < 9000; tries++) {
+    const i = Math.floor(random() * count), side = random() < .5 ? -1 : 1, out = .12 + random() ** 2.2 * 5.5, [x, z] = edge(i, side, halfAt(i, side) + out);
+    if (clear.inside(x, z) > -.09 - random() * .12 || (out < .8 && rise[side < 0 ? 0 : 1][i] > .02)) continue;
+    const size = .07 + random() * .12;
+    card('grass', x, z, random() * Math.PI, size * 1.9, size, (px, py) => even(py > .01 ? 1.15 : .5)());
+    n++;
+  }
+  for (let n = 0; n < 190; n++) {
+    const i = Math.floor(random() * count), side = random() < .5 ? -1 : 1, rock = n % 3 === 0, out = rock ? .3 + random() * 1.4 : .8 + random() * 6, [x, z] = edge(i, side, halfAt(i, side) + out);
+    if (clear.inside(x, z) > -.26 || !free(x, z, .1, .3) || crowded(x, z, 2)) continue;
+    const size = rock ? .08 + random() * .13 : .22 + random() * .3, yaw = random() * Math.PI;
+    for (const more of [0, Math.PI / 2]) card(rock ? 'rock' : 'bush', x, z, yaw + more, size * 1.4, size, (px, py) => even(py > .02 ? 1.1 : .55)());
+    shadows.push({ x, z, high: size, wide: size, dark: .5 });
+  }
+
+  // Hills beyond: a sheet of ground that rises out of the fields, turf below and wood above, with mountains over it.
+  const ring = (away, up, around) => Array.from({ length: around }, (_, i) => {
+    const turn = i / around * Math.PI * 2, far = away * (1 + .06 * Math.sin(turn * 5 + away));
+    return [midX + Math.cos(turn) * far, up(turn), midZ + Math.sin(turn) * far];
+  });
+  const swell = (turn, seed) => .5 + .22 * Math.sin(turn * 3 + seed) + .16 * Math.sin(turn * 7 + seed * 2.1) + .12 * Math.sin(turn * 13 + seed * .7);
+  const around = 72, start = span + 18;
+  const rings = [ring(start, () => -.05, around), ring(start + 22, turn => 1 + 2.5 * swell(turn, 1), around), ring(start + 60, turn => 5 + 11 * swell(turn, 2.2), around), ring(start + 110, turn => 9 + 24 * swell(turn, 3.7), around)];
+  for (let r = 0; r < rings.length - 1; r++) for (let i = 0; i < around; i++) {
+    const j = (i + 1) % around, [a, b, c, d] = [rings[r][i], rings[r][j], rings[r + 1][j], rings[r + 1][i]];
+    const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [d[0] - a[0], d[1] - a[1], d[2] - a[2]];
+    let normal = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    const long = Math.hypot(...normal) * (normal[1] < 0 ? -1 : 1);
+    normal = normal.map(value => value / long);
+    const light = sunOn(r ? [.62, .58, .42] : [.9, .9, .9], .8);
+    mesh.quad('turf', [a, b, c, d], [i * 2, r * 3, i * 2 + 2, r * 3 + 3], (x, y, z) => light(x, y, z, ...normal));
+  }
+  const [w0, wTop, w1, wLow] = parts.wood;
+  for (const [away, base, tall, seed, repeat, bright] of [[start + 4, 0, 4.4, 1, 9, 1], [start + 34, 2, 6, 2, 8, .95], [start + 76, 8, 8, 3, 7, .9]]) {
+    const low = turn => away < start + 10 ? -.1 : base * .4 + base * 1.6 * swell(turn, seed);
+    for (let i = 0; i < around; i++) {
+      const [a, b] = [i, i + 1].map(k => { const turn = k / around * Math.PI * 2; return [midX + Math.cos(turn) * away, low(turn), midZ + Math.sin(turn) * away, turn]; });
+      const from = i * repeat / around, u0 = w0 + (w1 - w0) * (from % 1), u1 = u0 + (w1 - w0) * repeat / around;
+      const facing = Math.max(0, -Math.cos(a[3]) * sunX - Math.sin(a[3]) * sunZ), level = (.6 + facing * .75) * bright;
+      // The picture is not run over its end: the last piece of each round takes the same share from before it.
+      const back = u1 > w1 ? u1 - w1 : 0;
+      mesh.quad('sheet', [[a[0], a[1], a[2]], [b[0], b[1], b[2]], [b[0], b[1] + tall, b[2]], [a[0], a[1] + tall, a[2]]], [u0 - back, wTop, u1 - back, wLow], even(level));
+    }
+  }
+  // The mountains, with snow where they are highest.
+  const peaks = 120, far = start + 330;
+  for (let i = 0; i < peaks; i++) {
+    const [a, b] = [i, (i + 1) % peaks].map(k => { const turn = k / peaks * Math.PI * 2, high = 26 + 62 * swell(turn, 5.1) + 15 * Math.abs(Math.sin(k * 2.9)) + 9 * Math.sin(k * 1.3); return { x: midX + Math.cos(turn) * far, z: midZ + Math.sin(turn) * far, high, turn }; });
+    const slope = (b.high - a.high) / 14, facing = Math.max(0, Math.min(1, .5 + slope * (Math.sin(a.turn) * -sunX + Math.cos(a.turn) * sunZ) * .9 - (Math.cos(a.turn) * sunX + Math.sin(a.turn) * sunZ) * .35));
+    const stone = level => [(.12 + .5 * facing) * level, (.15 + .36 * facing) * level, (.24 + .24 * facing) * level], snow = [.5 + 2 * facing, .56 + 1.4 * facing, .74 + .8 * facing];
+    const band = (low, high, light) => mesh.quad('sheet', [[a.x, low(a), a.z], [b.x, low(b), b.z], [b.x, high(b), b.z], [a.x, high(a), a.z]], parts.plain, light);
+    band(() => -2, ({ high }) => high * .72, () => stone(1));
+    band(({ high }) => high * .72, ({ high }) => high, (x, y) => y > 62 ? snow : y > 52 ? snow.map((value, k) => (value + stone(1.2)[k]) / 2) : stone(1.2));
+  }
+
+  // The map of the ground: the ruts, and the shadows that lie on it.
+  const map = replayRoadMap(road, shape, (pen, spot, density) => {
+    // Any car leaves a pair along the middle of the road. This one left its own wherever it ran, deeper where it slid.
+    pen.strokeStyle = 'rgb(0,64,0)';
+    pen.lineWidth = .15 * density;
+    for (const side of [-1, 1]) {
+      pen.beginPath();
+      for (let i = 0; i <= last; i++) { const k = i % count, at = spot(line[k][0] + sides[k][0] * side * .18, line[k][1] + sides[k][1] * side * .18); if (i) pen.lineTo(...at); else pen.moveTo(...at); }
+      pen.stroke();
+    }
+    replayWheelTracks(course, pen, spot, density, .10, (slide, share) => `rgb(0,${Math.round((12 + Math.min(1, slide / 45) * 30) * share)},0)`);
+    pen.globalCompositeOperation = 'lighten';
+    pen.filter = 'none';
+    for (const { x, z, from = 0, high, wide, dark, trunk } of shadows) {
+      // Along the ground away from the sun, softer and wider the higher up it was thrown from.
+      const flat = Math.hypot(sunX, sunZ), way = [-sunX / flat, -sunZ / flat], turn = Math.atan2(way[1], way[0]);
+      const blob = (at, long, broad, level) => {
+        const [px, py] = spot(x + way[0] * at, z + way[1] * at);
+        pen.save();
+        pen.translate(px, py);
+        pen.rotate(turn);
+        pen.scale(long * density, broad * density);
+        const fade = pen.createRadialGradient(0, 0, 0, 0, 0, 1);
+        fade.addColorStop(0, `rgb(0,0,${Math.round(255 * level)})`);
+        fade.addColorStop(.62, `rgb(0,0,${Math.round(255 * level * .82)})`);
+        fade.addColorStop(1, 'rgb(0,0,0)');
+        pen.fillStyle = fade;
+        pen.fillRect(-1, -1, 2, 2);
+        pen.restore();
+      };
+      const near = from * replayDirtShade, end = high * replayDirtShade;
+      if (trunk) {
+        blob(near / 2, near * .7, trunk, dark);
+        for (let k = 0; k < 7; k++) {
+          const share = (k + .5) / 7, broad = wide * (.30 + .32 * Math.sin(Math.PI * Math.min(1, share * .9 + .12)));
+          blob(near + (end - near) * share, (end - near) * .13, broad * (.8 + .4 * Math.abs(Math.sin(k * 2.3 + x))), dark * (.8 + .2 * Math.sin(k * 3.1 + z)));
+        }
+      } else blob((near + end) / 2, Math.max(.05, (end - near) * .6), Math.max(.05, wide * .62), dark);
+    }
+  }, 3);
+  const scene = createReplayScene({ look: replayDirtLook, map, mesh, blockers, out: start + 24,
+    sheets: { sheet: { image: sheet }, earth: { image: paintReplayEarth([92, 60, 34], [196, 146, 96], 31), repeats: true }, turf: { image: paintReplayEarth([46, 50, 16], [150, 122, 46], 43), repeats: true } } });
+  if (!scene) return null;
   return {
     // No mat lies on this road: the place of the filmed floor is taken by nothing.
     ground: { paint: () => true },
-    // By day the lamps of a car throw no light on the ground that could be seen.
-    day: true,
-    lightAt: () => [1, .97, .9],
-    paintGround(ctx, camera, focal, near, eye) {
-      if (gl.isContextLost()) return false;
-      const { width, height } = ctx.canvas;
-      if (canvas.width !== width || canvas.height !== height) {
-        canvas.width = width;
-        canvas.height = height;
+    // The sun is up, and the lamps of a car throw no light that could be told beside it.
+    ownBeams: true,
+    // In the sun the car is lit gold, and in the shadow of a tree it is lit by the sky alone.
+    lightAt(x, z) {
+      let shade = 0, seen = 0;
+      for (const [dx, dz] of [[0, 0], [.25, 0], [-.25, 0], [0, .25], [0, -.25]]) {
+        const at = map.texel(x + dx, z + dz);
+        if (at >= 0) { shade += map.pixels[at * 4 + 2] / 255; seen++; }
       }
-      const far = 4000;
-      gl.viewport(0, 0, width, height);
-      gl.uniform4f(projection, 2 * focal / width, 2 * focal / height, (far + near) / (far - near), -2 * far * near / (far - near));
-      gl.uniform3f(eyeAt, eye[0], eye[1], eye[2]);
-      let filled = 0;
-      const put = (x, y, z, u = 0, v = 0) => {
-        vertices.set(camera(x, y, z), filled);
-        vertices.set([x, y, z, u, v], filled + 3);
-        filled += 8;
-      };
-      const draw = (kind, fade = 0) => {
-        gl.uniform2f(what, kind, fade);
-        gl.bufferSubData(gl.ARRAY_BUFFER, 0, vertices.subarray(0, filled));
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, filled / 8);
-        filled = 0;
-      };
-      // A ring of upright sheets about a middle: the sky about the eye, and the wood about the road.
-      const ring = (cx, cz, away, low, high, repeat) => {
-        for (let i = 0; i <= turns; i++) {
-          const turn = i / turns * Math.PI * 2, x = cx + Math.cos(turn) * away, z = cz + Math.sin(turn) * away;
-          put(x, high, z, i / turns * repeat, 0);
-          put(x, low, z, i / turns * repeat, 1);
-        }
-      };
-      gl.disable(gl.BLEND);
-      ring(eye[0], eye[2], 600, -80, 2400, 0);
-      draw(0);
-      const out = 900;
-      put(eye[0] - out, 0, eye[2] - out);
-      put(eye[0] + out, 0, eye[2] - out);
-      put(eye[0] - out, 0, eye[2] + out);
-      put(eye[0] + out, 0, eye[2] + out);
-      draw(1);
-      gl.enable(gl.BLEND);
-      for (const [away, tall, fade] of [[around + 150, 17, .34], [around + 70, 9.5, .06]]) {
-        ring(midX, midZ, away, 0, tall, Math.max(1, Math.round(Math.PI * 2 * away / (tall * 8))));
-        draw(2, fade);
-      }
-      ctx.save();
-      ctx.globalCompositeOperation = 'source-over';
-      ctx.globalAlpha = 1;
-      ctx.drawImage(canvas, 0, 0);
-      ctx.restore();
-      return true;
+      const sun = 1 - (seen ? shade / seen : 0);
+      return [.56 + .62 * sun, .60 + .42 * sun, .70 + .18 * sun];
     },
+    paintGround: (ctx, camera, focal, near, eye, moment) => scene.paint(ctx, camera, focal, eye, { ...moment, lights: false }),
     paintRoom() {},
-    paintFront() {},
-    dispose() {
-      for (const texture of textures) gl.deleteTexture(texture);
-      gl.deleteBuffer(buffer);
-      gl.deleteProgram(program);
-      gl.getExtension('WEBGL_lose_context')?.loseContext();
-    },
+    paintFront: scene.paintFront,
+    dispose: scene.dispose,
   };
 }
 
@@ -11711,7 +12824,8 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
     }
   }
 
-  const garage = backdrop?.paintGround?.(ctx, camera, focal, near, [eyeX, eyeHeight, eyeZ]) ? backdrop : null;
+  const moment = { time, lights, scale: carScale, cars: chaser ? [pose, chaser] : [pose] };
+  const garage = backdrop?.paintGround?.(ctx, camera, focal, near, [eyeX, eyeHeight, eyeZ], moment) ? backdrop : null;
   if (!garage) paintSurroundings(backdrop?.strip ? backdrop : null);
   const textured = floor?.paint(ctx, exposures.map(offset => offset ? cameraAt(time + offset).camera : camera), focal, near, reach);
   if (!textured) {
@@ -11745,8 +12859,8 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
       else paintReplayLoad(ctx, replayLoadAt(course, time), trail, width / 2, height - r * 1.3, r * .8);
     }
   };
-  // By day the lamps throw no light on the ground that could be seen.
-  if (lights && !garage?.day) car?.paintBeams(ctx, carPoint, { focal, near, reach, hidden });
+  // Some places light themselves with the lamps of the cars, and by day no such light could be seen.
+  if (lights && !garage?.ownBeams) car?.paintBeams(ctx, carPoint, { focal, near, reach, hidden });
   garage?.paintRoom(ctx, flown);
 
   const breadthScale = replayBreadthScale(course);

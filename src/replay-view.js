@@ -255,7 +255,8 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
     }
   }
 
-  const garage = backdrop?.paintGround?.(ctx, camera, focal, near, [eyeX, eyeHeight, eyeZ]) ? backdrop : null;
+  const moment = { time, lights, scale: carScale, cars: chaser ? [pose, chaser] : [pose] };
+  const garage = backdrop?.paintGround?.(ctx, camera, focal, near, [eyeX, eyeHeight, eyeZ], moment) ? backdrop : null;
   if (!garage) paintSurroundings(backdrop?.strip ? backdrop : null);
   const textured = floor?.paint(ctx, exposures.map(offset => offset ? cameraAt(time + offset).camera : camera), focal, near, reach);
   if (!textured) {
@@ -289,8 +290,8 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
       else paintReplayLoad(ctx, replayLoadAt(course, time), trail, width / 2, height - r * 1.3, r * .8);
     }
   };
-  // By day the lamps throw no light on the ground that could be seen.
-  if (lights && !garage?.day) car?.paintBeams(ctx, carPoint, { focal, near, reach, hidden });
+  // Some places light themselves with the lamps of the cars, and by day no such light could be seen.
+  if (lights && !garage?.ownBeams) car?.paintBeams(ctx, carPoint, { focal, near, reach, hidden });
   garage?.paintRoom(ctx, flown);
 
   const breadthScale = replayBreadthScale(course);
