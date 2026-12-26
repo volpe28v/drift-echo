@@ -280,7 +280,8 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
       else paintReplayLoad(ctx, replayLoadAt(course, time), trail, width / 2, height - r * 1.3, r * .8);
     }
   };
-  if (lights) car?.paintBeams(ctx, carPoint, { focal, near, reach, hidden });
+  // By day the lamps throw no light on the ground that could be seen.
+  if (lights && !garage?.day) car?.paintBeams(ctx, carPoint, { focal, near, reach, hidden });
   garage?.paintRoom(ctx, flown);
 
   const breadthScale = Math.max(.92, Math.min(1.1, course.breadth / .43));

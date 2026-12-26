@@ -54,7 +54,7 @@ const driveReplayViewer = createDriveReplayViewer({
   play: $('replayPlay'), seek: $('replaySeek'), timeLabel: $('replayTime'), status: $('replayStatus'),
   carSize: $('replayCarSize'), carSizeValue: $('replayCarSizeValue'),
   carType: $('replayCarType'), realColor: $('replayRealColor'), realColorStatus: $('replayRealColorStatus'),
-  carLights: $('replayCarLights'), chaseCar: $('replayChaseCar'), getOut: $('replayGetOut'), backdropChoice: $('replayBackdrop'),
+  carLights: $('replayCarLights'), chaseCar: $('replayChaseCar'), rallySmoke: $('replayRallySmoke'), getOut: $('replayGetOut'), backdropChoice: $('replayBackdrop'),
   video: replayClock, driveStart: () => outputSourceStart,
   // Keep native audio for the entire live replay. Switching back to the outside
   // mix cannot detach a MediaElementSource from this element. Export mixes separately.

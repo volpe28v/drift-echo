@@ -4,7 +4,7 @@ const replayTrailAlways = .1;
 function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, orbitButton, watchButton, spots, broadcastSpot, sofaSpot, walkSpot, trackCar,
   orbitHelp, seats, driverSeat, roadSeat, wheelSeat, rearSeat, tandemSeat,
   original, corrected, rotationComparison, play, seek, timeLabel, carSize, carSizeValue, carType, realColor, realColorStatus, carLights, backdropChoice,
-  status, video, driveStart, chaseCar, getOut, sound = null }) {
+  status, video, driveStart, chaseCar, rallySmoke, getOut, sound = null }) {
   let starting;
   function cancelStart() {
     const previous = starting;
@@ -20,7 +20,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   const headingModes = { before: original, points: corrected };
   let stage = { full: false, turned: false };
   let ghost, ghostFresh = false, ghostAt = 0;
-  let loadCourse, course, context, frame, renderedAt, playLabel, background, floor, backdrop, car, smokeSettings, smoke, roomSmokeSettings, roomSmoke;
+  let loadCourse, course, context, frame, renderedAt, playLabel, background, floor, backdrop, car, smokeSettings, smoke, roomSmokeSettings, roomSmoke, dustSmoke, shownBackdrop;
   let sizeChosen = false;
   let readLivery, livery, photoSheet, photosAsked;
   let view = 'watch', seat = 'onboard', orbit, pointer, headingMode = 'points';
@@ -509,7 +509,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       meter: target === context && onScreen() ? Math.min(canvas.width, canvas.height) * .06 : true,
       orbit: placed?.view ? undefined : placed ?? orbit, look: placed?.view ? null : look,
       // A video keeps to its effect's own smoke. Only the garage's own picture has smoke whatever the effect.
-      floor: backdrop?.ground ?? floor, backdrop, car, smoke: smoke ?? (target === context ? roomSmoke : undefined), carScale: Number(carSize.value) / 100, lights: carLights.checked, chased: isChased(),
+      floor: backdrop?.ground ?? floor, backdrop, car, smoke: smokeOn(smoke ?? (target === context ? roomSmoke : undefined)), carScale: Number(carSize.value) / 100, lights: carLights.checked, chased: isChased(),
       parked: parkedNow(), flown: isFlying(),
     };
     const shownCar = bodyPaint ? { ...shownCourse, paint:bodyPaint } : shownCourse;
@@ -771,17 +771,22 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   function buildBackdrop() {
     backdrop?.dispose?.();
     // A road at night is laid along the drive itself, with no mat on it. Where it cannot be laid, the garage is kept.
-    const road = floor && backdropChoice.value === 'road' ? createReplayRoad(course) : null;
-    backdrop = road ?? (floor && (createReplayGarage(course, backdropChoice.value === 'road' ? 'loft' : backdropChoice.value, true, floor.covers) ?? createReplayBackdrop(background)));
+    // So is a track of earth by day.
+    const laid = { road: createReplayRoad, dirt: createReplayDirt }[backdropChoice.value];
+    const road = floor && laid ? laid(course) : null;
+    backdrop = road ?? (floor && (createReplayGarage(course, laid ? 'loft' : backdropChoice.value, true, floor.covers) ?? createReplayBackdrop(background)));
     if (photoSheet) backdrop?.showOnScreen?.(photoSheet, 'photos');
   }
   function showBackdrop() {
+    // Going on to the dirt the car raises dust, and coming off it, smoke again. Either can be chosen over after.
+    if (rallySmoke && (backdropChoice.value === 'dirt') !== (shownBackdrop === 'dirt')) rallySmoke.checked = backdropChoice.value === 'dirt';
+    shownBackdrop = backdropChoice.value;
     if (!floor) return;
     buildBackdrop();
     paint(true);
   }
   function setBackdrop(name) {
-    const known = name === 'video' || name === 'road' || Object.hasOwn(replayGarageStyles, name) ? name : 'loft';
+    const known = name === 'video' || name === 'road' || name === 'dirt' || Object.hasOwn(replayGarageStyles, name) ? name : 'loft';
     if (backdropChoice.value === known) return;
     backdropChoice.value = known;
     showBackdrop();
@@ -866,6 +871,13 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     walkAgain();
     if(name!=='walk') usePlace(name);
   }
+  // The dust of a rally in place of white smoke, where that is chosen. Worked out once for a drive.
+  function smokeOn(usual) {
+    if (!rallySmoke?.checked || !usual) return usual;
+    const from = smokeSettings ?? roomSmokeSettings;
+    if (from?.dust) return usual;
+    return dustSmoke ??= createReplaySmoke(course, { amount: from?.amount || 1, startAngle: from?.startAngle ?? 14, dust: true });
+  }
   function prepareModels() {
     if (floor === undefined) {
       floor = createReplayFloor(course, background);
@@ -922,6 +934,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   for (const [name, button] of Object.entries(views)) button.onclick = () => setView(name);
   for (const [name, button] of Object.entries(seatButtons)) button.onclick = () => selectSeat(name);
   if (chaseCar) chaseCar.onchange = () => paint(true);
+  if (rallySmoke) rallySmoke.onchange = () => paint(true);
   if (getOut) getOut.onclick = climbOut;
   for (const [name, button] of Object.entries(spotButtons)) button.onclick = () => {
     if (view !== 'watch') view = 'watch';
@@ -1241,7 +1254,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       floor?.dispose();
       car?.dispose();
       backdrop?.dispose?.();
-      floor = backdrop = car = smoke = roomSmoke = undefined;
+      floor = backdrop = car = smoke = roomSmoke = dustSmoke = undefined;
       smokeSettings = smokeEffect;
       roomSmokeSettings = roomSmokeEffect;
       readLivery = loadLivery;
@@ -1292,7 +1305,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       if (!course || !car) return false;
       // Without the car around it: on a screen this small the cabin would hide most of the way ahead.
       drawDriveReplay(target, bodyPaint ? { ...course, paint: bodyPaint } : course, time, 'road', {
-        floor: backdrop?.ground ?? floor, backdrop, car, smoke: smoke ?? roomSmoke, carScale: scale, lights: carLights.checked,
+        floor: backdrop?.ground ?? floor, backdrop, car, smoke: smokeOn(smoke ?? roomSmoke), carScale: scale, lights: carLights.checked,
         look: { yaw: 0, pitch: 0 }, meter: false, loadMeter: true,
       });
       return true;
@@ -1303,7 +1316,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       if (!course || !car) return false;
       const placed = replayDroneAt(course, time, roomNow(), { yaw: -.85, pitch: 1.06, distance: 5.4, chase: 0 });
       drawDriveReplay(target, bodyPaint ? { ...course, paint: bodyPaint } : course, time, 'placed', {
-        floor: backdrop?.ground ?? floor, backdrop, car, smoke: smoke ?? roomSmoke, carScale: scale, lights: carLights.checked,
+        floor: backdrop?.ground ?? floor, backdrop, car, smoke: smokeOn(smoke ?? roomSmoke), carScale: scale, lights: carLights.checked,
         chased: isChased(), parked: parkedNow(), orbit: placed, look: null, meter: false, flown: true,
       });
       return true;
