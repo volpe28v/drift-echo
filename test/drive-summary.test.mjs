@@ -50,3 +50,28 @@ test('the analysis tells its times as the rest of the page does', () => {
     { data, laps: null, overlay: null }, 1.5, {}, make, { drone() {}, seat() {} }, key => key);
   assert.ok(texts.includes('clock 1.5 / clock 4'), texts.join(' | '));
 });
+
+test('the graph of the analysis is painted again for a picture of another size', () => {
+  // The studio shows the screen small, and the movie is then made large with the same kept pictures.
+  const surface = (own = {}) => new Proxy(own, { get: (target, name) => target[name] ?? (name === 'measureText' ? text => ({ width: 6 * String(text).length })
+    : /Gradient$/.test(name) ? () => ({ addColorStop() {} }) : () => {}), set: () => true });
+  const { analyzeDrive, paintAnalysisFrame } = runInNewContext(
+    source + '\n({ analyzeDrive, paintAnalysisFrame })', { formatTimelineTime: String });
+  const data = analyzeDrive(slidingDrive(4, () => 30)), kept = {};
+  const make = (width, height) => {
+    const picture = { width, height, strokes: 0 };
+    const pen = surface({ canvas: picture, stroke() { picture.strokes++; } });
+    return Object.assign(picture, { getContext: () => pen });
+  };
+  const show = (width, height) => {
+    paintAnalysisFrame(surface({ canvas: { width, height } }), width, height, { data, laps: null, overlay: null }, 1.5, kept, make,
+      { drone() {}, seat() {} }, key => key);
+    return kept.graph;
+  };
+  const small = show(768, 432), painted = small.strokes;
+  assert.ok(painted > 0);
+  assert.equal(show(768, 432).strokes, painted, 'the same picture is painted once');
+  const large = show(1280, 720);
+  assert.notEqual(large, small);
+  assert.ok(large.strokes > 0, 'the larger picture has its lines');
+});

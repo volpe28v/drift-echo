@@ -1016,7 +1016,9 @@ function paintAnalysisFrame(ctx, width, height, state, time, kept, make, draw, t
     const [x, y, w, h] = places.graph, inset = 8 * unit, picture = sheet('graph', w - inset * 2, h - inset * 2);
     panel(places.graph);
     const of = `${overlay ? lap : 'whole'}`;
-    if (kept.graphOf !== of || kept.graphData !== data) {
+    // A picture of another size starts out bare.
+    if (kept.graphOn !== picture || kept.graphOf !== of || kept.graphData !== data) {
+      kept.graphOn = picture;
       kept.graphOf = of;
       kept.graphData = data;
       const pen = picture.getContext('2d');
