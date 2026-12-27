@@ -192,3 +192,24 @@ test('a car takes its color however it is written', () => {
     ({ replayPaintColor })`, { document: {} });
   assert.deepEqual([...replayPaintColor('#3d4a57')], [...replayPaintColor('rgb(61, 74, 87)')]);
 });
+
+test('the mirrors on both doors are in the picture and face the eye, in a wide movie and in a square one', () => {
+  const { replayMounts, aimedReplayCamera, replayCabinStuff, build } = vm.runInNewContext(
+    `${readPageScripts('perspective.js', 'replay-course.js', 'replay-view.js', 'replay-cabin.js')}\n({ replayMounts, aimedReplayCamera, replayCabinStuff, build: buildReplayCabin })`);
+  const { along, up, across, pitch, lens, turn } = replayMounts.cockpit, { values, stride } = build();
+  const corners = [];
+  for (let i = 0; i < values.length; i += stride) if (values[i + 8] === replayCabinStuff.wing) corners.push(values.slice(i, i + 6));
+  assert.equal(corners.length, 8);
+  for (const [width, height] of [[1280, 720], [720, 720]]) {
+    const focal = lens * Math.max(Math.min(width, height * 1.95), height * 1.1), { camera } = aimedReplayCamera({}, along, up, across, turn, pitch, 0, focal);
+    const seen = corners.map(([x, y, z]) => { const [a, b, ahead] = camera(x, y, z); return [a * focal / ahead / width, b * focal / ahead / height]; });
+    assert.ok(seen.every(([x, y]) => Math.abs(x) < .5 && Math.abs(y) < .5), `${seen}`);
+    // One at each side, clear of the middle.
+    assert.equal(seen.filter(([x]) => x < -.2).length, 4);
+    assert.equal(seen.filter(([x]) => x > .2).length, 4);
+  }
+  for (const [x, y, z, nx, ny, nz] of corners) {
+    const way = [along - x, up - y, across - z];
+    assert.ok(Math.abs(way[0] * nx + way[1] * ny + way[2] * nz) / Math.hypot(...way) > .8);
+  }
+});

@@ -7314,7 +7314,7 @@ const replayCabinWheel = (() => {
 })();
 
 // The kinds of stuff in the cabin, as the shader tells them apart.
-const replayCabinStuff = { shell: 0, cage: 1, flock: 2, suede: 3, metal: 4, carbon: 5, suit: 6, rubber: 7, screen: 8, helmet: 9, belt: 10, glove: 11, mark: 12, visor: 13, glass: 14, bar: 15, gauge: 16, mirror: 17 };
+const replayCabinStuff = { shell: 0, cage: 1, flock: 2, suede: 3, metal: 4, carbon: 5, suit: 6, rubber: 7, screen: 8, helmet: 9, belt: 10, glove: 11, mark: 12, visor: 13, glass: 14, bar: 15, gauge: 16, mirror: 17, wing: 18 };
 
 // The levers on the tunnel, from their feet to their tops. They stand clear of the arm that goes by above them.
 const replayCabinLevers = {
@@ -7619,7 +7619,7 @@ function replayCabinShade(at, normal) {
 
 // Everything that keeps its place in the cabin.
 function buildReplayCabin() {
-  const mesh = createReplayCabinMesh(), { shell, cage, flock, suede, metal, carbon, suit, rubber, screen, helmet, belt, mark, visor, gauge, mirror } = replayCabinStuff;
+  const mesh = createReplayCabinMesh(), { shell, cage, flock, suede, metal, carbon, suit, rubber, screen, helmet, belt, mark, visor, gauge, mirror, wing } = replayCabinStuff;
   const { add } = replayVector, mix = (a, b, t) => a + (b - a) * t;
   // The bare shell in the color of the car: floor, tunnel, doors, sills, pillars, the roof and the wall behind.
   mesh.sheet((u, v) => [mix(-.36, .2, u), .034 + .004 * Math.max(0, Math.cos(v * 40)) * (u < .9), mix(-.2, .2, v)], 10, 26, shell);
@@ -7694,6 +7694,19 @@ function buildReplayCabin() {
   mesh.box([glass + .0006, height - tall / 2 - .0016, middle - wide / 2 - .0016], [glass + .008, height + tall / 2 + .0016, middle + wide / 2 + .0016], rubber);
   mesh.flat([[glass, height + tall / 2, middle - wide / 2], [glass, height + tall / 2, middle + wide / 2], [glass, height - tall / 2, middle + wide / 2], [glass, height - tall / 2, middle - wide / 2]], mirror);
   mesh.tube([[glass + .005, height + .006, middle], [.042, .39, middle]], .003, metal, { sides: 7 });
+  // The mirrors on the doors, each turned a little in toward the driver: a cup in the color of the car on a black foot.
+  for (const side of [-1, 1]) {
+    const { at: [x, y, z], wide: across, tall: high, deep } = replayCabinWing, middle = [x, y, side * z];
+    const back = replayVector.unit([.93, -.14, side * .33]), aside = replayVector.unit([-back[2], 0, back[0]]), over = replayVector.cross(aside, back);
+    const on = (a, b, c = 0) => middle.map((value, i) => value + aside[i] * a + over[i] * b + back[i] * c);
+    const w = across / 2, h = high / 2, round = value => Math.sign(value) * Math.sqrt(Math.abs(value));
+    mesh.flat([on(-w, h), on(w, h), on(w, -h), on(-w, -h)], wing);
+    mesh.sheet((u, v) => {
+      const turn = u * 2 * Math.PI, size = 1.05 * Math.sqrt(Math.max(0, 1 - v ** 3));
+      return on(round(Math.cos(turn)) * w * size, round(Math.sin(turn)) * h * size, deep * v - .0012);
+    }, 16, 2, shell);
+    mesh.tube([[x + .006, .217, side * .206], on(-side * across * .2, -high * .34, deep * .5)], share => [.0042 - .001 * share, .007 - .002 * share], rubber, { sides: 7 });
+  }
   // The column, and the round boss that brings the wheel toward the driver.
   const { at: hub, out } = replayCabinWheel;
   mesh.tube([add(hub, out, -.075), add(hub, out, -.03)], .0105, rubber, { sides: 9, capped: true });
@@ -7739,6 +7752,8 @@ function buildReplayCabin() {
   return mesh;
 }
 
+// The mirrors on the doors: the middle of the glass, and its size.
+const replayCabinWing = { at: [.172, .25, .244], wide: .046, tall: .031, deep: .017 };
 // The mirror: where its glass is, and how large. The picture in it has the same shape.
 const replayCabinMirror = { x: .032, y: .3745, z: -.004, wide: .088, tall: .0225, pixels: [320, 82] };
 
@@ -7963,6 +7978,19 @@ const replayCabinFragmentShader = `
       vec2 rim = min(place, 1. - place) * vec2(MIRROR, 1.);
       vec3 seen = texture2D(behind, vec2(1. - place.x, place.y)).rgb * vec3(.88, .92, .92);
       gl_FragColor = vec4(seen * smoothstep(.0, .09, min(rim.x, rim.y)), 1.);
+      return;
+    }
+    if (is(18.)) {
+      // The mirrors on the doors show the two ends of the same wide picture, and the flank of the car along their inner side.
+      vec2 on = abs(place * 2. - 1.);
+      on *= on;
+      float round_ = dot(on, on), inner = at.z < 0. ? 1. - place.x : place.x;
+      if (round_ > 1.05) discard;
+      vec3 seen = texture2D(behind, vec2(1. - (at.z < 0. ? place.x * .36 : .64 + place.x * .36), place.y)).rgb * vec3(.88, .92, .92);
+      float flank = .17 - .05 * place.y, low = smoothstep(.25, .9, place.y);
+      vec3 side = pow(paint * light * (.30 - .20 * low) + .02 * (1. - low), vec3(1. / 2.2));
+      seen = mix(seen, side, (1. - smoothstep(flank - .015, flank + .015, inner)) * smoothstep(.24, .30, place.y));
+      gl_FragColor = vec4(seen * (1. - smoothstep(.70, .84, round_)) + .012, 1.);
       return;
     }
     vec3 view = normalize(eye - at), n = normalize(facing);
