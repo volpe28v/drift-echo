@@ -8,9 +8,10 @@ const replayViewLean = { onboard: .7, road: .7, rear: -.7, chase: .14 };
 // Cameras fixed to the car: their place in car lengths, the downward pitch, and the lens.
 // Nobody can look further back than `reach`, where the opened car would show.
 // The cockpit is filmed from the cage, over the driver's shoulder.
+// A picture as tall as it is wide would show much of the roof there, and looks down by `low` more.
 // The road view leaves the car out, and the wheel view looks along its right side instead of into the bend.
 const replayMounts = {
-  cockpit: { along: -.116, up: .362, across: .008, pitch: .38, lens: .42, turn: .08, reach: 100 * replayRadians },
+  cockpit: { along: -.115, up: .285, across: .008, pitch: .35, low: .14, lens: .42, turn: .06, reach: 100 * replayRadians },
   onboard: { along: .09, up: .34, across: 0, pitch: .15, lens: .61, reach: 95 * replayRadians },
   road: { along: .30, up: .20, across: 0, pitch: .18, lens: .61 },
   wheel: { along: -.78, up: .20, across: .40, pitch: .12, lens: .61, turn: -.24 },
@@ -18,7 +19,7 @@ const replayMounts = {
   rear: { along: -.40, up: .30, across: 0, pitch: .13, lens: .61, back: true },
   // What the mirror of the cockpit shows, along the tail of the car. A sliding car leaves its smoke at the side, out of
   // the sight of a mirror that is fixed, so this one turns a share of the way toward it.
-  mirror: { along: .03, up: .37, across: 0, pitch: .10, lens: .38, turn: Math.PI, trail: .5 },
+  mirror: { along: .03, up: .29, across: 0, pitch: .10, lens: .38, turn: Math.PI, trail: .5 },
 };
 
 // The seats of the car that chases, after the driver's own, and the camera of the car ahead that each is like.
@@ -95,6 +96,8 @@ function replayMountShakeAt(time, poseAt, scale) {
 // to be read; from the seat the whole cabin and bonnet turn at once, and that much would be too strong.
 const replaySeatRoll = .5;
 
+const replayMountPitch = ({ pitch, low = 0 }, width, height) => pitch + low * Math.max(0, Math.min(1, (1.7 - width / height) / .7));
+
 function replayCameraAt(course, time, view, orbit, carScale, look, width, height) {
   const pose = replayPoseAt(course, time);
   if (view === 'tandem') {
@@ -125,7 +128,7 @@ function replayCameraAt(course, time, view, orbit, carScale, look, width, height
     const yaw = heading + (mount.back ? Math.PI : mount.turn ?? 0) + Math.max(-reachable, Math.min(reachable, glance));
     const frameWidth = seated ? Math.min(width, height * 1.95) : width;
     return { ...aimedReplayCamera(pose, eyeX, seatUp * carScale, eyeZ, yaw,
-      mount.pitch + (look ? look.pitch : 0) + (head ? head.nod - (rider.pitch ?? 0) : 0),
+      replayMountPitch(mount, width, height) + (look ? look.pitch : 0) + (head ? head.nod - (rider.pitch ?? 0) : 0),
       -(rider.roll ?? 0) * (head ? replaySeatRoll : replayViewLean[riderMount] ?? 0) + (head?.tip ?? 0),
       mount.lens * Math.max(frameWidth, height * 1.1)), rider, riderMount };
   }
@@ -157,7 +160,7 @@ function replayCameraAt(course, time, view, orbit, carScale, look, width, height
   const eyeHeight = free ? .17 + 3.35 * Math.sin(orbit.pitch)
     : seat ? seat[1] * carScale : mount ? (driver ? .325 : mount.up) * carScale : 1.16;
   const tilt = -(pose.roll ?? 0) * (head ? replaySeatRoll : replayViewLean[view] ?? 0) + (head?.tip ?? 0);
-  const pitch = free ? orbit.pitch : mount ? mount.pitch + (look ? look.pitch : 0) + (head ? head.nod - (pose.pitch ?? 0) : 0) : .33;
+  const pitch = free ? orbit.pitch : mount ? replayMountPitch(mount, width, height) + (look ? look.pitch : 0) + (head ? head.nod - (pose.pitch ?? 0) : 0) : .33;
   // A portrait video keeps a similar lens instead of shrinking the road into a strip.
   const frameWidth = driver || view === 'cockpit' ? Math.min(width, height * 1.95) : width;
   const focal = mount ? mount.lens * Math.max(frameWidth, height * 1.1) : width * .77;

@@ -213,3 +213,41 @@ test('the mirrors on both doors are in the picture and face the eye, in a wide m
     assert.ok(Math.abs(way[0] * nx + way[1] * ny + way[2] * nz) / Math.hypot(...way) > .8);
   }
 });
+
+test('the cabin has the measures of a real car: it fits under the roof of every kind, and the wheel is one that hands can hold', () => {
+  const { replayCarTypes, replayMounts, replayCabinWheel, replayCabinStuff, build } = vm.runInNewContext(
+    `${readPageScripts('replay-car-model.js', 'replay-car-types.js', 'perspective.js', 'replay-course.js', 'replay-view.js', 'replay-cabin.js')}
+    ({ replayCarTypes, replayMounts, replayCabinWheel, replayCabinStuff, build: buildReplayCabin })`);
+  const { values, stride } = build();
+  let top = 0, crown = 0;
+  for (let i = 0; i < values.length; i += stride) {
+    top = Math.max(top, values[i + 1]);
+    if (values[i + 8] === replayCabinStuff.helmet) crown = Math.max(crown, values[i + 1]);
+  }
+  // All kinds share one cabin, so it is a little high for the lowest of them.
+  for (const [name, { body, positionScale }] of Object.entries(replayCarTypes)) {
+    const bytes = Buffer.from(body.vertices, 'base64');
+    let roof = 0;
+    for (let at = 0; at < bytes.length; at += 10) if (Math.abs(bytes.readInt16LE(at) / positionScale + .05) < .1) roof = Math.max(roof, bytes.readInt16LE(at + 2) / positionScale);
+    assert.ok(top < roof * 1.25, `${top} over the ${name}, which is ${roof} high`);
+  }
+  // The eye and the helmet are under that roof. A car length is a little over four meters.
+  assert.ok(replayMounts.cockpit.up < top - .02 && crown < top - .01);
+  const wide = 2 * (replayCabinWheel.radius + replayCabinWheel.thick) * 4.3;
+  assert.ok(wide > .32 && wide < .42, `a wheel of ${wide} m`);
+});
+
+test('the handbrake stands next to the wheel, and the shift lever on the far side of it', () => {
+  const { replayCabinWheel } = vm.runInNewContext(`${readPageScripts('replay-cabin.js')}({ replayCabinWheel })`);
+  const wheel = replayCabinWheel.at[2] - replayCabinWheel.radius, { brake, shift } = replayCabinLevers;
+  for (const [, , across] of brake) assert.ok(across < wheel - .03 && across > shift[0][2] + .02);
+});
+
+test('the driver sits close to the wheel: both elbows are bent wherever the hands hold it', () => {
+  const { replayCabinWheel, replayCabinArm } = vm.runInNewContext(`${readPageScripts('replay-car-model.js', 'perspective.js', 'replay-course.js', 'replay-view.js', 'replay-cabin.js')}({ replayCabinWheel, replayCabinArm })`);
+  const { at, radius } = replayCabinWheel;
+  for (const side of [-1, 1]) {
+    const { shoulder } = replayCabinArm(side, at), far = Math.hypot(at[0] - shoulder[0], at[1] - shoulder[1], at[2] + side * radius - shoulder[2]) * 4.3;
+    assert.ok(far > .35 && far < .52, `${far} m from the shoulder to the wheel`);
+  }
+});
