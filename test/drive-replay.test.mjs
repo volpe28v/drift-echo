@@ -1306,9 +1306,6 @@ test('switching the background keeps one garage at a time and falls back to the 
   panel.open = true;
   panel.ontoggle();
   assert.equal(drawn.at(-1).kind, 'loft');
-  viewer.setBackdrop('day');
-  assert.equal(drawn.at(-1).kind, 'day');
-  assert.deepEqual([...alive].map(({ kind }) => kind), ['day']);
   viewer.setBackdrop('wood');
   assert.equal(drawn.at(-1), videoColors);
   assert.equal(typeof floors.at(-1).dispose, 'function');
@@ -1316,14 +1313,20 @@ test('switching the background keeps one garage at a time and falls back to the 
   assert.equal(drawn.at(-1), videoColors);
   assert.equal(typeof floors.at(-1).dispose, 'function');
   assert.equal(alive.size, 0);
-  viewer.setBackdrop('mono');
+  // A garage that is no longer there opens as the concrete one.
+  for (const gone of ['mono', 'day']) {
+    viewer.setBackdrop('video');
+    viewer.setBackdrop(gone);
+    assert.equal(backdropChoice.value, 'loft');
+    assert.deepEqual([...alive].map(({ kind }) => kind), ['loft']);
+  }
   // A movie that turns the footage into 3D shows its cameras in the garage, or in the video's own surroundings when asked to.
   viewer.setCourse(() => course, { p: new Uint8ClampedArray(4), W: 1, H: 1 });
   panel.open = true;
   panel.ontoggle();
   const cameras = ['monitor', 'monitor', 'monitor'], target = { canvas: { width: 800, height: 450 } };
   viewer.drawShiftTo(target, viewer.shiftTime(1), {}, { cameras, smoke: false });
-  assert.equal(drawn.at(-1).kind, 'mono');
+  assert.equal(drawn.at(-1).kind, 'loft');
   viewer.drawShiftTo(target, viewer.shiftTime(1), {}, { cameras, smoke: false, surroundings: 'video' });
   assert.equal(drawn.at(-1), videoColors);
   assert.equal(typeof floors.at(-1).dispose, 'function');

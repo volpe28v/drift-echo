@@ -1291,7 +1291,7 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
       <label class="zoomOption"><input id="replayChaseCar" type="checkbox"><span data-i18n="replayChaseCar">追走の車</span></label>
       <span id="replayRealColorStatus" role="status"></span>
     </div>
-    <div class="replayCarLook"><label class="replayCarType"><span data-i18n="replayBackdrop">背景</span><select id="replayBackdrop"><option value="loft" selected data-i18n="replayGarageLoft">コンクリートのガレージ（暖色）</option><option value="mono" data-i18n="replayGarageMono">コンクリートのガレージ（黒）</option><option value="day" data-i18n="replayGarageDay">コンクリートのガレージ（朝）</option><option value="wood" data-i18n="replayGarageWood">木造のガレージ</option><option value="road" data-i18n="replayBackdropRoad">夜のサーキット</option><option value="dirt" data-i18n="replayBackdropDirt">ダート</option><option value="video" data-i18n="replayBackdropVideo">動画の色</option></select></label></div>
+    <div class="replayCarLook"><label class="replayCarType"><span data-i18n="replayBackdrop">背景</span><select id="replayBackdrop"><option value="loft" selected data-i18n="replayGarageLoft">コンクリートのガレージ</option><option value="wood" data-i18n="replayGarageWood">木造のガレージ</option><option value="road" data-i18n="replayBackdropRoad">夜のサーキット</option><option value="dirt" data-i18n="replayBackdropDirt">ダート</option><option value="video" data-i18n="replayBackdropVideo">動画の色</option></select></label></div>
     <div id="garageClock" class="garageClock"></div>
     <div id="replayDock" class="garageDock">
     <div class="row replaySaving">
@@ -1845,9 +1845,7 @@ const uiStrings = {
   replaySilvia: ["シルビア風", "Silvia style"],
   replayYaris: ["ヤリス風", "Yaris style"],
   replayBackdrop: ["背景", "Background"],
-  replayGarageLoft: ["コンクリートのガレージ（暖色）", "Concrete garage (warm)"],
-  replayGarageMono: ["コンクリートのガレージ（黒）", "Concrete garage (black)"],
-  replayGarageDay: ["コンクリートのガレージ（朝）", "Concrete garage (morning)"],
+  replayGarageLoft: ["コンクリートのガレージ", "Concrete garage"],
   replayGarageWood: ["木造のガレージ", "Timber garage"],
   replayBackdropVideo: ["動画の色", "Colors from the video"],
   replayBackdropRoad: ["夜のサーキット", "Circuit at night"],
@@ -7975,6 +7973,443 @@ function createReplayCar(model, antialias = true) {
   };
 }
 
+// The light in a room that stands still: worked out once for every place that is asked for, with the shadows that the
+// furniture throws and the shade in corners, so that a picture of the room costs a phone no lamps at all.
+
+// Whether anything stands between a place and a lamp. Blocks are boxes [left, low, far, right, high, close], and `used`
+// says which of them count.
+function replayRoomBlocked(x, y, z, toX, toY, toZ, blocks, used = null) {
+  // A way that runs along an axis is given the least slant, so that nothing is divided by nothing.
+  const dx = toX - x || 1e-9, dy = toY - y || 1e-9, dz = toZ - z || 1e-9;
+  for (let i = 0; i < blocks.length; i++) {
+    if (used && !used[i]) continue;
+    const b = blocks[i], x0 = (b[0] - x) / dx, x1 = (b[3] - x) / dx, y0 = (b[1] - y) / dy, y1 = (b[4] - y) / dy, z0 = (b[2] - z) / dz, z1 = (b[5] - z) / dz;
+    const enter = Math.max(0, Math.min(x0, x1), Math.min(y0, y1), Math.min(z0, z1)), leave = Math.min(1, Math.max(x0, x1), Math.max(y0, y1), Math.max(z0, z1));
+    if (enter < leave) return true;
+  }
+  return false;
+}
+
+// `lamps` hang at a point: { at, aim, power, cone, color, size }, with a cone below nothing for one that shines all round.
+// `lines` are tubes of light: { from, to, power, color }. `soften` keeps a lamp from burning out what is right before it.
+// Returns what tells the light that falls on a place from the side its normal points to. `solid` tells that a place
+// inside a block is dark, as the floor is under a cupboard. The corners of the furniture itself lie inside its own
+// block and are not. It is asked for tens of thousands of places while the garage opens, so it makes nothing anew.
+function createReplayRoomLight({ lamps = [], lines = [], blocks = [], sky, ground, soften = 1, bounds = null, corner = 1.6 }) {
+  const edge = .1, least = .003, used = new Uint8Array(blocks.length);
+  const reaches = blocks.map(b => Math.min(3.2, .5 + 1.1 * Math.max(b[3] - b[0], b[5] - b[2])));
+  // Four places on a lamp, so that its shadows have soft edges.
+  const spots = [[.7, .3, .1], [-.4, -.2, .7], [-.5, .4, -.6], [.3, -.4, -.5]];
+  const tubes = lines.map(line => { const along = line.to.map((value, k) => value - line.from[k]), long = Math.hypot(...along); return { ...line, long, along: along.map(value => value / long) }; });
+  return ([x, y, z], [nx, ny, nz], solid = false) => {
+    let open = 1;
+    for (let i = 0; i < blocks.length; i++) {
+      const b = blocks[i];
+      if (solid && x > b[0] && y >= b[1] && z > b[2] && x < b[3] && y < b[4] && z < b[5]) return [0, 0, 0];
+      used[i] = x > b[0] - edge && y > b[1] - edge && z > b[2] - edge && x < b[3] + edge && y < b[4] + edge && z < b[5] + edge ? 0 : 1;
+      if (!used[i]) continue;
+      // How much of the room a place still sees past what stands close to it.
+      const dx = Math.max(b[0], Math.min(b[3], x)) - x, dy = Math.max(b[1], Math.min(b[4], y)) - y, dz = Math.max(b[2], Math.min(b[5], z)) - z;
+      const away = Math.sqrt(dx * dx + dy * dy + dz * dz), reach = reaches[i];
+      if (away >= reach) continue;
+      const toward = away < .02 ? .5 : Math.max(0, (dx * nx + dy * ny + dz * nz) / away * .55 + .45);
+      open *= 1 - .8 * toward * (1 - away / reach) ** 2;
+    }
+    if (bounds) {
+      // Corners of the room are dim. The wall a place lies on does not shade it.
+      const dim = (value, normal, low, high) => Math.abs(normal) < .7
+        ? (1 - .42 * Math.max(0, 1 - Math.abs(value - low) / corner) ** 2) * (1 - .42 * Math.max(0, 1 - Math.abs(value - high) / corner) ** 2) : 1;
+      open *= dim(x, nx, bounds[0], bounds[3]) * dim(y, ny, bounds[1], bounds[4]) * dim(z, nz, bounds[2], bounds[5]);
+    }
+    const up = ny * .5 + .5, near = .55 + .45 * open, sx = x + nx * .03, sy = y + ny * .03, sz = z + nz * .03;
+    let red = (ground[0] + (sky[0] - ground[0]) * up) * open, green = (ground[1] + (sky[1] - ground[1]) * up) * open, blue = (ground[2] + (sky[2] - ground[2]) * up) * open;
+    for (const { at, aim, power, cone, color, size = 1 } of lamps) {
+      let wx = at[0] - x, wy = at[1] - y, wz = at[2] - z;
+      const far = Math.sqrt(wx * wx + wy * wy + wz * wz) || 1e-6;
+      wx /= far; wy /= far; wz /= far;
+      const turned = cone < 0 ? 1 : Math.max(0, Math.min(1, (-(wx * aim[0] + wy * aim[1] + wz * aim[2]) - cone + .25) / .38));
+      let share = power / (soften + far * far) * turned * turned * (3 - 2 * turned) * (Math.max(0, wx * nx + wy * ny + wz * nz) * .88 + .12 * open) * near;
+      if (share < least) continue;
+      let seen = 0;
+      for (const spot of spots) if (!replayRoomBlocked(sx, sy, sz, at[0] + spot[0] * size, at[1] + spot[1] * size, at[2] + spot[2] * size, blocks, used)) seen++;
+      share *= seen / spots.length;
+      red += share * color[0]; green += share * color[1]; blue += share * color[2];
+    }
+    for (const { from, along, long, power, color } of tubes) {
+      const reach = (x - from[0]) * along[0] + (y - from[1]) * along[1] + (z - from[2]) * along[2], middle = Math.max(0, Math.min(long, reach));
+      const far = Math.max(.02, Math.hypot(from[0] + along[0] * middle - x, from[1] + along[1] * middle - y, from[2] + along[2] * middle - z));
+      // A long tube fades slowly, by how wide it stands in view.
+      const wide = (Math.atan((long - reach) / far) + Math.atan(reach / far)) / Math.PI, rough = power * Math.max(0, wide) / (.55 + far) * near;
+      if (rough < least) continue;
+      let share = 0;
+      for (const step of [0, -.7, .7]) {
+        const on = Math.max(0, Math.min(long, middle + far * step)), px = from[0] + along[0] * on, py = from[1] + along[1] * on, pz = from[2] + along[2] * on;
+        if (replayRoomBlocked(sx, sy, sz, px, py, pz, blocks, used)) continue;
+        const wx = px - x, wy = py - y, wz = pz - z, size = Math.sqrt(wx * wx + wy * wy + wz * wz) || 1;
+        share += (Math.max(0, (wx * nx + wy * ny + wz * nz) / size) * .88 + .12 * open) / 3;
+      }
+      red += rough * share * color[0]; green += rough * share * color[1]; blue += rough * share * color[2];
+    }
+    return [red, green, blue];
+  };
+}
+
+// Light as a byte: finer steps in the dark, where the eye sees them, and room for four times what paper white gives back.
+function packReplayRoomLight(value) {
+  return Math.round(255 * Math.min(1, Math.sqrt(Math.max(0, value)) / 2));
+}
+
+// The stuff a garage is made of, painted as pictures that repeat without a seam. Each is a square of `size` dots.
+
+function wrapReplayPaint(size, draw) {
+  // What reaches over an edge comes in again on the other side.
+  for (const x of [-size, 0, size]) for (const y of [-size, 0, size]) draw(x, y);
+}
+
+function paintReplayCracks(c, size, random, count, color) {
+  for (let n = 0; n < count; n++) {
+    let x = random() * size, y = random() * size, way = random() * 6.28;
+    const points = [[x, y]];
+    for (let i = 0; i < 26; i++) {
+      way += (random() - .5) * .9;
+      x += Math.cos(way) * size * .014;
+      y += Math.sin(way) * size * .014;
+      points.push([x, y]);
+    }
+    wrapReplayPaint(size, (ox, oy) => {
+      for (const [shift, tone, width] of [[1.2, 'rgba(255,250,240,.12)', 1.2], [0, color, .7 + random() * .7]]) {
+        c.strokeStyle = tone;
+        c.lineWidth = width;
+        c.beginPath();
+        points.forEach(([px, py], i) => c[i ? 'lineTo' : 'moveTo'](px + ox + shift, py + oy + shift));
+        c.stroke();
+      }
+    });
+  }
+}
+
+// Concrete as it was poured: broad clouds of damp and dry, fine grain, and small holes where air was caught.
+function paintReplayConcrete(c, size, seed, { base = '#8f8c86', holes = 240, clouds = 90 } = {}) {
+  const random = garageRandom(seed);
+  c.fillStyle = base;
+  c.fillRect(0, 0, size, size);
+  for (let i = 0; i < clouds; i++) {
+    const x = random() * size, y = random() * size, a = size * (.03 + random() ** 2 * .22), b = a * (.4 + random() * .8), dark = random() < .55, share = .04 + random() * .1;
+    wrapReplayPaint(size, (ox, oy) => {
+      if (x + ox + a > 0 && x + ox - a < size && y + oy + b > 0 && y + oy - b < size) glowGarage(c, x + ox, y + oy, a, b, dark ? '38,36,34' : '222,218,208', share);
+    });
+  }
+  speckleGarage(c, size, size, 20, seed + 1);
+  for (let i = 0; i < holes; i++) {
+    const x = random() * size, y = random() * size, r = .6 + random() ** 3 * 3.4;
+    c.fillStyle = 'rgba(255,250,240,.16)';
+    c.beginPath(); c.arc(x + .8, y + 1, r, 0, 7); c.fill();
+    c.fillStyle = `rgba(28,26,24,${.3 + random() * .4})`;
+    c.beginPath(); c.arc(x, y, r, 0, 7); c.fill();
+  }
+}
+
+// A wall cast against boards: panels that each came out a little different, their seams, and the holes of the ties, from
+// which years of damp have run down.
+function paintReplayFormwork(c, size) {
+  const random = garageRandom(23);
+  paintReplayConcrete(c, size, 19);
+  const wide = size / 2, tall = size / 2;
+  for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) {
+    const x = i * wide, y = j * tall, tone = (random() - .5) * .22;
+    c.fillStyle = tone < 0 ? `rgba(20,20,22,${-tone})` : `rgba(235,232,224,${tone})`;
+    c.fillRect(x, y, wide, tall);
+    // The grain that the boards left.
+    for (let k = 0; k < 60; k++) {
+      c.fillStyle = random() < .5 ? `rgba(30,28,26,${random() * .06})` : `rgba(240,236,228,${random() * .05})`;
+      c.fillRect(x, y + random() * tall, wide, 1 + random() * 3);
+    }
+    const edge = c.createLinearGradient(0, y + tall - 34, 0, y + tall);
+    edge.addColorStop(0, 'rgba(20,18,16,0)');
+    edge.addColorStop(1, 'rgba(20,18,16,.26)');
+    c.fillStyle = edge;
+    c.fillRect(x, y + tall - 34, wide, 34);
+    for (const [px, py] of [[.16, .22], [.84, .22], [.16, .78], [.84, .78]]) {
+      const hx = x + px * wide, hy = y + py * tall, r = size * .0125;
+      const run = c.createLinearGradient(0, hy, 0, hy + tall * .5);
+      run.addColorStop(0, `rgba(26,22,18,${random() ** 2 * .22})`);
+      run.addColorStop(1, 'rgba(26,22,18,0)');
+      c.fillStyle = run;
+      c.fillRect(hx - r * .5, hy, r * (.6 + random() * .8), Math.min(tall * .5, size - hy));
+      c.fillStyle = 'rgba(240,236,228,.3)';
+      c.beginPath(); c.arc(hx + 1.5, hy + 2, r * 1.08, 0, 7); c.fill();
+      const well = c.createRadialGradient(hx, hy - r * .3, 1, hx, hy, r);
+      well.addColorStop(0, '#1b1a19');
+      well.addColorStop(1, '#45413c');
+      c.fillStyle = well;
+      c.beginPath(); c.arc(hx, hy, r, 0, 7); c.fill();
+    }
+  }
+  for (let i = 0; i < 2; i++) {
+    c.fillStyle = 'rgba(16,15,14,.72)';
+    c.fillRect(0, i * tall, size, 3);
+    c.fillRect(i * wide, 0, 3, size);
+    c.fillStyle = 'rgba(245,240,230,.2)';
+    c.fillRect(0, i * tall + 3, size, 2);
+    c.fillRect(i * wide + 3, 0, 2, size);
+  }
+  paintReplayCracks(c, size, random, 3, 'rgba(22,20,18,.5)');
+}
+
+// A garage floor that is worked on: slabs with a cut between them, hairline cracks, oil, and the rubber of tires.
+function paintReplaySlab(c, size) {
+  const random = garageRandom(31);
+  paintReplayConcrete(c, size, 29, { base: '#a19d96', holes: 90, clouds: 120 });
+  for (let i = 0; i < 9; i++) {
+    const x = random() * size, y = random() * size, r = size * (.006 + random() ** 2 * .035);
+    wrapReplayPaint(size, (ox, oy) => {
+      glowGarage(c, x + ox, y + oy, r * 2.4, r * 2, '30,26,20', .3);
+      glowGarage(c, x + ox, y + oy, r, r * .8, '18,15,12', .5);
+    });
+  }
+  // Rubber was left where a car came in and backed out: two broad tracks, hardly to be seen.
+  for (let i = 0; i < 2; i++) {
+    const y = (.24 + i * .46) * size, bow = (random() - .5) * size * .1;
+    for (const track of [0, .13]) for (let k = 0; k < 6; k++) {
+      c.strokeStyle = 'rgba(24,24,26,.016)';
+      c.lineWidth = size * (.034 - k * .004);
+      c.beginPath();
+      c.moveTo(0, y + track * size);
+      c.bezierCurveTo(size * .33, y + track * size + bow, size * .66, y + track * size - bow, size, y + track * size);
+      c.stroke();
+    }
+  }
+  for (let i = 0; i < 70; i++) {
+    const x = random() * size, y = random() * size, way = random() * 6.28, long = size * (.01 + random() * .05);
+    c.strokeStyle = random() < .5 ? 'rgba(240,236,228,.13)' : 'rgba(24,22,20,.13)';
+    c.lineWidth = .6 + random();
+    c.beginPath(); c.moveTo(x, y); c.lineTo(x + Math.cos(way) * long, y + Math.sin(way) * long); c.stroke();
+  }
+  paintReplayCracks(c, size, random, 3, 'rgba(26,23,20,.34)');
+  for (const [x, y, w, h] of [[0, 0, size, 5], [0, 0, 5, size]]) {
+    c.fillStyle = 'rgba(18,17,16,.8)';
+    c.fillRect(x, y, w, h);
+    c.fillStyle = 'rgba(240,236,228,.22)';
+    c.fillRect(w > h ? 0 : 5, w > h ? 5 : 0, w > h ? size : 2, w > h ? 2 : size);
+  }
+}
+
+// Hide, in tones to be laid over a color: pebbled grain, and folds where it was sat on.
+function paintReplayLeather(c, size) {
+  const random = garageRandom(11);
+  c.fillStyle = '#d8d8d8';
+  c.fillRect(0, 0, size, size);
+  for (let i = 0; i < size * 5; i++) {
+    const x = random() * size, y = random() * size, r = 1.2 + random() * 1.6;
+    c.fillStyle = `rgba(70,70,70,${.05 + random() * .08})`;
+    c.beginPath(); c.arc(x, y + .8, r, 0, 7); c.fill();
+    c.fillStyle = `rgba(255,255,255,${.05 + random() * .07})`;
+    c.beginPath(); c.arc(x, y - .5, r * .7, 0, 7); c.fill();
+  }
+  for (let i = 0; i < 12; i++) {
+    const x = random() * size, y = random() * size, way = (random() - .5) * 1.1, long = size * (.06 + random() * .2), bow = (random() - .5) * size * .06;
+    wrapReplayPaint(size, (ox, oy) => {
+      for (const [shift, tone, width] of [[2.2, 'rgba(255,255,255,.1)', 4], [0, 'rgba(24,24,24,.12)', 4]]) {
+        c.strokeStyle = tone;
+        c.lineWidth = width;
+        c.beginPath();
+        c.moveTo(x + ox, y + oy + shift);
+        c.quadraticCurveTo(x + ox + Math.cos(way) * long / 2, y + oy + shift + bow, x + ox + Math.cos(way) * long, y + oy + shift + Math.sin(way) * long);
+        c.stroke();
+      }
+    });
+  }
+  for (let i = 0; i < 20; i++) {
+    const x = random() * size, y = random() * size, r = size * (.05 + random() * .16);
+    wrapReplayPaint(size, (ox, oy) => glowGarage(c, x + ox, y + oy, r, r, random() < .5 ? '60,60,60' : '255,255,255', .12));
+  }
+}
+
+// Metal that was handled: brushed along its length, with scratches across.
+function paintReplaySteel(c, size) {
+  const random = garageRandom(13);
+  c.fillStyle = '#d2d2d2';
+  c.fillRect(0, 0, size, size);
+  for (let i = 0; i < size; i++) {
+    c.fillStyle = random() < .5 ? `rgba(40,40,44,${random() * .16})` : `rgba(255,255,255,${random() * .2})`;
+    c.fillRect(random() * size, 0, 1, size);
+  }
+  for (let i = 0; i < 18; i++) {
+    c.strokeStyle = `rgba(40,36,30,${.1 + random() * .2})`;
+    c.lineWidth = .6;
+    const x = random() * size, y = random() * size;
+    c.beginPath(); c.moveTo(x, y); c.lineTo(x + (random() - .5) * size * .3, y + random() * size * .2); c.stroke();
+  }
+}
+
+// The tread of a tire around, its walls beyond: the picture runs across the tire from wall to wall.
+function paintReplayTire(c, size) {
+  c.fillStyle = '#8c8c8c';
+  c.fillRect(0, 0, size, size);
+  speckleGarage(c, size, size, 26, 5);
+  c.fillStyle = 'rgba(0,0,0,.72)';
+  for (const y of [.36, .455, .545, .64]) c.fillRect(0, (y - .012) * size, size, size * .024);
+  for (let i = 0; i < 8; i++) {
+    const x = i / 8 * size;
+    for (const [from, to, lean] of [[.25, .36, 1], [.375, .455, .6], [.555, .64, -.6], [.64, .75, -1]]) {
+      c.beginPath();
+      c.moveTo(x, from * size); c.lineTo(x + size * .03, from * size);
+      c.lineTo(x + size * (.03 + lean * .05), to * size); c.lineTo(x + size * lean * .05, to * size);
+      c.fill();
+    }
+  }
+  // Raised rings on the walls, worn pale.
+  for (const y of [.06, .16, .84, .94]) {
+    c.fillStyle = 'rgba(255,255,255,.16)';
+    c.fillRect(0, y * size, size, 3);
+    c.fillStyle = 'rgba(0,0,0,.3)';
+    c.fillRect(0, y * size + 3, size, 3);
+  }
+}
+
+// What years of use leave on painted things. White at its corner, for what is to stay clean.
+function paintReplayWear(c, size) {
+  const random = garageRandom(17);
+  c.fillStyle = '#fff';
+  c.fillRect(0, 0, size, size);
+  for (let i = 0; i < 30; i++) glowGarage(c, (.2 + random() * .8) * size, (.2 + random() * .8) * size, size * (.04 + random() * .14), size * (.03 + random() * .1), '60,54,46', .03 + random() * .06);
+  for (let i = 0; i < 40; i++) {
+    c.strokeStyle = random() < .6 ? 'rgba(70,64,56,.2)' : 'rgba(255,255,255,.5)';
+    c.lineWidth = .7;
+    const x = (.1 + random() * .9) * size, y = (.1 + random() * .9) * size;
+    c.beginPath(); c.moveTo(x, y); c.lineTo(x + (random() - .5) * size * .2, y + (random() - .5) * size * .12); c.stroke();
+  }
+  c.fillStyle = '#fff';
+  c.fillRect(0, 0, size * .04, size * .04);
+}
+
+// A screen of upright walnut slats with dark between them.
+function paintReplaySlats(c, size) {
+  const random = garageRandom(37), count = 16, step = size / count, wide = step * .66;
+  c.fillStyle = '#0d0a08';
+  c.fillRect(0, 0, size, size);
+  for (let i = 0; i < count; i++) {
+    const x = i * step, tone = .84 + random() * .32, shade = c.createLinearGradient(x, 0, x + wide, 0);
+    for (const [at, part] of [[0, .55], [.12, 1.1], [.8, .95], [1, .45]]) shade.addColorStop(at, `rgb(${[118, 84, 60].map(v => Math.round(v * tone * part)).join()})`);
+    c.fillStyle = shade;
+    c.fillRect(x, 0, wide, size);
+    for (let k = 0; k < 9; k++) {
+      c.fillStyle = random() < .6 ? `rgba(40,20,8,${.08 + random() * .2})` : `rgba(220,170,120,${random() * .1})`;
+      c.fillRect(x + 1 + random() * (wide - 3), 0, .8 + random() * 1.4, size);
+    }
+  }
+}
+
+// The cars that stand about in a garage. They are never driven, so each is as fine as the eye comes near to it.
+
+// The corners of a packed mesh in the order they are drawn: [x, y, z, nx, ny, nz, kind].
+function readReplayMesh(mesh, scale) {
+  const bytes = text => Uint8Array.from(atob(text), letter => letter.charCodeAt(0));
+  const raw = bytes(mesh.vertices), values = new DataView(raw.buffer), order = new DataView(bytes(mesh.indices).buffer), corners = [];
+  for (let i = 0; i < order.byteLength; i += 2) {
+    const at = order.getUint16(i, true) * 10;
+    corners.push([...[0, 2, 4].map(k => values.getInt16(at + k, true) / scale), ...[6, 7, 8].map(k => values.getInt8(at + k) / 127), raw[at + 9]]);
+  }
+  return corners;
+}
+
+// A small car carved from the shape of a real model: its roof line and flanks are felt out from above, so that a car on
+// a shelf keeps the outline of its type with some 150 faces. Returns corners of [x, y, z, nx, ny, nz, kind], a car long.
+function carveReplayToy(model) {
+  const faces = readLiveryMesh(model).filter(({ kind }) => kind !== 6);
+  const across = (x, z) => {
+    let top = -1, kind = 0;
+    for (const { corners: [a, b, c], kind: own } of faces) {
+      const area = (b[0] - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (b[2] - a[2]);
+      if (Math.abs(area) < 1e-9) continue;
+      const u = ((b[0] - x) * (c[2] - z) - (c[0] - x) * (b[2] - z)) / area, v = ((c[0] - x) * (a[2] - z) - (a[0] - x) * (c[2] - z)) / area, w = 1 - u - v;
+      if (u < -.001 || v < -.001 || w < -.001) continue;
+      const y = u * a[1] + v * b[1] + w * c[1];
+      // The wing stands clear of the body and is put on after.
+      if (own !== 1 && y > top) { top = y; kind = own; }
+    }
+    return { top, kind };
+  };
+  const painted = faces.filter(({ kind }) => kind === 0).flatMap(({ corners }) => corners);
+  const tail = Math.min(...painted.map(corner => corner[0])) + .012, nose = Math.max(...painted.map(corner => corner[0])) - .012, sill = .045;
+  const steps = [0, .05, .19, .3, .42, .6, .72, .93, 1].map(share => tail + (nose - tail) * share);
+  const stations = steps.map(x => {
+    let half = .2;
+    while (half > .08 && across(x, half).top < sill) half -= .006;
+    const heights = [half, half * .76, half * .3].map(z => Math.max(sill + .02, across(x, z).top));
+    return { x, half, heights };
+  });
+  const corners = [];
+  const put = (points, kind, out) => {
+    const [a, b, c] = points, u = b.map((v, k) => v - a[k]), w = c.map((v, k) => v - a[k]);
+    let n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+    const size = Math.hypot(...n) || 1, side = n.reduce((sum, v, k) => sum + v * out[k], 0) < 0 ? -1 : 1;
+    n = n.map(v => v / size * side);
+    for (const i of points.length > 3 ? [0, 1, 2, 0, 2, 3] : [0, 1, 2]) corners.push([...points[i], ...n, kind]);
+  };
+  for (let i = 0; i + 1 < stations.length; i++) {
+    const p = stations[i], q = stations[i + 1], middle = (p.x + q.x) / 2;
+    for (const s of [-1, 1]) {
+      const at = (station, k) => [station.x, station.heights[k], s * station.half * [1, .76, .3][k]];
+      put([[p.x, sill, s * p.half], [q.x, sill, s * q.half], at(q, 0), at(p, 0)], 0, [0, 0, s]);
+      for (const k of [0, 1]) {
+        const width = (p.half + q.half) / 2 * [.88, .53][k];
+        put([at(p, k), at(q, k), at(q, k + 1), at(p, k + 1)], across(middle, width).kind === 2 ? 2 : 0, [0, 1, s * .4]);
+      }
+    }
+    put([-1, 1].flatMap(s => (s < 0 ? [p, q] : [q, p]).map(station => [station.x, station.heights[2], s * station.half * .3])), across(middle, 0).kind === 2 ? 2 : 0, [0, 1, 0]);
+  }
+  for (const [end, way] of [[stations[0], -1], [stations.at(-1), 1]]) {
+    put([[end.x, sill, -end.half], [end.x, sill, end.half], [end.x, end.heights[0], end.half], [end.x, end.heights[0], -end.half]], way < 0 ? 5 : 1, [way, 0, 0]);
+  }
+  const { wheelRadius: radius, track, axles } = model;
+  for (const x of [axles.front, axles.rear]) for (const s of [-1, 1]) for (const [r, z, kind, points] of [[radius, track + .034, 6, 8], [radius * .64, track + .037, 7, 5]]) {
+    const rim = step => [x + r * Math.cos(step * 2 * Math.PI / points), radius + r * Math.sin(step * 2 * Math.PI / points), s * z];
+    for (let step = 1; step + 1 < points; step++) put([rim(0), rim(step), rim(step + 1)], kind, [0, 0, s]);
+  }
+  return corners;
+}
+
+// The body of a full-size car in the room, with light that runs smoothly over its panels and with the drawing of its
+// doors and gaps. Returns corners of [x, y, z, nx, ny, nz, kind, u, v].
+function smoothReplayBody(model) {
+  const { size, scale, side, ends } = replayDetailSheet, crease = Math.cos(50 * Math.PI / 180), around = new Map();
+  const packed = readReplayMesh(model.body, model.positionScale), faces = [];
+  for (let i = 0; i < packed.length; i += 3) {
+    const own = packed.slice(i, i + 3), corners = own.map(corner => corner.slice(0, 3)), kind = own[0][6];
+    const [a, b, c] = corners, u = b.map((v, k) => v - a[k]), w = c.map((v, k) => v - a[k]);
+    let area = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+    const long = Math.hypot(...area) || 1;
+    // The mesh may be wound either way. Its own normals tell which side is out.
+    if (area.reduce((sum, v, k) => sum + v * own[0][3 + k], 0) < 0) area = area.map(v => -v);
+    const face = { corners, kind, area, flat: area.map(v => v / long) };
+    for (const corner of corners) {
+      const key = kind + ':' + corner.map(v => v.toFixed(4));
+      if (!around.has(key)) around.set(key, []);
+      around.get(key).push(face);
+    }
+    faces.push(face);
+  }
+  const out = [], row = value => value / size;
+  for (const { corners, kind, flat } of faces) {
+    const [along, up] = flat.map(Math.abs);
+    for (const corner of corners) {
+      const sum = [0, 0, 0];
+      for (const other of around.get(kind + ':' + corner.map(v => v.toFixed(4)))) {
+        const same = other.flat.reduce((total, v, k) => total + v * flat[k], 0);
+        if (same > crease) for (let k = 0; k < 3; k++) sum[k] += other.area[k];
+      }
+      const long = Math.hypot(...sum), normal = long ? sum.map(v => v / long) : flat, [x, y, z] = corner;
+      const beside = (x + liveryReach.along / 2) * row(scale), down = (liveryReach.up - y) * row(scale);
+      // Only paint is drawn on. The rest looks at a black corner of the sheet.
+      const spot = kind ? [.998, .998] : along > .68 ? [(flat[0] > 0 ? .25 : .75) + z * row(scale) * .96, row(ends) + down]
+        : up > .6 ? [beside, Math.min(Math.abs(z) * row(scale), .247)] : [beside, row(side) + down];
+      out.push([x, y, z, ...normal, kind, ...spot]);
+    }
+  }
+  return out;
+}
+
 function garagePicture(w, h, draw) {
   const c = document.createElement('canvas');
   c.width = w;
@@ -8034,32 +8469,36 @@ function stainGarage(c, w, h, n, r, dark = .2) {
   }
 }
 
-// Four home garages built from the same parts. Walls are listed as [far, right, near, left].
+// Two home garages built from the same parts. Walls are listed as [far, right, near, left].
 const replayGarageStyles = {
+  // Night, under tubes of cold light: along the ceiling and all around at the foot of the walls. One warm lamp by the sofa.
   loft: {
-    walls: ['front', 'sofa', 'car', 'bike'],
-    tint: [1.16, .99, .8],
-    ambient: [.11, .105, .105],
-    fill: .17,
-    wall: [1, .98, .95],
-    ceil: 'ceil',
-    pine: [150, 100, 62],
-    oak: [82, 50, 30],
-    leather: '#6a4327',
-    deep: '#573520',
-    accent: '#a3562f',
-    car: ['silvia', '#5d1512'],
-    box: '#8e2219',
-    drawer: '#a32a1f',
-    tank: '#24483c',
-    neon: ['255,140,50', '255,170,80', '#fff1d6'],
-    glow: [1.2, .8, .45],
+    walls: ['front', 'bike', 'car', 'sofa'],
+    tint: [.94, 1, 1.1],
+    sky: [.034, .042, .06],
+    ground: [.024, .03, .042],
+    wall: [.62, .64, .68],
+    ceil: 'concrete',
+    pine: [98, 72, 53],
+    oak: [70, 50, 37],
+    leather: '#75503a',
+    deep: '#644330',
+    accent: '#33383c',
+    car: ['supra', '#3b464d'],
+    box: '#1b1e21',
+    drawer: '#2b2f33',
+    tank: '#16201c',
+    neon: ['255,112,34', '255,170,96', '#fff1de'],
+    glow: [1.3, .62, .26],
+    lines: [.72, .9, 1.12],
+    strip: [.3, .66, 1],
+    air: { sky: [.035, .045, .065], horizon: [.15, .19, .25], ground: [.045, .05, .06], lamps: [1.35, 1.55, 1.75] },
   },
   wood: {
     walls: ['front', 'bike', 'car', 'sofa'],
     tint: [1.18, .96, .72],
-    ambient: [.1, .09, .085],
-    fill: .16,
+    sky: [.13, .11, .1],
+    ground: [.12, .09, .065],
     wall: [1, 1, 1],
     lining: 'pine',
     ceil: 'ceil',
@@ -8074,47 +8513,6 @@ const replayGarageStyles = {
     tank: '#8e2219',
     neon: ['255,140,50', '255,170,80', '#fff1d6'],
     glow: [1.2, .8, .45],
-  },
-  mono: {
-    walls: ['front', 'bike', 'car', 'sofa'],
-    tint: [.94, 1, 1.1],
-    ambient: [.062, .07, .088],
-    fill: .1,
-    wall: [.5, .52, .56],
-    ceil: 'concrete',
-    pine: [92, 80, 70],
-    oak: [44, 42, 42],
-    leather: '#222426',
-    deep: '#191a1c',
-    accent: '#8b9096',
-    car: ['supra', '#d3d6d8'],
-    box: '#25282c',
-    drawer: '#30343a',
-    tank: '#b7bbbf',
-    neon: ['40,150,255', '90,190,255', '#e4f6ff'],
-    glow: [.35, .85, 1.5],
-    lines: true,
-    strip: [.5, .85, 1],
-  },
-  day: {
-    walls: ['car', 'bike', 'front', 'sofa'],
-    tint: [1.08, 1, .88],
-    ambient: [.25, .265, .29],
-    fill: .34,
-    wall: [1, .99, .965],
-    ceil: 'concrete',
-    pine: [172, 130, 88],
-    oak: [112, 78, 50],
-    leather: '#5b6249',
-    deep: '#4a513b',
-    accent: '#c9a25a',
-    car: ['sedan', '#1f3d5c'],
-    box: '#2d5a60',
-    drawer: '#356a70',
-    tank: '#b5482a',
-    neon: ['255,120,60', '255,160,90', '#fff1d6'],
-    glow: [.5, .35, .2],
-    shutter: true,
   },
 };
 // The sofa looks across the long side of the mat, so the garage is turned around the mat until it does:
@@ -8240,10 +8638,13 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
   const at = (x, z, angle, k = 1) => {
     place = { x, z, c: Math.cos(angle), s: Math.sin(angle), k };
   };
+  // While something is built leaning, `lean` turns it about a line along the wall: { angle, y, z }.
+  let lean = null;
+  const leant = ([x, y, z], from) => { const c = Math.cos(lean.angle), q = Math.sin(lean.angle), b = y - (from ? lean.y : 0), d = z - (from ? lean.z : 0); return [x, b * c + d * q + (from ? lean.y : 0), d * c - b * q + (from ? lean.z : 0)]; };
   const turn = ([x, y, z]) => [x * place.c - z * place.s, y, x * place.s + z * place.c];
   const vertex = (group, p, n, uv, color, gloss) => {
-    const q = turn(p),
-      m = turn(n);
+    const q = turn(lean ? leant(p, true) : p),
+      m = turn(lean ? leant(n, false) : n);
     (groups[group] ??= []).push(q[0] * place.k + place.x, q[1] * place.k, q[2] * place.k + place.z, ...m, uv[0], uv[1], ...color, gloss);
   };
   const tri = (group, ps, ns, uvs, color, gloss) => ps.forEach((p, i) => vertex(group, p, ns[i] ?? ns[0], uvs[i], color, gloss));
@@ -8274,25 +8675,29 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
       gloss,
     );
   };
-  const box = (cx, cy, cz, sx, sy, sz, color, { group = 'plain', gloss = 0, k = 4 } = {}) => {
+  // Without `back` it has no far side and no underside, as nobody sees those of what stands on a shelf.
+  // `split` cuts large faces into pieces no longer than it, for the light to change along them.
+  const box = (cx, cy, cz, sx, sy, sz, color, { group = 'plain', gloss = 0, k = 4, split = 0, back = true } = {}) => {
     const col = typeof color === 'string' ? hex(color) : color,
       x = sx / 2,
       y = sy / 2,
       z = sz / 2,
       P = (a, b, c) => [cx + a * x, cy + b * y, cz + c * z];
     const f = (a, b, c, d, n, w, h) => {
-      const o = r();
-      quad(group, a, b, c, d, n, [o, 0, o + w / k, h / k], col, gloss);
+      const o = r(), across = split ? Math.ceil(w / split) : 1, up = split ? Math.ceil(h / split) : 1;
+      const at = (i, j) => a.map((v, q) => v + (b[q] - v) * i / across + (d[q] - v) * j / up);
+      for (let i = 0; i < across; i++) for (let j = 0; j < up; j++)
+        quad(group, at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1), n, [o + w / k * i / across, h / k * j / up, o + w / k * (i + 1) / across, h / k * (j + 1) / up], col, gloss);
     };
     f(P(-1, -1, 1), P(1, -1, 1), P(1, 1, 1), P(-1, 1, 1), [0, 0, 1], sx, sy);
-    f(P(1, -1, -1), P(-1, -1, -1), P(-1, 1, -1), P(1, 1, -1), [0, 0, -1], sx, sy);
+    if (back) f(P(1, -1, -1), P(-1, -1, -1), P(-1, 1, -1), P(1, 1, -1), [0, 0, -1], sx, sy);
     f(P(1, -1, 1), P(1, -1, -1), P(1, 1, -1), P(1, 1, 1), [1, 0, 0], sz, sy);
     f(P(-1, -1, -1), P(-1, -1, 1), P(-1, 1, 1), P(-1, 1, -1), [-1, 0, 0], sz, sy);
     f(P(-1, 1, 1), P(1, 1, 1), P(1, 1, -1), P(-1, 1, -1), [0, 1, 0], sx, sz);
-    f(P(-1, -1, -1), P(1, -1, -1), P(1, -1, 1), P(-1, -1, 1), [0, -1, 0], sx, sz);
+    if (back) f(P(-1, -1, -1), P(1, -1, -1), P(1, -1, 1), P(-1, -1, 1), [0, -1, 0], sx, sz);
   };
   // Cushions and tanks: a box whose edges are rolled over by `round`.
-  const soft = (cx, cy, cz, sx, sy, sz, round, color, { group = 'plain', gloss = 0, n = 5 } = {}) => {
+  const soft = (cx, cy, cz, sx, sy, sz, round, color, { group = 'plain', gloss = 0, n = Math.max(sx, sy, sz) < 1 ? 2 : 3 } = {}) => {
     const col = hex(color),
       half = [sx / 2, sy / 2, sz / 2],
       R = Math.min(round, ...half);
@@ -8327,13 +8732,13 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
                 group,
                 t.map(v => s[v].p),
                 t.map(v => s[v].m),
-                t.map(v => [s[v].p[0] / 3 + s[v].p[2] / 3, s[v].p[1] / 3]),
+                t.map(v => [s[v].p[(axis + 1) % 3] / 2.4, s[v].p[(axis + 2) % 3] / 2.4]),
                 col,
                 gloss,
               );
           }
   };
-  const tube = (a, b, r0, color, { r1 = r0, gloss = 0, seg = 12, cap = true, group = 'plain' } = {}) => {
+  const tube = (a, b, r0, color, { r1 = r0, gloss = 0, seg = r0 < .08 ? 4 : 8, cap = r0 > .07, group = 'plain' } = {}) => {
     const col = typeof color === 'string' ? hex(color) : color,
       d = b.map((v, i) => v - a[i]),
       l = Math.hypot(...d),
@@ -8379,7 +8784,8 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
         gloss,
       );
       if (cap) {
-        tri(
+        // What stands on something shows no underside.
+        if (w[1] < .9) tri(
           group,
           [a, A, B],
           [w.map(q => -q)],
@@ -8406,9 +8812,21 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
       }
     }
   };
-  const torus = (c, R, t, color, { gloss = 0, seg = t > .25 ? 48 : 28, axis = 2 } = {}) => {
-    const ring = t > .25 ? 16 : 8,
-      col = hex(color),
+  // A body drawn along x through rings of [x, height, half its height, half its depth]: tanks, saddles and helmets.
+  const loft = (z, rings, color, { group = 'plain', gloss = 0, seg = 10 } = {}) => {
+    const col = hex(color), at = (i, j) => {
+      const [x, y, tall, deep] = rings[i], a = j / seg * 2 * Math.PI, before = rings[Math.max(0, i - 1)], after = rings[Math.min(rings.length - 1, i + 1)];
+      const slope = -(after[2] + after[3] - before[2] - before[3]) / 2 / (Math.abs(after[0] - before[0]) || 1) * Math.sign(after[0] - before[0] || 1);
+      const n = [slope, Math.sin(a) / tall * Math.min(tall, deep), Math.cos(a) / deep * Math.min(tall, deep)], long = Math.hypot(...n) || 1;
+      return { p: [x, y + Math.sin(a) * tall, z + Math.cos(a) * deep], n: n.map(v => v / long), t: [x / 2.4, j / seg * 2] };
+    };
+    for (let i = 0; i + 1 < rings.length; i++) for (let j = 0; j < seg; j++) {
+      const ring = [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)];
+      for (const k of [0, 1, 2, 0, 2, 3]) vertex(group, ring[k].p, ring[k].n, ring[k].t, col, gloss);
+    }
+  };
+  const torus = (c, R, t, color, { gloss = 0, seg = t > .25 ? 24 : R > .8 ? 18 : 10, axis = 2, ring = t > .25 ? 6 : 3, group = 'plain' } = {}) => {
+    const col = hex(color),
       P = (i, j) => {
         const a = (i / seg) * 2 * Math.PI,
           b = (j / ring) * 2 * Math.PI,
@@ -8425,41 +8843,52 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
           [0, 2, 3],
         ])
           tri(
-            'plain',
+            group,
             k.map(v => s[v].p),
             k.map(v => s[v].n),
-            k.map(() => [0, 0]),
+            // The picture of a tire runs around it one way and from wall to wall over the tread the other.
+            k.map(v => [(i + (v === 1 || v === 2)) / seg * 6, ((j + (v > 1)) / ring + .5) % 1 || (v > 1 ? 1 : 0)]),
             col,
             gloss,
           );
       }
   };
-  const decal = (name, cx, cy, z, w, h, gloss = 0) => {
+  const decal = (name, cx, cy, z, w, h, gloss = 0, parts = 1) => {
     const [u0, v0, u1, v1] = art[name];
-    quad(
-      'art',
-      [cx - w / 2, cy - h / 2, z],
-      [cx + w / 2, cy - h / 2, z],
-      [cx + w / 2, cy + h / 2, z],
-      [cx - w / 2, cy + h / 2, z],
-      [0, 0, 1],
-      [u0, v1, u1, v0],
-      [1, 1, 1],
-      gloss,
-    );
+    for (let i = 0; i < parts; i++) for (let j = 0; j < parts; j++) {
+      const X = share => cx - w / 2 + w * share / parts, Y = share => cy - h / 2 + h * share / parts;
+      const U = share => u0 + (u1 - u0) * share / parts, V = share => v1 + (v0 - v1) * share / parts;
+      quad('art', [X(i), Y(j), z], [X(i + 1), Y(j), z], [X(i + 1), Y(j + 1), z], [X(i), Y(j + 1), z], [0, 0, 1], [U(i), V(j), U(i + 1), V(j + 1)], [1, 1, 1], gloss);
+    }
   };
+  // A picture that lies on the floor, its lower edge toward the room.
+  const spread = (name, x0, x1, y, z0, z1, parts = 4) => {
+    const [u0, v0, u1, v1] = art[name], mix = (a, b, share) => a + (b - a) * share;
+    for (let i = 0; i < parts; i++) for (let j = 0; j < parts; j++) {
+      const X = k => mix(x0, x1, (i + k) / parts), Z = k => mix(z1, z0, (j + k) / parts);
+      quad('art', [X(0), y, Z(0)], [X(1), y, Z(0)], [X(1), y, Z(1)], [X(0), y, Z(1)], [0, 1, 0],
+        [mix(u0, u1, i / parts), mix(v1, v0, j / parts), mix(u0, u1, (i + 1) / parts), mix(v1, v0, (j + 1) / parts)]);
+    }
+  };
+  // What stands in the way of the light, as boxes in the room.
+  const blocks = [];
+  const solid = (cx, cy, cz, sx, sy, sz) => {
+    const a = turn([cx - sx / 2, cy - sy / 2, cz - sz / 2]), b = turn([cx + sx / 2, cy + sy / 2, cz + sz / 2]), move = [place.x, 0, place.z];
+    const low = a.map((v, i) => Math.min(v, b[i]) * place.k + move[i]), high = a.map((v, i) => Math.max(v, b[i]) * place.k + move[i]);
+    blocks.push([...low, ...high]);
+  };
+  // Light that hangs in the air about a lamp, turned to the eye.
+  const halo = (x, y, z, size, color) => {
+    const wide = size * place.k / 8;
+    for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]]) {
+      const q = turn([x, y, z]);
+      (groups.halo ??= []).push(q[0] * place.k + place.x, q[1] * place.k, q[2] * place.k + place.z, a * wide, b * wide, 0, a * .5 + .5, b * .5 + .5, ...color, 0);
+    }
+  };
+  // The dark right under small things, which the light worked out for the floor is too coarse for.
   const shadow = (cx, cz, sx, sz, a = .75) =>
-    quad(
-      'shadow',
-      [cx - sx / 2, .012, cz - sz / 2],
-      [cx + sx / 2, .012, cz - sz / 2],
-      [cx + sx / 2, .012, cz + sz / 2],
-      [cx - sx / 2, .012, cz + sz / 2],
-      [0, 1, 0],
-      [0, 0, 1, 1],
-      [a, a, a],
-      0,
-    );
+    quad('shadow', [cx - sx / 2, .012, cz - sz / 2], [cx + sx / 2, .012, cz - sz / 2], [cx + sx / 2, .012, cz + sz / 2], [cx - sx / 2, .012, cz + sz / 2],
+      [0, 1, 0], [0, 0, 1, 1], [a, a, a], 0);
 
   // Pictures for the walls, drawn once into one sheet.
   const art = {},
@@ -8476,120 +8905,74 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
       };
       c.textAlign = 'center';
       c.textBaseline = 'middle';
-      const coupe = (x, y, w, color) => {
-        c.fillStyle = color;
-        c.beginPath();
-        c.moveTo(x, y);
-        c.quadraticCurveTo(x + w * .02, y - w * .1, x + w * .24, y - w * .13);
-        c.quadraticCurveTo(x + w * .38, y - w * .25, x + w * .55, y - w * .25);
-        c.quadraticCurveTo(x + w * .74, y - w * .24, x + w * .83, y - w * .15);
-        c.lineTo(x + w * .99, y - w * .14);
-        c.lineTo(x + w, y);
-        c.fill();
-        for (const k of [.2, .79]) {
+      // One stroke of a wide brush, as a car leaves it on the floor when it is thrown into a corner.
+      put('ink', 0, 0, 820, 1160, (w, h) => {
+        const q = garageRandom(91);
+        c.fillStyle = '#e4ddcf';
+        c.fillRect(0, 0, w, h);
+        for (let i = 0; i < 260; i++) { c.fillStyle = `rgba(120,104,80,${q() * .05})`; c.fillRect(q() * w, q() * h, 20 + q() * 160, 1); }
+        c.lineCap = 'butt';
+        for (let i = 0; i < 90; i++) {
+          const off = (i / 90 - .5) * 176, dry = q(), from = 2.5 + q() * .1, to = from + 3.5 + q() * .7 - (dry > .7 ? .8 : 0);
+          c.strokeStyle = `rgba(20,20,22,${dry > .82 ? .12 : .5 + q() * .4})`;
+          c.lineWidth = 1.4 + q() * 2.2;
           c.beginPath();
-          c.arc(x + w * k, y, w * .075, 0, 7);
-          c.fill();
-        }
-      };
-      put('roll', 0, 0, 520, 620, (w, h) => {
-        c.fillStyle = '#8c1f1d';
-        c.fillRect(0, 0, w, h);
-        c.fillStyle = '#f0e6d0';
-        [
-          ['HAIRPIN', 62],
-          ['COUNTER STEER', 50],
-          ['SIDEWAYS', 66],
-          ['FULL LOCK', 60],
-          ['MIDNIGHT RUN', 54],
-        ].forEach(([t, s], i) => {
-          c.font = `900 ${s}px sans-serif`;
-          c.fillText(t, w / 2, 72 + i * 92);
-        });
-        c.font = '900 80px sans-serif';
-        c.fillText('DRIFT ECHO', w / 2, 552, 480);
-      });
-      put('sunset', 540, 0, 400, 540, (w, h) => {
-        c.fillStyle = '#ece0c6';
-        c.fillRect(0, 0, w, h);
-        c.fillStyle = '#d9623a';
-        c.beginPath();
-        c.arc(w / 2, 210, 130, 0, 7);
-        c.fill();
-        c.fillStyle = '#ece0c6';
-        for (let i = 0; i < 6; i++) c.fillRect(0, 210 + i * 24, w, 4 + i * 2.5);
-        coupe(50, 360, 300, '#23282b');
-        c.fillStyle = '#23282b';
-        c.font = '900 46px sans-serif';
-        c.fillText('SIDEWAYS', w / 2, 455);
-        c.font = '600 20px sans-serif';
-        c.fillText('LATE NIGHT GARAGE CLUB', w / 2, 496);
-      });
-      put('plan', 960, 0, 560, 400, (w, h) => {
-        c.fillStyle = '#1f3d52';
-        c.fillRect(0, 0, w, h);
-        c.strokeStyle = 'rgba(220,235,240,.22)';
-        c.lineWidth = 1;
-        for (let i = 0; i < 28; i++) {
-          c.beginPath();
-          c.moveTo(i * 20, 0);
-          c.lineTo(i * 20, h);
-          c.moveTo(0, i * 20);
-          c.lineTo(w, i * 20);
+          c.ellipse(w * .5 + off * .1, h * .46, 236 + off, 262 + off * .92, -.5, from, to);
           c.stroke();
         }
-        c.strokeStyle = '#e6eef0';
-        c.lineWidth = 9;
-        c.beginPath();
-        c.moveTo(90, 300);
-        c.bezierCurveTo(60, 60, 250, 60, 260, 190);
-        c.bezierCurveTo(270, 320, 400, 310, 390, 190);
-        c.bezierCurveTo(380, 70, 530, 90, 490, 260);
-        c.bezierCurveTo(460, 370, 120, 390, 90, 300);
-        c.stroke();
+        for (let i = 0; i < 40; i++) { c.fillStyle = 'rgba(20,20,22,.7)'; c.beginPath(); c.arc(w * (.55 + q() * .36), h * (.66 + q() * .14), .8 + q() ** 4 * 7, 0, 7); c.fill(); }
+        c.fillStyle = '#a5382a';
+        c.fillRect(w * .8, h * .88, 34, 34);
       });
-      put('photo', 1540, 0, 400, 290, (w, h) => {
-        c.fillStyle = '#f1eadb';
+      // The name in one bent tube of light, letter by letter.
+      // The underside of a cruiser board: bare wood that darkens toward its edge, with a black band between two silver lines.
+      put('board', 840, 0, 250, 1011, (w, h) => {
+        const q = garageRandom(16);
+        c.fillStyle = '#b98f5f';
         c.fillRect(0, 0, w, h);
-        c.fillStyle = '#6f7a78';
-        c.fillRect(34, 34, w - 68, h - 68);
-        c.fillStyle = '#454d4d';
-        c.fillRect(34, 180, w - 68, 76);
-        glowGarage(c, 270, 170, 150, 60, '235,235,230', .9);
-        coupe(90, 205, 190, '#1c2021');
-      });
-      put('peg', 0, 660, 1100, 560, (w, h) => {
-        c.fillStyle = '#b5834c';
-        c.fillRect(0, 0, w, h);
-        c.fillStyle = 'rgba(50,26,10,.55)';
-        for (let x = 18; x < w; x += 28)
-          for (let y = 18; y < h; y += 28) {
-            c.beginPath();
-            c.arc(x, y, 3.5, 0, 7);
-            c.fill();
-          }
+        for (let i = 0; i < 500; i++) { c.fillStyle = `rgba(${q() < .6 ? '84,52,24' : '232,200,156'},${.05 + q() * .12})`; c.fillRect(q() * w, q() * h, .8 + q() * 1.2, 60 + q() * 300); }
+        const across = c.createLinearGradient(0, 0, w, 0), along = c.createLinearGradient(0, 0, 0, h);
+        for (const [at, dark] of [[0, 1], [.07, .9], [.27, 0], [.73, 0], [.93, .9], [1, 1]]) across.addColorStop(at, `rgba(14,12,11,${dark})`);
+        for (const [at, dark] of [[0, 1], [.07, .85], [.24, 0], [.82, 0], [.95, .8], [1, 1]]) along.addColorStop(at, `rgba(14,12,11,${dark})`);
+        for (const shade of [across, along]) { c.fillStyle = shade; c.fillRect(0, 0, w, h); }
+        // Hollows are cut where the wheels would touch.
+        for (const y of [.158, .793]) for (const x of [0, w]) {
+          c.fillStyle = '#12110f';
+          c.beginPath(); c.ellipse(x, h * y, w * .19, h * .05, 0, 0, 7); c.fill();
+          c.strokeStyle = 'rgba(150,140,126,.35)';
+          c.lineWidth = 2;
+          c.stroke();
+        }
+        c.fillStyle = '#131716';
+        c.fillRect(w * .33, 0, w * .34, h);
+        c.fillStyle = '#c3c7cc';
+        for (const x of [.33, .655]) c.fillRect(w * x, 0, w * .018, h);
       });
       put('neon', 0, 1240, 1200, 260, (w, h) => {
         c.clearRect(0, 0, w, h);
-        c.font = 'italic 700 170px "Snell Roundhand", "Brush Script MT", cursive';
+        const letters = {
+          D: 'M0 0L.3 0Q.78 0 .78 .5Q.78 1 .3 1L0 1Z', R: 'M0 1L0 0L.42 0Q.74 0 .74 .27Q.74 .54 .42 .54L0 .54M.4 .54L.76 1', I: 'M0 0L0 1',
+          F: 'M.62 0L0 0L0 1M0 .5L.52 .5', T: 'M0 0L.74 0M.37 0L.37 1', E: 'M.62 0L0 0L0 1L.62 1M0 .5L.52 .5',
+          C: 'M.78 .2Q.68 0 .42 0Q0 0 0 .5Q0 1 .42 1Q.68 1 .78 .8', H: 'M0 0L0 1M.72 0L.72 1M0 .5L.72 .5', O: 'M.42 0Q.84 0 .84 .5Q.84 1 .42 1Q0 1 0 .5Q0 0 .42 0Z',
+        }, wide = { I: 0, F: .62, E: .62, T: .74, R: .76, H: .72, C: .78, D: .78, O: .84 };
+        const text = 'DRIFT ECHO', size = 104, gap = 34, step = letter => letter === ' ' ? 46 : wide[letter] * size + gap;
+        const long = [...text].reduce((sum, letter) => sum + step(letter), -gap);
+        c.lineJoin = c.lineCap = 'round';
         c.shadowColor = `rgb(${style.neon[0]})`;
-        for (const [b, l, s] of [
-          [46, 12, `rgba(${style.neon[0]},.55)`],
-          [20, 9, `rgba(${style.neon[1]},.9)`],
-          [0, 5, style.neon[2]],
-        ]) {
-          c.shadowBlur = b;
-          c.lineWidth = l;
-          c.strokeStyle = s;
-          c.lineJoin = 'round';
-          c.strokeText('Drift Echo', w / 2, h / 2, w - 120);
+        for (const [blur, line, color] of [[44, 9, `rgba(${style.neon[0]},.5)`], [18, 7, `rgba(${style.neon[1]},.9)`], [0, 4.5, style.neon[2]]]) {
+          c.shadowBlur = blur;
+          c.strokeStyle = color;
+          let x = (w - long) / 2;
+          for (const letter of text) {
+            if (letters[letter]) {
+              const path = new Path2D();
+              path.addPath(new Path2D(letters[letter]), { a: size, b: 0, c: 0, d: size, e: x, f: (h - size) / 2 });
+              c.lineWidth = line;
+              c.stroke(path);
+            }
+            x += step(letter);
+          }
         }
-      });
-      put('foot', 1540, 560, 64, 80, (w, h) => {
-        const g = c.createLinearGradient(0, 2, 0, h - 4);
-        for (let i = 0; i <= 8; i++) g.addColorStop(i / 8, `rgba(255,255,255,${.42 * (1 - i / 8) ** 2})`);
-        c.fillStyle = g;
-        c.fillRect(0, 0, w, h);
       });
       put('setupMat', 1500, 1520, 528, 350, (w, h) => paintReplayPitMat(c, w, h));
       put('pit', 1120, 660, 900, 200, (w, h) => {
@@ -8621,36 +9004,20 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
         for (let i = 0; i < 70; i++)
           glowGarage(c, q() * w, h * (.5 + q() * .16), 40 + q() * 60, 26 + q() * 46, q() < .5 ? '112,140,86' : '150,172,118', .5);
       });
+      // A plain rug of thick wool, darker toward its edge.
       put('rug', 0, 1520, 900, 500, (w, h) => {
-        c.fillStyle = '#1d2531';
+        const q = garageRandom(2);
+        c.fillStyle = '#77716a';
         c.fillRect(0, 0, w, h);
-        c.strokeStyle = '#b9ab8c';
-        c.lineWidth = 6;
-        c.strokeRect(34, 34, w - 68, h - 68);
-        c.strokeRect(58, 58, w - 116, h - 116);
-        c.lineWidth = 4;
-        for (let x = 100; x < w - 70; x += 78)
-          for (let y = 100; y < h - 70; y += 78) {
-            c.strokeStyle = (x + y) % 156 ? '#8d3b33' : '#b9ab8c';
-            c.beginPath();
-            c.moveTo(x, y - 28);
-            c.lineTo(x + 28, y);
-            c.lineTo(x, y + 28);
-            c.lineTo(x - 28, y);
-            c.closePath();
-            c.stroke();
-          }
-        stainGarage(c, w, h, 16, garageRandom(2), .16);
-      });
-      put('window', 960, 1520, 520, 400, (w, h) => {
-        const g = c.createLinearGradient(0, 0, 0, h);
-        g.addColorStop(0, '#22324e');
-        g.addColorStop(.7, '#4a5674');
-        g.addColorStop(1, '#b07a5c');
-        c.fillStyle = g;
-        c.fillRect(0, 0, w, h);
-        c.fillStyle = '#10161f';
-        for (let x = 0; x < w; x += 6) c.fillRect(x, h - 50 - 45 * Math.abs(Math.sin(x * .013) + .4 * Math.sin(x * .07)), 6, 200);
+        for (let i = 0; i < 9000; i++) {
+          c.strokeStyle = q() < .5 ? 'rgba(40,36,32,.22)' : 'rgba(210,202,190,.2)';
+          c.lineWidth = 1 + q();
+          const x = q() * w, y = q() * h;
+          c.beginPath(); c.moveTo(x, y); c.lineTo(x + (q() - .5) * 9, y + 3 + q() * 7); c.stroke();
+        }
+        c.strokeStyle = '#35322f';
+        c.lineWidth = 12;
+        c.strokeRect(6, 6, w - 12, h - 12);
       });
     });
 
@@ -8662,6 +9029,7 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
     cz = (Z0 + Z1) / 2,
     lx = LX / K,
     lz = LZ / K;
+  const lines = [], roomAt = (x, y, z) => { const q = turn([x, y, z]); return [q[0] * place.k + place.x, q[1] * place.k, q[2] * place.k + place.z]; };
   const wallAt = {
     [far]: [cx, Z0, 0, LX],
     [right]: [X1, cz, Math.PI / 2, LZ],
@@ -8673,75 +9041,50 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
     at(x, z, a, K);
     return L / K;
   };
-  for (const name of walls) {
+  // The walls and the ceiling take their light from a picture of it, a row for each. Their corners tell where in the row.
+  const rows = [];
+  const shell = (group, corners, normal, [u, v], row) => {
+    const ends = [[0, 0], [1, 0], [1, 1], [0, 1]];
+    for (const i of [0, 1, 2, 0, 2, 3]) vertex(group, corners[i], normal, [ends[i][0] * u, ends[i][1] * v], [...ends[i], row / 5], 0);
+  };
+  walls.forEach((name, row) => {
     const L = face(name);
-    quad(
-      style.lining ?? 'concrete',
-      [-L / 2, 0, 0],
-      [L / 2, 0, 0],
-      [L / 2, h, 0],
-      [-L / 2, h, 0],
-      [0, 0, 1],
-      [0, 0, L / 8, h / 8],
-      style.wall,
-    );
-    box(0, .16, .04, L, .32, .08, '#26272a');
+    shell('wall', [[-L / 2, 0, 0], [L / 2, 0, 0], [L / 2, h, 0], [-L / 2, h, 0]], [0, 0, 1], [L / 8, h / 8], row);
+    const turned = place;
+    rows.push({ at: (u, v) => [turned.x + (u - .5) * L * turned.k * turned.c, v * h * K, turned.z + (u - .5) * L * turned.k * turned.s], normal: turn([0, 0, 1]), tone: style.wall });
+    box(0, .16, .04, L, .32, .08, '#26272a', { split: 3 });
     if (style.strip) {
-      box(0, .36, .05, L, .07, .1, style.strip, { gloss: -1 });
-      const [u0, v0, u1, v1] = art.foot;
-      quad(
-        'art',
-        [-L / 2, .015, 4],
-        [L / 2, .015, 4],
-        [L / 2, .015, .1],
-        [-L / 2, .015, .1],
-        [0, 1, 0],
-        [u0, v1, u1, v0],
-        style.strip,
-        -1,
-      );
-      quad(
-        'art',
-        [-L / 2, .4, .03],
-        [L / 2, .4, .03],
-        [L / 2, 3.4, .03],
-        [-L / 2, 3.4, .03],
-        [0, 0, 1],
-        [u0, v0, u1, v1],
-        style.strip,
-        -1,
-      );
+      box(0, .37, .05, L, .05, .1, style.strip.map(v => v * .55 + .45), { gloss: -1 });
+      lines.push({ from: roomAt(-L / 2, .42, .3), to: roomAt(L / 2, .42, .3), power: 2.3, color: style.strip });
     }
-  }
+  });
   at(cx, cz, 0, K);
-  quad(
-    style.ceil,
-    [-lx / 2, h, -lz / 2],
-    [lx / 2, h, -lz / 2],
-    [lx / 2, h, lz / 2],
-    [-lx / 2, h, lz / 2],
-    [0, -1, 0],
-    [0, 0, lx / 7, lz / 7],
-    style.ceil === 'ceil' ? [1, 1, 1] : style.wall.map(v => v * .7),
-  );
+  shell('roof', [[-lx / 2, h, -lz / 2], [lx / 2, h, -lz / 2], [lx / 2, h, lz / 2], [-lx / 2, h, lz / 2]], [0, -1, 0], [lx / 7, lz / 7], 4);
+  rows.push({ at: (u, v) => [X0 + u * LX, h * K, Z0 + v * LZ], normal: [0, -1, 0], tone: style.ceil === 'ceil' ? [1, 1, 1] : style.wall.map(v => v * .8) });
   for (let i = 1; i < 6; i++) {
     const x = -lx / 2 + (lx * i) / 6;
-    if (style.ceil === 'ceil') box(x, h - .4, 0, .5, .8, lz, '#ffffff', dark);
-    else {
-      box(x, h - .62, 0, .42, .1, lz, '#1b1d20');
-      box(x, h - .3, 0, .1, .6, lz, '#1b1d20');
+    if (style.ceil === 'ceil') {
+      box(x, h - .4, 0, .5, .8, lz, '#ffffff', { ...dark, split: 3 });
+      solid(x, h - .4, 0, .5, .8, lz);
+    } else {
+      box(x, h - .62, 0, .42, .1, lz, '#3a3d42', { split: 4 });
+      box(x, h - .3, 0, .1, .6, lz, '#2c2f33', { split: 4 });
+      solid(x, h - .62, 0, .42, .1, lz);
     }
   }
-  for (const [z, s] of [
-    [-lz / 2 + (far === 'car' ? 11 : 4.2), -1],
-    [lz / 2 - (close === 'car' ? 11 : 4.2), 1],
-  ]) {
+  // A single duct runs along under the ceiling.
+  if (style.lines) tube([-lx / 2, h - 1.15, -lz * .1], [lx / 2, h - 1.15, -lz * .1], .62, '#54595e', { group: 'steel', gloss: .3, seg: 12, cap: false });
+  const lampRows = [-lz / 2 + (far === 'car' ? 11 : 4.2), lz / 2 - (close === 'car' ? 11 : 4.2)];
+  lampRows.forEach((z, side) => {
+    const s = side ? 1 : -1;
     if (style.lines) {
       for (const k of [-.27, .27]) {
         box(lx * k, h - .95, z, lx * .42, .16, .3, '#101113');
         box(lx * k, h - 1.05, z, lx * .41, .05, .2, [.93, .98, 1], { gloss: -1 });
+        lines.push({ from: roomAt(lx * (k - .205), h - 1.1, z), to: roomAt(lx * (k + .205), h - 1.1, z), power: 3.9, color: style.lines });
+        for (const end of [-1, 1]) for (const wire of [.18]) tube([lx * (k + end * wire), h - .9, z], [lx * (k + end * wire), h, z], .02, '#101113', { cap: false, seg: 3 });
       }
-      continue;
+      return;
     }
     box(0, h - 1.05, z, lx * .86, .1, .14, '#101010');
     for (let i = 0; i < 6; i++) {
@@ -8749,155 +9092,117 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
       tube([x, h - 1.1, z], [x, h - 1.4, z], .05, '#101010');
       tube([x, h - 1.35, z - s * .1], [x, h - 1.9, z + s * .42], .2, '#151515', { r1: .27, gloss: .3 });
       tube([x, h - 1.89, z + s * .41], [x, h - 1.91, z + s * .43], .22, [1, .88, .66], { gloss: -1 });
+      halo(x, h - 1.95, z + s * .45, 1.5, [.5, .36, .2]);
     }
-  }
+  });
 
-  // Small things on shelves: bottles, tins, books, cameras, plants, and model cars.
-  const palette = ['#2d4a4a', '#8a3324', '#c9b48a', '#34404c', '#b9772f', '#4f5c39', '#1f2224', '#d8d0bd', '#6c4630', '#7d8a86'];
-  const pick = () => palette[Math.floor(r() * palette.length)];
-  const clutter = (x0, x1, y, z, tall) => {
-    for (let x = x0 + .25; x < x1 - .3;) {
-      const k = r(),
-        h = tall * (.45 + r() * .5);
-      if (k < .16) {
-        const w = .16 + r() * .12;
-        tube([x, y, z], [x, y + h * .65, z], w, pick(), { gloss: .5 });
-        tube([x, y + h * .65, z], [x, y + h, z], w * .4, '#cfc7b4', { gloss: .4 });
-        x += w * 2 + .18;
-      } else if (k < .32) {
-        for (let i = 0; i < 5; i++) {
-          const w = .1 + r() * .09;
-          box(x + w / 2, y + h * .45, z, w, h * (.8 + r() * .12), .7, pick());
-          x += w + .012;
-        }
-        x += .2;
-      } else if (k < .42) {
-        const w = .5 + r() * .4;
-        box(x + w / 2, y + h * .3, z, w, h * .6, .7, '#ffffff', wood);
-        x += w + .18;
-      } else if (k < .5) {
-        tube([x + .25, y, z], [x + .25, y + .32, z], .2, '#a5583a', { r1: .26 });
-        for (let i = 0; i < 8; i++) {
-          const a = r() * 6.3,
-            l = .25 + r() * .35;
-          tube([x + .25, y + .32, z], [x + .25 + Math.cos(a) * l, y + .5 + r() * h * .6, z + Math.sin(a) * l], .075, '#4c6b3c', {
-            r1: .015,
-            seg: 4,
-            cap: false,
-          });
-        }
-        x += .8;
-      } else if (k < .6) {
-        const w = .28 + r() * .12;
-        tube([x + w, y, z], [x + w, y + h * .55, z], w, pick(), { gloss: .45, seg: 14 });
-        tube([x + w, y + h * .55, z], [x + w, y + h * .59, z], w * 1.03, '#b9b6ac', { gloss: .6, seg: 14 });
-        x += w * 2 + .16;
-      } else {
-        addCar(['supra', 'silvia', 'corvette', 'yaris'][Math.floor(r() * 4)], x + .42, y, z, 1 / K, pick(), .15, true);
-        x += .88;
-      }
-    }
+  // What books and boxes are bound in, and what the small cars are painted.
+  const cloths = ['#2f3336', '#6f726f', '#b9ae9b', '#7a4f33', '#22303a', '#8d8474'], coats = ['#1f3a2e', '#a9adb0', '#d9d0bb', '#5a1a1c', '#1f2f45', '#17191b', '#8a6a3f'];
+  const any = list => list[Math.floor(r() * list.length)];
+  const paints = color => [hex(color), hex('#1b1c1e'), hex('#0e1216'), hex('#c9c9c2'), hex('#e9e4d4'), hex('#8e1714'), hex('#1a1a1a'), hex('#a9a9a4')];
+  const shines = [.55, .1, .9, .2, .7, .6, .03, .6], carved = new Map();
+  // `size` is the length of the car, and its nose points along `angle`.
+  const standing = (x, y, z, size, angle) => {
+    const ca = Math.cos(angle), sa = Math.sin(angle);
+    return { spot: ([a, b, c]) => [x + (a * ca - c * sa) * size, y + b * size, z + (a * sa + c * ca) * size], way: ([a, b, c]) => [a * ca - c * sa, b, a * sa + c * ca] };
   };
-  const decoded = new Map();
-  const decode = (mesh, scale) => {
-    if (decoded.has(mesh)) return decoded.get(mesh);
-    const bytes = b => Uint8Array.from(atob(b), q => q.charCodeAt(0)),
-      raw = bytes(mesh.vertices),
-      v = new DataView(raw.buffer),
-      o = new DataView(bytes(mesh.indices).buffer),
-      list = [];
-    for (let i = 0; i < o.byteLength; i += 2) {
-      const k = o.getUint16(i, true) * 10;
-      list.push([
-        v.getInt16(k, true) / scale,
-        v.getInt16(k + 2, true) / scale,
-        v.getInt16(k + 4, true) / scale,
-        v.getInt8(k + 6) / 127,
-        v.getInt8(k + 7) / 127,
-        v.getInt8(k + 8) / 127,
-        raw[k + 9],
-      ]);
+  // A tire is turned on a lathe: its walls lean in to the rim, and the tread is flat. `spot` puts it where it belongs from
+  // its own measure, in which it is one high and reaches one to either side; `thick` tells how wide it is for its height.
+  function tire(spot, way, thick, seg) {
+    const turns = [[.66, -.7], [.84, -1], [.96, -.88], [1, -.6], [1, .6], [.96, .88], [.84, 1], [.66, .7]];
+    for (let i = 0; i < seg; i++) for (let j = 0; j + 1 < turns.length; j++) {
+      const make = (step, k) => {
+        const turned = step / seg * 2 * Math.PI, [r0, off] = turns[k], a = turns[Math.max(0, k - 1)], b = turns[Math.min(turns.length - 1, k + 1)];
+        const out = (b[1] - a[1]) * thick, aside = a[0] - b[0], long = Math.hypot(out, aside) || 1;
+        return { p: [Math.cos(turned) * r0, Math.sin(turned) * r0, off], n: [Math.cos(turned) * out / long, Math.sin(turned) * out / long, aside / long], t: [step / seg * 6, k / (turns.length - 1)] };
+      };
+      const ring = [make(i, j), make(i + 1, j), make(i + 1, j + 1), make(i, j + 1)];
+      for (const k of [0, 1, 2, 0, 2, 3]) vertex('rubber', spot(ring[k].p), way(ring[k].n), ring[k].t, [.12, .12, .125], .12);
     }
-    decoded.set(mesh, list);
-    return list;
-  };
-  function addCar(type, x, y, z, size, color, angle = 0, toy = false) {
-    const model = replayCarTypes[type],
-      col = [hex(color), hex('#141516'), hex('#10161b'), hex('#c9c9c2'), hex('#e9e4d4'), hex('#8e1714'), hex('#141414'), hex('#a9a9a4')],
-      gl0 = [.85, .1, 1, .2, .8, .7, .05, .7],
-      ca = Math.cos(angle),
-      sa = Math.sin(angle);
-    const put = (mesh, ox, oy, oz, flip) => {
-      for (const [a, b, c, p, q, w, m] of decode(mesh, model.positionScale)) {
-        const X = (a + ox) * size,
-          Z = (c * flip + oz) * size,
-          W = w * flip;
-        vertex(
-          'plain',
-          [x + X * ca - Z * sa, y + (b + oy) * size, z + X * sa + Z * ca],
-          [p * ca - W * sa, q, p * sa + W * ca],
-          [0, 0],
-          col[m],
-          gl0[m],
-        );
-      }
-    };
-    put(model.body, 0, 0, 0, 1);
-    const wheelAt = (a, side, out) => {
-      const p = [a * size, (side * model.track + side * out) * size];
-      return [x + p[0] * ca - p[1] * sa, y + model.wheelRadius * size, z + p[0] * sa + p[1] * ca];
-    };
-    if (toy) {
-      for (const a of [model.axles.front, model.axles.rear])
-        for (const s of [-1, 1]) {
-          tube(wheelAt(a, s, -.04), wheelAt(a, s, .035), model.wheelRadius * size, '#141414', { seg: 14 });
-          tube(wheelAt(a, s, .03), wheelAt(a, s, .038), model.wheelRadius * size * .66, '#a9a9a4', { gloss: .7, seg: 14 });
-        }
-      return;
-    }
-    for (const a of [model.axles.front, model.axles.rear])
-      for (const s of [-1, 1]) {
-        const before = groups.plain.length;
-        put(model.wheel, a, model.wheelRadius, s * model.track, s);
-        const kept = [];
-        const all = groups.plain;
-        for (let i = before; i < all.length; i += 36) if (all[i + 11] !== .05) kept.push(...all.slice(i, i + 36));
-        all.length = before;
-        for (const v of kept) all.push(v);
-        const w = model.wheelRadius * size,
-          u = [a * size, s * model.track * size],
-          at2 = [x + u[0] * ca - u[1] * sa, y + w, z + u[0] * sa + u[1] * ca],
-          out = [-sa * s, 0, ca * s];
-        torus([at2[0] + out[0] * w * .1, at2[1], at2[2] + out[2] * w * .1], w * .83, w * .17, '#121212', { seg: 56 });
-        torus([at2[0] - out[0] * w * .22, at2[1], at2[2] - out[2] * w * .22], w * .83, w * .17, '#121212', { seg: 56 });
-        tube(
-          [at2[0] - out[0] * w * .3, at2[1], at2[2] - out[2] * w * .3],
-          [at2[0] - out[0] * w * .08, at2[1], at2[2] - out[2] * w * .08],
-          w * .86,
-          '#0c0c0c',
-          { seg: 40 },
-        );
-      }
   }
-  const collection = (x0, x1, y, z) => {
-    for (let x = x0 + .45, i = 0; x < x1 - .3; x += .92, i++) {
-      box(x, y + .04, z, .84, .08, .5, '#141517', { gloss: .6 });
-      addCar(['silvia', 'supra', 'corvette', 'yaris', 'sedan'][Math.floor(r() * 5)], x, y + .08, z, 1 / K, pick(), .25, true);
+  // A small one, on a shelf or on the floor.
+  function addToy(type, x, y, z, size, color, angle = 0) {
+    if (!carved.has(type)) carved.set(type, carveReplayToy(replayCarTypes[type]));
+    const { spot, way } = standing(x, y, z, size, angle), colors = paints(color);
+    for (const corner of carved.get(type)) vertex('plain', spot(corner), way(corner.slice(3, 6)), [0, 0], colors[corner[6]], shines[corner[6]]);
+  }
+  // The owner's, at full size.
+  function addCar(type, x, y, z, size, color, angle = 0) {
+    const model = replayCarTypes[type], { spot, way } = standing(x, y, z, size, angle), colors = paints(color), radius = model.wheelRadius;
+    for (const corner of smoothReplayBody(model)) vertex('car', spot(corner), way(corner.slice(3, 6)), corner.slice(7), colors[corner[6]], shines[corner[6]]);
+    const wheel = readReplayMesh(model.wheel, model.positionScale), half = .036;
+    // The wells the wheels stand in are dark, and close the body off behind them.
+    for (const along of [model.axles.front, model.axles.rear]) for (const s of [-1, 1]) for (let i = 0; i < 12; i++) {
+      const rim = step => [along + Math.cos(step / 6 * Math.PI) * radius * 1.4, Math.max(radius * .3, radius + Math.sin(step / 6 * Math.PI) * radius * 1.4), s * (model.track - half * 1.15)];
+      for (const point of [[along, radius, s * (model.track - half * 1.15)], rim(i), rim(i + 1)]) vertex('plain', spot(point), way([0, 0, s]), [0, 0], [.012, .012, .013], 0);
     }
+    for (const along of [model.axles.front, model.axles.rear]) for (const s of [-1, 1]) {
+      for (let i = 0; i < wheel.length; i += 3) {
+        const face = wheel.slice(i, i + 3);
+        if (face[0][6] !== 7) continue;
+        for (const [a, b, c, p, q, w] of face) vertex('steel', spot([a + along, b + radius, (c + model.track) * s]), way([p, q, w * s]), [a * 4, b * 4], [.62, .63, .65], .8);
+      }
+      tire(([a, b, c]) => spot([along + a * radius, radius + b * radius, s * model.track + c * half]), ([a, b, c]) => way([a, b, c]), half / radius, 26);
+      // The brake behind the spokes, and the dark beyond it.
+      for (const [r0, off, color, gloss] of [[.68, -.1, [.02, .02, .022], 0], [.5, .1, [.3, .3, .31], .5]]) for (let i = 0; i < 14; i++) {
+        const rim = step => [along + Math.cos(step / 7 * Math.PI) * r0 * radius, radius + Math.sin(step / 7 * Math.PI) * r0 * radius, s * (model.track + off * half)];
+        for (const point of [[along, radius, s * (model.track + off * half)], rim(i), rim(i + 1)]) vertex('plain', spot(point), way([0, 0, s]), [0, 0], color, gloss);
+      }
+    }
+  }
+  // Small cars in a row, all turned the same way, as someone sets them out who cares.
+  const collection = (x0, x1, y, z, count) => {
+    for (let i = 0; i < count; i++) addToy(['silvia', 'supra', 'corvette', 'yaris', 'sedan'][i % 5], x0 + (x1 - x0) * (i + .5) / count, y, z, 1 / K, coats[(i * 3 + Math.floor(r() * 2)) % coats.length], .5);
   };
-  const frame = (name, x, y, w, h) => {
-    box(x, y, .1, w + .24, h + .24, .18, '#ffffff', dark);
-    decal(name, x, y, .2, w, h);
+  const books = (x0, y, z, count, tall, deep = 1.1) => {
+    let x = x0;
+    for (let i = 0; i < count; i++) {
+      const w = .1 + r() * .14, high = tall * (.82 + r() * .18);
+      box(x + w / 2, y + high / 2, z, w, high, deep, any(cloths), { back: false });
+      x += w + .015;
+    }
+    return x;
+  };
+  // A tall plant in a pot of cast stone: broad leaves on a thin stem, each folded along its middle.
+  const plant = (x, z, tall) => {
+    solid(x, .8, z, 1.5, 1.6, 1.5);
+    tube([x, 0, z], [x, 1.7, z], .72, '#77746e', { r1: .98, seg: 14 });
+    tube([x, 1.6, z], [x, 1.62, z], .9, '#1c1712', { seg: 14 });
+    tube([x, 1.6, z], [x + .15, tall * .55, z + .1], .09, '#4a3a2a', { cap: false });
+    tube([x + .15, tall * .55, z + .1], [x - .1, tall * .92, z], .06, '#4a3a2a', { cap: false });
+    for (let i = 0; i < 26; i++) {
+      const share = i / 25, y = tall * (.34 + share * .62), a = i * 2.4, long = 1.5 - share * .55, wide = long * .32, rise = .25 + share * .7;
+      const way = [Math.cos(a), Math.sin(a)], side = [-way[1], way[0]], root = [x + way[0] * .12, y, z + Math.abs(way[1]) * .1];
+      const on = (along, across, up) => [root[0] + way[0] * along + side[0] * across, root[1] + up, Math.max(.12, root[2] + way[1] * along + side[1] * across)];
+      const a0 = on(0, 0, 0), mid = on(long * .55, 0, long * .5 * rise), tip = on(long, 0, long * .34 * rise), green = [.12 + r() * .06, .2 + r() * .08, .1 + r() * .03];
+      for (const s of [-1, 1]) {
+        const edge = on(long * .6, wide * s, long * .5 * rise + .16), n = [way[0] * -.3 + side[0] * -s * .35, .85, way[1] * -.3 + side[1] * -s * .35];
+        tri('plain', [a0, mid, edge], [n], [[0, 0], [0, 0], [0, 0]], green, .35);
+        tri('plain', [mid, tip, edge], [n], [[0, 0], [0, 0], [0, 0]], green, .35);
+      }
+    }
   };
 
   // The owner's car along one wall, nose toward the door.
   let L = face('car');
   const long = Math.min(4.35 * M, L * .72);
-  shadow(0, 5.9, long * 1.06, long * .52, .9);
   addCar(style.car[0], 0, 0, 5.9, long, style.car[1], Math.PI);
-  if (style.shutter) decal('neon', L * .05, 8.4, .12, 9.5, 2.06, -.5);
-  frame('plan', -L * .33, 7.6, 4.4, 3.1);
-  frame('photo', L * .36, 7.4, 2.9, 2.1);
+  // Its body and its cabin stand in the light. Under it the floor is dark.
+  solid(0, long * .115, 5.9, long * .94, long * .12, long * .38);
+  solid(-long * -.04, long * .21, 5.9, long * .42, long * .09, long * .28);
+  for (const a of [-.29, .29]) for (const side of [-1, 1]) shadow(a * long, 5.9 + side * long * .17, long * .13, long * .1, 1);
+  for (const a of [-.29, .29]) solid(a * long, long * .04, 5.9, long * .1, long * .08, long * .36);
+  // Behind it a screen of walnut slats, lit from its edges, so that the car stands out against wood.
+  {
+    const wide = Math.min(L * .66, long * 1.12), tall = h - 1.9;
+    box(0, .6 + tall / 2, .22, wide, tall, .3, '#ffffff', { group: 'slat', k: 4, split: 1.6, back: false });
+    for (const side of [-1, 1]) {
+      box(side * (wide / 2 + .06), .6 + tall / 2, .14, .06, tall, .06, [1, .82, .58], { gloss: -1 });
+      lines.push({ from: roomAt(side * (wide / 2 + .5), .7, .5), to: roomAt(side * (wide / 2 + .5), .5 + tall, .5), power: 1.5, color: [1, .68, .38] });
+    }
+    lines.push({ from: roomAt(-wide * .46, h - 1, 1.3), to: roomAt(wide * .46, h - 1, 1.3), power: 2, color: [1, .74, .46] });
+    box(0, h - .95, 1.3, wide * .94, .08, .14, [1, .86, .66], { gloss: -1 });
+  }
 
   // Sofa corner: where the driver sits.
   let seat, places, droneRange, photoWall;
@@ -8906,49 +9211,52 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
     const x = -L * .16,
       leather = style.leather,
       deep = style.deep;
-    shadow(x, 2.7, 11.5, 5.6, .85);
-    quad(
-      'art',
-      [x - 6.5, .02, 5.2],
-      [x + 6.5, .02, 5.2],
-      [x + 6.5, .02, 1.2],
-      [x - 6.5, .02, 1.2],
-      [0, 1, 0],
-      [art.rug[0], art.rug[3], art.rug[2], art.rug[1]],
-    );
-    for (const a of [-4, 4]) for (const b of [1, 4]) tube([x + a, 0, b], [x + a, .6, b], .14, '#2b1a10');
-    soft(x, 1.1, 2.5, 9, 1.1, 3.9, .3, deep, { gloss: .22 });
-    soft(x, 2.4, .95, 9, 2.7, 1.2, .5, deep, { gloss: .22 });
-    for (const k of [-1, 1]) {
-      soft(x + k * 4.55, 1.75, 2.5, 1.15, 2.2, 4, .5, leather, { gloss: .25 });
-      soft(x + k * 2, 1.95, 2.9, 3.85, .85, 3.1, .36, leather, { gloss: .25 });
-      soft(x + k * 2, 3.1, 1.7, 3.8, 1.9, 1, .42, leather, { gloss: .25 });
+    spread('rug', x - 6.5, x + 6.5, .02, 1.2, 5.2, 8);
+    solid(x, 1.6, 2.5, 8.8, 1.1, 3.8);
+    solid(x, 2.4, .95, 8.8, 2.4, 1);
+    for (const k of [-1, 1]) solid(x + k * 4.5, 1.95, 2.5, .6, 1.6, 3.8);
+    const hide = { gloss: .55, n: 4, group: 'leather' };
+    // A low, straight sofa on a thin frame of black steel.
+    for (const a of [-4.2, 4.2]) for (const b of [.9, 4.1]) tube([x + a, 0, b], [x + a, 1.1, b], .07, '#17181a', { gloss: .4 });
+    for (const b of [.9, 4.1]) box(x, 1.05, b, 8.5, .1, .1, '#17181a', { gloss: .4 });
+    soft(x, 1.32, 2.5, 8.9, .5, 3.85, .12, deep, hide);
+    soft(x, 2.2, .72, 9, 2.1, .55, .2, deep, hide);
+    for (const k of [-1, 1]) soft(x + k * 4.52, 2, 2.5, .72, 1.8, 3.95, .2, leather, hide);
+    for (const k of [-1, 0, 1]) {
+      soft(x + k * 2.74, 1.95, 2.8, 2.7, .82, 3.3, .2, leather, hide);
+      soft(x + k * 2.74, 3.05, 1.42, 2.66, 1.65, .85, .27, leather, hide);
     }
-    soft(x - 3.1, 2.95, 2.5, 1.7, 1.6, .6, .28, style.accent);
-    soft(x + 3.2, 2.5, 2.6, 2.2, .22, 3.3, .1, '#8d8a78');
+    soft(x - 3.3, 2.95, 2.2, 1.6, 1.5, .55, .25, style.accent, { n: 4 });
+    soft(x - 2.3, 2.8, 2.45, 1.3, 1.2, .5, .22, '#b8ad9a', { n: 4 });
     const [seatX, , seatZ] = turn([x + 1.6, 0, 3.4]);
     // Leaning forward, as drivers do, which also brings the far wall into view.
     seat = [seatX * K + place.x, 5.2, seatZ * K + place.z];
     // The transmitter lies where the driver left it.
     soft(x + .3, 2.55, 3.4, .75, .35, .6, .12, '#17191b', { gloss: .4 });
     torus([x + .72, 2.7, 3.4], .24, .07, '#202325', { gloss: .3, axis: 0 });
-    tube([x + .1, 2.65, 3.4], [x - .5, 3.3, 3.2], .02, '#b9b9b4', { gloss: .8 });
-    const t = x + 7.2;
-    shadow(t, 2.2, 3, 3, .7);
-    tube([t, 0, 2], [t, 2.2, 2], 1.05, '#ffffff', { group: 'oak', seg: 22 });
-    tube([t + .3, 2.2, 1.8], [t + .3, 2.85, 1.8], .2, '#d9d4c4', { gloss: .3 });
-    soft(t - .4, 2.35, 2.3, .8, .16, .6, .06, '#2e4a4a');
+    tube([x + .1, 2.65, 3.4], [x - .5, 3.3, 3.2], .02, '#b9b9b4', { group: 'steel', gloss: .8 });
+    // A small stone table with a glass and a book, and a lamp with a linen shade.
+    const t = x + 6.6;
+    solid(t, 2.05, 2.4, 1.7, .1, 1.7);
+    shadow(t, 2.4, 1.6, 1.6, .9);
+    tube([t, 0, 2.4], [t, .09, 2.4], .7, '#17181a', { gloss: .4, seg: 18 });
+    tube([t, .05, 2.4], [t, 2.05, 2.4], .07, '#17181a', { gloss: .4, seg: 6 });
+    tube([t, 2.03, 2.4], [t, 2.15, 2.4], 1.05, '#c9c4ba', { gloss: .5, seg: 22 });
+    box(t - .3, 2.2, 2.3, .8, .1, 1.05, '#22303a');
+    box(t - .28, 2.3, 2.32, .72, .09, .95, '#b9ae9b');
+    tube([t + .45, 2.15, 2.7], [t + .45, 2.5, 2.7], .17, '#9a5a22', { gloss: .9, seg: 10 });
     const l = x - 6.6;
-    tube([l, 0, 1.2], [l, .12, 1.2], .75, '#1b1b1b', { seg: 20 });
-    tube([l, .1, 1.2], [l, 6.3, 1.2], .06, '#b58a3c', { gloss: .8 });
-    tube([l, 5.6, 1.2], [l, 7.1, 1.2], 1.1, [1, .76, .44], { r1: .7, gloss: -1, seg: 22, cap: false });
+    tube([l, 0, 1.2], [l, .1, 1.2], .75, '#17181a', { gloss: .4, seg: 20 });
+    tube([l, .1, 1.2], [l, 6.3, 1.2], .05, '#17181a', { gloss: .5 });
+    tube([l, 5.5, 1.2], [l, 6.95, 1.2], 1, [1, .8, .54], { r1: .9, gloss: -1, seg: 20, cap: false });
+    halo(l, 6.1, 1.2, 4.2, [.5, .3, .13]);
     // Over the sofa hang the photos of the drives that were kept, four across and two down, the newest at the top left.
     // Their pictures share one sheet, which is painted again as drives are kept.
     {
       const w = 2.3, t = w * 9 / 16, gap = .34, middle = x + 1, up = 6.7;
       for (let n = 0; n < 8; n++) {
         const px = middle + (n % 4 - 1.5) * (w + gap), py = up + (.5 - (n >> 2)) * (t + gap);
-        box(px, py, .1, w + .22, t + .22, .18, '#ffffff', dark);
+        box(px, py, .1, w + .16, t + .16, .16, '#17181a', { gloss: .3 });
         quad('photos', [px - w / 2, py - t / 2, .2], [px + w / 2, py - t / 2, .2], [px + w / 2, py + t / 2, .2], [px - w / 2, py + t / 2, .2],
           [0, 0, 1], [(n % 4) / 4, ((n >> 2) + 1) / 2, (n % 4 + 1) / 4, (n >> 2) / 2]);
       }
@@ -8959,31 +9267,23 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
     // Keep the display cars beside the interactive pit, clear of the walking lane.
     const displayX = x - 5.6;
     // The pit: spare 1/28 cars, batteries, and a drink, all at true size.
-    quad(
-      'art',
-      [displayX - 3.6, .03, 7.1],
-      [displayX + 3.6, .03, 7.1],
-      [displayX + 3.6, .03, 5.5],
-      [displayX - 3.6, .03, 5.5],
-      [0, 1, 0],
-      [art.pit[0], art.pit[3], art.pit[2], art.pit[1]],
-    );
+    spread('pit', displayX - 3.6, displayX + 3.6, .03, 5.5, 7.1);
     [
-      ['supra', '#b9772f'],
-      ['silvia', '#d8d0bd'],
-      ['corvette', '#2d4a4a'],
-      ['yaris', '#a32a1f'],
+      ['supra', '#a9adb0'],
+      ['silvia', '#1f3a2e'],
+      ['corvette', '#d9d0bb'],
+      ['yaris', '#5a1a1c'],
     ].forEach(([type, color], i) => {
       shadow(displayX - 2.6 + i * .85, 6.25, .6, 1, .7);
-      addCar(type, displayX - 2.6 + i * .85, .035, 6.25, 1 / K, color, Math.PI / 2, true);
+      addToy(type, displayX - 2.6 + i * .85, .035, 6.25, 1 / K, color, Math.PI / 2);
     });
     soft(displayX + 1.15, .3, 6.2, .62, .42, .36, .1, '#17191b', { gloss: .4 });
     tube([displayX + 1.15, .1, 6.2], [displayX + 1.15, -.0, 6.2], .28, '#17191b');
     torus([displayX + 1.5, .42, 6.2], .17, .05, '#2a2d30', { gloss: .3, axis: 0 });
-    tube([displayX + 1, .5, 6.2], [displayX + .8, 1.1, 6.1], .015, '#b9b9b4', { gloss: .8 });
-    for (let i = 0; i < 3; i++) box(displayX + 1.95 + i * .2, .12, 6.1, .14, .17, .34, ['#3c6ea0', '#3c6ea0', '#b9772f'][i], { gloss: .3 });
+    tube([displayX + 1, .5, 6.2], [displayX + .8, 1.1, 6.1], .015, '#b9b9b4', { group: 'steel', gloss: .8 });
+    for (let i = 0; i < 3; i++) box(displayX + 1.95 + i * .2, .12, 6.1, .14, .17, .34, ['#2f3a44', '#2f3a44', '#7a4f33'][i], { gloss: .3 });
     tube([displayX + 2.75, .03, 6.5], [displayX + 2.75, .53, 6.5], .145, style.accent, { gloss: .9, seg: 22 });
-    tube([displayX + 2.75, .53, 6.5], [displayX + 2.75, .55, 6.5], .125, '#c9cac8', { gloss: 1, seg: 22 });
+    tube([displayX + 2.75, .53, 6.5], [displayX + 2.75, .55, 6.5], .125, '#c9cac8', { group: 'steel', gloss: 1, seg: 22 });
     // Things a visitor the size of the cars can walk up to and use. They stand between the sofa and the mat.
     const floorAt = (a, b) => {
       const [px, , pz] = turn([a, 0, b]);
@@ -9071,157 +9371,261 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
       place = sofa;
     }
     const s = L * .32;
-    shadow(s, 1.1, 8, 3, .8);
-    for (const k of [-3.4, 0, 3.4]) box(s + k, 4.1, 1, .14, 8.2, 1.7, '#16181a', { gloss: .2 });
+    // A cabinet of thin black steel and walnut: the small cars on show below, music and books above.
+    const level = i => .5 + i * 1.95, top = i => level(i) + .05;
     for (let i = 0; i < 5; i++) {
-      box(s, .35 + i * 1.9, 1, 7, .14, 1.75, '#ffffff', wood);
-      for (const k of [-3.4, 0])
-        i < 2 ? collection(s + k + .1, s + k + 3.3, .42 + i * 1.9, 1.3) : clutter(s + k + .05, s + k + 3.3, .42 + i * 1.9, 1.15, 1.25);
+      solid(s, level(i), 1, 7, .1, 1.7);
+      box(s, level(i), 1, 7, .1, 1.7, '#ffffff', { ...wood, split: 1.8 });
+    }
+    for (const k of [-3.52, 3.52]) for (const z of [.2, 1.8]) box(s + k, 4.35, z, .08, 8.7, .08, '#17181a', { gloss: .4, split: 2.2 });
+    for (const i of [1, 2]) {
+      box(s, level(i) - .08, 1.72, 6.9, .05, .06, [1, .86, .64], { gloss: -1 });
+      for (const k of [-1.7, 1.7]) lines.push({ from: roomAt(s + k - 1.6, level(i) - .18, 1.75), to: roomAt(s + k + 1.6, level(i) - .18, 1.75), power: 1.5, color: [1, .76, .5] });
+    }
+    collection(s - 3.4, s + 3.4, top(0), 1.1, 5);
+    collection(s - 3.4, s + 3.4, top(1), 1.1, 5);
+    // A record player and its amplifier.
+    box(s - 1.9, top(2) + .16, 1, 2, .3, 1.5, '#ffffff', dark);
+    tube([s - 2.05, top(2) + .31, 1], [s - 2.05, top(2) + .37, 1], .68, '#101113', { gloss: .7, seg: 22 });
+    tube([s - 2.05, top(2) + .37, 1], [s - 2.05, top(2) + .38, 1], .22, '#8f5a34', { seg: 12 });
+    tube([s - 1.15, top(2) + .45, .5], [s - 1.6, top(2) + .42, 1.35], .03, '#b8b8b2', { group: 'steel', gloss: .9 });
+    box(s + .6, top(2) + .3, 1, 1.9, .55, 1.4, '#a5a6a4', { group: 'steel', gloss: .5 });
+    for (const k of [-.55, 0, .55]) tube([s + .6 + k, top(2) + .3, 1.7], [s + .6 + k, top(2) + .3, 1.8], .13, '#17181a', { gloss: .5, seg: 10 });
+    books(s + 1.9, top(2), 1, 9, 1.35, 1.3);
+    books(s - 3.3, top(3), 1, 15, 1.3);
+    for (const [k, w] of [[0, 1.5], [1, 1.35], [2, 1.2]]) box(s + 1.9, top(3) + .1 + k * .19, 1, w, .17, 1.05, cloths[k * 2]);
+    tube([s + .4, top(3), 1], [s + .4, top(3) + .75, 1], .24, '#c9c1b2', { r1: .1, gloss: .3, seg: 14 });
+    // Tall speakers to either side.
+    for (const k of [-4.55, 4.55]) {
+      solid(s + k, 2.2, 1, 1.1, 4.2, 1.3);
+      box(s + k, 2.25, 1, 1.15, 4.3, 1.35, '#ffffff', { ...dark, split: 2.2 });
+      box(s + k, 2.25, 1.69, 1.05, 4.2, .04, '#141517', { split: 2.1, back: false });
+      for (const [y, r0] of [[3.6, .19], [2.75, .4], [1.7, .4]]) {
+        tube([s + k, y, 1.7], [s + k, y, 1.74], r0, '#3b3e41', { gloss: .5, seg: 16 });
+        tube([s + k, y, 1.74], [s + k, y, 1.76], r0 * .82, '#1d1e20', { gloss: .2, seg: 16 });
+      }
     }
   }
 
-  // Workbench under a wall of tools.
+  // A long bench: dark cupboards that hang clear of the floor, a walnut top, and the tools in order over it.
   L = face('front');
   {
-    const x = -L * .12;
-    shadow(x, 1.8, 14, 4.6, .85);
-    box(x, 3.85, 1.7, 13, .34, 3.2, '#ffffff', wood);
-    for (const k of [-6.1, 6.1]) for (const z of [.5, 2.9]) box(x + k, 1.84, z, .38, 3.68, .38, '#ffffff', dark);
-    box(x, .9, 1.7, 12.2, .14, 2.6, '#ffffff', wood);
-    collection(x - 5.8, x - 2.6, .98, 2.5);
-    clutter(x - 5.8, x - .2, .98, 1.1, 1.7);
-    box(x + 3.4, 1.95, 1.8, 4.6, 3.3, 2.5, style.box, { gloss: .55 });
-    for (let i = 0; i < 5; i++) {
-      box(x + 3.4, .75 + i * .62, 3.08, 4.35, .54, .06, style.drawer, { gloss: .6 });
-      box(x + 3.4, .95 + i * .62, 3.16, 2.6, .07, .1, '#c9c8c2', { gloss: .9 });
+    const wide = Math.min(L * .64, 20), count = Math.round(wide / 2.9), left = -wide / 2, topY = 3.86;
+    solid(0, 2.3, 1.3, wide, 2.7, 2.5);
+    solid(0, 7.05, .7, wide, .14, 1.3);
+    box(0, 2.3, 1.25, wide, 2.7, 2.4, style.box, { split: 2 });
+    for (let i = 0; i < count; i++) {
+      const w = wide / count, X = left + w * (i + .5);
+      box(X, 2.24, 2.49, w - .07, 2.5, .08, style.drawer, { gloss: .3, split: 1.3, back: false });
+      box(X, 3.55, 2.47, w - .07, .05, .1, '#8d6b43', { group: 'steel', gloss: .8, back: false });
     }
-    clutter(x - 6, x - 1.6, 4.03, 1, 1.25);
-    soft(x + .6, 4.65, 1.9, 1.25, 1.25, 1.35, .6, '#d8d3c4', { gloss: .9, n: 8 });
-    soft(x + .6, 4.68, 2.36, 1.05, .5, .5, .22, '#101214', { gloss: 1 });
-    box(x + 4.6, 4.35, 1.5, 1.2, .6, .9, '#38424a', { gloss: .4 });
-    tube([x + 4.6, 4.7, 1.5], [x + 4.6, 5.05, 1.5], .16, '#38424a', { gloss: .4 });
-    decal('peg', x, 6.6, .1, 13, 4.2);
-    for (let i = 0; i < 15; i++) {
-      const X = x - 5.9 + i * .84,
-        t = i % 5,
-        y = 7.9;
-      if (t < 2) {
-        tube([X, y, .22], [X, y - 1.5 - r(), .22], .07, '#b4b5b0', { gloss: .9 });
-        torus([X, y + .14, .22], .16, .06, '#b4b5b0', { gloss: .9, seg: 12 });
-      } else if (t === 2) {
-        tube([X, y, .24], [X, y - .9, .24], .13, '#b8452a', { gloss: .5 });
-        tube([X, y - .9, .24], [X, y - 2.1, .24], .045, '#b4b5b0', { gloss: .9 });
-      } else if (t === 3) {
-        tube([X, y - 1.9, .25], [X, y, .25], .09, '#8a5a30');
-        box(X, y + .1, .28, .75, .3, .28, '#4a4d4f', { gloss: .6 });
-      } else {
-        torus([X, y - .4, .3], .42, .11, '#23282b', { seg: 18 });
-      }
+    box(0, 3.76, 1.35, wide + .1, .2, 2.7, '#ffffff', { ...wood, split: 1.6 });
+    box(0, .92, 2.2, wide * .97, .04, .07, style.strip?.map(v => v * .55 + .45) ?? [1, .84, .6], { gloss: -1 });
+    lines.push({ from: roomAt(left * .96, .84, 2.2), to: roomAt(-left * .96, .84, 2.2), power: 1.2, color: style.strip ?? [1, .7, .42] });
+    // The wall over the bench is a sheet of dark steel, lit from under a shelf.
+    box(0, 5.4, .1, wide, 3.1, .08, '#4a4e53', { group: 'steel', gloss: .25, split: 1.5, back: false });
+    box(0, 7.05, .7, wide, .14, 1.3, '#ffffff', { ...wood, split: 1.8 });
+    box(0, 6.95, 1.2, wide * .97, .05, .07, [1, .87, .66], { gloss: -1 });
+    for (const k of [-.25, .25]) lines.push({ from: roomAt(wide * (k - .23), 6.85, 1.2), to: roomAt(wide * (k + .23), 6.85, 1.2), power: 2, color: [1, .76, .5] });
+    // Spanners by size, then the drivers, then two hammers, on one rail.
+    const from = left + wide * .08;
+    box(from + 4.2, 6.45, .2, 9, .1, .08, '#17181a', { gloss: .4 });
+    for (let i = 0; i < 10; i++) {
+      const X = from + i * .46, long = 2 - i * .11, w = .13 - i * .005;
+      box(X, 6.4 - long / 2, .24, w, long, .05, '#b4b5b0', { group: 'steel', gloss: .8, back: false });
+      torus([X, 6.4, .25], w * 1.15, w * .45, '#b4b5b0', { group: 'steel', gloss: .8 });
+      for (const side of [-1, 1]) box(X + side * w * .75, 6.34 - long, .24, w * .6, w * 2, .06, '#b4b5b0', { group: 'steel', gloss: .8, back: false });
     }
-    for (let i = 0; i < 3; i++) {
-      const X = x + 9.6,
-        y = .62 + i * 1.22;
-      torus([X, y, 1.9], 1.1, .55, '#151515', { axis: 1 });
-      tube([X, y - .42, 1.9], [X, y + .42, 1.9], .78, i % 2 ? '#b08a3c' : '#a9aaa6', { gloss: .8, seg: 24 });
+    for (let i = 0; i < 6; i++) {
+      const X = from + 5 + i * .42;
+      tube([X, 6.5, .26], [X, 5.72, .26], .1, '#7a4a2c', { gloss: .5, r1: .075 });
+      tube([X, 5.72, .26], [X, 5 - (i % 3) * .2, .26], .03, '#b4b5b0', { group: 'steel', gloss: .9 });
     }
-    shadow(x + 9.6, 1.9, 4.4, 4.4, .85);
-    const g = L * .39;
-    box(g, 9.3, .2, .1, .1, .5, '#222222');
-    soft(g, 5, .5, 2.1, 2.3, .5, .25, '#b0642a', { gloss: .7 });
-    soft(g, 6.5, .5, 1.6, 1.5, .5, .25, '#b0642a', { gloss: .7 });
-    tube([g, 5.6, .77], [g, 5.6, .78], .42, '#1b120c');
-    box(g, 8.2, .6, .32, 2.7, .2, '#3a2415', dark);
-    box(g, 9.8, .6, .5, .7, .2, '#3a2415', dark);
-    const w = -L * .41;
-    if (L > 28) {
-      box(w, 8, .06, 4.1, 3.2, .16, '#ffffff', dark);
-      decal('window', w, 8, .17, 3.7, 2.8, -.35);
-      box(w, 8, .2, .1, 2.8, .08, '#ffffff', dark);
+    for (const k of [0, .85]) {
+      const X = from + 7.7 + k;
+      tube([X, 4.5, .27], [X, 6.4, .27], .075, '#8a5c38', { gloss: .3 });
+      tube([X - .3, 6.42, .27], [X + .32, 6.42, .27], .13, '#6a6d70', { group: 'steel', gloss: .7 });
+    }
+    // One small car is being worked on under a lamp.
+    const workX = from + 3.4;
+    box(workX, topY + .03, 1.5, 2.6, .05, 1.5, '#22262a', { gloss: .1 });
+    box(workX, topY + .13, 1.5, .5, .16, .3, '#6a6d70', { group: 'steel', gloss: .6 });
+    addToy('silvia', workX, topY + .2, 1.5, 1 / K, '#d9d0bb', .5);
+    tube([workX + 1.9, topY, 1], [workX + 1.9, topY + .08, 1], .36, '#17181a', { gloss: .4, seg: 14 });
+    tube([workX + 1.9, topY, 1], [workX + 2.2, topY + 1.3, 1], .035, '#8d6b43', { group: 'steel', gloss: .8 });
+    tube([workX + 2.2, topY + 1.3, 1], [workX + .9, topY + 1.75, 1.35], .035, '#8d6b43', { group: 'steel', gloss: .8 });
+    tube([workX + .95, topY + 1.85, 1.35], [workX + .7, topY + 1.5, 1.42], .1, '#17181a', { r1: .32, gloss: .4, seg: 12, cap: false });
+    tube([workX + .72, topY + 1.53, 1.42], [workX + .71, topY + 1.51, 1.42], .28, [1, .88, .66], { gloss: -1, seg: 12 });
+    halo(workX + .7, topY + 1.45, 1.42, .9, [.5, .36, .2]);
+    // Coffee, at the other end.
+    const coffee = -left - 2.4;
+    box(coffee, topY + .85, 1.2, 1.9, .5, 1.5, '#b4b5b0', { group: 'steel', gloss: .8 });
+    box(coffee, topY + .45, .8, 1.8, .5, .7, '#8f9190', { group: 'steel', gloss: .7 });
+    box(coffee, topY + .1, 1.2, 1.9, .18, 1.5, '#b4b5b0', { group: 'steel', gloss: .8 });
+    for (const k of [-.45, .45]) {
+      tube([coffee + k, topY + .4, 1.6], [coffee + k, topY + .62, 1.6], .17, '#8f9190', { group: 'steel', gloss: .9, seg: 12 });
+      tube([coffee + k, topY + .46, 1.7], [coffee + k, topY + .42, 2.3], .05, '#4a2f1e', { gloss: .4 });
+    }
+    for (let i = 0; i < 4; i++) tube([coffee - .6 + i * .4, topY + 1.1, 1.1], [coffee - .6 + i * .4, topY + 1.35, 1.1], .13, '#d6d0c4', { r1: .16, gloss: .5, seg: 10 });
+    tube([coffee - 1.7, topY, 1.2], [coffee - 1.7, topY + 1, 1.2], .3, '#1d1f22', { gloss: .4, seg: 14 });
+    tube([coffee - 1.7, topY + 1, 1.2], [coffee - 1.7, topY + 1.45, 1.2], .16, '#4a3626', { r1: .32, gloss: .8, seg: 14 });
+    // Helmets on the shelf, and a few books.
+    for (const [k, color] of [[-.36, '#d3cbb8'], [-.24, '#17191b'], [-.12, '#1f3a2e']]) {
+      const X = wide * k, y = 7.12 + .62;
+      loft(.75, [[-.62, 0, .02, .02], [-.55, 0, .3, .28], [-.3, .03, .55, .5], [0, .05, .63, .56], [.3, .02, .56, .5], [.55, -.06, .34, .3], [.62, -.08, .02, .02]].map(([a, b, c, d]) => [X + a, y + b, c, d]), color, { gloss: .75, seg: 14 });
+      loft(1.08, [[-.44, 0, .02, .02], [-.36, 0, .15, .2], [0, .02, .19, .27], [.36, 0, .15, .2], [.44, 0, .02, .02]].map(([a, b, c, d]) => [X + a, y + b, c, d]), '#0c0e10', { gloss: 1, seg: 8 });
+    }
+    books(wide * .08, 7.12, .7, 12, 1.15, 1);
+    // One forged wheel hangs on the wall as others hang a picture.
+    if (L / 2 > wide / 2 + 3.6) {
+      const X = wide / 2 + (L / 2 - wide / 2) / 2, model = replayCarTypes.supra, size = 1.5 / (model.wheelRadius * .68), wheel = readReplayMesh(model.wheel, model.positionScale);
+      for (const corner of wheel) if (corner[6] === 7) vertex('steel', [X + corner[0] * size, 5.9 + corner[1] * size, .75 + corner[2] * size * .5], corner.slice(3, 6), [corner[0] * 4, corner[1] * 4], hex('#8d6b43'), .9);
+      tube([X, 5.9, .1], [X, 5.9, .8], 1.5, '#7a5c3a', { group: 'steel', gloss: .8, seg: 28, cap: false });
+      torus([X, 5.9, .8], 1.5, .06, '#a88455', { group: 'steel', gloss: .9, seg: 28 });
+      plant(1.5 - L / 2, 1.5, 7.4);
     }
   }
 
-  // Motorcycle by the door, boards and a ladder behind it.
+  // The motorcycle by the door: a bare twin, low at the front, with a hump behind its single seat.
   L = face('bike');
   {
-    const x = L * .12,
-      R = 1.42,
-      z = 3.1;
-    shadow(x, z, 10.5, 3.4, .85);
+    const x = -L * .01, R = 1.42, z = 3.4, steel = { group: 'steel', gloss: .9 }, frame = { gloss: .5, seg: 7 };
+    solid(x - .1, 1.7, z, 2.4, 1.8, 1);
+    solid(x - .7, 3.4, z, 4.4, .5, .8);
     for (const k of [-3, 3]) {
-      torus([x + k, R, z], R - .28, .29, '#131313');
-      tube([x + k, R, z - .2], [x + k, R, z + .2], .24, '#8d8e8a', { gloss: .9 });
-      torus([x + k, R, z], .92, .07, '#b8b8b2', { gloss: .9 });
-      for (let i = 0; i < 12; i++) {
-        const a = (i * Math.PI) / 6;
-        tube([x + k, R, z + (i % 2 ? .1 : -.1)], [x + k + Math.cos(a) * .92, R + Math.sin(a) * .92, z], .018, '#b8b8b2', {
-          gloss: .9,
-          seg: 5,
-          cap: false,
-        });
+      shadow(x + k, z, 1.5, 1.1, 1);
+      solid(x + k, 1.42, z, 2.5, 1.4, .5);
+      solid(x + k, 1.42, z, 1.4, 2.5, .5);
+      tire(([a, b, c]) => [x + k + a * R, R + b * R, z + c * .3], v => v, .21, 30);
+      torus([x + k, R, z], .95, .07, '#a9aaa6', { ...steel, seg: 26 });
+      tube([x + k, R, z - .24], [x + k, R, z + .24], .2, '#8d8e8a', { ...steel, seg: 12 });
+      torus([x + k, R, z + .22], .47, .06, '#6d6f6e', { ...steel, seg: 22 });
+      for (let i = 0; i < 16; i++) {
+        const a = i * Math.PI / 8;
+        tube([x + k + Math.cos(a + .5) * .18, R + Math.sin(a + .5) * .18, z + (i % 2 ? .13 : -.13)], [x + k + Math.cos(a) * .93, R + Math.sin(a) * .93, z], .014, '#b8b8b2', { ...steel, seg: 3 });
       }
     }
-    for (const s of [-.3, .3]) {
-      tube([x + 3, R, z + s], [x + 2.05, 4.15, z + s], .11, '#c4c4be', { gloss: 1 });
-      tube([x - 3, R, z + s], [x - 1.7, 3, z + s], .1, '#2a2b2c', { gloss: .5 });
+    const pipe = (points, r0, color, look) => { for (let i = 0; i + 1 < points.length; i++) tube(points[i].map((v, k) => v + (k === 0 ? x : k === 2 ? z : 0)), points[i + 1].map((v, k) => v + (k === 0 ? x : k === 2 ? z : 0)), r0, color, { ...look, cap: false }); };
+    for (const s of [-1, 1]) {
+      pipe([[3, R, s * .36], [2.42, 2.9, s * .36]], .12, '#8d8e8a', { ...steel, seg: 8 });
+      pipe([[2.42, 2.9, s * .36], [2.02, 4, s * .36]], .085, '#c4c4be', { ...steel, seg: 8 });
+      pipe([[-3, R, s * .4], [-.9, 1.55, s * .36]], .09, '#1c1d1f', frame);
+      pipe([[-2.75, R + .1, s * .44], [-2.05, 3.05, s * .42]], .1, '#8d8e8a', { ...steel, seg: 7 });
+      pipe([[2.05, 3.6, s * .1], [1.25, .95, s * .32], [-.9, .9, s * .32], [-1.2, 1.6, s * .34], [-2.1, 3.12, s * .34]], .075, '#1c1d1f', frame);
+      pipe([[2, 3.4, s * .1], [-.6, 3.05, s * .3], [-2.9, 3.3, s * .3]], .075, '#1c1d1f', frame);
+      // Low bars, clamped to the forks.
+      pipe([[2.1, 3.88, s * .36], [1.85, 3.86, s * 1.05]], .055, '#17181a', frame);
+      pipe([[1.95, 3.87, s * .75], [1.82, 3.86, s * 1.2]], .09, '#17181a', frame);
+      // Each side has a pipe that sweeps under the engine and opens toward the back.
+      pipe([[.75, 2.25, s * .35], [1.35, 1.95, s * .5], [1.3, 1.1, s * .6], [.7, .78, s * .66], [-1.1, .85, s * .7]], .11, '#b8b2a4', { ...steel, seg: 9 });
+      tube([x - 1.1, .85, z + s * .7], [x - 3.3, 1.12, z + s * .74], .13, '#a9a498', { ...steel, r1: .24, seg: 12 });
+      // The covers of the engine.
+      for (const [X, r0, out] of [[-.42, .5, .56], [.5, .4, .52]]) {
+        tube([x + X, 1.42, z], [x + X, 1.42, z + s * out], r0, '#5b5d5e', { ...steel, gloss: .6, seg: 18, cap: false });
+        tube([x + X, 1.42, z + s * out], [x + X, 1.42, z + s * (out + .1)], r0, '#77797a', { ...steel, gloss: .7, r1: r0 * .72, seg: 18, cap: false });
+        tube([x + X, 1.42, z + s * (out + .09)], [x + X, 1.42, z + s * (out + .1)], r0 * .72, '#3a3c3e', { gloss: .5, seg: 18 });
+      }
     }
-    tube([x + 2.2, 3.7, z], [x - 1.1, 2.9, z], .13, '#1c1d1e', { gloss: .5 });
-    tube([x + 2.2, 3.5, z], [x + .9, .85, z], .12, '#1c1d1e', { gloss: .5 });
-    tube([x + .9, .85, z], [x - 1.5, 1, z], .12, '#1c1d1e', { gloss: .5 });
-    soft(x + .6, 3.6, z, 2.5, 1.05, 1.15, .5, style.tank, { gloss: .95, n: 7 });
-    soft(x - 1.6, 3.4, z, 2.7, .42, .95, .2, '#5a3820', { gloss: .25 });
-    soft(x - .1, 1.5, z, 2, 1.15, 1.25, .3, '#4b4d4e', { gloss: .6 });
-    for (const a of [.35, -.45])
-      for (let i = 0; i < 5; i++) box(x + a, 2.05 + i * .17, z, .85, .07, .95, '#6f7170', { gloss: .7 });
-    tube([x + .6, 2.1, z + .6], [x + .9, 1, z + .75], .12, '#c9c2b0', { gloss: 1 });
-    tube([x + .9, 1, z + .75], [x - 3.5, 1.15, z + .75], .15, '#c9c2b0', { r1: .22, gloss: 1 });
-    tube([x + 2.3, 3.75, z], [x + 2.72, 3.7, z], .46, '#1d1e1f', { gloss: .6, seg: 20 });
-    tube([x + 2.72, 3.7, z], [x + 2.76, 3.7, z], .42, [.9, .86, .72], { gloss: .9, seg: 20 });
-    tube([x + 2, 4.3, z - 1.25], [x + 2, 4.3, z + 1.25], .06, '#c4c4be', { gloss: 1 });
-    for (const s of [-1.35, 1.35]) tube([x + 1.95, 4.3, z + s - .25], [x + 1.95, 4.3, z + s + .25], .1, '#141414');
-    soft(x - 3, 2.95, z, 1.9, .12, .5, .05, style.tank, { gloss: .9 });
-    soft(x + 3, 2.98, z, 1.7, .1, .45, .04, style.tank, { gloss: .9 });
-    for (const [k, c0, c1] of [
-      [-L * .3, '#d9cfb6', '#b4482f'],
-      [-L * .3 - 2.6, '#33594f', '#e0d6be'],
-    ]) {
-      soft(k, 4.7, .75, 2, 9, .28, 1, c0, { gloss: .6, n: 9 });
-      box(k, 4.7, .91, .14, 8.2, .03, c1);
-      box(k, 2.6, .91, 1.7, .3, .03, c1);
-    }
-    const l = -L * .12;
-    for (const s of [-.75, .75]) tube([l + s, 0, 1.9], [l + s, 8.4, .25], .1, '#ffffff', { group: 'oak' });
-    for (let i = 1; i < 8; i++)
-      tube([l - .75, i * 1.05, 1.9 - i * .206], [l + .75, i * 1.05, 1.9 - i * .206], .08, '#ffffff', { group: 'oak' });
-    soft(l, 5.9, .95, 1.5, 2.6, .3, .14, '#4d5640');
-    shadow(l, 1, 2.8, 2.6, .6);
+    soft(x, 1.45, z, 2.1, 1, 1, .3, '#5a5c5e', { gloss: .4 });
+    for (let i = 0; i < 7; i++) box(x + .32 + i * .02, 2.02 + i * .14, z, 1 - Math.abs(i - 3) * .03, .06, 1.02, '#7c7e7d', { group: 'steel', gloss: .5 });
+    box(x + .4, 2.45, z, .7, 1, .74, '#4a4c4e');
+    box(x - .75, 2.45, z, .7, .6, .6, '#1c1d1f', { gloss: .3 });
+    const body = (rings, color, look) => loft(z, rings.map(([a, ...rest]) => [x + a, ...rest]), color, { seg: 14, ...look });
+    body([[-.62, 3.36, .03, .05], [-.55, 3.36, .24, .26], [-.1, 3.5, .38, .4], [.6, 3.62, .47, .54], [1.25, 3.7, .45, .52], [1.7, 3.68, .28, .34], [1.82, 3.66, .03, .05]], style.tank, { gloss: 1 });
+    body([[-3.15, 3.9, .02, .03], [-3.08, 3.86, .2, .22], [-2.8, 3.78, .33, .34], [-2.4, 3.62, .32, .4], [-2.15, 3.45, .17, .41], [-1.3, 3.34, .15, .4], [-.68, 3.38, .14, .3], [-.6, 3.38, .02, .04]], style.leather, { gloss: .5, group: 'leather' });
+    tube([x + 2.2, 3.55, z], [x + 2.62, 3.5, z], .3, '#17181a', { r1: .44, gloss: .7, seg: 18, cap: false });
+    tube([x + 2.62, 3.5, z], [x + 2.68, 3.49, z], .43, [.8, .8, .74], { gloss: 1, seg: 18 });
+    for (const s of [-.2, .2]) tube([x + 2.05, 4, z + s], [x + 1.98, 4.18, z + s], .15, '#17181a', { gloss: .7, seg: 12 });
     if (style.shutter) {
       decal('outside', x, 2.9, .05, 9.4, 5.8, -1);
-      for (let y = 5.9; y < h - .9; y += .5) {
-        box(x, y, .22, 9.5, .46, .1, '#9fa4a5', { gloss: .25 });
-      }
+      for (let y = 5.9; y < h - .9; y += .5) box(x, y, .22, 9.5, .46, .1, '#9fa4a5', { gloss: .25 });
       box(x, h - .7, .5, 10, 1.2, 1, '#6d7273', { gloss: .2 });
       box(x, 5.6, .24, 9.5, .16, .2, '#2c2e30');
       for (const k of [-4.85, 4.85]) box(x + k, h / 2, .25, .24, h, .5, '#54595b', { gloss: .3 });
     } else {
-      decal('neon', x + .2, 6.3, .14, 9.5, 2.06, -1);
-      frame('photo', x - 2.6, 8.2, 2.4, 1.75);
-      frame('plan', x + 2.6, 8.4, 3, 2.1);
-      for (const [X, w, t, n] of [
-        [-L * .12 + 2.6, 2.3, 3.1, 'sunset'],
-        [L * .31, 2.6, 1.9, 'plan'],
-      ]) {
-        box(X, t / 2 + .1, .75, w + .2, t + .2, .14, '#ffffff', dark);
-        decal(n, X, t / 2 + .1, .83, w, t);
-      }
+      decal('neon', x, 7.2, .14, 7.4, 1.6, -1);
+      lines.push({ from: roomAt(x - 2.6, 7.2, .8), to: roomAt(x + 2.6, 7.2, .8), power: 1.1, color: style.glow });
     }
-    tube([x + 6, 8.3, .2], [x + 6, 8.3, .55], 1.15, '#8e2219', { gloss: .5, seg: 30 });
-    tube([x + 6, 8.3, .55], [x + 6, 8.3, .58], 1, [.92, .88, .78], { seg: 30 });
-    box(x + 6, 8.62, .62, .07, .65, .03, '#151515');
-    box(x + 6.24, 8.3, .62, .5, .07, .03, '#151515');
-    const b = L * .42;
-    shadow(b, 1.9, 4, 4, .8);
-    tube([b, 0, 1.7], [b, 3.9, 1.7], 1.3, '#274b4b', { gloss: .35, seg: 26 });
-    for (const y of [.1, 1.3, 2.6, 3.85]) torus([b, y, 1.7], 1.3, .07, '#223f3f', { axis: 1, gloss: .35 });
+    // A large sheet of ink leans against the wall.
+    const inkX = x - 7.3, inkW = 4.4, inkH = inkW * 1160 / 820;
+    lean = { angle: -.07, y: 0, z: .9 };
+    box(inkX, inkH / 2 + .12, .9, inkW + .2, inkH + .2, .14, '#17181a', { gloss: .3 });
+    decal('ink', inkX, inkH / 2 + .12, .98, inkW, inkH, 0, 4);
+    lean = null;
+    solid(inkX, inkH / 2 + .15, .6, inkW, inkH, .3);
+    shadow(inkX, .95, inkW + .6, .8, .8);
+    // A cruiser board stands beside the motorcycle, at true size: 27.5 inches by 6.8, wheels to the room.
+    {
+      const inch = M * .0254, X = x + 7.9, long = 27.5 * inch, half = 3.4 * inch, [u0, v0, u1, v1] = art.board;
+      // Along the board from its square tail to its pointed nose: how wide it is there, and how far it bends up.
+      const outline = [[0, .55, .13], [.012, .7, .125], [.05, .79, .1], [.15, .85, .02], [.3, .94, 0], [.5, 1, 0], [.7, .95, 0], [.82, .81, .01], [.9, .61, .035], [.96, .36, .06], [.99, .15, .075], [1, 0, .08]];
+      lean = { angle: -.17, y: 0, z: .72 };
+      const face = .72, thick = .055;
+      for (let i = 0; i + 1 < outline.length; i++) {
+        const [[t0, w0, b0], [t1, w1, b1]] = [outline[i], outline[i + 1]], y0 = t0 * long + .02, y1 = t1 * long + .02;
+        const slope = (b1 - b0) / (y1 - y0), n = [0, slope / Math.hypot(1, slope), 1 / Math.hypot(1, slope)], on = (side, w, y, b, back) => [X + side * w * half, y, face - b - (back ? thick : 0)];
+        const uv = (side, w, t) => [u0 + (u1 - u0) * (.5 + side * w / 2), v0 + (v1 - v0) * t];
+        for (const back of [false, true]) {
+          const a = on(-1, w0, y0, b0, back), b = on(1, w0, y0, b0, back), d = on(1, w1, y1, b1, back), e = on(-1, w1, y1, b1, back), ends = [uv(-1, w0, t0), uv(1, w0, t0), uv(1, w1, t1), uv(-1, w1, t1)];
+          tri(back ? 'plain' : 'art', [a, b, d], [back ? n.map(v => -v) : n], [ends[0], ends[1], ends[2]], back ? hex('#151617') : [1, 1, 1], back ? 0 : .5);
+          tri(back ? 'plain' : 'art', [a, d, e], [back ? n.map(v => -v) : n], [ends[0], ends[2], ends[3]], back ? hex('#151617') : [1, 1, 1], back ? 0 : .5);
+        }
+        for (const side of [-1, 1]) {
+          const a = on(side, w0, y0, b0), b = on(side, w1, y1, b1), d = on(side, w1, y1, b1, true), e = on(side, w0, y0, b0, true), out = [side * (y1 - y0), (w0 - w1) * half, 0], l = Math.hypot(...out);
+          for (const corners of [[a, b, d], [a, d, e]]) tri('plain', corners, [out.map(v => v / l)], [[0, 0], [0, 0], [0, 0]], hex('#1b1917'), .4);
+        }
+      }
+      for (const [along, way] of [[5.7, 1], [27.5 - 4.35, -1]]) {
+        const y = along * inch + .02, z0 = face + 2.1 * inch;
+        box(X, y + way * .05, face + .03, .23, .34, .06, '#141516', { gloss: .4 });
+        tube([X, y + way * .1, face + .05], [X, y, z0], .075, '#141516', { gloss: .5, seg: 7 });
+        tube([X, y + way * .06, face + .1], [X, y + way * .1, face + .17], .085, '#4f9a35', { gloss: .4, seg: 9 });
+        tube([X - .3, y, z0], [X + .3, y, z0], .05, '#17181a', { gloss: .5, seg: 7 });
+        for (const side of [-1, 1]) {
+          const r0 = 1.18 * inch, near = .22, far = near + 1.85 * inch;
+          tube([X + side * near, y, z0], [X + side * (far - .03), y, z0], r0, '#26282a', { gloss: .25, seg: 18 });
+          tube([X + side * (far - .03), y, z0], [X + side * far, y, z0], r0, '#26282a', { r1: r0 * .82, gloss: .25, seg: 18, cap: false });
+          tube([X + side * (far - .03), y, z0], [X + side * (far + .005), y, z0], r0 * .42, '#b4b5b0', { ...steel, seg: 10 });
+        }
+      }
+      lean = null;
+      solid(X, long / 2, .5, half * 1.8, long, .2);
+      // It has a small lamp of its own.
+      tube([X, 5.3, .05], [X, 5.3, 1.1], .035, '#8d6b43', { ...steel });
+      tube([X, 5.42, 1.1], [X, 5.12, 1.1], .1, '#17181a', { r1: .24, gloss: .5, seg: 14, cap: false });
+      tube([X, 5.16, 1.1], [X, 5.14, 1.1], .2, [1, .86, .62], { gloss: -1, seg: 14 });
+      lines.push({ from: roomAt(X - .2, 4.9, 1.5), to: roomAt(X + .2, 4.9, 1.5), power: 14, color: [1, .76, .5] });
+      shadow(X, .7, 1.2, .8, .9);
+    }
+    // A lounge chair with its stool in the corner away from the car, turned a little to the room: hide in shells of bent walnut.
+    // A short wall has no room for it.
+    const chairX = x - 12.2;
+    if (L / 2 + chairX > 2.2) {
+      const wall = place, [chairAt, , chairOn] = roomAt(chairX, 0, 3);
+      solid(chairX, 1.7, 2.9, 2, .8, 2);
+      solid(chairX, 3.2, 1.9, 1.9, 2.4, .7);
+      at(chairAt, chairOn, Math.atan2(wall.s, wall.c) - .5, K);
+      const hide = { gloss: .5, n: 4, group: 'leather' }, shell = { gloss: .5, n: 4, group: 'oak' };
+      shadow(0, 0, 3, 3, .8);
+      shadow(0, 3.3, 2.3, 2, .7);
+      lean = { angle: .22, y: 1.5, z: 0 };
+      soft(0, 1.4, .1, 2.5, .22, 2.4, .1, '#ffffff', shell);
+      soft(0, 1.72, .15, 2.3, .5, 2.3, .2, style.leather, hide);
+      for (const s of [-1, 1]) soft(s * 1.3, 2.45, .1, .34, .24, 1.7, .1, style.leather, hide);
+      lean = { angle: .5, y: 1.7, z: -.9 };
+      soft(0, 2.95, -1.28, 2.45, 1.9, .2, .1, '#ffffff', shell);
+      soft(0, 2.95, -1, 2.25, 1.8, .48, .2, style.leather, hide);
+      soft(0, 4.6, -1.28, 2.2, 1.15, .2, .1, '#ffffff', shell);
+      soft(0, 4.6, -1, 2.05, 1.05, .46, .2, style.leather, hide);
+      lean = null;
+      soft(0, 1.15, 3.3, 2.3, .2, 1.8, .1, '#ffffff', shell);
+      soft(0, 1.45, 3.3, 2.15, .46, 1.7, .2, style.leather, hide);
+      for (const [z0, up] of [[0, 1.35], [3.3, 1.1]]) {
+        tube([0, .25, z0], [0, up, z0], .09, '#17181a', { gloss: .5 });
+        for (let i = 0; i < 5; i++) tube([0, .32, z0], [Math.sin(i * 1.257) * 1.15, .06, z0 + Math.cos(i * 1.257) * 1.15], .07, '#a9aaa6', { ...steel, r1: .045 });
+      }
+      place = wall;
+    }
   }
 
   const boards = (base, seed, n) =>
@@ -9260,45 +9664,19 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
         c.fillRect(i * t, 0, 3, h);
       }
     });
-  const concrete = seed =>
-    garagePicture(1024, 1024, (c, w, h) => {
-      const q = garageRandom(seed);
-      c.fillStyle = '#928d84';
-      c.fillRect(0, 0, w, h);
-      speckleGarage(c, w, h, 16, seed);
-      for (let i = 0; i < 60; i++) {
-        const x = q() * w,
-          y = q() * h,
-          a = 60 + q() * 150,
-          b = 40 + q() * 110,
-          dk = q() < .55,
-          o = .05 + q() * .13;
-        for (const ox of [-w, 0, w]) for (const oy of [-h, 0, h]) glowGarage(c, x + ox, y + oy, a, b, dk ? '50,46,40' : '215,208,194', o);
-      }
-    });
-  const formwork = garagePicture(1024, 1024, (c, w, h) => {
-    c.drawImage(concrete(19), 0, 0);
-    c.fillStyle = 'rgba(40,36,32,.5)';
-    c.fillRect(0, 0, w, 4);
-    c.fillRect(0, 0, 4, h);
-    c.fillRect(w / 2, 0, 4, h);
-    for (const x of [128, 384, 640, 896])
-      for (const y of [180, 512, 844]) {
-        c.beginPath();
-        c.arc(x, y, 11, 0, 7);
-        c.fill();
-      }
-  });
+  const square = (size, paint) => garagePicture(size, size, c => paint(c, size));
   const pictures = {
-    plain: garagePicture(4, 4, c => {
-      c.fillStyle = '#fff';
-      c.fillRect(0, 0, 4, 4);
-    }),
+    plain: square(256, paintReplayWear),
+    leather: square(512, paintReplayLeather),
+    steel: square(256, paintReplaySteel),
+    rubber: square(256, paintReplayTire),
+    car: paintReplayCarDetails(replayCarTypes[style.car[0]]) ?? square(4, c => c.fillRect(0, 0, 4, 4)),
     pine: boards(style.pine, 3, 8),
     oak: boards(style.oak, 5, 3),
-    ceil: boards([84, 56, 36], 9, 9),
-    concrete: formwork,
-    floor: concrete(29),
+    wall: style.lining === 'pine' ? boards(style.pine, 3, 8) : square(1024, paintReplayFormwork),
+    roof: style.ceil === 'ceil' ? boards([84, 56, 36], 9, 9) : square(512, (c, size) => paintReplayConcrete(c, size, 43)),
+    floor: square(1024, paintReplaySlab),
+    slat: square(512, paintReplaySlats),
     art: sheet,
     shadow: garagePicture(128, 128, c => {
       const d = c.createImageData(128, 128);
@@ -9313,53 +9691,55 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
     }),
   };
 
-  // Warm lamps: position, aim, color, and how wide they open.
+  // The lamps: position, aim, color, and how wide they open.
   const lamps = [];
-  const lamp = (wall, x, y, z, dir, power, cone, color = style.tint) => {
-    const L = wall ? face(wall) : (at(cx, (Math.min(...zs) + Math.max(...zs)) / 2, 0, K), lx),
-      q = turn([x * L, 0, 0]),
-      o = turn([0, 0, z]),
-      d = turn(dir);
-    lamps.push([(q[0] + o[0]) * K + place.x, y * K, (q[2] + o[2]) * K + place.z, ...d, power * K * K, cone, color]);
+  const lamp = (wall, x, y, z, dir, power, cone, color = style.tint, size = .5) => {
+    const L = wall ? face(wall) : (at(cx, (Math.min(...zs) + Math.max(...zs)) / 2, 0, K), lx), long = Math.hypot(...dir);
+    lamps.push({ at: roomAt(x * L, y, z), aim: turn(dir).map(v => v / long), power: power * K * K, cone, color, size });
   };
-  for (const k of [-.2, .2]) lamp(null, k, h - 1, 0, [0, -1, 0], 34, .55);
-  lamp('sofa', -.16, h - 1.5, 5, [0, -.66, -.75], 46, .84);
   {
     const L = face('sofa');
-    lamp('sofa', -.16 - 6.6 / L, 6.3, 1.2, [0, -1, 0], 17, -1, [1.2, .9, .6]);
+    lamp('sofa', -.16 - 6.6 / L, 6.1, 1.3, [0, -1, 0], style.lines ? 26 : 17, -1, [1.25, .82, .46], 1);
   }
-  lamp('front', -.12, h - 1.5, 5, [0, -.62, -.78], 48, .84);
-  lamp('bike', .12, h - 1.5, 5.5, [0, -.71, -.7], 48, .84);
-  if (style.shutter) lamp('bike', .12, 4, .8, [0, -.2, 1], 62, -1, [1.05, 1.08, 1.12]);
-  else lamp('bike', .12, 6.3, 1.6, [0, -.3, 1], 10, -1, style.glow);
-  for (const k of [-.2, .12]) lamp('car', k, h - 1.5, 11, [0, -.72, -.7], 44, .8);
-  const shade = ([x, y, z], n) => {
-    const s = [style.fill, style.fill, style.fill];
-    for (const [a, b, c, dx, dy, dz, power, cone, color] of lamps) {
-      const l = [a - x, b - y, c - z],
-        d = Math.hypot(...l),
-        u = l.map(v => v / d),
-        t = -(u[0] * dx + u[1] * dy + u[2] * dz) / Math.hypot(dx, dy, dz),
-        k = cone < 0 ? 1 : Math.max(0, Math.min(1, (t - cone + .25) / .38));
-      const a0 =
-        (power / (14 * K * K + d * d)) * k * k * (3 - 2 * k) * (Math.max(0, u[0] * n[0] + u[1] * n[1] + u[2] * n[2]) * .85 + .15);
-      for (let m = 0; m < 3; m++) s[m] += a0 * color[m];
-    }
-    return s;
+  if (style.lines) {
+    lamp(null, 0, h - 1, 0, [0, -1, 0], 34, .62);
+    // A work lamp over the bench, and one on the motorcycle.
+    lamp('car', 0, h - 1.2, 7.5, [0, -.94, -.3], 40, .8, [1, .97, .92]);
+    lamp('bike', -.01, h - 1.5, 6.5, [0, -.7, -.55], 34, .86, [1, 1, 1]);
+  } else {
+    for (const k of [-.2, .2]) lamp(null, k, h - 1, 0, [0, -1, 0], 34, .55);
+    lamp('sofa', -.16, h - 1.5, 5, [0, -.66, -.75], 46, .84);
+    lamp('front', -.12, h - 1.5, 5, [0, -.62, -.78], 48, .84);
+    lamp('bike', -.01, h - 1.5, 5.5, [0, -.71, -.7], 48, .84);
+    lamp('bike', -.01, 6.3, 1.6, [0, -.3, 1], 10, -1, style.glow);
+    for (const k of [-.2, .12]) lamp('car', k, h - 1.5, 11, [0, -.72, -.7], 44, .8);
+  }
+  const lightOf = createReplayRoomLight({ lamps, lines, blocks, sky: style.sky, ground: style.ground, soften: 14 * K * K, bounds: [X0, 0, Z0, X1, h * K, Z1] });
+  // The light on the floor, seen from above. It darkens the floor and the mat that was filmed.
+  const floorSize = 112, floorLevels = new Float32Array(floorSize * floorSize * 3);
+  for (let y = 0; y < floorSize; y++) for (let x = 0; x < floorSize; x++) {
+    const light = lightOf([X0 + LX * (x + .5) / floorSize, 0, Z0 + LZ * (y + .5) / floorSize], [0, 1, 0], true);
+    for (let k = 0; k < 3; k++) floorLevels[(y * floorSize + x) * 3 + k] = Math.min(1, (1 - Math.exp(-light[k] * 1.5)) ** .7);
+  }
+  const floorLightAt = (x, z) => {
+    const cell = (value, low, long) => Math.max(0, Math.min(floorSize - 1, Math.floor((value - low) / long * floorSize)));
+    const i = (cell(z, Z0, LZ) * floorSize + cell(x, X0, LX)) * 3;
+    return [floorLevels[i], floorLevels[i + 1], floorLevels[i + 2]];
   };
-  const floorLightAt = (x, z) => shade([x, 0, z], [0, 1, 0]).map(v => Math.min(1, (1 - Math.exp(-v * 1.28)) * 1.18));
-  const floorLight = garagePicture(96, 96, (c, w, h) => {
-    const d = c.createImageData(w, h);
-    for (let y = 0; y < h; y++)
-      for (let x = 0; x < w; x++) {
-        const level = floorLightAt(X0 + (LX * (x + .5)) / w, Z0 + (LZ * (y + .5)) / h),
-          i = (y * w + x) * 4;
-        for (let k = 0; k < 3; k++) d.data[i + k] = 255 * level[k];
-        d.data[i + 3] = 255;
-      }
-    c.putImageData(d, 0, 0);
+  const lightPicture = (width, height, colorAt) => {
+    const pixels = new Uint8Array(width * height * 4);
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) pixels.set([...colorAt(x, y), 255], (y * width + x) * 4);
+    return { width, height, pixels };
+  };
+  const floorLight = lightPicture(floorSize, floorSize, (x, y) => [0, 1, 2].map(k => 255 * floorLevels[(y * floorSize + x) * 3 + k]));
+  const rowWide = 112, rowTall = 32;
+  const wallLight = lightPicture(rowWide, rowTall * 5, (x, y) => {
+    const { at: placeOf, normal, tone } = rows[Math.floor(y / rowTall)];
+    return lightOf(placeOf((x + .5) / rowWide, (y % rowTall + .5) / rowTall), normal, true).map((value, k) => packReplayRoomLight(value * tone[k]));
   });
 
+  // How fast a surface bends from pixel to pixel keeps what it mirrors from breaking into dots on thin rods.
+  const bends = gl.getExtension('OES_standard_derivatives') ? '#extension GL_OES_standard_derivatives : enable\n#define BEND(n) length(fwidth(n))\n' : '#define BEND(n) 0.\n';
   const program = createReplayCarProgram(
     gl,
     `
@@ -9367,66 +9747,109 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
     attribute vec4 normal;
     attribute vec2 uv;
     attribute vec4 color;
+    attribute vec4 light;
     uniform mat4 view;
     uniform vec4 projection;
+    uniform highp float mode;
     varying vec3 at;
     varying vec3 facing;
     varying vec2 place;
     varying vec3 tone;
+    varying vec3 fallen;
     varying float gloss;
     void main() {
       vec4 camera = view * vec4(position, 1.);
+      // A halo has no side of its own: its normal tells how far its corner lies from its middle.
+      if (mode > 3.5 && mode < 4.5) camera.xy += normal.xy * 8.;
       gl_Position = vec4(camera.xy * projection.xy, projection.z * camera.z + projection.w, camera.z);
       at = position;
       facing = normal.xyz;
       gloss = normal.w;
       place = uv;
       tone = color.rgb;
+      fallen = light.rgb;
     }
   `,
-    `
+    bends + `
     precision highp float;
     uniform sampler2D image;
+    uniform sampler2D walls;
+    uniform sampler2D grain;
     uniform vec3 eye;
-    uniform vec4 lampAt[${lamps.length}];
-    uniform vec4 lampAim[${lamps.length}];
-    uniform vec3 lampTint[${lamps.length}];
-    uniform vec3 tint;
-    uniform vec3 ambient;
-    uniform float mode;
+    uniform highp float mode;
+    // How much of a metal a stuff is, and how rough.
+    uniform vec2 finish;
+    // The rows of lamps under the ceiling: the middle of the room, its length, and where the two rows hang.
+    uniform vec4 rows;
+    uniform float high;
+    uniform vec3 lampColor;
+    uniform vec3 stripColor;
+    uniform vec3 haze;
     varying vec3 at;
     varying vec3 facing;
     varying vec2 place;
     varying vec3 tone;
+    varying vec3 fallen;
     varying float gloss;
+    vec3 film(vec3 x) { return clamp(x * (2.51 * x + .03) / (x * (2.43 * x + .59) + .14), 0., 1.); }
+    // What a thing in the room mirrors: the tubes where they really hang, the glow along the foot of the walls, and the dim rest.
+    vec3 mirrored(vec3 ray, float rough) {
+      vec3 seen = haze * mix(.25, 1., smoothstep(-.5, .4, ray.y));
+      float low = ray.y / (.07 + rough * .4);
+      seen += stripColor * .5 * exp(-low * low);
+      if (ray.y > .04) {
+        float far = (high - at.y) / ray.y;
+        vec2 p = at.xz + ray.xz * far;
+        vec2 off = max(vec2(abs(abs(p.x - rows.x) - .27 * rows.y) - .205 * rows.y, min(abs(p.y - rows.z), abs(p.y - rows.w)) - .14), 0.);
+        float blur = .22 + rough * far * .7;
+        seen += lampColor * (1. - smoothstep(0., blur, length(off))) * (.5 / (.28 + blur)) * smoothstep(.04, .16, ray.y);
+      }
+      return seen;
+    }
     void main() {
       vec4 picture = texture2D(image, place);
-      // Mode 2 is a soft shadow, mode 1 an unlit picture, and mode 0 a surface under the lamps.
-      if (mode > 1.5) { gl_FragColor = vec4(0., 0., 0., picture.a * tone.r * .8); return; }
+      if (mode > 3.5 && mode < 4.5) {
+        float away = length(place * 2. - 1.);
+        gl_FragColor = vec4(tone * pow(max(0., 1. - away), 2.4), 0.);
+        return;
+      }
+      // Mode 2 is a soft shadow, mode 1 an unlit picture. The others are surfaces in the light: 3 has its light in a
+      // picture of its own, and 5 is a car, whose picture tells of the gaps in its panels.
+      if (mode > 1.5 && mode < 2.5) { gl_FragColor = vec4(0., 0., 0., picture.a * tone.r * .8); return; }
+      if (mode > .5 && mode < 1.5) {
+        // Close by, the floor shows a grain that its picture is too coarse for.
+        if (finish.x > .5) picture.rgb *= .8 + .22 * texture2D(grain, at.xz * 1.3).r + .2 * texture2D(grain, at.zx * .43).g;
+        gl_FragColor = vec4(picture.rgb, 1.);
+        return;
+      }
       if (picture.a < .02) discard;
-      vec3 base = picture.rgb / max(picture.a, .001) * tone;
-      if (mode > .5) { gl_FragColor = vec4(base, 1.); return; }
       // Negative gloss marks things that shine by themselves.
       if (gloss < -.5) { gl_FragColor = vec4(picture.rgb * tone, picture.a); return; }
+      vec3 lit = fallen, base = picture.rgb / max(picture.a, .001);
+      float open = 1.;
+      if (mode > 4.5) {
+        open = 1. - picture.g * .8;
+        base = tone * (1. - picture.r * .92) + picture.b * .1;
+      } else if (mode > 2.5) {
+        // The corners told where in the row; the row is kept clear of its neighbors.
+        lit = texture2D(walls, vec2(tone.x, (floor(tone.z * 5. + .5) + clamp(tone.y, .016, .984)) / 5.)).rgb;
+        base *= .84 + .32 * texture2D(grain, place * 5.).r;
+      } else base *= tone;
+      lit *= lit * 4. * open;
       vec3 n = normalize(facing), v = normalize(eye - at);
+      float rough = max(finish.y, min(.8, BEND(n) * 2.5));
       if (dot(n, v) < 0.) n = -n;
-      vec3 lit = ambient * (.75 + .25 * n.y);
-      float shine = 0.;
-      for (int i = 0; i < ${lamps.length}; i++) {
-        vec3 l = lampAt[i].xyz - at;
-        float d = length(l);
-        l /= d;
-        float cone = lampAim[i].w;
-        float inside = cone < 0. ? 1. : smoothstep(0., 1., (dot(-l, lampAim[i].xyz) - cone + .25) / .38);
-        float power = lampAt[i].w / (${(14 * K * K).toFixed(2)} + d * d) * inside;
-        lit += power * lampTint[i] * (max(dot(n, l), 0.) * .88 + .12);
-        shine += power * pow(max(dot(n, normalize(l + v)), 0.), 50.);
-      }
-      lit *= mix(.5, 1., smoothstep(-.2, 1.6, at.y));
       vec3 paint = pow(base, vec3(2.2));
-      float rim = pow(1. - max(dot(n, v), 0.), 4.);
-      vec3 color = paint * lit * 1.55 + max(gloss, 0.) * (shine * .9 + rim * .13) * tint + max(-gloss, 0.) * paint * 2.;
-      gl_FragColor = vec4(pow(1. - exp(-color * 1.5), vec3(1. / 2.2)), 1.);
+      vec3 color = paint * lit * (1. - finish.x * .6);
+      float shine = max(gloss, 0.);
+      if (shine > .01) {
+        float bright = clamp(dot(lit, vec3(.3, .6, .1)) * 2.4, .06, 1.) * open, edge = 1. - max(dot(n, v), 0.);
+        edge *= edge; edge *= edge;
+        vec3 seen = mirrored(reflect(-v, n), rough) * bright * shine;
+        color += seen * mix(vec3(.07 + .6 * edge * (1. - rough)), paint * 1.3 + .3 * edge, finish.x);
+      }
+      color += max(-gloss, 0.) * paint * 2.;
+      gl_FragColor = vec4(pow(film(color * 1.25), vec3(1. / 2.2)), 1.);
     }
   `,
   );
@@ -9436,25 +9859,15 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
     return null;
   }
   gl.useProgram(program.program);
-  gl.uniform3fv(program.at('tint'), style.tint);
-  gl.uniform3fv(program.at('ambient'), style.ambient);
-  gl.uniform3fv(
-    program.at('lampTint'),
-    lamps.flatMap(l => l[8]),
-  );
-  gl.uniform4fv(
-    program.at('lampAt'),
-    lamps.flatMap(l => [l[0], l[1], l[2], l[6]]),
-  );
-  gl.uniform4fv(
-    program.at('lampAim'),
-    lamps.flatMap(l => {
-      const d = Math.hypot(l[3], l[4], l[5]);
-      return [l[3] / d, l[4] / d, l[5] / d, l[7]];
-    }),
-  );
+  gl.uniform4f(program.at('rows'), cx, LX, ...lampRows.map(z => cz + z * K));
+  gl.uniform1f(program.at('high'), (h - 1.05) * K);
+  gl.uniform3fv(program.at('lampColor'), (style.lines ?? style.tint.map(v => v * .4)).map(v => v * 5));
+  gl.uniform3fv(program.at('stripColor'), style.strip ?? [0, 0, 0]);
+  gl.uniform3fv(program.at('haze'), style.sky.map(v => v * 2.6));
+  gl.uniform1i(program.at('walls'), 1);
+  gl.uniform1i(program.at('grain'), 2);
   at(0, 0, 0);
-  quad('floor', [X0, 0, Z0], [X1, 0, Z0], [X1, 0, Z1], [X0, 0, Z1], [0, 1, 0], [X0 / 9, Z0 / 9, X1 / 9, Z1 / 9]);
+  quad('floor', [X0, 0, Z0], [X1, 0, Z0], [X1, 0, Z1], [X0, 0, Z1], [0, 1, 0], [X0 / 11, Z0 / 11, X1 / 11, Z1 / 11]);
   quad('light', [X0, 0, Z0], [X1, 0, Z0], [X1, 0, Z1], [X0, 0, Z1], [0, 1, 0], [0, 0, 1, 1]);
   pictures.light = floorLight;
   // Until a broadcast is shown, the screen is on and waits.
@@ -9470,9 +9883,16 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
   // The frames on the wall wait empty for the first drive that is kept.
   pictures.photos = garagePicture(1000, 280, c => paintGaragePhotos(c, []));
   // Positions and picture coordinates stay exact, while normals and colors fit in a byte each.
-  const stride = 28,
+  const stride = 32,
     values = 12;
-  function pack(data) {
+  // What each corner of the furniture is lit with. Corners that meet are worked out once.
+  const unlit = new Set(['floor', 'light', 'halo', 'shadow', 'screen', 'laptop', 'wall', 'roof']), known = new Map();
+  const fallenOn = (data, i) => {
+    const key = data.slice(i, i + 6).map((value, k) => Math.round(value * (k < 3 ? 24 : 5))).join();
+    if (!known.has(key)) known.set(key, lightOf(data.slice(i, i + 3), data.slice(i + 3, i + 6)).map(packReplayRoomLight));
+    return known.get(key);
+  };
+  function pack(data, lit) {
     const count = data.length / values,
       bytes = new DataView(new ArrayBuffer(count * stride));
     for (let i = 0; i < count; i++) {
@@ -9483,6 +9903,7 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
         bytes.setInt8(to + 12 + k, Math.round(127 * data[from + 3 + k]));
         bytes.setUint8(to + 24 + k, Math.round(255 * Math.min(1, data[from + 8 + k])));
       }
+      if (lit) fallenOn(data, from).forEach((value, k) => bytes.setUint8(to + 28 + k, value));
       bytes.setInt8(to + 15, Math.round(127 * data[from + 11]));
       bytes.setFloat32(to + 16, data[from + 6], true);
       bytes.setFloat32(to + 20, data[from + 7], true);
@@ -9513,44 +9934,64 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
   const aniso = gl.getExtension('EXT_texture_filter_anisotropic'),
     parts = {};
   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+  const upload = picture => picture.pixels
+    ? gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, picture.width, picture.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, picture.pixels)
+    : gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, picture);
+  const plainly = () => {
+    for (const filter of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, filter, gl.LINEAR);
+    for (const side of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, side, gl.CLAMP_TO_EDGE);
+  };
+  gl.activeTexture(gl.TEXTURE1);
+  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+  upload(wallLight);
+  plainly();
+  gl.activeTexture(gl.TEXTURE2);
+  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+  upload(replayGrain());
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.activeTexture(gl.TEXTURE0);
+  pictures.halo = square(4, c => c.fillRect(0, 0, 4, 4));
   for (const [name, data] of Object.entries(groups)) {
     const buffer = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-    gl.bufferData(gl.ARRAY_BUFFER, pack(data), gl.STATIC_DRAW);
+    gl.bufferData(gl.ARRAY_BUFFER, pack(data, !unlit.has(name)), gl.STATIC_DRAW);
     const texture = gl.createTexture(),
       picture = pictures[name];
     gl.bindTexture(gl.TEXTURE_2D, texture);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, picture);
+    upload(picture);
     // Only sizes that are powers of two can repeat and shrink smoothly.
     if (picture.width & (picture.width - 1)) {
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-      for (const side of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, side, gl.CLAMP_TO_EDGE);
+      plainly();
     } else {
       gl.generateMipmap(gl.TEXTURE_2D);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
       if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 8);
     }
     parts[name] = { buffer, texture, count: data.length / values, batches: data.length > 2304 * values ? batches(data) : null };
-    picture.width = picture.height = 0;
+    if (picture.getContext) picture.width = picture.height = 0;
   }
   const attributes = [
     ['position', 3, gl.FLOAT, false, 0],
     ['normal', 4, gl.BYTE, true, 12],
     ['uv', 2, gl.FLOAT, false, 16],
     ['color', 4, gl.UNSIGNED_BYTE, true, 24],
+    ['light', 4, gl.UNSIGNED_BYTE, true, 28],
   ].map(([name, ...rest]) => [gl.getAttribLocation(program.program, name), ...rest]);
   for (const [location] of attributes) gl.enableVertexAttribArray(location);
   gl.enable(gl.BLEND);
   gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   gl.enable(gl.DEPTH_TEST);
   gl.depthFunc(gl.LEQUAL);
-  const uniforms = Object.fromEntries(['view', 'projection', 'eye', 'mode'].map(name => [name, program.at(name)]));
+  const uniforms = Object.fromEntries(['view', 'projection', 'eye', 'mode', 'finish'].map(name => [name, program.at(name)]));
   const clear = () => gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  const finishes = { steel: [1, .14], leather: [0, .24], rubber: [0, .7], plain: [0, .12], car: [0, .05], floor: [1, 0], pine: [0, .5], oak: [0, .3], slat: [0, .5] };
   // `skip` leaves out the corners between two places of the part, counted in values.
   function draw(name, mode = 0, skip = null) {
     const part = parts[name];
     if (!part) return;
     gl.uniform1f(uniforms.mode, mode);
+    gl.uniform2fv(uniforms.finish, finishes[name] ?? [0, .3]);
     gl.bindTexture(gl.TEXTURE_2D, part.texture);
     gl.bindBuffer(gl.ARRAY_BUFFER, part.buffer);
     for (const [location, size, type, normalized, offset] of attributes)
@@ -9581,7 +10022,7 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
     // The car and its smoke take on the color of the lamps but stay brighter than the dark mat.
     lightAt: (x, z) => floorLightAt(x, z).map(level => .55 + .45 * level),
     // Indoors a car mirrors the lamps under the ceiling and little else.
-    air: { sky: [.05, .05, .055], horizon: [.20, .19, .18], ground: [.05, .045, .04], lamps: [1.5, 1.42, 1.28], every: 2.8, high: 2.6, sun: .35, ...replayCarFinish },
+    air: { sky: [.05, .05, .055], horizon: [.20, .19, .18], ground: [.05, .045, .04], lamps: [1.5, 1.42, 1.28], every: 2.8, high: 2.6, sun: .35, ...style.air, ...replayCarFinish },
     // Paint the bare floor first. The filmed course goes on top of it before paintRoom adds the light and furniture.
     paintGround(ctx, camera, focal, near, eye) {
       if (gl.isContextLost()) return false;
@@ -9625,7 +10066,12 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
       gl.depthMask(false);
       draw('shadow', 2);
       gl.depthMask(true);
-      for (const name of ['pine', 'concrete', 'ceil', 'oak', 'plain', 'art', 'screen', 'laptop', 'photos']) draw(name, 0, flown && name === 'plain' ? droneRange : null);
+      for (const name of ['wall', 'roof']) draw(name, 3);
+      draw('car', 5);
+      for (const name of ['pine', 'oak', 'slat', 'plain', 'leather', 'steel', 'rubber', 'art', 'screen', 'laptop', 'photos']) draw(name, 0, flown && name === 'plain' ? droneRange : null);
+      gl.depthMask(false);
+      draw('halo', 4);
+      gl.depthMask(true);
       ctx.drawImage(canvas, 0, 0);
     },
     // Puts a new picture on the monitor's glass. It is as large as the first one.
