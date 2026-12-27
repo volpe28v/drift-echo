@@ -7029,8 +7029,12 @@ function replayCutoutLivery({ sprite, introSprite, heading, shape }, model = rep
 // `lamps` hang in rows over the course, `every` car lengths apart, and slide over the body as the car passes under them.
 const replayOpenAir = { sky: [.10, .17, .28], horizon: [.42, .48, .54], ground: [.10, .09, .08], lamps: [.55, .58, .62], every: 2.6, high: 2.4, sun: 1 };
 
-// The room a small car was filmed in: dark, with bright lamps overhead. `gloss` is how much its paint glitters under them.
-const replayFilmedAir = { sky: [.035, .04, .05], horizon: [.20, .21, .23], ground: [.05, .048, .045], lamps: [2.6, 2.65, 2.7], every: 3, high: 2.6, sun: .5, gloss: 1 };
+// The paint of a car, the same in every place and between the footage: `gloss` is how much it glitters under the lamps,
+// and `depth` how far its shade falls away. With less gloss than depth it looks driven, not new.
+const replayCarFinish = { gloss: .35, depth: 1 };
+
+// The room a small car was filmed in: dark, with bright lamps overhead.
+const replayFilmedAir = { sky: [.035, .04, .05], horizon: [.20, .21, .23], ground: [.05, .048, .045], lamps: [2.6, 2.65, 2.7], every: 3, high: 2.6, sun: .5, ...replayCarFinish };
 
 // Splits every face of a body in four and lets the painted panels and the windows swell between their corners, so that
 // neither their outline nor the light on them breaks along the faces. Edges meant to be sharp stay straight.
@@ -7370,6 +7374,7 @@ const replayCarFragmentShader = `
   uniform float lit;
   uniform vec2 dimmed;
   uniform float glitter;
+  uniform float depth;
   uniform vec3 headlamp;
   uniform vec3 taillamp;
   uniform vec2 turn;
@@ -7495,22 +7500,34 @@ const replayCarFragmentShader = `
     vec3 shown = pow(color, vec3(1. / 2.2));
     color = pow(max(vec3(0.), mix(vec3(dot(shown, vec3(.30, .59, .11))), shown, dimmed.y) * dimmed.x), vec3(2.2));
     vec3 ray = reflect(-view, n);
-    if (body && glitter > 0.) {
+    if (body && depth > 0.) {
       // The flakes in the paint throw the light of the lamps back in its own color, and leave the rest deeper.
       // White and silver have none: with them they would look like chrome.
       float strongest = max(base.r, max(base.g, base.b)), flakes = glitter * smoothstep(.45, .8, 1. - min(base.r, min(base.g, base.b)) / max(strongest, .001));
-      color *= mix(1., .58 + 2.3 * lamps(ray, .45), flakes);
-      mirror *= 1. + .25 * glitter + .65 * flakes;
+      // Where no lamps hang, the sun does it.
+      float bright = airLamps.g > 0. ? lamps(ray, .45) : .45 * smoothstep(.1, .95, dot(ray, sun));
+      color *= mix(1., .50 + 2.3 * bright, flakes);
+      float worn = max(0., depth - glitter);
+      mirror *= (1. + .25 * glitter + .65 * flakes) * (1. - .5 * worn);
+      graze *= 1. - .3 * worn;
       // The panels are flatter than those of the real car, and a sharp picture of a lamp would show it.
-      blur += .06 * glitter;
-    } else if (glitter > 0.) {
+      blur += .06 * depth + .10 * worn;
+    } else if (depth > 0.) {
       // Small windows stay black under the same lamps. What little they mirror is at their rims.
-      mirror *= 1. - glitter * .8;
+      mirror *= 1. - depth * .8;
     }
     // Lamps are mirrored as bright as they are, however dark the paint was filmed.
     color += surroundings(ray, blur) * (mirror + graze * fresnel) * low * open * mix(dimmed.x, 1., body ? glitter : 0.);
     // Bright panels roll off instead of burning out, so a white body keeps its shape.
     color = color * (1. + color * .16) / (1. + color * .50);
+    if (depth > 0.) {
+      // A camera in a room keeps the lamps bright and lets the shade fall away.
+      float tone = pow(dot(min(color, vec3(1.)), vec3(.30, .59, .11)), 1. / 2.2);
+      // A white car is near the top already: its shade is what gives it a shape. In a dim place it is still white.
+      float white = body ? smoothstep(.35, .65, min(base.r, min(base.g, base.b))) : 0.;
+      tone /= mix(1., clamp(dot(light, vec3(.30, .59, .11)), .35, 1.), white);
+      color *= pow(mix(1., mix(.66, mix(1.10, 1., white), smoothstep(mix(.12, .50, white), mix(.72, .97, white), tone)), depth), 2.2);
+    }
     color += glow;
     gl_FragColor = vec4(pow(min(color, vec3(1.)), vec3(1. / 2.2)), 1.);
   }
@@ -7921,6 +7938,7 @@ function createReplayCar(model, antialias = true) {
       gl.uniform3fv(car.at('sun'), sun);
       gl.uniform3fv(car.at('light'), light);
       gl.uniform1f(car.at('glitter'), air.gloss ?? 0);
+      gl.uniform1f(car.at('depth'), air.depth ?? 0);
       gl.uniform2f(car.at('dimmed'), dimmed?.light ?? 1, dimmed?.vivid ?? 1);
       gl.uniform3fv(car.at('paint'), replayPaintColor(paint));
       gl.uniform1i(car.at('livery'), 0);
@@ -9563,7 +9581,7 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
     // The car and its smoke take on the color of the lamps but stay brighter than the dark mat.
     lightAt: (x, z) => floorLightAt(x, z).map(level => .55 + .45 * level),
     // Indoors a car mirrors the lamps under the ceiling and little else.
-    air: { sky: [.05, .05, .055], horizon: [.20, .19, .18], ground: [.05, .045, .04], lamps: [1.5, 1.42, 1.28], every: 2.8, high: 2.6, sun: .35 },
+    air: { sky: [.05, .05, .055], horizon: [.20, .19, .18], ground: [.05, .045, .04], lamps: [1.5, 1.42, 1.28], every: 2.8, high: 2.6, sun: .35, ...replayCarFinish },
     // Paint the bare floor first. The filmed course goes on top of it before paintRoom adds the light and furniture.
     paintGround(ctx, camera, focal, near, eye) {
       if (gl.isContextLost()) return false;
@@ -10815,7 +10833,7 @@ function createReplayRoad(course) {
     // The lamps of the cars are part of the light here.
     ownBeams: true,
     // A dark sky over the lights of the town, and the lamps of the road that run along the body.
-    air: { sky: [.010, .016, .042], horizon: [.30, .20, .24], ground: [.028, .026, .034], lamps: [2.3, 1.55, .85], every: 3.4, high: 1.9, sun: .12 },
+    air: { sky: [.010, .016, .042], horizon: [.30, .20, .24], ground: [.028, .026, .034], lamps: [2.3, 1.55, .85], every: 3.4, high: 1.9, sun: .12, ...replayCarFinish },
     // Under a lamp the car is lit warm, before a stand white, and between them it falls into the dark.
     lightAt: (x, z) => lightOn(x, .2, z).map((value, k) => Math.min(1.2, [.5, .52, .6][k] + value * [.72, .7, .66][k])),
     paintGround: (ctx, camera, focal, near, eye, moment) => scene.paint(ctx, camera, focal, eye, moment, flashesAt(moment ?? {})),
@@ -11368,7 +11386,7 @@ function createReplayDirt(course) {
     // The sun is up, and the lamps of a car throw no light that could be told beside it.
     ownBeams: true,
     // An evening sky over the woods, gold low down.
-    air: { sky: [.13, .22, .40], horizon: [.80, .50, .26], ground: [.13, .075, .035], lamps: [0, 0, 0], every: 3, high: 2, sun: 1 },
+    air: { sky: [.13, .22, .40], horizon: [.80, .50, .26], ground: [.13, .075, .035], lamps: [0, 0, 0], every: 3, high: 2, sun: 1, ...replayCarFinish },
     // In the sun the car is lit gold, and in the shadow of a tree it is lit by the sky alone.
     lightAt(x, z) {
       let shade = 0, seen = 0;
@@ -13249,9 +13267,9 @@ function replayShiftCamera(course, time, width, height, shift, size) {
 }
 
 // The light on the 3D car in a movie with footage. Where it meets the footage it is as dark as it was `filmed`, and while the
-// lens is away from there it comes half the way to its paint, slowly enough that nobody sees it change.
+// lens is away from there it comes a little of the way to its paint, slowly enough that nobody sees it change.
 function replayShiftDimmed(filmed, lift) {
-  return filmed ? { light: filmed.light ** (1 - .5 * lift), vivid: filmed.vivid ** (1 - .5 * lift) } : null;
+  return filmed ? { light: filmed.light ** (1 - .15 * lift), vivid: filmed.vivid ** (1 - .5 * lift) } : null;
 }
 
 // The 3D part is divided evenly among as many shots as there are cameras. Between the footage it is the middle of the

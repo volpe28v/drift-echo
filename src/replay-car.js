@@ -71,6 +71,7 @@ const replayCarFragmentShader = `
   uniform float lit;
   uniform vec2 dimmed;
   uniform float glitter;
+  uniform float depth;
   uniform vec3 headlamp;
   uniform vec3 taillamp;
   uniform vec2 turn;
@@ -196,22 +197,34 @@ const replayCarFragmentShader = `
     vec3 shown = pow(color, vec3(1. / 2.2));
     color = pow(max(vec3(0.), mix(vec3(dot(shown, vec3(.30, .59, .11))), shown, dimmed.y) * dimmed.x), vec3(2.2));
     vec3 ray = reflect(-view, n);
-    if (body && glitter > 0.) {
+    if (body && depth > 0.) {
       // The flakes in the paint throw the light of the lamps back in its own color, and leave the rest deeper.
       // White and silver have none: with them they would look like chrome.
       float strongest = max(base.r, max(base.g, base.b)), flakes = glitter * smoothstep(.45, .8, 1. - min(base.r, min(base.g, base.b)) / max(strongest, .001));
-      color *= mix(1., .58 + 2.3 * lamps(ray, .45), flakes);
-      mirror *= 1. + .25 * glitter + .65 * flakes;
+      // Where no lamps hang, the sun does it.
+      float bright = airLamps.g > 0. ? lamps(ray, .45) : .45 * smoothstep(.1, .95, dot(ray, sun));
+      color *= mix(1., .50 + 2.3 * bright, flakes);
+      float worn = max(0., depth - glitter);
+      mirror *= (1. + .25 * glitter + .65 * flakes) * (1. - .5 * worn);
+      graze *= 1. - .3 * worn;
       // The panels are flatter than those of the real car, and a sharp picture of a lamp would show it.
-      blur += .06 * glitter;
-    } else if (glitter > 0.) {
+      blur += .06 * depth + .10 * worn;
+    } else if (depth > 0.) {
       // Small windows stay black under the same lamps. What little they mirror is at their rims.
-      mirror *= 1. - glitter * .8;
+      mirror *= 1. - depth * .8;
     }
     // Lamps are mirrored as bright as they are, however dark the paint was filmed.
     color += surroundings(ray, blur) * (mirror + graze * fresnel) * low * open * mix(dimmed.x, 1., body ? glitter : 0.);
     // Bright panels roll off instead of burning out, so a white body keeps its shape.
     color = color * (1. + color * .16) / (1. + color * .50);
+    if (depth > 0.) {
+      // A camera in a room keeps the lamps bright and lets the shade fall away.
+      float tone = pow(dot(min(color, vec3(1.)), vec3(.30, .59, .11)), 1. / 2.2);
+      // A white car is near the top already: its shade is what gives it a shape. In a dim place it is still white.
+      float white = body ? smoothstep(.35, .65, min(base.r, min(base.g, base.b))) : 0.;
+      tone /= mix(1., clamp(dot(light, vec3(.30, .59, .11)), .35, 1.), white);
+      color *= pow(mix(1., mix(.66, mix(1.10, 1., white), smoothstep(mix(.12, .50, white), mix(.72, .97, white), tone)), depth), 2.2);
+    }
     color += glow;
     gl_FragColor = vec4(pow(min(color, vec3(1.)), vec3(1. / 2.2)), 1.);
   }
@@ -622,6 +635,7 @@ function createReplayCar(model, antialias = true) {
       gl.uniform3fv(car.at('sun'), sun);
       gl.uniform3fv(car.at('light'), light);
       gl.uniform1f(car.at('glitter'), air.gloss ?? 0);
+      gl.uniform1f(car.at('depth'), air.depth ?? 0);
       gl.uniform2f(car.at('dimmed'), dimmed?.light ?? 1, dimmed?.vivid ?? 1);
       gl.uniform3fv(car.at('paint'), replayPaintColor(paint));
       gl.uniform1i(car.at('livery'), 0);

@@ -1604,7 +1604,7 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
     // The car and its smoke take on the color of the lamps but stay brighter than the dark mat.
     lightAt: (x, z) => floorLightAt(x, z).map(level => .55 + .45 * level),
     // Indoors a car mirrors the lamps under the ceiling and little else.
-    air: { sky: [.05, .05, .055], horizon: [.20, .19, .18], ground: [.05, .045, .04], lamps: [1.5, 1.42, 1.28], every: 2.8, high: 2.6, sun: .35 },
+    air: { sky: [.05, .05, .055], horizon: [.20, .19, .18], ground: [.05, .045, .04], lamps: [1.5, 1.42, 1.28], every: 2.8, high: 2.6, sun: .35, ...replayCarFinish },
     // Paint the bare floor first. The filmed course goes on top of it before paintRoom adds the light and furniture.
     paintGround(ctx, camera, focal, near, eye) {
       if (gl.isContextLost()) return false;

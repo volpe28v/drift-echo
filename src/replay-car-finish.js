@@ -4,8 +4,12 @@
 // `lamps` hang in rows over the course, `every` car lengths apart, and slide over the body as the car passes under them.
 const replayOpenAir = { sky: [.10, .17, .28], horizon: [.42, .48, .54], ground: [.10, .09, .08], lamps: [.55, .58, .62], every: 2.6, high: 2.4, sun: 1 };
 
-// The room a small car was filmed in: dark, with bright lamps overhead. `gloss` is how much its paint glitters under them.
-const replayFilmedAir = { sky: [.035, .04, .05], horizon: [.20, .21, .23], ground: [.05, .048, .045], lamps: [2.6, 2.65, 2.7], every: 3, high: 2.6, sun: .5, gloss: 1 };
+// The paint of a car, the same in every place and between the footage: `gloss` is how much it glitters under the lamps,
+// and `depth` how far its shade falls away. With less gloss than depth it looks driven, not new.
+const replayCarFinish = { gloss: .35, depth: 1 };
+
+// The room a small car was filmed in: dark, with bright lamps overhead.
+const replayFilmedAir = { sky: [.035, .04, .05], horizon: [.20, .21, .23], ground: [.05, .048, .045], lamps: [2.6, 2.65, 2.7], every: 3, high: 2.6, sun: .5, ...replayCarFinish };
 
 // Splits every face of a body in four and lets the painted panels and the windows swell between their corners, so that
 // neither their outline nor the light on them breaks along the faces. Edges meant to be sharp stay straight.

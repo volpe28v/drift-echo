@@ -1251,9 +1251,9 @@ test('the 3D car is as dark as it was filmed where it meets the footage, and onl
   const { start, end, pace } = runInNewContext(source + "\nreplayShiftClock", {})(course), options = { cameras: ['orbit'], smoke: false };
   const draw = (time, more = {}) => { viewer.drawShiftTo(blank, time, {}, { ...options, ...more }); return seen.at(-1); };
   for (const time of [start + pace * .12, end - pace * .12]) assert.deepEqual({ ...draw(time) }, { light: .5, vivid: .8 });
-  // Away from the footage it is on its way to its paint, and never jumps.
+  // Away from the footage it comes a little toward its paint, still among a floor as dark as it was filmed, and never jumps.
   const middle = draw((start + end) / 2).light;
-  assert.ok(middle > .65 && middle < 1, `${middle}`);
+  assert.ok(middle > .52 && middle < .62, `${middle}`);
   let last = .5;
   for (let share = .1; share <= .5; share += .01) {
     const { light } = draw(start + pace * share);
@@ -1261,7 +1261,7 @@ test('the 3D car is as dark as it was filmed where it meets the footage, and onl
     last = light;
   }
   // It glitters like a filmed car all the while, and a movie without footage or a comparison is left as it is.
-  assert.ok(airs.length > 40 && airs.every(air => air?.gloss === 1));
+  assert.ok(airs.length > 40 && airs.every(air => air?.gloss > 0 && air.depth > 0));
   for (const more of [{ footage: false }, { compare: true }]) {
     assert.equal(draw((start + end) / 2, more), null);
     assert.equal(airs.at(-1), null);
