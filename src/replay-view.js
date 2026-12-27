@@ -301,25 +301,27 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
   garage?.paintRoom(ctx, flown);
 
   const breadthScale = replayBreadthScale(course);
+  // The parked car has no smoke or beams. It is left out when it is outside the lens.
+  function chaserSeen() {
+    if (!chaser?.still) return Boolean(chaser);
+    const [x,y,z] = camera(chaser.x, .2 * carScale, chaser.z);
+    const sx = width/(2*focal), sy = height/(2*focal), r = 1.2 * carScale;
+    return !(z+r < near || Math.abs(x) > z*sx+r*Math.hypot(1,sx) || Math.abs(y) > z*sy+r*Math.hypot(1,sy));
+  }
+  const second = chaserSeen(), chaserHidden = riderMount === 'road' || riderMount === 'rear' || riderMount === 'mirror';
   function paintChaser() {
-    // The parked car has no smoke or beams. Skip its entire canvas when it is outside the lens.
-    if (chaser.still) {
-      const [x,y,z] = camera(chaser.x, .2 * carScale, chaser.z);
-      const sx = width/(2*focal), sy = height/(2*focal), r = 1.2 * carScale;
-      if (z+r < near || Math.abs(x) > z*sx+r*Math.hypot(1,sx) ||
-          Math.abs(y) > z*sy+r*Math.hypot(1,sy)) return;
-    }
     const cos = Math.cos(chaser.heading), sin = Math.sin(chaser.heading);
     return car?.paint(ctx, ([along, y, across]) => camera(chaser.x + (cos * along - sin * across * breadthScale) * carScale, y * carScale,
       chaser.z + (sin * along + cos * across * breadthScale) * carScale), {
       focal, near, reach, heading: chaser.heading, paint: replayChaserPaint, steer: chaser.still ? 0 : replaySteerAt(course, chaser.at),
-      distance: (chaser.distance ?? 0) / carScale, open: Boolean(rider) && (!riderMount || riderMount === 'cockpit'), hidden: riderMount === 'road' || riderMount === 'rear' || riderMount === 'mirror', roll: (chaser.roll ?? 0) * (riderMount === 'cockpit' ? replaySeatRoll : 1), pitch: chaser.pitch ?? 0,
+      distance: (chaser.distance ?? 0) / carScale, open: Boolean(rider) && (!riderMount || riderMount === 'cockpit'), hidden: chaserHidden, roll: (chaser.roll ?? 0) * (riderMount === 'cockpit' ? replaySeatRoll : 1), pitch: chaser.pitch ?? 0,
       smoke: [], light: garage ? garage.lightAt(chaser.x, chaser.z) : [1, 1, 1], lit: lights && !rider && !chaser.still,
-      place: [chaser.x / carScale, chaser.z / carScale], air: garage?.air,
+      place: [chaser.x / carScale, chaser.z / carScale], air: garage?.air, held: joined && chaserBeyond, onto: joined && !chaserBeyond,
     });
   }
-  // Each car is laid over the picture whole, so the farther one goes first. The car the view rides in is always nearest.
-  const chaserBeyond = chaser && !rider && camera(chaser.x, 0, chaser.z)[2] > camera(pose.x, 0, pose.z)[2];
+  // The farther car goes first, so that its smoke and glow lie under the nearer one. The car the view rides in is always nearest.
+  const joined = second && !hidden && !chaserHidden;
+  const chaserBeyond = second && !rider && camera(chaser.x, 0, chaser.z)[2] > camera(pose.x, 0, pose.z)[2];
   function interior() {
     if (view !== 'cockpit' && riderMount !== 'cockpit') return;
     // The driver's seat of the car that chases is the same cabin, around its own place and steering. Its dial reads its
@@ -341,9 +343,9 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
     distance: (pose.distance ?? 0) / carScale, open: view === 'onboard' || view === 'cockpit', hidden, roll: (pose.roll ?? 0) * (view === 'cockpit' ? replaySeatRoll : 1), pitch: pose.pitch ?? 0,
     smoke: smoke ? replaySmokeAt(smoke, time, camera, carScale, view === 'mirror' ? [.2, .3] : undefined) : [],
     light: garage ? garage.lightAt(pose.x, pose.z) : [1, 1, 1], lit: lights, plain, dimmed,
-    place: [pose.x / carScale, pose.z / carScale], air: air ?? garage?.air,
+    place: [pose.x / carScale, pose.z / carScale], air: air ?? garage?.air, held: joined && !chaserBeyond, onto: joined && chaserBeyond,
   })) {
-    if (chaser && !chaserBeyond) paintChaser();
+    if (second && !chaserBeyond) paintChaser();
     // Whatever of the place stands nearer than a car is laid over it again. From inside a car nothing is.
     if (!rider && !hidden && view !== 'onboard' && view !== 'cockpit') garage?.paintFront?.(ctx, chaser ? [pose, chaser] : [pose]);
     interior();

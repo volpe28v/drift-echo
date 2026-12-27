@@ -2155,14 +2155,14 @@ test('the gauges of the chasing car read its own run, not the run of the car ahe
 });
 
 // A viewer shown in the garage, with a clock of the test's own: frames are drawn when asked for, and time passes with them.
-function garageViewer() {
+function garageViewer({ monitorAt = [7.5, 1.5] } = {}) {
   let pendingFrame, clock = 1000;
   const drawn = [], fed = [], onLaptop = [], framed = [], opened = [], texts = [];
   const course = createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3), around = replayRoomAround(course);
   const [standX, standZ] = around.stand;
   const room = { ...around,
     bench: { x: standX - 6, z: standZ, at: [standX - 6, .6, standZ], surface: .05, radiusX: 1.1, radiusZ: .7 },
-    monitor: { x: standX + 6, z: standZ, at: [standX + 7.5, 1.4, standZ + 1.5], facing: [-.7, -.7] },
+    monitor: { x: standX + 6, z: standZ, at: [standX + monitorAt[0], 1.4, standZ + monitorAt[1]], facing: [-.7, -.7] },
     drone: { x: standX + 3, z: standZ - 3, at: [standX + 3, 1, standZ - 3] } };
   const context = blankSurface({ fillText: text => texts.push(text) });
   const viewerFactory = runInNewContext(source + `
@@ -2225,7 +2225,15 @@ test('in the garage the eye moves over to another place, and the picture comes t
 });
 
 test('the monitor in the garage shows the broadcast a few times a second, and frames it for someone who goes up to it', () => {
-  const { viewer, video, canvas, drawn, fed, onLaptop, framed, run, shown } = garageViewer();
+  // Beside whoever walks toward the mat, the monitor is out of sight, and nothing is drawn for it.
+  const aside = garageViewer();
+  aside.viewer.act('walk');
+  aside.run(40);
+  const unseen = aside.fed.length;
+  aside.run(50, 20, () => { aside.video.currentTime += .002; });
+  assert.equal(aside.fed.length, unseen);
+
+  const { viewer, video, canvas, drawn, fed, onLaptop, framed, run, shown } = garageViewer({ monitorAt: [1, -8] });
   viewer.act('walk');
   run(40);
   const before = fed.length, laptopBefore = onLaptop.length;

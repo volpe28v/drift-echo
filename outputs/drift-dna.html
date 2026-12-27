@@ -5961,8 +5961,9 @@ function createReplayFloor(course, background) {
     paint(ctx, cameras, focal, near, reach) {
       if (gl.isContextLost()) return false;
       const { width, height } = ctx.canvas;
-      // A small picture, as the mirror in the cockpit has, uses a corner of what is there: made anew twice for each frame, it would cost far more.
-      if (height > 128 ? canvas.width !== width || canvas.height !== height : canvas.width < width || canvas.height < height) {
+      // A small picture, as the mirror in the cockpit or the monitor in the garage has, uses a corner of what is there: made
+      // anew for it and back again many times a second, the canvas would cost far more than what is drawn.
+      if (height > 160 ? canvas.width !== width || canvas.height !== height : canvas.width < width || canvas.height < height) {
         canvas.width = width;
         canvas.height = height;
       }
@@ -8769,8 +8770,9 @@ function createReplayCar(model, antialias = true) {
     const detail = hidden ? .5 : 1;
     const w = Math.ceil(width * detail), h = Math.ceil(height * detail);
     // Keep one backing store when beams, smoke and the other car share a frame.
-    // A small picture, as the mirror in the cockpit has, uses a corner of what is there: made anew twice for each frame, it would cost far more.
-    const small = height <= 128;
+    // A small picture, as the mirror in the cockpit or the monitor in the garage has, uses a corner of what is there: made
+    // anew for it and back again many times a second, the canvas would cost far more than what is drawn.
+    const small = height <= 160;
     if (small ? canvas.width < width : canvas.width !== width) canvas.width = width;
     if (small ? canvas.height < height : canvas.height !== height) canvas.height = height;
     viewportWidth = w;
@@ -8867,12 +8869,13 @@ function createReplayCar(model, antialias = true) {
       ctx.drawImage(canvas, 0, 0, viewportWidth, viewportHeight, 0, 0, width, height);
       ctx.restore();
     },
-    // `plain` leaves the filmed car's picture off the body for this one drawing, and shows the paint alone.
-    paint(ctx, carPoint, { focal, near, reach, heading, paint, steer, distance, open, hidden, roll, pitch, smoke, light, lit, plain = false, dimmed = null, place = [0, 0], air = replayOpenAir }) {
+    // Two cars of one picture share its canvas, for a single copy: the first one drawn is `held` back, and the second goes
+    // `onto` it. `plain` leaves the filmed car's picture off the body for this one drawing, and shows the paint alone.
+    paint(ctx, carPoint, { focal, near, reach, heading, paint, steer, distance, open, hidden, roll, pitch, smoke, light, lit, plain = false, dimmed = null, place = [0, 0], air = replayOpenAir, held = false, onto = false }) {
       if (gl.isContextLost()) return false;
       if (hidden && !smoke.length) return true;
       const { width, height } = ctx.canvas;
-      startPicture(ctx.canvas, hidden);
+      if (!onto) startPicture(ctx.canvas, hidden);
       const { origin, axes } = measure(carPoint);
       // Light the car in its own coordinates, where the panels and their normals stay fixed.
       const eye = axes.map(axis => -axis.reduce((sum, value, i) => sum + value * origin[i], 0) /
@@ -8943,7 +8946,7 @@ function createReplayCar(model, antialias = true) {
       }
       if (lit) drawHalos(carPoint, size, eye, projection);
       drawSmoke(smoke, projection, light, tail);
-      ctx.drawImage(canvas, 0, 0);
+      if (!held) ctx.drawImage(canvas, 0, 0);
       return true;
     },
     // Where the picture in the mirror of the cabin is to be drawn before the cabin is. Null without a cabin.
@@ -11709,8 +11712,9 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
     paintGround(ctx, camera, focal, near, eye, { laid = null, beams = null } = {}) {
       if (gl.isContextLost()) return false;
       const { width, height } = ctx.canvas;
-      // A small picture, as the mirror in the cockpit has, uses a corner of what is there: made anew twice for each frame, it would cost far more.
-      if (height > 128 ? canvas.width !== width || canvas.height !== height : canvas.width < width || canvas.height < height) {
+      // A small picture, as the mirror in the cockpit or the monitor in the garage has, uses a corner of what is there: made
+      // anew for it and back again many times a second, the canvas would cost far more than what is drawn.
+      if (height > 160 ? canvas.width !== width || canvas.height !== height : canvas.width < width || canvas.height < height) {
         canvas.width = width;
         canvas.height = height;
       }
@@ -13902,6 +13906,120 @@ function createReplayWalker(course, room, time, carScale = 1) {
   };
 }
 
+// What the pilot of the drone sees over its picture: how high it hangs, where it looks, how far the car is, and a frame
+// that keeps to the car. All of it is read from the camera itself, so a movie made twice shows the same numbers.
+const replayDroneCompass = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+
+// Heights and distances as they would be beside a real car, on the same scale as the speed. The far side of the mat is north.
+function replayDroneReadings(course, time, { eyeX, eyeHeight, eyeZ, yaw, pitch }, scale) {
+  const metres = (course.lengthMm ?? 155) * .028 / (course.carScale || 1), pose = replayPoseAt(course, time);
+  const heading = ((yaw / replayRadians + 90) % 360 + 360) % 360;
+  return { height: eyeHeight * metres, distance: Math.hypot(eyeX - pose.x, eyeHeight - .15 * scale, eyeZ - pose.z) * metres,
+    heading, toward: replayDroneCompass[Math.round(heading / 45) % 8], pitch: -pitch / replayRadians,
+    kmh: replayDialAt(course, time, scale).kmh, lost: Boolean(pose.gap) };
+}
+
+// `strength` fades the whole of it in with the lens that leaves the footage.
+function paintReplayDroneView(ctx, course, time, view, scale, strength = 1) {
+  if (!(strength > 0)) return;
+  const { width, height } = ctx.canvas, unit = Math.min(width, height), now = replayDroneReadings(course, time, view, scale);
+  const ink = '#f4f8f6', live = '#7dffb0', line = Math.max(1, unit * .0032), middle = width / 2, level = height / 2;
+  const mono = (size, weight = 600) => `${weight} ${unit * size}px ui-monospace, SFMono-Regular, Menlo, monospace`;
+  ctx.save();
+  ctx.globalAlpha = strength;
+  ctx.lineCap = 'butt';
+  ctx.textBaseline = 'middle';
+  // A dark edge keeps the thin marks readable over a pale floor and over smoke.
+  // It is a second stroke and not a blurred shadow, which costs a phone far more.
+  const edge = 'rgba(0,0,0,.42)';
+  ctx.lineJoin = 'round';
+  const stroke = (color, draw) => {
+    ctx.beginPath();
+    draw();
+    ctx.strokeStyle = edge;
+    ctx.lineWidth = line * 2.4;
+    ctx.stroke();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = line;
+    ctx.stroke();
+  };
+  const write = (text, x, y, size, align = 'left', color = ink, weight) => {
+    ctx.font = mono(size, weight);
+    ctx.textAlign = align;
+    ctx.strokeStyle = edge;
+    ctx.lineWidth = line * 2.4;
+    ctx.strokeText(text, x, y);
+    ctx.fillStyle = color;
+    ctx.fillText(text, x, y);
+  };
+  const corners = (x, y, w, h, arm) => {
+    for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+      ctx.moveTo(x + sx * (w - arm), y + sy * h);
+      ctx.lineTo(x + sx * w, y + sy * h);
+      ctx.lineTo(x + sx * w, y + sy * (h - arm));
+    }
+  };
+  // The frame of the finder, and its middle.
+  stroke('rgba(244,248,246,.6)', () => corners(middle, level, middle - unit * .045, level - unit * .045, unit * .06));
+  stroke('rgba(244,248,246,.7)', () => {
+    for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      ctx.moveTo(middle + x * unit * .012, level + y * unit * .012);
+      ctx.lineTo(middle + x * unit * .03, level + y * unit * .03);
+    }
+  });
+
+  // The compass runs along the top, under a mark for where the lens looks.
+  const half = Math.min(unit * .3, width * .24), top = unit * .115, each = half / 50;
+  stroke(ink, () => {
+    for (let mark = Math.ceil((now.heading - 50) / 10) * 10; mark <= now.heading + 50; mark += 10) {
+      const x = middle + (mark - now.heading) * each;
+      ctx.moveTo(x, top);
+      ctx.lineTo(x, top + unit * (mark % 45 && mark % 30 ? .01 : .018));
+    }
+  });
+  for (let i = Math.ceil((now.heading - 46) / 45); i * 45 <= now.heading + 46; i++) {
+    write(replayDroneCompass[(i % 8 + 8) % 8], middle + (i * 45 - now.heading) * each, top + unit * .041, .033, 'center', i % 8 ? ink : '#ff6a5c');
+  }
+  write(`${String(Math.round(now.heading) % 360).padStart(3, '0')}° ${now.toward}`, middle, top - unit * .038, .032, 'center', live, 700);
+  ctx.fillStyle = live;
+  ctx.beginPath();
+  ctx.moveTo(middle, top - unit * .002);
+  ctx.lineTo(middle - unit * .01, top - unit * .016);
+  ctx.lineTo(middle + unit * .01, top - unit * .016);
+  ctx.fill();
+
+  // The height on a scale at the left, a long mark for every whole metre. The scale moves, and the number stands still.
+  const left = unit * .075, tall = unit * .17, metre = unit * .055;
+  stroke(ink, () => {
+    for (let mark = Math.max(0, Math.ceil((now.height - tall / metre) * 2)); mark / 2 <= now.height + tall / metre; mark++) {
+      const y = level + (now.height - mark / 2) * metre;
+      ctx.moveTo(left, y);
+      ctx.lineTo(left + unit * (mark % 2 ? .01 : .02), y);
+    }
+  });
+  write('ALT', left + unit * .04, level - unit * .042, .028, 'left', 'rgba(244,248,246,.8)');
+  write(`${now.height.toFixed(1)}m`, left + unit * .04, level, .042, 'left', live, 700);
+
+  // The car's distance and the tilt of the lens at the right.
+  const right = width - unit * .075;
+  write('DIST', right, level - unit * .084, .028, 'right', 'rgba(244,248,246,.8)');
+  write(`${now.distance.toFixed(1)}m`, right, level - unit * .04, .036, 'right');
+  write('CAM', right, level + unit * .012, .028, 'right', 'rgba(244,248,246,.8)');
+  write(`${Math.round(now.pitch)}°`, right, level + unit * .055, .036, 'right');
+
+  // The frame that follows the car, with its speed. Where the car was not seen there is nothing to follow.
+  if (!now.lost) {
+    const pose = replayPoseAt(course, time), [across, up, ahead] = view.camera(pose.x, .15 * scale, pose.z);
+    if (ahead > .3) {
+      const x = middle + across * view.focal / ahead, y = level - up * view.focal / ahead;
+      const size = Math.min(unit * .3, Math.max(unit * .05, view.focal / ahead * .62 * scale));
+      stroke(live, () => corners(x, y, size, size * .72, size * .24));
+      write(`${Math.round(now.kmh)} km/h`, x, y + size * .72 + unit * .032, .033, 'center', live);
+    }
+  }
+  ctx.restore();
+}
+
 const replayGap = .45;
 const replayRadians = Math.PI / 180;
 const defaultReplayPaint = ['rgb(37, 89, 83)', 'rgb(46, 102, 94)', 'rgb(33, 72, 66)', 'rgb(42, 104, 96)', 'rgb(83, 135, 123)'];
@@ -15826,25 +15944,27 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
   garage?.paintRoom(ctx, flown);
 
   const breadthScale = replayBreadthScale(course);
+  // The parked car has no smoke or beams. It is left out when it is outside the lens.
+  function chaserSeen() {
+    if (!chaser?.still) return Boolean(chaser);
+    const [x,y,z] = camera(chaser.x, .2 * carScale, chaser.z);
+    const sx = width/(2*focal), sy = height/(2*focal), r = 1.2 * carScale;
+    return !(z+r < near || Math.abs(x) > z*sx+r*Math.hypot(1,sx) || Math.abs(y) > z*sy+r*Math.hypot(1,sy));
+  }
+  const second = chaserSeen(), chaserHidden = riderMount === 'road' || riderMount === 'rear' || riderMount === 'mirror';
   function paintChaser() {
-    // The parked car has no smoke or beams. Skip its entire canvas when it is outside the lens.
-    if (chaser.still) {
-      const [x,y,z] = camera(chaser.x, .2 * carScale, chaser.z);
-      const sx = width/(2*focal), sy = height/(2*focal), r = 1.2 * carScale;
-      if (z+r < near || Math.abs(x) > z*sx+r*Math.hypot(1,sx) ||
-          Math.abs(y) > z*sy+r*Math.hypot(1,sy)) return;
-    }
     const cos = Math.cos(chaser.heading), sin = Math.sin(chaser.heading);
     return car?.paint(ctx, ([along, y, across]) => camera(chaser.x + (cos * along - sin * across * breadthScale) * carScale, y * carScale,
       chaser.z + (sin * along + cos * across * breadthScale) * carScale), {
       focal, near, reach, heading: chaser.heading, paint: replayChaserPaint, steer: chaser.still ? 0 : replaySteerAt(course, chaser.at),
-      distance: (chaser.distance ?? 0) / carScale, open: Boolean(rider) && (!riderMount || riderMount === 'cockpit'), hidden: riderMount === 'road' || riderMount === 'rear' || riderMount === 'mirror', roll: (chaser.roll ?? 0) * (riderMount === 'cockpit' ? replaySeatRoll : 1), pitch: chaser.pitch ?? 0,
+      distance: (chaser.distance ?? 0) / carScale, open: Boolean(rider) && (!riderMount || riderMount === 'cockpit'), hidden: chaserHidden, roll: (chaser.roll ?? 0) * (riderMount === 'cockpit' ? replaySeatRoll : 1), pitch: chaser.pitch ?? 0,
       smoke: [], light: garage ? garage.lightAt(chaser.x, chaser.z) : [1, 1, 1], lit: lights && !rider && !chaser.still,
-      place: [chaser.x / carScale, chaser.z / carScale], air: garage?.air,
+      place: [chaser.x / carScale, chaser.z / carScale], air: garage?.air, held: joined && chaserBeyond, onto: joined && !chaserBeyond,
     });
   }
-  // Each car is laid over the picture whole, so the farther one goes first. The car the view rides in is always nearest.
-  const chaserBeyond = chaser && !rider && camera(chaser.x, 0, chaser.z)[2] > camera(pose.x, 0, pose.z)[2];
+  // The farther car goes first, so that its smoke and glow lie under the nearer one. The car the view rides in is always nearest.
+  const joined = second && !hidden && !chaserHidden;
+  const chaserBeyond = second && !rider && camera(chaser.x, 0, chaser.z)[2] > camera(pose.x, 0, pose.z)[2];
   function interior() {
     if (view !== 'cockpit' && riderMount !== 'cockpit') return;
     // The driver's seat of the car that chases is the same cabin, around its own place and steering. Its dial reads its
@@ -15866,9 +15986,9 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
     distance: (pose.distance ?? 0) / carScale, open: view === 'onboard' || view === 'cockpit', hidden, roll: (pose.roll ?? 0) * (view === 'cockpit' ? replaySeatRoll : 1), pitch: pose.pitch ?? 0,
     smoke: smoke ? replaySmokeAt(smoke, time, camera, carScale, view === 'mirror' ? [.2, .3] : undefined) : [],
     light: garage ? garage.lightAt(pose.x, pose.z) : [1, 1, 1], lit: lights, plain, dimmed,
-    place: [pose.x / carScale, pose.z / carScale], air: air ?? garage?.air,
+    place: [pose.x / carScale, pose.z / carScale], air: air ?? garage?.air, held: joined && !chaserBeyond, onto: joined && chaserBeyond,
   })) {
-    if (chaser && !chaserBeyond) paintChaser();
+    if (second && !chaserBeyond) paintChaser();
     // Whatever of the place stands nearer than a car is laid over it again. From inside a car nothing is.
     if (!rider && !hidden && view !== 'onboard' && view !== 'cockpit') garage?.paintFront?.(ctx, chaser ? [pose, chaser] : [pose]);
     interior();
@@ -16929,6 +17049,12 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
         ghostFresh = true;
       }
     } else ghostFresh = false;
+    // Not on the way to the drone, where the eye is not its own yet, nor while it stands on the floor.
+    if (isFlying() && standing && !glide && context.measureText) {
+      const scale = carScaleFor(course);
+      paintReplayDroneView(context, visibleCourse, trackTime,
+        replayCameraAt(visibleCourse, trackTime, 'placed', standing, scale, null, canvas.width, canvas.height), scale, Math.max(0, Math.min(1, ((drone.rise ?? 1) - .1) * 5)));
+    }
     if (usesStick() && stick) paintStick();
     paintPrompts();
     const inDrive = time >= driveStart() && time <= driveStart() + course.duration;
@@ -16956,8 +17082,15 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       parked: parkedNow(), flown: isFlying(),
     };
     const shownCar = bodyPaint ? { ...shownCourse, paint:bodyPaint } : shownCourse;
-    feedScreen(shownCar, trackTime, options);
-    feedLaptop(trackTime);
+    // Neither screen is painted while it is out of sight, nor both for the same picture unless the laptop has long waited.
+    const lens = host && !onScreen() ? replayCameraAt(shownCourse, trackTime, shownView, options.orbit, options.carScale, options.look, canvas.width, canvas.height) : null;
+    const inSight = at => {
+      if (!lens || !at) return true;
+      const [across, up, ahead] = lens.camera(...at), room = 2.5;
+      return ahead > -room && Math.abs(across) < Math.max(0, ahead) * canvas.width / 2 / lens.focal + room && Math.abs(up) < Math.max(0, ahead) * canvas.height / 2 / lens.focal + room;
+    };
+    const fed = inSight(roomNow().monitor?.at) && feedScreen(shownCar, trackTime, options);
+    if (inSight(roomNow().laptop?.at) && (!fed || performance.now() - lapFedAt > 250)) feedLaptop(trackTime);
     const between = glideFrom(shownCourse, trackTime, shownView, options);
     if (between) drawDriveReplay(context, shownCar, trackTime, 'placed', { ...options, orbit: between, look: null });
     else drawDriveReplay(context, shownCar, trackTime, shownView, options);
@@ -16993,6 +17126,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     pen.textBaseline = 'middle';
     pen.fillText('LIVE', 22, 14.5);
     backdrop.showOnScreen(feed);
+    return true;
   }
   // The laptop beside it shows the drive in small: its line with the car on it, the angle and the whole drive's
   // graph. That is a small flat picture, painted a few times a second.
@@ -17667,6 +17801,10 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
             air: filmed && !options.compare ? replayFilmedAir : null,
             backdrop: filmed ?? (placed || solid ? backdrop : null),
           });
+        // The drone's take carries what its pilot sees, once the lens has left the footage.
+        if (shot === 'tour' && !options.compare) {
+          paintReplayDroneView(target, course, time, replayShiftCamera(course, time, width, height, shift, scale), scale, solid ? 1 : shift.lift ** 2);
+        }
       }
       if (shift.mix < 1) {
         target.save();

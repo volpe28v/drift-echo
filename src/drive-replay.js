@@ -499,6 +499,12 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
         ghostFresh = true;
       }
     } else ghostFresh = false;
+    // Not on the way to the drone, where the eye is not its own yet, nor while it stands on the floor.
+    if (isFlying() && standing && !glide && context.measureText) {
+      const scale = carScaleFor(course);
+      paintReplayDroneView(context, visibleCourse, trackTime,
+        replayCameraAt(visibleCourse, trackTime, 'placed', standing, scale, null, canvas.width, canvas.height), scale, Math.max(0, Math.min(1, ((drone.rise ?? 1) - .1) * 5)));
+    }
     if (usesStick() && stick) paintStick();
     paintPrompts();
     const inDrive = time >= driveStart() && time <= driveStart() + course.duration;
@@ -526,8 +532,15 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       parked: parkedNow(), flown: isFlying(),
     };
     const shownCar = bodyPaint ? { ...shownCourse, paint:bodyPaint } : shownCourse;
-    feedScreen(shownCar, trackTime, options);
-    feedLaptop(trackTime);
+    // Neither screen is painted while it is out of sight, nor both for the same picture unless the laptop has long waited.
+    const lens = host && !onScreen() ? replayCameraAt(shownCourse, trackTime, shownView, options.orbit, options.carScale, options.look, canvas.width, canvas.height) : null;
+    const inSight = at => {
+      if (!lens || !at) return true;
+      const [across, up, ahead] = lens.camera(...at), room = 2.5;
+      return ahead > -room && Math.abs(across) < Math.max(0, ahead) * canvas.width / 2 / lens.focal + room && Math.abs(up) < Math.max(0, ahead) * canvas.height / 2 / lens.focal + room;
+    };
+    const fed = inSight(roomNow().monitor?.at) && feedScreen(shownCar, trackTime, options);
+    if (inSight(roomNow().laptop?.at) && (!fed || performance.now() - lapFedAt > 250)) feedLaptop(trackTime);
     const between = glideFrom(shownCourse, trackTime, shownView, options);
     if (between) drawDriveReplay(context, shownCar, trackTime, 'placed', { ...options, orbit: between, look: null });
     else drawDriveReplay(context, shownCar, trackTime, shownView, options);
@@ -563,6 +576,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     pen.textBaseline = 'middle';
     pen.fillText('LIVE', 22, 14.5);
     backdrop.showOnScreen(feed);
+    return true;
   }
   // The laptop beside it shows the drive in small: its line with the car on it, the angle and the whole drive's
   // graph. That is a small flat picture, painted a few times a second.
@@ -1237,6 +1251,10 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
             air: filmed && !options.compare ? replayFilmedAir : null,
             backdrop: filmed ?? (placed || solid ? backdrop : null),
           });
+        // The drone's take carries what its pilot sees, once the lens has left the footage.
+        if (shot === 'tour' && !options.compare) {
+          paintReplayDroneView(target, course, time, replayShiftCamera(course, time, width, height, shift, scale), scale, solid ? 1 : shift.lift ** 2);
+        }
       }
       if (shift.mix < 1) {
         target.save();

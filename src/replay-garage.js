@@ -1859,8 +1859,9 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
     paintGround(ctx, camera, focal, near, eye, { laid = null, beams = null } = {}) {
       if (gl.isContextLost()) return false;
       const { width, height } = ctx.canvas;
-      // A small picture, as the mirror in the cockpit has, uses a corner of what is there: made anew twice for each frame, it would cost far more.
-      if (height > 128 ? canvas.width !== width || canvas.height !== height : canvas.width < width || canvas.height < height) {
+      // A small picture, as the mirror in the cockpit or the monitor in the garage has, uses a corner of what is there: made
+      // anew for it and back again many times a second, the canvas would cost far more than what is drawn.
+      if (height > 160 ? canvas.width !== width || canvas.height !== height : canvas.width < width || canvas.height < height) {
         canvas.width = width;
         canvas.height = height;
       }

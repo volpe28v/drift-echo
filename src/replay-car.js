@@ -502,8 +502,9 @@ function createReplayCar(model, antialias = true) {
     const detail = hidden ? .5 : 1;
     const w = Math.ceil(width * detail), h = Math.ceil(height * detail);
     // Keep one backing store when beams, smoke and the other car share a frame.
-    // A small picture, as the mirror in the cockpit has, uses a corner of what is there: made anew twice for each frame, it would cost far more.
-    const small = height <= 128;
+    // A small picture, as the mirror in the cockpit or the monitor in the garage has, uses a corner of what is there: made
+    // anew for it and back again many times a second, the canvas would cost far more than what is drawn.
+    const small = height <= 160;
     if (small ? canvas.width < width : canvas.width !== width) canvas.width = width;
     if (small ? canvas.height < height : canvas.height !== height) canvas.height = height;
     viewportWidth = w;
@@ -600,12 +601,13 @@ function createReplayCar(model, antialias = true) {
       ctx.drawImage(canvas, 0, 0, viewportWidth, viewportHeight, 0, 0, width, height);
       ctx.restore();
     },
-    // `plain` leaves the filmed car's picture off the body for this one drawing, and shows the paint alone.
-    paint(ctx, carPoint, { focal, near, reach, heading, paint, steer, distance, open, hidden, roll, pitch, smoke, light, lit, plain = false, dimmed = null, place = [0, 0], air = replayOpenAir }) {
+    // Two cars of one picture share its canvas, for a single copy: the first one drawn is `held` back, and the second goes
+    // `onto` it. `plain` leaves the filmed car's picture off the body for this one drawing, and shows the paint alone.
+    paint(ctx, carPoint, { focal, near, reach, heading, paint, steer, distance, open, hidden, roll, pitch, smoke, light, lit, plain = false, dimmed = null, place = [0, 0], air = replayOpenAir, held = false, onto = false }) {
       if (gl.isContextLost()) return false;
       if (hidden && !smoke.length) return true;
       const { width, height } = ctx.canvas;
-      startPicture(ctx.canvas, hidden);
+      if (!onto) startPicture(ctx.canvas, hidden);
       const { origin, axes } = measure(carPoint);
       // Light the car in its own coordinates, where the panels and their normals stay fixed.
       const eye = axes.map(axis => -axis.reduce((sum, value, i) => sum + value * origin[i], 0) /
@@ -676,7 +678,7 @@ function createReplayCar(model, antialias = true) {
       }
       if (lit) drawHalos(carPoint, size, eye, projection);
       drawSmoke(smoke, projection, light, tail);
-      ctx.drawImage(canvas, 0, 0);
+      if (!held) ctx.drawImage(canvas, 0, 0);
       return true;
     },
     // Where the picture in the mirror of the cabin is to be drawn before the cabin is. Null without a cabin.
