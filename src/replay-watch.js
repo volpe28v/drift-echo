@@ -24,6 +24,24 @@ function replayPlacesNear(room, x, z, reach) {
     .filter(({ distance }) => distance <= reach).sort((a, b) => a.distance - b.distance);
 }
 
+// How much of the picture a screen in the room takes, from 0 to 1. `glass` holds its corners from the upper left on, as it is
+// read. From behind it, or with all of it outside the picture, there is nothing of it to see.
+function replayGlassSeen(glass, camera, focal, width, height) {
+  const clip = (corners, inside) => corners.flatMap((to, i) => {
+    const from = corners.at(i - 1), a = inside(from), b = inside(to), cut = () => from.map((value, n) => value + (to[n] - value) * a / (a - b));
+    return b >= 0 ? a < 0 ? [cut(), to] : [to] : a >= 0 ? [cut()] : [];
+  });
+  let seen = clip(glass.map(corner => camera(...corner)), ([, , ahead]) => ahead - .12);
+  seen = seen.map(([across, up, ahead]) => [across * focal / ahead / width * 2, up * focal / ahead / height * 2]);
+  for (const inside of [([x]) => 1 - x, ([x]) => 1 + x, ([, y]) => 1 - y, ([, y]) => 1 + y]) seen = clip(seen, inside);
+  let turned = 0;
+  seen.forEach(([x, y], i) => {
+    const [px, py] = seen.at(i - 1);
+    turned += x * py - px * y;
+  });
+  return Math.max(0, turned / 8);
+}
+
 // A drone hangs over the car and is turned around it. `chase` from 0 to 1 brings it down behind the car,
 // to look along the way the car travels. `rise` from 0 to 1 is its take-off `from` where it stood on the floor:
 // up first and then out to its place, with its eye on the car all the way. Run back to 0, it comes in and lands.

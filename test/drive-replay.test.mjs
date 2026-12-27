@@ -2155,14 +2155,18 @@ test('the gauges of the chasing car read its own run, not the run of the car ahe
 });
 
 // A viewer shown in the garage, with a clock of the test's own: frames are drawn when asked for, and time passes with them.
-function garageViewer({ monitorAt = [7.5, 1.5] } = {}) {
+function garageViewer({ monitorAt = [7.5, 1.5], facing = [-.7, -.7] } = {}) {
   let pendingFrame, clock = 1000;
   const drawn = [], fed = [], onLaptop = [], framed = [], opened = [], texts = [];
   const course = createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3), around = replayRoomAround(course);
   const [standX, standZ] = around.stand;
+  // The corners of a screen from the upper left on, as it is read.
+  const glassAt = ([x, z], y, half, tall) => [[1, 1], [-1, 1], [-1, -1], [1, -1]].map(([a, b]) =>
+    [standX + x - facing[1] * a * half, y + b * tall, standZ + z + facing[0] * a * half]);
   const room = { ...around,
     bench: { x: standX - 6, z: standZ, at: [standX - 6, .6, standZ], surface: .05, radiusX: 1.1, radiusZ: .7 },
-    monitor: { x: standX + 6, z: standZ, at: [standX + monitorAt[0], 1.4, standZ + monitorAt[1]], facing: [-.7, -.7] },
+    monitor: { x: standX + 6, z: standZ, at: [standX + monitorAt[0], 1.4, standZ + monitorAt[1]], facing, glass: glassAt(monitorAt, 1.4, .8, .45) },
+    laptop: { x: standX + 5, z: standZ, at: [standX + monitorAt[0], .3, standZ + monitorAt[1]], glass: glassAt(monitorAt, .3, .3, .2) },
     drone: { x: standX + 3, z: standZ - 3, at: [standX + 3, 1, standZ - 3] } };
   const context = blankSurface({ fillText: text => texts.push(text) });
   const viewerFactory = runInNewContext(source + `
@@ -2232,8 +2236,13 @@ test('the monitor in the garage shows the broadcast a few times a second, and fr
   const unseen = aside.fed.length;
   aside.run(50, 20, () => { aside.video.currentTime += .002; });
   assert.equal(aside.fed.length, unseen);
+  // Nor from behind it, though it stands in the middle of the picture.
+  const behind = garageViewer({ monitorAt: [0, -4], facing: [0, -1] });
+  behind.viewer.act('walk');
+  behind.run(40);
+  assert.equal(behind.fed.length + behind.onLaptop.length, 0);
 
-  const { viewer, video, canvas, drawn, fed, onLaptop, framed, run, shown } = garageViewer({ monitorAt: [1, -8] });
+  const { viewer, video, canvas, drawn, fed, onLaptop, framed, run, shown } = garageViewer({ monitorAt: [0, -4], facing: [0, 1] });
   viewer.act('walk');
   run(40);
   const before = fed.length, laptopBefore = onLaptop.length;
@@ -2269,6 +2278,39 @@ test('the monitor in the garage shows the broadcast a few times a second, and fr
   // Then the dial keeps clear of the frame. The screen in the room is not drawn on the way there or in front of it.
   assert.equal(shown().meter, Math.min(canvas.width, canvas.height) * .06);
   assert.equal(fed.length, watching);
+});
+
+test('while the drive plays, the screens in the garage are painted between two pictures and never on top of one', () => {
+  const { viewer, video, drawn, fed, run } = garageViewer({ monitorAt: [0, -4], facing: [0, 1] });
+  viewer.act('walk');
+  run(40);
+  video.paused = false;
+  video.currentTime = .5;
+  viewer.act('walk');
+  drawn.length = fed.length = 0;
+  let frame = 0, crowded = 0;
+  // Sixty frames a second, and a picture of the video every other one.
+  for (; frame < 60; frame++) {
+    const before = drawn.length;
+    assert.equal(run(1, 1000 / 60, () => { if (frame % 2) video.currentTime += 1 / 30; }), 1);
+    // The first pictures after the change of view may follow each other at once.
+    if (frame > 3 && drawn.length - before > 1) crowded++;
+  }
+  assert.ok(fed.length >= 3, `${fed.length} pictures on the monitor in a second`);
+  assert.equal(crowded, 0);
+});
+
+test('a screen in the room is seen from the front only, and as large as it is in the picture', () => {
+  const seen = runInNewContext(`${source}\nreplayGlassSeen`, { Math });
+  const camera = (x, y, z) => [x, y, z], glass = [[-1, 1, 4], [1, 1, 4], [1, -1, 4], [-1, -1, 4]];
+  // Two wide at a distance of four through a lens of 200: a hundred of the picture's four hundred.
+  assert.ok(Math.abs(seen(glass, camera, 200, 400, 400) - 1 / 16) < 1e-9);
+  assert.equal(seen(glass.toReversed(), camera, 200, 400, 400), 0);
+  const moved = (by, back = 0) => glass.map(([x, y, z]) => [x + by, y, z + back]);
+  assert.equal(seen(moved(9), camera, 200, 400, 400), 0);
+  assert.equal(seen(moved(0, -9), camera, 200, 400, 400), 0);
+  // Half of it past the edge.
+  assert.ok(Math.abs(seen(moved(4), camera, 200, 400, 400) - 1 / 32) < 1e-9);
 });
 
 test('the chasing car has its own round of seats, and its rider gets out beside it', () => {

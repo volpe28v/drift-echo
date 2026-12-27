@@ -1041,6 +1041,12 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
         const [px, , pz] = turn([a, 0, b]);
         return [px * monitorScale + screenX, pz * monitorScale + screenZ];
       };
+      // Where the glass of each is, from the upper left as it is read, to tell whether an eye sees anything of it.
+      const glass = (a, high, low, half, b) => [[a + half, high], [a - half, high], [a - half, low], [a + half, low]].map(([c, y]) => {
+        const [px, pz] = world(c, b);
+        return [px, y * monitorScale, pz];
+      });
+      places.monitor.glass = glass(0, 2.925, 1.075, 1.65, -.085);
       shadow(lx, lz, 1.9, 1.5, .6);
       box(lx, .035, lz, 1.4, .07, .95, '#2a2e33', { gloss: .45 });
       box(lx, .075, lz - .08, 1.2, .012, .5, '#16181b', { gloss: .2 });
@@ -1049,7 +1055,7 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
       quad('laptop', [lx + .63, .92, lz + .466], [lx - .63, .92, lz + .466], [lx - .63, .14, lz + .466], [lx + .63, .14, lz + .466],
         [0, 0, -1], [0, 0, 1, 1], [1, 1, 1], -1);
       const [laptopX, laptopZ] = world(lx, lz), [fromX, fromZ] = world(lx, lz - 2.2);
-      places.laptop = { x: fromX, z: fromZ, at: [laptopX, 1.25 * monitorScale, laptopZ] };
+      places.laptop = { x: fromX, z: fromZ, at: [laptopX, 1.25 * monitorScale, laptopZ], glass: glass(lx, .92, .14, .63, lz + .466) };
       places.photos = photoWall;
       place = sofa;
     }

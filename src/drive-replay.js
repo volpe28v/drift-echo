@@ -532,15 +532,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       parked: parkedNow(), flown: isFlying(),
     };
     const shownCar = bodyPaint ? { ...shownCourse, paint:bodyPaint } : shownCourse;
-    // Neither screen is painted while it is out of sight, nor both for the same picture unless the laptop has long waited.
-    const lens = host && !onScreen() ? replayCameraAt(shownCourse, trackTime, shownView, options.orbit, options.carScale, options.look, canvas.width, canvas.height) : null;
-    const inSight = at => {
-      if (!lens || !at) return true;
-      const [across, up, ahead] = lens.camera(...at), room = 2.5;
-      return ahead > -room && Math.abs(across) < Math.max(0, ahead) * canvas.width / 2 / lens.focal + room && Math.abs(up) < Math.max(0, ahead) * canvas.height / 2 / lens.focal + room;
-    };
-    const fed = inSight(roomNow().monitor?.at) && feedScreen(shownCar, trackTime, options);
-    if (inSight(roomNow().laptop?.at) && (!fed || performance.now() - lapFedAt > 250)) feedLaptop(trackTime);
+    feedScreens(shownCar, trackTime, shownView, options);
     const between = glideFrom(shownCourse, trackTime, shownView, options);
     if (between) drawDriveReplay(context, shownCar, trackTime, 'placed', { ...options, orbit: between, look: null });
     else drawDriveReplay(context, shownCar, trackTime, shownView, options);
@@ -550,14 +542,33 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
 
   const onScreen = () => Boolean(host) && view === 'watch' && spot === 'broadcast';
 
-  // The monitor in the garage shows the broadcast live. That is the whole scene drawn a second time, so it is drawn
-  // small and only a few times a second, and not at all from where the monitor is too small to make out.
+  // The monitor in the garage shows the broadcast live, and the laptop beside it the drive in numbers. Neither is painted while
+  // nothing of its glass is seen, and small in the picture it is painted less often. While the video plays the painting waits
+  // for the frame between two pictures of it: on top of a picture it would make every other one late.
+  let waitingFeed;
+  function feedScreens(shownCar, trackTime, shownView, options) {
+    if (!host || !backdrop?.showOnScreen || onScreen() || view === 'orbit') return waitingFeed = undefined;
+    // It got no frame of its own since the last picture.
+    if (waitingFeed) return feedWaiting();
+    const lens = replayCameraAt(course, trackTime, shownView, options.orbit, options.carScale, options.look, canvas.width, canvas.height);
+    const now = performance.now(), { monitor, laptop } = roomNow();
+    const seen = place => place?.glass ? replayGlassSeen(place.glass, lens.camera, lens.focal, canvas.width, canvas.height) : 0;
+    // With a little slack, so that a frame that comes a moment early still counts.
+    const due = (last, rate) => now - last >= 1000 / rate - 4;
+    const onMonitor = isFlying() ? 0 : seen(monitor), onLaptop = seen(laptop);
+    if (onMonitor && trackTime !== fedTime && due(fedAt, onMonitor < .01 ? 2 : onMonitor < .03 ? 5 : 15)) waitingFeed = () => feedScreen(shownCar, trackTime, options);
+    else if (onLaptop && trackTime !== lapFedTime && due(lapFedAt, onLaptop < .015 ? 3 : 12)) waitingFeed = () => feedLaptop(trackTime);
+    if (!isPlaying()) feedWaiting();
+  }
+  function feedWaiting() {
+    const paintIt = waitingFeed;
+    waitingFeed = undefined;
+    paintIt?.();
+  }
+
+  // That is the whole scene drawn a second time, so it is drawn small.
   function feedScreen(shownCar, trackTime, options) {
-    if (!host || !backdrop?.showOnScreen || onScreen() || isFlying() || view === 'orbit') return;
-    const now = performance.now();
-    // Fifteen pictures a second, with a little slack so that a frame that comes a moment early still counts.
-    if (trackTime === fedTime || now - fedAt < 1000 / 15 - 4) return;
-    fedAt = now;
+    fedAt = performance.now();
     fedTime = trackTime;
     if (!feed) {
       feed = document.createElement('canvas');
@@ -576,17 +587,14 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     pen.textBaseline = 'middle';
     pen.fillText('LIVE', 22, 14.5);
     backdrop.showOnScreen(feed);
-    return true;
   }
   // The laptop beside it shows the drive in small: its line with the car on it, the angle and the whole drive's
   // graph. That is a small flat picture, painted a few times a second.
   let lapFeed, lapData, lapFedAt = 0, lapFedTime, filmData;
   const lapKept = {};
   function feedLaptop(trackTime) {
-    if (!host || !backdrop?.showOnScreen || typeof analyzeDrive !== 'function') return;
-    const now = performance.now();
-    if (trackTime === lapFedTime || now - lapFedAt < 1000 / 12 - 4) return;
-    lapFedAt = now;
+    if (typeof analyzeDrive !== 'function') return;
+    lapFedAt = performance.now();
     lapFedTime = trackTime;
     if (lapData?.course !== course) lapData = { course, data: analyzeDrive(course) };
     const make = (width, height) => Object.assign(document.createElement('canvas'), { width, height });
@@ -670,6 +678,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     const input = (pointer?.moved && renderedAt === undefined) || stick || keys.size || destination || returning || isDroneMoving() || glide;
     if ((!input || now-paintedAt < 14) && isWaitingForVideo(now)) {
       frame = requestAnimationFrame(tick);
+      feedWaiting();
       return;
     }
     frame = undefined;
@@ -1297,7 +1306,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       shiftBackdrop = undefined;
       background = sourceBackground;
       loadCourse = load;
-      course = orbit = renderedAt = shots = tours = walk = drone = standing = prompt = glide = shownPlace = shownEye = undefined;
+      course = orbit = renderedAt = waitingFeed = shots = tours = walk = drone = standing = prompt = glide = shownPlace = shownEye = undefined;
       cameFrom = null;
       if (!sizeChosen) setCarSize(null);
       panel.open = false;
