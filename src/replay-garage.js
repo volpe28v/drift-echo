@@ -82,25 +82,23 @@ const replayGarageStyles = {
     strip: [.3, .66, 1],
     air: { sky: [.035, .045, .065], horizon: [.15, .19, .25], ground: [.045, .05, .06], lamps: [1.35, 1.55, 1.75] },
   },
+  // A joiner's workshop of timber in the last hour of sun, which comes in low through a door that is half up and two
+  // windows. A few bare bulbs and a stove are lit already.
   wood: {
     walls: ['front', 'bike', 'car', 'sofa'],
-    tint: [1.18, .96, .72],
-    sky: [.13, .11, .1],
-    ground: [.12, .09, .065],
+    tint: [1.15, .9, .64],
+    sky: [.062, .062, .07],
+    ground: [.07, .055, .042],
     wall: [1, 1, 1],
-    lining: 'pine',
-    ceil: 'ceil',
-    pine: [146, 94, 56],
-    oak: [78, 47, 28],
-    leather: '#4a2d1d',
-    deep: '#3b2417',
+    ceil: 'timber',
+    leather: '#664737',
+    deep: '#553624',
+    car: ['silvia', '#77705f'],
+    tank: '#24483d',
     accent: '#7d8a5a',
-    car: ['corvette', '#c4b99e'],
-    box: '#24483c',
-    drawer: '#2d5a4b',
-    tank: '#8e2219',
-    neon: ['255,140,50', '255,170,80', '#fff1d6'],
-    glow: [1.2, .8, .45],
+    // How far its light slips along the wall and falls for each step into the room.
+    sun: { slip: .42, rise: .2, color: [5, 3.1, 1.6], floor: [.98, .84, .6], sky: [2.6, 1.9, 1.15], haze: [.8, .55, .3] },
+    air: { sky: [.09, .075, .06], horizon: [.42, .3, .18], ground: [.1, .07, .045], lamps: [1.5, 1.15, .7] },
   },
 };
 // The sofa looks across the long side of the mat, so the garage is turned around the mat until it does:
@@ -264,8 +262,8 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
     );
   };
   // Without `back` it has no far side and no underside, as nobody sees those of what stands on a shelf.
-  // `split` cuts large faces into pieces no longer than it, for the light to change along them.
-  const box = (cx, cy, cz, sx, sy, sz, color, { group = 'plain', gloss = 0, k = 4, split = 0, back = true } = {}) => {
+  // `along` runs the grain of its picture along the length and not up. `split` cuts large faces into pieces no longer than it, for the light to change along them.
+  const box = (cx, cy, cz, sx, sy, sz, color, { group = 'plain', gloss = 0, k = 4, split = 0, back = true, along = false } = {}) => {
     const col = typeof color === 'string' ? hex(color) : color,
       x = sx / 2,
       y = sy / 2,
@@ -275,7 +273,11 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
       const o = r(), across = split ? Math.ceil(w / split) : 1, up = split ? Math.ceil(h / split) : 1;
       const at = (i, j) => a.map((v, q) => v + (b[q] - v) * i / across + (d[q] - v) * j / up);
       for (let i = 0; i < across; i++) for (let j = 0; j < up; j++)
-        quad(group, at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1), n, [o + w / k * i / across, h / k * j / up, o + w / k * (i + 1) / across, h / k * (j + 1) / up], col, gloss);
+      {
+        const u0 = o + w / k * i / across, v0 = h / k * j / up, u1 = o + w / k * (i + 1) / across, v1 = h / k * (j + 1) / up, spots = [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)];
+        if (!along) quad(group, ...spots, n, [u0, v0, u1, v1], col, gloss);
+        else for (const part of [[0, 1, 2], [0, 2, 3]]) tri(group, part.map(q => spots[q]), [n], part.map(q => [[v0 + o, u0], [v0 + o, u1], [v1 + o, u1], [v1 + o, u0]][q]), col, gloss);
+      }
     };
     f(P(-1, -1, 1), P(1, -1, 1), P(1, 1, 1), P(-1, 1, 1), [0, 0, 1], sx, sy);
     if (back) f(P(1, -1, -1), P(-1, -1, -1), P(-1, 1, -1), P(1, 1, -1), [0, 0, -1], sx, sy);
@@ -494,7 +496,7 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
       c.textAlign = 'center';
       c.textBaseline = 'middle';
       // One stroke of a wide brush, as a car leaves it on the floor when it is thrown into a corner.
-      put('ink', 0, 0, 820, 1160, (w, h) => {
+      if (!style.sun) put('ink', 0, 0, 820, 1160, (w, h) => {
         const q = garageRandom(91);
         c.fillStyle = '#e4ddcf';
         c.fillRect(0, 0, w, h);
@@ -536,7 +538,7 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
         c.fillStyle = '#c3c7cc';
         for (const x of [.33, .655]) c.fillRect(w * x, 0, w * .018, h);
       });
-      put('neon', 0, 1240, 1200, 260, (w, h) => {
+      if (style.neon) put('neon', 0, 1240, 1200, 260, (w, h) => {
         c.clearRect(0, 0, w, h);
         const letters = {
           D: 'M0 0L.3 0Q.78 0 .78 .5Q.78 1 .3 1L0 1Z', R: 'M0 1L0 0L.42 0Q.74 0 .74 .27Q.74 .54 .42 .54L0 .54M.4 .54L.76 1', I: 'M0 0L0 1',
@@ -579,22 +581,10 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
         c.font = 'italic 900 40px sans-serif';
         c.fillText('PIT', w - 150, h - 46);
       });
-      put('outside', 1220, 900, 800, 490, (w, h) => {
-        const g = c.createLinearGradient(0, 0, 0, h);
-        g.addColorStop(0, '#eef4f6');
-        g.addColorStop(.55, '#f7f3e6');
-        g.addColorStop(.72, '#c9cdbd');
-        g.addColorStop(.73, '#cfcabd');
-        g.addColorStop(1, '#e6e0d2');
-        c.fillStyle = g;
-        c.fillRect(0, 0, w, h);
-        const q = garageRandom(8);
-        for (let i = 0; i < 70; i++)
-          glowGarage(c, q() * w, h * (.5 + q() * .16), 40 + q() * 60, 26 + q() * 46, q() < .5 ? '112,140,86' : '150,172,118', .5);
-      });
       // A plain rug of thick wool, darker toward its edge.
       put('rug', 0, 1520, 900, 500, (w, h) => {
         const q = garageRandom(2);
+        if (style.sun) return paintReplayKilim(c, w, h);
         c.fillStyle = '#77716a';
         c.fillRect(0, 0, w, h);
         for (let i = 0; i < 9000; i++) {
@@ -607,6 +597,10 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
         c.lineWidth = 12;
         c.strokeRect(6, 6, w - 12, h - 12);
       });
+      if (style.sun) {
+        put('fire', 1120, 0, 420, 300, paintReplayFire.bind(null, c));
+        put('rings', 1560, 0, 256, 256, paintReplayRings.bind(null, c));
+      }
     });
 
   const wood = { group: 'pine', k: 6 },
@@ -631,16 +625,25 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
   };
   // The walls and the ceiling take their light from a picture of it, a row for each. Their corners tell where in the row.
   const rows = [];
-  const shell = (group, corners, normal, [u, v], row) => {
-    const ends = [[0, 0], [1, 0], [1, 1], [0, 1]];
+  // `part` is the piece of the wall that the corners belong to, where it has openings.
+  const shell = (group, corners, normal, [u, v], row, part = [0, 0, 1, 1]) => {
+    const ends = [[part[0], part[1]], [part[2], part[1]], [part[2], part[3]], [part[0], part[3]]];
     for (const i of [0, 1, 2, 0, 2, 3]) vertex(group, corners[i], normal, [ends[i][0] * u, ends[i][1] * v], [...ends[i], row / 5], 0);
   };
   walls.forEach((name, row) => {
     const L = face(name);
-    shell('wall', [[-L / 2, 0, 0], [L / 2, 0, 0], [L / 2, h, 0], [-L / 2, h, 0]], [0, 0, 1], [L / 8, h / 8], row);
+    const sheet = (x0, y0, x1, y1) => shell('wall', [[x0, y0, 0], [x1, y0, 0], [x1, y1, 0], [x0, y1, 0]], [0, 0, 1], [L / 8, h / 8], row, [x0 / L + .5, y0 / h, x1 / L + .5, y1 / h]);
+    let along = -L / 2;
+    for (const { gate: [from, low, to, high] } of name === 'bike' && style.sun ? replayWorkshopOpenings(L).sort((a, b) => a.gate[0] - b.gate[0]) : []) {
+      sheet(along, 0, from, h);
+      if (low) sheet(from, 0, to, low);
+      sheet(from, high, to, h);
+      along = to;
+    }
+    sheet(along, 0, L / 2, h);
     const turned = place;
     rows.push({ at: (u, v) => [turned.x + (u - .5) * L * turned.k * turned.c, v * h * K, turned.z + (u - .5) * L * turned.k * turned.s], normal: turn([0, 0, 1]), tone: style.wall });
-    box(0, .16, .04, L, .32, .08, '#26272a', { split: 3 });
+    if (!style.sun) box(0, .16, .04, L, .32, .08, '#26272a', { split: 3 });
     if (style.strip) {
       box(0, .37, .05, L, .05, .1, style.strip.map(v => v * .55 + .45), { gloss: -1 });
       lines.push({ from: roomAt(-L / 2, .42, .3), to: roomAt(L / 2, .42, .3), power: 2.3, color: style.strip });
@@ -648,11 +651,11 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
   });
   at(cx, cz, 0, K);
   shell('roof', [[-lx / 2, h, -lz / 2], [lx / 2, h, -lz / 2], [lx / 2, h, lz / 2], [-lx / 2, h, lz / 2]], [0, -1, 0], [lx / 7, lz / 7], 4);
-  rows.push({ at: (u, v) => [X0 + u * LX, h * K, Z0 + v * LZ], normal: [0, -1, 0], tone: style.ceil === 'ceil' ? [1, 1, 1] : style.wall.map(v => v * .8) });
+  rows.push({ at: (u, v) => [X0 + u * LX, h * K, Z0 + v * LZ], normal: [0, -1, 0], tone: style.sun ? [1, 1, 1] : style.wall.map(v => v * .8) });
   for (let i = 1; i < 6; i++) {
     const x = -lx / 2 + (lx * i) / 6;
-    if (style.ceil === 'ceil') {
-      box(x, h - .4, 0, .5, .8, lz, '#ffffff', { ...dark, split: 3 });
+    if (style.sun) {
+      box(x, h - .4, 0, .6, .8, lz, '#ffffff', { ...dark, split: 3 });
       solid(x, h - .4, 0, .5, .8, lz);
     } else {
       box(x, h - .62, 0, .42, .1, lz, '#3a3d42', { split: 4 });
@@ -663,24 +666,13 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
   // A single duct runs along under the ceiling.
   if (style.lines) tube([-lx / 2, h - 1.15, -lz * .1], [lx / 2, h - 1.15, -lz * .1], .62, '#54595e', { group: 'steel', gloss: .3, seg: 12, cap: false });
   const lampRows = [-lz / 2 + (far === 'car' ? 11 : 4.2), lz / 2 - (close === 'car' ? 11 : 4.2)];
-  lampRows.forEach((z, side) => {
-    const s = side ? 1 : -1;
-    if (style.lines) {
-      for (const k of [-.27, .27]) {
-        box(lx * k, h - .95, z, lx * .42, .16, .3, '#101113');
-        box(lx * k, h - 1.05, z, lx * .41, .05, .2, [.93, .98, 1], { gloss: -1 });
-        lines.push({ from: roomAt(lx * (k - .205), h - 1.1, z), to: roomAt(lx * (k + .205), h - 1.1, z), power: 3.9, color: style.lines });
-        for (const end of [-1, 1]) for (const wire of [.18]) tube([lx * (k + end * wire), h - .9, z], [lx * (k + end * wire), h, z], .02, '#101113', { cap: false, seg: 3 });
-      }
-      return;
-    }
-    box(0, h - 1.05, z, lx * .86, .1, .14, '#101010');
-    for (let i = 0; i < 6; i++) {
-      const x = lx * (-.38 + i * .152);
-      tube([x, h - 1.1, z], [x, h - 1.4, z], .05, '#101010');
-      tube([x, h - 1.35, z - s * .1], [x, h - 1.9, z + s * .42], .2, '#151515', { r1: .27, gloss: .3 });
-      tube([x, h - 1.89, z + s * .41], [x, h - 1.91, z + s * .43], .22, [1, .88, .66], { gloss: -1 });
-      halo(x, h - 1.95, z + s * .45, 1.5, [.5, .36, .2]);
+  lampRows.forEach(z => {
+    if (!style.lines) return;
+    for (const k of [-.27, .27]) {
+      box(lx * k, h - .95, z, lx * .42, .16, .3, '#101113');
+      box(lx * k, h - 1.05, z, lx * .41, .05, .2, [.93, .98, 1], { gloss: -1 });
+      lines.push({ from: roomAt(lx * (k - .205), h - 1.1, z), to: roomAt(lx * (k + .205), h - 1.1, z), power: 3.9, color: style.lines });
+      for (const end of [-1, 1]) for (const wire of [.18]) tube([lx * (k + end * wire), h - .9, z], [lx * (k + end * wire), h, z], .02, '#101113', { cap: false, seg: 3 });
     }
   });
 
@@ -771,6 +763,87 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
     }
   };
 
+  // The lamps: position, aim, color, and how wide they open.
+  const lamps = [];
+  // One where something is being built, in the measure of its wall.
+  const lampAt = (spot, dir, power, cone, color = style.tint, size = .5) => {
+    const long = Math.hypot(...dir);
+    lamps.push({ at: roomAt(...spot), aim: turn(dir).map(v => v / long), power: power * K * K, cone, color, size });
+  };
+  const lamp = (wall, x, y, z, dir, power, cone, color = style.tint, size = .5) => {
+    const L = wall ? face(wall) : (at(cx, (Math.min(...zs) + Math.max(...zs)) / 2, 0, K), lx);
+    lampAt([x * L, y, z], dir, power, cone, color, size);
+  };
+  // A cruiser board that leans on the wall under a small lamp, at true size: 27.5 inches by 6.8, wheels to the room.
+  const cruiser = X => {
+    const steel = { group: 'steel', gloss: .9 }, inch = M * .0254, long = 27.5 * inch, half = 3.4 * inch, [u0, v0, u1, v1] = art.board;
+    // Along the board from its square tail to its pointed nose: how wide it is there, and how far it bends up.
+    const outline = [[0, .55, .13], [.012, .7, .125], [.05, .79, .1], [.15, .85, .02], [.3, .94, 0], [.5, 1, 0], [.7, .95, 0], [.82, .81, .01], [.9, .61, .035], [.96, .36, .06], [.99, .15, .075], [1, 0, .08]];
+    lean = { angle: -.17, y: 0, z: .72 };
+    const face = .72, thick = .055;
+    for (let i = 0; i + 1 < outline.length; i++) {
+      const [[t0, w0, b0], [t1, w1, b1]] = [outline[i], outline[i + 1]], y0 = t0 * long + .02, y1 = t1 * long + .02;
+      const slope = (b1 - b0) / (y1 - y0), n = [0, slope / Math.hypot(1, slope), 1 / Math.hypot(1, slope)], on = (side, w, y, b, back) => [X + side * w * half, y, face - b - (back ? thick : 0)];
+      const uv = (side, w, t) => [u0 + (u1 - u0) * (.5 + side * w / 2), v0 + (v1 - v0) * t];
+      for (const back of [false, true]) {
+        const a = on(-1, w0, y0, b0, back), b = on(1, w0, y0, b0, back), d = on(1, w1, y1, b1, back), e = on(-1, w1, y1, b1, back), ends = [uv(-1, w0, t0), uv(1, w0, t0), uv(1, w1, t1), uv(-1, w1, t1)];
+        tri(back ? 'plain' : 'art', [a, b, d], [back ? n.map(v => -v) : n], [ends[0], ends[1], ends[2]], back ? hex('#151617') : [1, 1, 1], back ? 0 : .5);
+        tri(back ? 'plain' : 'art', [a, d, e], [back ? n.map(v => -v) : n], [ends[0], ends[2], ends[3]], back ? hex('#151617') : [1, 1, 1], back ? 0 : .5);
+      }
+      for (const side of [-1, 1]) {
+        const a = on(side, w0, y0, b0), b = on(side, w1, y1, b1), d = on(side, w1, y1, b1, true), e = on(side, w0, y0, b0, true), out = [side * (y1 - y0), (w0 - w1) * half, 0], l = Math.hypot(...out);
+        for (const corners of [[a, b, d], [a, d, e]]) tri('plain', corners, [out.map(v => v / l)], [[0, 0], [0, 0], [0, 0]], hex('#1b1917'), .4);
+      }
+    }
+    for (const [along, way] of [[5.7, 1], [27.5 - 4.35, -1]]) {
+      const y = along * inch + .02, z0 = face + 2.1 * inch;
+      box(X, y + way * .05, face + .03, .23, .34, .06, '#141516', { gloss: .4 });
+      tube([X, y + way * .1, face + .05], [X, y, z0], .075, '#141516', { gloss: .5, seg: 7 });
+      tube([X, y + way * .06, face + .1], [X, y + way * .1, face + .17], .085, '#4f9a35', { gloss: .4, seg: 9 });
+      tube([X - .3, y, z0], [X + .3, y, z0], .05, '#17181a', { gloss: .5, seg: 7 });
+      for (const side of [-1, 1]) {
+        const r0 = 1.18 * inch, near = .22, far = near + 1.85 * inch;
+        tube([X + side * near, y, z0], [X + side * (far - .03), y, z0], r0, '#26282a', { gloss: .25, seg: 18 });
+        tube([X + side * (far - .03), y, z0], [X + side * far, y, z0], r0, '#26282a', { r1: r0 * .82, gloss: .25, seg: 18, cap: false });
+        tube([X + side * (far - .03), y, z0], [X + side * (far + .005), y, z0], r0 * .42, '#b4b5b0', { ...steel, seg: 10 });
+      }
+    }
+    lean = null;
+    solid(X, long / 2, .5, half * 1.8, long, .2);
+    // It has a small lamp of its own.
+    tube([X, 5.3, .05], [X, 5.3, 1.1], .035, '#8d6b43', { ...steel });
+    tube([X, 5.42, 1.1], [X, 5.12, 1.1], .1, '#17181a', { r1: .24, gloss: .5, seg: 14, cap: false });
+    tube([X, 5.16, 1.1], [X, 5.14, 1.1], .2, [1, .86, .62], { gloss: -1, seg: 14 });
+    lines.push({ from: roomAt(X - .2, 4.9, 1.5), to: roomAt(X + .2, 4.9, 1.5), power: 14, color: [1, .76, .5] });
+    shadow(X, .7, 1.2, .8, .9);
+  };
+  // Only the workshop needs these: things that throw a shadow in the sun and none under a lamp, timbers along a wall, and
+  // a bulb on its cord, with or without a shade of enamel.
+  const shades = [], kit = {
+    face, box, soft, tube, torus, loft, tri, solid, shadow, halo, decal, art, hex, r, h, K, style, lamps, lampAt, addToy, collection, books, cruiser,
+    shade(...block) { solid(...block); shades.push(blocks.pop()); },
+    leaning(way, build) { lean = way; build(); lean = null; },
+    wallBeams(L, posts) {
+      const oak = { group: 'oak', k: 5 };
+      box(0, h - .98, .2, L, .4, .4, '#ffffff', { ...oak, along: true, split: 2.6 });
+      for (const x of posts) {
+        box(x, h / 2, .24, .6, h, .48, '#ffffff', { ...oak, split: 2.2 });
+        solid(x, h / 2, .24, .6, h, .48);
+        const way = -Math.sign(x);
+        tube([x, h - 3.1, .24], [x + way * 2, h - 1.1, .24], .26, '#ffffff', { group: 'oak', seg: 4, cap: false });
+      }
+    },
+    bulb(x, z, drop, shaded = false) {
+      const y = h - drop;
+      tube([x, h, z], [x, y + .3, z], .02, '#15110d', { cap: false, seg: 3 });
+      tube([x, y + .16, z], [x, y + .42, z], .085, '#8d6b43', { group: 'steel', gloss: .8, seg: 8 });
+      if (shaded) tube([x, y - .1, z], [x, y + .42, z], .85, '#26382f', { r1: .16, gloss: .7, seg: 18, cap: false });
+      soft(x, y, z, .28, .36, .28, .14, '#ffd08a', { gloss: -1, n: 3 });
+      halo(x, y, z, 2.1, [.55, .32, .12]);
+      lampAt([x, y - .1, z], [0, -1, 0], shaded ? 20 : 11, shaded ? .35 : -1);
+    },
+  };
+
   // The owner's car along one wall, nose toward the door.
   let L = face('car');
   const long = Math.min(4.35 * M, L * .72);
@@ -781,7 +854,8 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
   for (const a of [-.29, .29]) for (const side of [-1, 1]) shadow(a * long, 5.9 + side * long * .17, long * .13, long * .1, 1);
   for (const a of [-.29, .29]) solid(a * long, long * .04, 5.9, long * .1, long * .08, long * .36);
   // Behind it a screen of walnut slats, lit from its edges, so that the car stands out against wood.
-  {
+  if (style.sun) furnishReplayWorkshopCar(kit);
+  else {
     const wide = Math.min(L * .66, long * 1.12), tall = h - 1.9;
     box(0, .6 + tall / 2, .22, wide, tall, .3, '#ffffff', { group: 'slat', k: 4, split: 1.6, back: false });
     for (const side of [-1, 1]) {
@@ -800,22 +874,25 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
       leather = style.leather,
       deep = style.deep;
     spread('rug', x - 6.5, x + 6.5, .02, 1.2, 5.2, 8);
-    solid(x, 1.6, 2.5, 8.8, 1.1, 3.8);
-    solid(x, 2.4, .95, 8.8, 2.4, 1);
-    for (const k of [-1, 1]) solid(x + k * 4.5, 1.95, 2.5, .6, 1.6, 3.8);
-    const hide = { gloss: .55, n: 4, group: 'leather' };
-    // A low, straight sofa on a thin frame of black steel.
-    for (const a of [-4.2, 4.2]) for (const b of [.9, 4.1]) tube([x + a, 0, b], [x + a, 1.1, b], .07, '#17181a', { gloss: .4 });
-    for (const b of [.9, 4.1]) box(x, 1.05, b, 8.5, .1, .1, '#17181a', { gloss: .4 });
-    soft(x, 1.32, 2.5, 8.9, .5, 3.85, .12, deep, hide);
-    soft(x, 2.2, .72, 9, 2.1, .55, .2, deep, hide);
-    for (const k of [-1, 1]) soft(x + k * 4.52, 2, 2.5, .72, 1.8, 3.95, .2, leather, hide);
-    for (const k of [-1, 0, 1]) {
-      soft(x + k * 2.74, 1.95, 2.8, 2.7, .82, 3.3, .2, leather, hide);
-      soft(x + k * 2.74, 3.05, 1.42, 2.66, 1.65, .85, .27, leather, hide);
+    if (style.sun) furnishReplayWorkshopSofa(kit, x);
+    else {
+      solid(x, 1.6, 2.5, 8.8, 1.1, 3.8);
+      solid(x, 2.4, .95, 8.8, 2.4, 1);
+      for (const k of [-1, 1]) solid(x + k * 4.5, 1.95, 2.5, .6, 1.6, 3.8);
+      const hide = { gloss: .55, n: 4, group: 'leather' };
+      // A low, straight sofa on a thin frame of black steel.
+      for (const a of [-4.2, 4.2]) for (const b of [.9, 4.1]) tube([x + a, 0, b], [x + a, 1.1, b], .07, '#17181a', { gloss: .4 });
+      for (const b of [.9, 4.1]) box(x, 1.05, b, 8.5, .1, .1, '#17181a', { gloss: .4 });
+      soft(x, 1.32, 2.5, 8.9, .5, 3.85, .12, deep, hide);
+      soft(x, 2.2, .72, 9, 2.1, .55, .2, deep, hide);
+      for (const k of [-1, 1]) soft(x + k * 4.52, 2, 2.5, .72, 1.8, 3.95, .2, leather, hide);
+      for (const k of [-1, 0, 1]) {
+        soft(x + k * 2.74, 1.95, 2.8, 2.7, .82, 3.3, .2, leather, hide);
+        soft(x + k * 2.74, 3.05, 1.42, 2.66, 1.65, .85, .27, leather, hide);
+      }
+      soft(x - 3.3, 2.95, 2.2, 1.6, 1.5, .55, .25, style.accent, { n: 4 });
+      soft(x - 2.3, 2.8, 2.45, 1.3, 1.2, .5, .22, '#b8ad9a', { n: 4 });
     }
-    soft(x - 3.3, 2.95, 2.2, 1.6, 1.5, .55, .25, style.accent, { n: 4 });
-    soft(x - 2.3, 2.8, 2.45, 1.3, 1.2, .5, .22, '#b8ad9a', { n: 4 });
     const [seatX, , seatZ] = turn([x + 1.6, 0, 3.4]);
     // Leaning forward, as drivers do, which also brings the far wall into view.
     seat = [seatX * K + place.x, 5.2, seatZ * K + place.z];
@@ -823,21 +900,23 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
     soft(x + .3, 2.55, 3.4, .75, .35, .6, .12, '#17191b', { gloss: .4 });
     torus([x + .72, 2.7, 3.4], .24, .07, '#202325', { gloss: .3, axis: 0 });
     tube([x + .1, 2.65, 3.4], [x - .5, 3.3, 3.2], .02, '#b9b9b4', { group: 'steel', gloss: .8 });
-    // A small stone table with a glass and a book, and a lamp with a linen shade.
-    const t = x + 6.6;
-    solid(t, 2.05, 2.4, 1.7, .1, 1.7);
-    shadow(t, 2.4, 1.6, 1.6, .9);
-    tube([t, 0, 2.4], [t, .09, 2.4], .7, '#17181a', { gloss: .4, seg: 18 });
-    tube([t, .05, 2.4], [t, 2.05, 2.4], .07, '#17181a', { gloss: .4, seg: 6 });
-    tube([t, 2.03, 2.4], [t, 2.15, 2.4], 1.05, '#c9c4ba', { gloss: .5, seg: 22 });
-    box(t - .3, 2.2, 2.3, .8, .1, 1.05, '#22303a');
-    box(t - .28, 2.3, 2.32, .72, .09, .95, '#b9ae9b');
-    tube([t + .45, 2.15, 2.7], [t + .45, 2.5, 2.7], .17, '#9a5a22', { gloss: .9, seg: 10 });
-    const l = x - 6.6;
-    tube([l, 0, 1.2], [l, .1, 1.2], .75, '#17181a', { gloss: .4, seg: 20 });
-    tube([l, .1, 1.2], [l, 6.3, 1.2], .05, '#17181a', { gloss: .5 });
-    tube([l, 5.5, 1.2], [l, 6.95, 1.2], 1, [1, .8, .54], { r1: .9, gloss: -1, seg: 20, cap: false });
-    halo(l, 6.1, 1.2, 4.2, [.5, .3, .13]);
+    if (!style.sun) {
+      // A small stone table with a glass and a book, and a lamp with a linen shade.
+      const t = x + 6.6;
+      solid(t, 2.05, 2.4, 1.7, .1, 1.7);
+      shadow(t, 2.4, 1.6, 1.6, .9);
+      tube([t, 0, 2.4], [t, .09, 2.4], .7, '#17181a', { gloss: .4, seg: 18 });
+      tube([t, .05, 2.4], [t, 2.05, 2.4], .07, '#17181a', { gloss: .4, seg: 6 });
+      tube([t, 2.03, 2.4], [t, 2.15, 2.4], 1.05, '#c9c4ba', { gloss: .5, seg: 22 });
+      box(t - .3, 2.2, 2.3, .8, .1, 1.05, '#22303a');
+      box(t - .28, 2.3, 2.32, .72, .09, .95, '#b9ae9b');
+      tube([t + .45, 2.15, 2.7], [t + .45, 2.5, 2.7], .17, '#9a5a22', { gloss: .9, seg: 10 });
+      const l = x - 6.6;
+      tube([l, 0, 1.2], [l, .1, 1.2], .75, '#17181a', { gloss: .4, seg: 20 });
+      tube([l, .1, 1.2], [l, 6.3, 1.2], .05, '#17181a', { gloss: .5 });
+      tube([l, 5.5, 1.2], [l, 6.95, 1.2], 1, [1, .8, .54], { r1: .9, gloss: -1, seg: 20, cap: false });
+      halo(l, 6.1, 1.2, 4.2, [.5, .3, .13]);
+    }
     // Over the sofa hang the photos of the drives that were kept, four across and two down, the newest at the top left.
     // Their pictures share one sheet, which is painted again as drives are kept.
     {
@@ -959,45 +1038,49 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
       place = sofa;
     }
     const s = L * .32;
-    // A cabinet of thin black steel and walnut: the small cars on show below, music and books above.
-    const level = i => .5 + i * 1.95, top = i => level(i) + .05;
-    for (let i = 0; i < 5; i++) {
-      solid(s, level(i), 1, 7, .1, 1.7);
-      box(s, level(i), 1, 7, .1, 1.7, '#ffffff', { ...wood, split: 1.8 });
-    }
-    for (const k of [-3.52, 3.52]) for (const z of [.2, 1.8]) box(s + k, 4.35, z, .08, 8.7, .08, '#17181a', { gloss: .4, split: 2.2 });
-    for (const i of [1, 2]) {
-      box(s, level(i) - .08, 1.72, 6.9, .05, .06, [1, .86, .64], { gloss: -1 });
-      for (const k of [-1.7, 1.7]) lines.push({ from: roomAt(s + k - 1.6, level(i) - .18, 1.75), to: roomAt(s + k + 1.6, level(i) - .18, 1.75), power: 1.5, color: [1, .76, .5] });
-    }
-    collection(s - 3.4, s + 3.4, top(0), 1.1, 5);
-    collection(s - 3.4, s + 3.4, top(1), 1.1, 5);
-    // A record player and its amplifier.
-    box(s - 1.9, top(2) + .16, 1, 2, .3, 1.5, '#ffffff', dark);
-    tube([s - 2.05, top(2) + .31, 1], [s - 2.05, top(2) + .37, 1], .68, '#101113', { gloss: .7, seg: 22 });
-    tube([s - 2.05, top(2) + .37, 1], [s - 2.05, top(2) + .38, 1], .22, '#8f5a34', { seg: 12 });
-    tube([s - 1.15, top(2) + .45, .5], [s - 1.6, top(2) + .42, 1.35], .03, '#b8b8b2', { group: 'steel', gloss: .9 });
-    box(s + .6, top(2) + .3, 1, 1.9, .55, 1.4, '#a5a6a4', { group: 'steel', gloss: .5 });
-    for (const k of [-.55, 0, .55]) tube([s + .6 + k, top(2) + .3, 1.7], [s + .6 + k, top(2) + .3, 1.8], .13, '#17181a', { gloss: .5, seg: 10 });
-    books(s + 1.9, top(2), 1, 9, 1.35, 1.3);
-    books(s - 3.3, top(3), 1, 15, 1.3);
-    for (const [k, w] of [[0, 1.5], [1, 1.35], [2, 1.2]]) box(s + 1.9, top(3) + .1 + k * .19, 1, w, .17, 1.05, cloths[k * 2]);
-    tube([s + .4, top(3), 1], [s + .4, top(3) + .75, 1], .24, '#c9c1b2', { r1: .1, gloss: .3, seg: 14 });
-    // Tall speakers to either side.
-    for (const k of [-4.55, 4.55]) {
-      solid(s + k, 2.2, 1, 1.1, 4.2, 1.3);
-      box(s + k, 2.25, 1, 1.15, 4.3, 1.35, '#ffffff', { ...dark, split: 2.2 });
-      box(s + k, 2.25, 1.69, 1.05, 4.2, .04, '#141517', { split: 2.1, back: false });
-      for (const [y, r0] of [[3.6, .19], [2.75, .4], [1.7, .4]]) {
-        tube([s + k, y, 1.7], [s + k, y, 1.74], r0, '#3b3e41', { gloss: .5, seg: 16 });
-        tube([s + k, y, 1.74], [s + k, y, 1.76], r0 * .82, '#1d1e20', { gloss: .2, seg: 16 });
+    if (style.sun) furnishReplayWorkshopStove(kit, s, L, x);
+    else {
+      // A cabinet of thin black steel and walnut: the small cars on show below, music and books above.
+      const level = i => .5 + i * 1.95, top = i => level(i) + .05;
+      for (let i = 0; i < 5; i++) {
+        solid(s, level(i), 1, 7, .1, 1.7);
+        box(s, level(i), 1, 7, .1, 1.7, '#ffffff', { ...wood, split: 1.8 });
+      }
+      for (const k of [-3.52, 3.52]) for (const z of [.2, 1.8]) box(s + k, 4.35, z, .08, 8.7, .08, '#17181a', { gloss: .4, split: 2.2 });
+      for (const i of [1, 2]) {
+        box(s, level(i) - .08, 1.72, 6.9, .05, .06, [1, .86, .64], { gloss: -1 });
+        for (const k of [-1.7, 1.7]) lines.push({ from: roomAt(s + k - 1.6, level(i) - .18, 1.75), to: roomAt(s + k + 1.6, level(i) - .18, 1.75), power: 1.5, color: [1, .76, .5] });
+      }
+      collection(s - 3.4, s + 3.4, top(0), 1.1, 5);
+      collection(s - 3.4, s + 3.4, top(1), 1.1, 5);
+      // A record player and its amplifier.
+      box(s - 1.9, top(2) + .16, 1, 2, .3, 1.5, '#ffffff', dark);
+      tube([s - 2.05, top(2) + .31, 1], [s - 2.05, top(2) + .37, 1], .68, '#101113', { gloss: .7, seg: 22 });
+      tube([s - 2.05, top(2) + .37, 1], [s - 2.05, top(2) + .38, 1], .22, '#8f5a34', { seg: 12 });
+      tube([s - 1.15, top(2) + .45, .5], [s - 1.6, top(2) + .42, 1.35], .03, '#b8b8b2', { group: 'steel', gloss: .9 });
+      box(s + .6, top(2) + .3, 1, 1.9, .55, 1.4, '#a5a6a4', { group: 'steel', gloss: .5 });
+      for (const k of [-.55, 0, .55]) tube([s + .6 + k, top(2) + .3, 1.7], [s + .6 + k, top(2) + .3, 1.8], .13, '#17181a', { gloss: .5, seg: 10 });
+      books(s + 1.9, top(2), 1, 9, 1.35, 1.3);
+      books(s - 3.3, top(3), 1, 15, 1.3);
+      for (const [k, w] of [[0, 1.5], [1, 1.35], [2, 1.2]]) box(s + 1.9, top(3) + .1 + k * .19, 1, w, .17, 1.05, cloths[k * 2]);
+      tube([s + .4, top(3), 1], [s + .4, top(3) + .75, 1], .24, '#c9c1b2', { r1: .1, gloss: .3, seg: 14 });
+      // Tall speakers to either side.
+      for (const k of [-4.55, 4.55]) {
+        solid(s + k, 2.2, 1, 1.1, 4.2, 1.3);
+        box(s + k, 2.25, 1, 1.15, 4.3, 1.35, '#ffffff', { ...dark, split: 2.2 });
+        box(s + k, 2.25, 1.69, 1.05, 4.2, .04, '#141517', { split: 2.1, back: false });
+        for (const [y, r0] of [[3.6, .19], [2.75, .4], [1.7, .4]]) {
+          tube([s + k, y, 1.7], [s + k, y, 1.74], r0, '#3b3e41', { gloss: .5, seg: 16 });
+          tube([s + k, y, 1.74], [s + k, y, 1.76], r0 * .82, '#1d1e20', { gloss: .2, seg: 16 });
+        }
       }
     }
   }
 
   // A long bench: dark cupboards that hang clear of the floor, a walnut top, and the tools in order over it.
   L = face('front');
-  {
+  if (style.sun) furnishReplayWorkshopBench(kit);
+  else {
     const wide = Math.min(L * .64, 20), count = Math.round(wide / 2.9), left = -wide / 2, topY = 3.86;
     solid(0, 2.3, 1.3, wide, 2.7, 2.5);
     solid(0, 7.05, .7, wide, .14, 1.3);
@@ -1076,7 +1159,8 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
 
   // The motorcycle by the door: a bare twin, low at the front, with a hump behind its single seat.
   L = face('bike');
-  {
+  if (style.sun) furnishReplayWorkshopDoor(kit);
+  else {
     const x = -L * .01, R = 1.42, z = 3.4, steel = { group: 'steel', gloss: .9 }, frame = { gloss: .5, seg: 7 };
     solid(x - .1, 1.7, z, 2.4, 1.8, 1);
     solid(x - .7, 3.4, z, 4.4, .5, .8);
@@ -1124,16 +1208,8 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
     tube([x + 2.2, 3.55, z], [x + 2.62, 3.5, z], .3, '#17181a', { r1: .44, gloss: .7, seg: 18, cap: false });
     tube([x + 2.62, 3.5, z], [x + 2.68, 3.49, z], .43, [.8, .8, .74], { gloss: 1, seg: 18 });
     for (const s of [-.2, .2]) tube([x + 2.05, 4, z + s], [x + 1.98, 4.18, z + s], .15, '#17181a', { gloss: .7, seg: 12 });
-    if (style.shutter) {
-      decal('outside', x, 2.9, .05, 9.4, 5.8, -1);
-      for (let y = 5.9; y < h - .9; y += .5) box(x, y, .22, 9.5, .46, .1, '#9fa4a5', { gloss: .25 });
-      box(x, h - .7, .5, 10, 1.2, 1, '#6d7273', { gloss: .2 });
-      box(x, 5.6, .24, 9.5, .16, .2, '#2c2e30');
-      for (const k of [-4.85, 4.85]) box(x + k, h / 2, .25, .24, h, .5, '#54595b', { gloss: .3 });
-    } else {
-      decal('neon', x, 7.2, .14, 7.4, 1.6, -1);
-      lines.push({ from: roomAt(x - 2.6, 7.2, .8), to: roomAt(x + 2.6, 7.2, .8), power: 1.1, color: style.glow });
-    }
+    decal('neon', x, 7.2, .14, 7.4, 1.6, -1);
+    lines.push({ from: roomAt(x - 2.6, 7.2, .8), to: roomAt(x + 2.6, 7.2, .8), power: 1.1, color: style.glow });
     // A large sheet of ink leans against the wall.
     const inkX = x - 7.3, inkW = 4.4, inkH = inkW * 1160 / 820;
     lean = { angle: -.07, y: 0, z: .9 };
@@ -1142,49 +1218,7 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
     lean = null;
     solid(inkX, inkH / 2 + .15, .6, inkW, inkH, .3);
     shadow(inkX, .95, inkW + .6, .8, .8);
-    // A cruiser board stands beside the motorcycle, at true size: 27.5 inches by 6.8, wheels to the room.
-    {
-      const inch = M * .0254, X = x + 7.9, long = 27.5 * inch, half = 3.4 * inch, [u0, v0, u1, v1] = art.board;
-      // Along the board from its square tail to its pointed nose: how wide it is there, and how far it bends up.
-      const outline = [[0, .55, .13], [.012, .7, .125], [.05, .79, .1], [.15, .85, .02], [.3, .94, 0], [.5, 1, 0], [.7, .95, 0], [.82, .81, .01], [.9, .61, .035], [.96, .36, .06], [.99, .15, .075], [1, 0, .08]];
-      lean = { angle: -.17, y: 0, z: .72 };
-      const face = .72, thick = .055;
-      for (let i = 0; i + 1 < outline.length; i++) {
-        const [[t0, w0, b0], [t1, w1, b1]] = [outline[i], outline[i + 1]], y0 = t0 * long + .02, y1 = t1 * long + .02;
-        const slope = (b1 - b0) / (y1 - y0), n = [0, slope / Math.hypot(1, slope), 1 / Math.hypot(1, slope)], on = (side, w, y, b, back) => [X + side * w * half, y, face - b - (back ? thick : 0)];
-        const uv = (side, w, t) => [u0 + (u1 - u0) * (.5 + side * w / 2), v0 + (v1 - v0) * t];
-        for (const back of [false, true]) {
-          const a = on(-1, w0, y0, b0, back), b = on(1, w0, y0, b0, back), d = on(1, w1, y1, b1, back), e = on(-1, w1, y1, b1, back), ends = [uv(-1, w0, t0), uv(1, w0, t0), uv(1, w1, t1), uv(-1, w1, t1)];
-          tri(back ? 'plain' : 'art', [a, b, d], [back ? n.map(v => -v) : n], [ends[0], ends[1], ends[2]], back ? hex('#151617') : [1, 1, 1], back ? 0 : .5);
-          tri(back ? 'plain' : 'art', [a, d, e], [back ? n.map(v => -v) : n], [ends[0], ends[2], ends[3]], back ? hex('#151617') : [1, 1, 1], back ? 0 : .5);
-        }
-        for (const side of [-1, 1]) {
-          const a = on(side, w0, y0, b0), b = on(side, w1, y1, b1), d = on(side, w1, y1, b1, true), e = on(side, w0, y0, b0, true), out = [side * (y1 - y0), (w0 - w1) * half, 0], l = Math.hypot(...out);
-          for (const corners of [[a, b, d], [a, d, e]]) tri('plain', corners, [out.map(v => v / l)], [[0, 0], [0, 0], [0, 0]], hex('#1b1917'), .4);
-        }
-      }
-      for (const [along, way] of [[5.7, 1], [27.5 - 4.35, -1]]) {
-        const y = along * inch + .02, z0 = face + 2.1 * inch;
-        box(X, y + way * .05, face + .03, .23, .34, .06, '#141516', { gloss: .4 });
-        tube([X, y + way * .1, face + .05], [X, y, z0], .075, '#141516', { gloss: .5, seg: 7 });
-        tube([X, y + way * .06, face + .1], [X, y + way * .1, face + .17], .085, '#4f9a35', { gloss: .4, seg: 9 });
-        tube([X - .3, y, z0], [X + .3, y, z0], .05, '#17181a', { gloss: .5, seg: 7 });
-        for (const side of [-1, 1]) {
-          const r0 = 1.18 * inch, near = .22, far = near + 1.85 * inch;
-          tube([X + side * near, y, z0], [X + side * (far - .03), y, z0], r0, '#26282a', { gloss: .25, seg: 18 });
-          tube([X + side * (far - .03), y, z0], [X + side * far, y, z0], r0, '#26282a', { r1: r0 * .82, gloss: .25, seg: 18, cap: false });
-          tube([X + side * (far - .03), y, z0], [X + side * (far + .005), y, z0], r0 * .42, '#b4b5b0', { ...steel, seg: 10 });
-        }
-      }
-      lean = null;
-      solid(X, long / 2, .5, half * 1.8, long, .2);
-      // It has a small lamp of its own.
-      tube([X, 5.3, .05], [X, 5.3, 1.1], .035, '#8d6b43', { ...steel });
-      tube([X, 5.42, 1.1], [X, 5.12, 1.1], .1, '#17181a', { r1: .24, gloss: .5, seg: 14, cap: false });
-      tube([X, 5.16, 1.1], [X, 5.14, 1.1], .2, [1, .86, .62], { gloss: -1, seg: 14 });
-      lines.push({ from: roomAt(X - .2, 4.9, 1.5), to: roomAt(X + .2, 4.9, 1.5), power: 14, color: [1, .76, .5] });
-      shadow(X, .7, 1.2, .8, .9);
-    }
+    cruiser(x + 7.9);
     // A lounge chair with its stool in the corner away from the car, turned a little to the room: hide in shells of bent walnut.
     // A short wall has no room for it.
     const chairX = x - 12.2;
@@ -1259,11 +1293,20 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
     steel: square(256, paintReplaySteel),
     rubber: square(256, paintReplayTire),
     car: paintReplayCarDetails(replayCarTypes[style.car[0]]) ?? square(4, c => c.fillRect(0, 0, 4, 4)),
-    pine: boards(style.pine, 3, 8),
-    oak: boards(style.oak, 5, 3),
-    wall: style.lining === 'pine' ? boards(style.pine, 3, 8) : square(1024, paintReplayFormwork),
-    roof: style.ceil === 'ceil' ? boards([84, 56, 36], 9, 9) : square(512, (c, size) => paintReplayConcrete(c, size, 43)),
-    floor: square(1024, paintReplaySlab),
+    ...(style.sun ? {
+      pine: square(1024, (c, size) => paintReplayPlanks(c, size, { seed: 3, count: 5, base: [150, 118, 86] })),
+      oak: square(512, (c, size) => paintReplayPlanks(c, size, { seed: 5, count: 2, base: [84, 62, 46] })),
+      wall: square(1024, (c, size) => paintReplayPlanks(c, size, { seed: 7, count: 9, base: [124, 98, 76], joints: true })),
+      roof: square(512, (c, size) => paintReplayPlanks(c, size, { seed: 9, count: 8, base: [92, 72, 56] })),
+      floor: square(1024, (c, size) => paintReplayPlanks(c, size, { seed: 12, count: 10, base: [140, 118, 98], vary: 26, joints: true, worn: .16 })),
+      outside: garagePicture(1024, 256, (c, w, h) => paintReplayEvening(c, w, h, [.41, .52])),
+    } : {
+      pine: boards(style.pine, 3, 8),
+      oak: boards(style.oak, 5, 3),
+      wall: square(1024, paintReplayFormwork),
+      roof: square(512, (c, size) => paintReplayConcrete(c, size, 43)),
+      floor: square(1024, paintReplaySlab),
+    }),
     slat: square(512, paintReplaySlats),
     art: sheet,
     shadow: garagePicture(128, 128, c => {
@@ -1279,12 +1322,6 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
     }),
   };
 
-  // The lamps: position, aim, color, and how wide they open.
-  const lamps = [];
-  const lamp = (wall, x, y, z, dir, power, cone, color = style.tint, size = .5) => {
-    const L = wall ? face(wall) : (at(cx, (Math.min(...zs) + Math.max(...zs)) / 2, 0, K), lx), long = Math.hypot(...dir);
-    lamps.push({ at: roomAt(x * L, y, z), aim: turn(dir).map(v => v / long), power: power * K * K, cone, color, size });
-  };
   {
     const L = face('sofa');
     lamp('sofa', -.16 - 6.6 / L, 6.1, 1.3, [0, -1, 0], style.lines ? 26 : 17, -1, [1.25, .82, .46], 1);
@@ -1295,14 +1332,48 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
     lamp('car', 0, h - 1.2, 7.5, [0, -.94, -.3], 40, .8, [1, .97, .92]);
     lamp('bike', -.01, h - 1.5, 6.5, [0, -.7, -.55], 34, .86, [1, 1, 1]);
   } else {
-    for (const k of [-.2, .2]) lamp(null, k, h - 1, 0, [0, -1, 0], 34, .55);
-    lamp('sofa', -.16, h - 1.5, 5, [0, -.66, -.75], 46, .84);
-    lamp('front', -.12, h - 1.5, 5, [0, -.62, -.78], 48, .84);
-    lamp('bike', -.01, h - 1.5, 5.5, [0, -.71, -.7], 48, .84);
-    lamp('bike', -.01, 6.3, 1.6, [0, -.3, 1], 10, -1, style.glow);
-    for (const k of [-.2, .12]) lamp('car', k, h - 1.5, 11, [0, -.72, -.7], 44, .8);
+    // Bulbs over the middle of the room, and what the sky sends in through the openings and the floor throws back.
+    at(cx, cz, 0, K);
+    for (const k of [-.17, .17]) kit.bulb(lx * k, 0, 2.6);
+    face('bike');
+    lampAt([0, 3, .8], [0, -.1, 1], 36, .1, [1, .9, .8], 3);
+    for (const { gate: [from, low, to, high] } of replayWorkshopOpenings(lx).slice(1)) lampAt([(from + to) / 2, (low + high) / 2, .6], [0, -.2, 1], 16, .1, [1, .9, .8], 1.5);
+    lampAt([3, .5, 8], [0, 1, 0], 26, -1, [1, .72, .46], 2);
   }
   const lightOf = createReplayRoomLight({ lamps, lines, blocks, sky: style.sky, ground: style.ground, soften: 14 * K * K, bounds: [X0, 0, Z0, X1, h * K, Z1] });
+  // The sun comes in along a slope, so a place is told by where on the wall of the door its ray came through: how far
+  // along, how high, and how deep in the room it is. Each is a plane, as the shader wants them.
+  const sun = style.sun && (() => {
+    const wide = face('bike') , along = turn([1, 0, 0]), inward = turn([0, 0, 1]), { slip, rise } = style.sun, { x, z } = place;
+    const plane = way => [...way.map(v => v / K), -(way[0] * x + way[2] * z) / K];
+    const planes = [plane(along.map((v, i) => v - inward[i] * slip)), plane([0, 1, 0].map((v, i) => v + inward[i] * rise)), plane(inward)];
+    const back = [-slip, rise, -1], long = Math.hypot(...back), way = turn(back).map(v => v / long), gates = replayWorkshopOpenings(wide), stands = [...blocks, ...shades], used = new Uint8Array(stands.length);
+    const from = p => planes.map(([a, b, c, d]) => a * p[0] + b * p[1] + c * p[2] + d);
+    // How much of an opening a place sees the sun through, `margin` past its edges.
+    const through = (p, margin = 0) => {
+      const [a, y, deep] = from(p);
+      if (deep < 0) return 0;
+      const soft = .05 + deep * .02 + margin, share = value => Math.max(0, Math.min(1, value / soft * .5 + .5));
+      return Math.max(...gates.map(({ gate }) => share(a - gate[0]) * share(y - gate[1]) * share(gate[2] - a) * share(gate[3] - y)));
+    };
+    // What of the sun gets past the furniture. Places that no opening shows it to count as clear.
+    const clear = p => {
+      if (!through(p, 1)) return 1;
+      const far = from(p)[2] * K * long, near = .1;
+      stands.forEach((b, i) => { used[i] = p[0] > b[0] - near && p[1] > b[1] - near && p[2] > b[2] - near && p[0] < b[3] + near && p[1] < b[4] + near && p[2] < b[5] + near ? 0 : 1; });
+      let seen = 0;
+      for (const [a, b, c] of [[0, 0, 0], [.7, .5, .4], [-.7, .4, -.4], [.4, -.6, -.6], [-.4, -.5, .6]]) {
+        const off = far * .011;
+        if (!replayRoomBlocked(p[0] + way[0] * .04, p[1] + way[1] * .04, p[2] + way[2] * .04, p[0] + way[0] * far + a * off, p[1] + way[1] * far + b * off, p[2] + way[2] * far + c * off, stands, used)) seen++;
+      }
+      return seen / 5;
+    };
+    // The land outside stands well behind the wall, so that it shifts in the openings as one walks by.
+    const u = a => (a + 75) / 150, deep = -17;
+    quad('outside', [-75, -1.2, deep], [75, -1.2, deep], [75, 26, deep], [-75, 26, deep], [0, 0, 1], [u(-75), 1, u(75), 0]);
+    quad('outside', [-40, -.02, 0], [40, -.02, 0], [40, -.02, deep], [-40, -.02, deep], [0, 1, 0], [.3, .995, .7, .93]);
+    return { planes, way, gates, through, clear };
+  })();
   // The light on the floor, seen from above. It darkens the floor and the mat that was filmed.
   const floorSize = 112, floorLevels = new Float32Array(floorSize * floorSize * 3);
   for (let y = 0; y < floorSize; y++) for (let x = 0; x < floorSize; x++) {
@@ -1312,18 +1383,27 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
   const floorLightAt = (x, z) => {
     const cell = (value, low, long) => Math.max(0, Math.min(floorSize - 1, Math.floor((value - low) / long * floorSize)));
     const i = (cell(z, Z0, LZ) * floorSize + cell(x, X0, LX)) * 3;
-    return [floorLevels[i], floorLevels[i + 1], floorLevels[i + 2]];
+    const spot = [x, .02, z], lit = sun ? sun.through(spot) * sun.clear(spot) : 0;
+    return [0, 1, 2].map(k => lit ? 1 - (1 - floorLevels[i + k]) * (1 - lit * style.sun.floor[k]) : floorLevels[i + k]);
   };
   const lightPicture = (width, height, colorAt) => {
     const pixels = new Uint8Array(width * height * 4);
-    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) pixels.set([...colorAt(x, y), 255], (y * width + x) * 4);
-    return { width, height, pixels };
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) pixels.set(colorAt(x, y), (y * width + x) * 4);
+    return { width, height, pixels, exact: true };
   };
-  const floorLight = lightPicture(floorSize, floorSize, (x, y) => [0, 1, 2].map(k => 255 * floorLevels[(y * floorSize + x) * 3 + k]));
+  // The fourth part of each light tells what of the sun gets there. On the floor its shadows are drawn finer.
+  const floorFine = sun ? 320 : floorSize;
+  const floorLight = lightPicture(floorFine, floorFine, (x, y) => {
+    const place = (value, long = floorSize) => Math.max(0, Math.min(long - 1, (value + .5) / floorFine * long - .5)), a = place(x), b = place(y), i = Math.floor(a), j = Math.floor(b), p = a - i, q = b - j;
+    const level = (m, n, k) => floorLevels[(Math.min(floorSize - 1, n) * floorSize + Math.min(floorSize - 1, m)) * 3 + k];
+    const color = [0, 1, 2].map(k => 255 * ((level(i, j, k) * (1 - p) + level(i + 1, j, k) * p) * (1 - q) + (level(i, j + 1, k) * (1 - p) + level(i + 1, j + 1, k) * p) * q));
+    return [...color, 255 * (sun?.clear([X0 + LX * (x + .5) / floorFine, .02, Z0 + LZ * (y + .5) / floorFine]) ?? 1)];
+  });
   const rowWide = 112, rowTall = 32;
   const wallLight = lightPicture(rowWide, rowTall * 5, (x, y) => {
     const { at: placeOf, normal, tone } = rows[Math.floor(y / rowTall)];
-    return lightOf(placeOf((x + .5) / rowWide, (y % rowTall + .5) / rowTall), normal, true).map((value, k) => packReplayRoomLight(value * tone[k]));
+    const spot = placeOf((x + .5) / rowWide, (y % rowTall + .5) / rowTall);
+    return [...lightOf(spot, normal, true).map((value, k) => packReplayRoomLight(value * tone[k])), 255 * (sun?.clear(spot) ?? 1)];
   });
 
   // How fast a surface bends from pixel to pixel keeps what it mirrors from breaking into dots on thin rods.
@@ -1343,7 +1423,7 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
     varying vec3 facing;
     varying vec2 place;
     varying vec3 tone;
-    varying vec3 fallen;
+    varying vec4 fallen;
     varying float gloss;
     void main() {
       vec4 camera = view * vec4(position, 1.);
@@ -1355,10 +1435,10 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
       gloss = normal.w;
       place = uv;
       tone = color.rgb;
-      fallen = light.rgb;
+      fallen = light;
     }
   `,
-    bends + `
+    bends + (sun ? '#define SUN\n' : '') + `
     precision highp float;
     uniform sampler2D image;
     uniform sampler2D walls;
@@ -1377,14 +1457,61 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
     varying vec3 facing;
     varying vec2 place;
     varying vec3 tone;
-    varying vec3 fallen;
+    varying vec4 fallen;
     varying float gloss;
+    #ifdef SUN
+    // Planes that tell where on the wall of the door a ray of the sun came through: along it, up it, and how deep a place lies.
+    uniform vec4 slopes[3];
+    uniform vec4 gates[3];
+    uniform vec2 panes[3];
+    uniform vec3 sunWay;
+    uniform vec3 sunColor;
+    uniform vec3 sunFloor;
+    uniform vec3 sunSky;
+    uniform vec3 sunHaze;
+    vec3 sloped(vec3 p) { return vec3(dot(slopes[0], vec4(p, 1.)), dot(slopes[1], vec4(p, 1.)), dot(slopes[2], vec4(p, 1.))); }
+    // How much of the sun comes through the openings to a place, past the bars between their panes. Edges blur with the way.
+    float through(vec3 q, float soft) {
+      float share = 0.;
+      for (int i = 0; i < 3; i++) {
+        vec4 gate = gates[i];
+        vec2 low = smoothstep(-soft, soft, q.xy - gate.xy), high = smoothstep(-soft, soft, gate.zw - q.xy);
+        vec2 pane = (gate.zw - gate.xy) / panes[i], bar = abs(fract((q.xy - gate.xy) / pane + .5) - .5) * pane;
+        bar = smoothstep(.06 - soft, .06 + soft, bar);
+        share += low.x * low.y * high.x * high.y * bar.x * bar.y;
+      }
+      return share;
+    }
+    // The dust that the sun lights between the eye and a place: how long the look runs inside each shaft of light.
+    vec3 dust(vec3 p) {
+      vec3 from = sloped(eye), way = sloped(p) - from;
+      way += step(abs(way), vec3(1e-4)) * 2e-4;
+      float inside = 0.;
+      for (int i = 0; i < 3; i++) {
+        vec3 a = (vec3(gates[i].xy, 0.) - from) / way, b = (vec3(gates[i].zw, 40.) - from) / way, near = min(a, b), far = max(a, b);
+        float enter = max(max(near.x, near.y), max(near.z, 0.)), leave = min(min(far.x, far.y), min(far.z, 1.));
+        inside += max(0., leave - enter) * exp(-max(0., from.z + way.z * (enter + leave) * .5) * .05);
+      }
+      vec3 look = p - eye;
+      float reach = length(look), toward = max(dot(look / reach, sunWay), 0.);
+      return sunHaze * (1. - exp(-inside * reach * .009)) * (.24 + .9 * toward * toward * toward);
+    }
+    #endif
     vec3 film(vec3 x) { return clamp(x * (2.51 * x + .03) / (x * (2.43 * x + .59) + .14), 0., 1.); }
     // What a thing in the room mirrors: the tubes where they really hang, the glow along the foot of the walls, and the dim rest.
     vec3 mirrored(vec3 ray, float rough) {
       vec3 seen = haze * mix(.25, 1., smoothstep(-.5, .4, ray.y));
       float low = ray.y / (.07 + rough * .4);
       seen += stripColor * .5 * exp(-low * low);
+      #ifdef SUN
+      // The openings are what shines most in here, and all that stands before them mirrors them.
+      vec3 here = sloped(at), going = sloped(at + ray);
+      float depth = going.z - here.z;
+      if (depth < -.01) {
+        float far = here.z / -depth, blur = .1 + rough * far * .8;
+        seen += sunSky * through(here + (going - here) * far, blur) * (.6 / (.5 + blur));
+      }
+      #else
       if (ray.y > .04) {
         float far = (high - at.y) / ray.y;
         vec2 p = at.xz + ray.xz * far;
@@ -1392,6 +1519,7 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
         float blur = .22 + rough * far * .7;
         seen += lampColor * (1. - smoothstep(0., blur, length(off))) * (.5 / (.28 + blur)) * smoothstep(.04, .16, ray.y);
       }
+      #endif
       return seen;
     }
     void main() {
@@ -1401,6 +1529,15 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
         gl_FragColor = vec4(tone * pow(max(0., 1. - away), 2.4), 0.);
         return;
       }
+      #ifdef SUN
+      if (mode > 5.5) {
+        vec3 q = sloped(at);
+        // Mode 7 is the light on the floor, and mode 6 the dust over it.
+        if (mode > 6.5) gl_FragColor = vec4(1. - (1. - picture.rgb) * (1. - through(q, .05 + q.z * .012) * picture.a * sunFloor), 1.);
+        else gl_FragColor = vec4(pow(film(dust(at) * 1.25), vec3(1. / 2.2)) * .55, 0.);
+        return;
+      }
+      #endif
       // Mode 2 is a soft shadow, mode 1 an unlit picture. The others are surfaces in the light: 3 has its light in a
       // picture of its own, and 5 is a car, whose picture tells of the gaps in its panels.
       if (mode > 1.5 && mode < 2.5) { gl_FragColor = vec4(0., 0., 0., picture.a * tone.r * .8); return; }
@@ -1413,20 +1550,25 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
       if (picture.a < .02) discard;
       // Negative gloss marks things that shine by themselves.
       if (gloss < -.5) { gl_FragColor = vec4(picture.rgb * tone, picture.a); return; }
-      vec3 lit = fallen, base = picture.rgb / max(picture.a, .001);
+      vec4 light = fallen;
+      vec3 base = picture.rgb / max(picture.a, .001);
       float open = 1.;
       if (mode > 4.5) {
         open = 1. - picture.g * .8;
         base = tone * (1. - picture.r * .92) + picture.b * .1;
       } else if (mode > 2.5) {
         // The corners told where in the row; the row is kept clear of its neighbors.
-        lit = texture2D(walls, vec2(tone.x, (floor(tone.z * 5. + .5) + clamp(tone.y, .016, .984)) / 5.)).rgb;
+        light = texture2D(walls, vec2(tone.x, (floor(tone.z * 5. + .5) + clamp(tone.y, .016, .984)) / 5.));
         base *= .84 + .32 * texture2D(grain, place * 5.).r;
       } else base *= tone;
-      lit *= lit * 4. * open;
+      vec3 lit = light.rgb * light.rgb * 4. * open;
       vec3 n = normalize(facing), v = normalize(eye - at);
       float rough = max(finish.y, min(.8, BEND(n) * 2.5));
       if (dot(n, v) < 0.) n = -n;
+      #ifdef SUN
+      vec3 q = sloped(at);
+      lit += sunColor * max(dot(n, sunWay), 0.) * through(q, .04 + max(q.z, 0.) * .012) * step(0., q.z) * light.a * open;
+      #endif
       vec3 paint = pow(base, vec3(2.2));
       vec3 color = paint * lit * (1. - finish.x * .6);
       float shine = max(gloss, 0.);
@@ -1437,6 +1579,9 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
         color += seen * mix(vec3(.07 + .6 * edge * (1. - rough)), paint * 1.3 + .3 * edge, finish.x);
       }
       color += max(-gloss, 0.) * paint * 2.;
+      #ifdef SUN
+      color += dust(at);
+      #endif
       gl_FragColor = vec4(pow(film(color * 1.25), vec3(1. / 2.2)), 1.);
     }
   `,
@@ -1452,6 +1597,13 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
   gl.uniform3fv(program.at('lampColor'), (style.lines ?? style.tint.map(v => v * .4)).map(v => v * 5));
   gl.uniform3fv(program.at('stripColor'), style.strip ?? [0, 0, 0]);
   gl.uniform3fv(program.at('haze'), style.sky.map(v => v * 2.6));
+  if (sun) {
+    gl.uniform4fv(program.at('slopes[0]'), sun.planes.flat());
+    gl.uniform4fv(program.at('gates[0]'), sun.gates.flatMap(({ gate }) => gate));
+    gl.uniform2fv(program.at('panes[0]'), sun.gates.flatMap(({ panes }) => panes));
+    gl.uniform3fv(program.at('sunWay'), sun.way);
+    for (const [name, color] of [['sunColor', style.sun.color], ['sunFloor', style.sun.floor], ['sunSky', style.sun.sky], ['sunHaze', style.sun.haze]]) gl.uniform3fv(program.at(name), color);
+  }
   gl.uniform1i(program.at('walls'), 1);
   gl.uniform1i(program.at('grain'), 2);
   at(0, 0, 0);
@@ -1474,10 +1626,10 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
   const stride = 32,
     values = 12;
   // What each corner of the furniture is lit with. Corners that meet are worked out once.
-  const unlit = new Set(['floor', 'light', 'halo', 'shadow', 'screen', 'laptop', 'wall', 'roof']), known = new Map();
+  const unlit = new Set(['floor', 'outside', 'light', 'halo', 'shadow', 'screen', 'laptop', 'wall', 'roof']), known = new Map();
   const fallenOn = (data, i) => {
     const key = data.slice(i, i + 6).map((value, k) => Math.round(value * (k < 3 ? 24 : 5))).join();
-    if (!known.has(key)) known.set(key, lightOf(data.slice(i, i + 3), data.slice(i + 3, i + 6)).map(packReplayRoomLight));
+    if (!known.has(key)) known.set(key, lightOf(data.slice(i, i + 3), data.slice(i + 3, i + 6)).map(packReplayRoomLight).concat(sun ? 255 * sun.clear(data.slice(i, i + 3)) : 255));
     return known.get(key);
   };
   function pack(data, lit) {
@@ -1522,9 +1674,13 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
   const aniso = gl.getExtension('EXT_texture_filter_anisotropic'),
     parts = {};
   gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
-  const upload = picture => picture.pixels
-    ? gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, picture.width, picture.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, picture.pixels)
-    : gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, picture);
+  const upload = (picture, exact = picture.exact) => {
+    if (!picture.pixels) return gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, picture);
+    // Where the fourth part of a picture is not how clear it is, it must not dim the other three.
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, !exact);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, picture.width, picture.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, picture.pixels);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+  };
   const plainly = () => {
     for (const filter of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, filter, gl.LINEAR);
     for (const side of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, side, gl.CLAMP_TO_EDGE);
@@ -1535,7 +1691,8 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
   plainly();
   gl.activeTexture(gl.TEXTURE2);
   gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
-  upload(replayGrain());
+  // Concrete is the deeper for a grain that is dimmed by its fourth part. Timber has enough of its own.
+  upload(replayGrain(), Boolean(sun));
   gl.generateMipmap(gl.TEXTURE_2D);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
   gl.activeTexture(gl.TEXTURE0);
@@ -1645,7 +1802,7 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
     // `flown` leaves out the drone, which is then where the picture is seen from.
     paintRoom(ctx, flown = false) {
       clear();
-      draw('light', 1);
+      draw('light', sun ? 7 : 1);
       ctx.save();
       ctx.globalCompositeOperation = 'multiply';
       ctx.drawImage(canvas, 0, 0);
@@ -1654,10 +1811,12 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
       gl.depthMask(false);
       draw('shadow', 2);
       gl.depthMask(true);
+      draw('outside', 1);
       for (const name of ['wall', 'roof']) draw(name, 3);
       draw('car', 5);
       for (const name of ['pine', 'oak', 'slat', 'plain', 'leather', 'steel', 'rubber', 'art', 'screen', 'laptop', 'photos']) draw(name, 0, flown && name === 'plain' ? droneRange : null);
       gl.depthMask(false);
+      if (sun) draw('light', 6);
       draw('halo', 4);
       gl.depthMask(true);
       ctx.drawImage(canvas, 0, 0);

@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { runInNewContext } from 'node:vm';
 import { readPageScripts } from '../test-support/page-scripts.mjs';
 
-const { createReplayRoomLight, replayRoomBlocked, packReplayRoomLight, carveReplayToy, smoothReplayBody, replayCarTypes, liveryReach } = runInNewContext(
-  readPageScripts('replay-car-model.js', 'replay-car-types.js', 'replay-livery.js', 'replay-car-finish.js', 'replay-room-light.js', 'replay-room-cars.js') +
-  '\n({ createReplayRoomLight, replayRoomBlocked, packReplayRoomLight, carveReplayToy, smoothReplayBody, replayCarTypes, liveryReach })', { atob });
+const { createReplayRoomLight, replayRoomBlocked, packReplayRoomLight, carveReplayToy, smoothReplayBody, replayCarTypes, liveryReach, replayWorkshopOpenings } = runInNewContext(
+  readPageScripts('replay-car-model.js', 'replay-car-types.js', 'replay-livery.js', 'replay-car-finish.js', 'replay-room-light.js', 'replay-room-cars.js', 'replay-room-workshop.js') +
+  '\n({ createReplayRoomLight, replayRoomBlocked, packReplayRoomLight, carveReplayToy, smoothReplayBody, replayCarTypes, liveryReach, replayWorkshopOpenings })', { atob });
 
 const dark = [0, 0, 0], up = [0, 1, 0];
 const lamp = { at: [0, 10, 0], aim: [0, -1, 0], power: 100, cone: -1, color: [1, .5, .25], size: .2 };
@@ -60,5 +60,15 @@ test('the cars of a garage keep the outline of their type, and those on the shel
     assert.ok(Math.max(...toy.map(corner => corner[1])) > .2, name);
     // The drawing of the panels is looked up inside its sheet.
     assert.ok(full.every(corner => corner[7] >= 0 && corner[7] <= 1 && corner[8] >= 0 && corner[8] <= 1), name);
+  }
+});
+
+test('the door and the windows of the workshop fit in its wall without touching, however long the wall is', () => {
+  // A garage about the smallest course has a wall of some 24 units, of which the room is 11.2 high.
+  for (const long of [24, 28, 34, 50]) {
+    const gates = replayWorkshopOpenings(long).map(({ gate }) => gate).sort((a, b) => a[0] - b[0]);
+    assert.ok(gates[0][0] > -long / 2 + .9 && gates.at(-1)[2] < long / 2 - .9, String(long));
+    gates.slice(1).forEach((gate, i) => assert.ok(gate[0] - gates[i][2] > .8, `${long} ${i}`));
+    for (const [from, low, to, high] of gates) assert.ok(low >= 0 && high < 10 && from < to && low < high);
   }
 });

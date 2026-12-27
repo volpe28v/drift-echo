@@ -238,3 +238,147 @@ function paintReplaySlats(c, size) {
     }
   }
 }
+
+// Broad boards that were walked on or weathered for years, running up the picture: grain that bends around knots, gaps
+// between them, and with `joints` the ends where one board meets the next, held by nails.
+function paintReplayPlanks(c, size, { seed = 3, count = 6, base = [128, 88, 56], vary = 34, joints = false, worn = .1 } = {}) {
+  const random = garageRandom(seed), wide = size / count;
+  for (let i = 0; i < count; i++) {
+    const cut = joints ? random() * size : 0;
+    for (const part of joints ? [0, 1] : [0]) {
+      const from = joints && part ? cut : 0, to = joints && !part ? cut : size, tone = (random() - .5) * vary, x0 = i * wide;
+      c.save();
+      c.beginPath(); c.rect(x0, from, wide, to - from); c.clip();
+      c.fillStyle = `rgb(${base.map((v, k) => Math.round(v + tone * (1 - k * .15))).join()})`;
+      c.fillRect(x0, from, wide, to - from);
+      const knots = Array.from({ length: random() < .6 ? 1 : 2 }, () => [x0 + wide * (.2 + random() * .6), random() * size, 4 + random() * 7]);
+      for (let k = 0; k < 46; k++) {
+        const x = x0 + random() * wide;
+        c.strokeStyle = random() < .72 ? `rgba(48,26,12,${.06 + random() * .2})` : `rgba(240,206,160,${.04 + random() * .1})`;
+        c.lineWidth = .6 + random() * 2;
+        c.beginPath();
+        for (let y = 0; y <= size; y += size / 32) {
+          // A repeat has no seam where the grain comes back to where it began.
+          let at = x + Math.sin(y / size * 2 * Math.PI + k) * 3;
+          for (const [kx, ky, r] of knots) { const near = Math.exp(-(((y - ky) / (r * 4)) ** 2)); at += Math.sign(x - kx || 1) * near * r * Math.exp(-Math.abs(x - kx) / (r * 2.4)) * 1.5; }
+          c[y ? 'lineTo' : 'moveTo'](at, y);
+        }
+        c.stroke();
+      }
+      for (const [kx, ky, r] of knots) for (const [share, alpha] of [[1, .35], [.7, .45], [.4, .7]]) {
+        c.fillStyle = `rgba(44,22,10,${alpha})`;
+        c.beginPath(); c.ellipse(kx, ky, r * share * .72, r * share, 0, 0, 7); c.fill();
+      }
+      c.restore();
+      if (joints) {
+        c.fillStyle = 'rgba(14,8,4,.8)';
+        c.fillRect(x0, cut - 1.5, wide, 3);
+        for (const side of [-1, 1]) for (const across of [.2, .8]) {
+          c.fillStyle = 'rgba(20,16,14,.75)';
+          c.beginPath(); c.arc(x0 + wide * across, cut + side * size * .016, size * .0028, 0, 7); c.fill();
+        }
+      }
+    }
+    const x = i * wide;
+    c.fillStyle = 'rgba(12,7,4,.82)';
+    c.fillRect(x, 0, size * .004, size);
+    c.fillStyle = 'rgba(255,226,184,.16)';
+    c.fillRect(x + size * .004, 0, size * .002, size);
+  }
+  for (let i = 0; i < 26; i++) {
+    const x = random() * size, y = random() * size, r = size * (.05 + random() * .2);
+    wrapReplayPaint(size, (ox, oy) => glowGarage(c, x + ox, y + oy, r * .7, r, random() < .5 ? '30,18,10' : '226,204,172', worn));
+  }
+  speckleGarage(c, size, size, 14, seed + 1);
+}
+
+// The land outside in the last hour of sun: hazy hills, trees against the light, and a field that has caught it.
+// `sun` is where its glow stands, in shares of the picture.
+function paintReplayEvening(c, w, h, sun) {
+  const random = garageRandom(8), sky = c.createLinearGradient(0, 0, 0, h * .8);
+  for (const [at, color] of [[0, '#8fa3b8'], [.4, '#d9c3a2'], [.72, '#ffd28a'], [1, '#ffe2ac']]) sky.addColorStop(at, color);
+  c.fillStyle = sky;
+  c.fillRect(0, 0, w, h);
+  for (let i = 0; i < 26; i++) glowGarage(c, random() * w, h * (.08 + random() * .46), w * (.03 + random() * .1), h * (.006 + random() * .018), random() < .5 ? '255,214,160' : '196,150,140', .5);
+  glowGarage(c, w * sun[0], h * sun[1], w * .3, h * .8, '255,226,150', .9);
+  glowGarage(c, w * sun[0], h * sun[1], w * .05, h * .1, '255,252,232', 1);
+  for (const [level, tall, color] of [[.7, .1, '#c99a68'], [.76, .07, '#a87c4e'], [.82, .05, '#7f6238']]) {
+    const a = random() * 6, b = random() * 6;
+    c.fillStyle = color;
+    c.beginPath(); c.moveTo(0, h);
+    for (let x = 0; x <= w; x += 4) c.lineTo(x, h * (level - tall * (.5 + .3 * Math.sin(x / w * 11 + a) + .2 * Math.sin(x / w * 27 + b))));
+    c.lineTo(w, h); c.fill();
+  }
+  const field = c.createLinearGradient(0, h * .82, 0, h);
+  field.addColorStop(0, '#e0b25e');
+  field.addColorStop(1, '#a98445');
+  c.fillStyle = field;
+  c.fillRect(0, h * .84, w, h * .16);
+  // A hedge far off, then trees in loose groups: leaves by the hundred, dark in the heart and lit through at the edges.
+  const leaves = (x, y, wide, tall, count) => {
+    for (let k = 0; k < count; k++) {
+      const a = random() * 6.28, far = Math.sqrt(random()), out = far * (.5 - Math.cos(a - .9) * .5), warm = Math.round(out * 110);
+      c.fillStyle = `rgba(${74 + warm},${66 + Math.round(warm * .74)},${34 + Math.round(warm * .22)},.62)`;
+      c.beginPath(); c.arc(x + Math.cos(a) * far * wide, y + Math.sin(a) * far * tall * (1 - .3 * Math.sin(a)), 1 + random() * 2.4, 0, 7); c.fill();
+    }
+  };
+  for (let x = 0; x < w; x += 9) leaves(x, h * .845, 9, h * (.014 + random() * .014), 16);
+  for (let i = 0; i < 44; i++) {
+    const x = ((i * .618) % 1) * w, tall = h * (.07 + random() ** 1.6 * .24), y = h * .87;
+    c.fillStyle = '#4b3d28';
+    c.fillRect(x - tall * .025, y - tall * .5, Math.max(1, tall * .05), tall * .5);
+    for (let k = 0; k < 4; k++) leaves(x + (random() - .5) * tall * .4, y - tall * (.5 + random() * .34), tall * .24, tall * .2, 70);
+  }
+}
+
+// A flat-woven rug in madder, indigo and undyed wool: stepped diamonds between bands.
+function paintReplayKilim(c, w, h) {
+  const random = garageRandom(4), step = 10, colors = ['#5e2c24', '#2b323a', '#b3a386', '#7f5a38'];
+  for (let y = 0; y < h; y += step) for (let x = 0; x < w; x += step) {
+    const u = x / w * 6, side = Math.min(x, w - x), away = Math.abs(u % 1 - .5) * 2 + Math.abs(y / h - .5) * 2.6;
+    const color = side < 60 ? (Math.floor(y / 30) % 2 ? 1 : 2) : y < 40 || y > h - 50 ? 1 : away < .3 ? 2 : away < .55 ? 1 : away < .8 ? 3 : away < .95 ? 2 : 0;
+    c.fillStyle = colors[color];
+    c.fillRect(x, y, step, step);
+    c.fillStyle = `rgba(${random() < .5 ? '20,12,8' : '240,220,190'},${random() * .16})`;
+    c.fillRect(x, y, step, step);
+  }
+  for (let y = 0; y < h; y += 4) { c.fillStyle = 'rgba(16,10,8,.2)'; c.fillRect(0, y, w, 1.4); }
+}
+
+// Embers and flames behind the glass of a stove.
+function paintReplayFire(c, w, h) {
+  const random = garageRandom(6);
+  c.fillStyle = '#1a0703';
+  c.fillRect(0, 0, w, h);
+  glowGarage(c, w / 2, h * .85, w * .6, h * .8, '255,96,18', .9);
+  for (let i = 0; i < 34; i++) {
+    const x = w * (.14 + random() * .72), tall = h * (.25 + random() * .55) * (1 - Math.abs(x / w - .5)), wide = 10 + random() * 24, bend = (random() - .5) * 60;
+    const flame = c.createLinearGradient(0, h * .86, 0, h * .86 - tall);
+    for (const [at, color] of [[0, 'rgba(255,240,180,.5)'], [.4, 'rgba(255,170,50,.42)'], [1, 'rgba(255,70,10,0)']]) flame.addColorStop(at, color);
+    c.fillStyle = flame;
+    c.beginPath(); c.moveTo(x - wide, h * .86); c.quadraticCurveTo(x - wide, h * .86 - tall * .5, x + bend, h * .86 - tall); c.quadraticCurveTo(x + wide, h * .86 - tall * .4, x + wide, h * .86); c.fill();
+  }
+  for (const [x, y, long, lean] of [[.3, .88, .4, -.1], [.68, .9, .42, .12], [.5, .78, .44, .04]]) {
+    c.save(); c.translate(w * x, h * y); c.rotate(lean);
+    c.fillStyle = '#2a0f06'; c.fillRect(-w * long / 2, -15, w * long, 30);
+    for (let i = 0; i < 26; i++) { c.fillStyle = `rgba(255,${90 + Math.round(random() * 90)},20,${random() * .7})`; c.fillRect((random() - .5) * w * long, -14 + random() * 26, 6 + random() * 18, 2 + random() * 4); }
+    c.restore();
+  }
+}
+
+// The end of a sawn log: rings around its heart, cracks that run in from the bark.
+function paintReplayRings(c, w, h) {
+  const random = garageRandom(14);
+  c.fillStyle = '#4a3322';
+  c.fillRect(0, 0, w, h);
+  for (let r = w * .47, i = 0; r > 2; r -= 2.6 + random() * 4, i++) {
+    c.fillStyle = i % 2 ? '#c99d66' : `rgb(${168 + Math.round(random() * 24)},${122 + Math.round(random() * 14)},74)`;
+    c.beginPath(); c.ellipse(w * .5 - (w * .47 - r) * .06, h * .5, r, r * .97, .3, 0, 7); c.fill();
+  }
+  for (let i = 0; i < 7; i++) {
+    const a = random() * 6.28, from = .08 + random() * .16;
+    c.strokeStyle = 'rgba(58,32,14,.7)';
+    c.lineWidth = 1.2 + random() * 1.6;
+    c.beginPath(); c.moveTo(w * (.5 + Math.cos(a) * from), h * (.5 + Math.sin(a) * from)); c.lineTo(w * (.5 + Math.cos(a + .06) * .45), h * (.5 + Math.sin(a + .06) * .45)); c.stroke();
+  }
+}
