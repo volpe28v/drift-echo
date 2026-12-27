@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { runInNewContext } from 'node:vm';
 import { readPageScripts } from '../test-support/page-scripts.mjs';
 
-const { createReplayRoomLight, replayRoomBlocked, packReplayRoomLight, carveReplayToy, smoothReplayBody, replayCarTypes, liveryReach, replayWorkshopOpenings } = runInNewContext(
-  readPageScripts('replay-car-model.js', 'replay-car-types.js', 'replay-livery.js', 'replay-car-finish.js', 'replay-room-light.js', 'replay-room-cars.js', 'replay-room-workshop.js') +
-  '\n({ createReplayRoomLight, replayRoomBlocked, packReplayRoomLight, carveReplayToy, smoothReplayBody, replayCarTypes, liveryReach, replayWorkshopOpenings })', { atob });
+const { createReplayRoomLight, replayRoomBlocked, packReplayRoomLight, carveReplayToy, smoothReplayBody, replayCarTypes, liveryReach, replayWorkshopOpenings, replaySofaPlace } = runInNewContext(
+  readPageScripts('replay-car-model.js', 'replay-car-types.js', 'replay-livery.js', 'replay-car-finish.js', 'replay-room-light.js', 'replay-room-cars.js', 'replay-room-workshop.js', 'replay-garage.js') +
+  '\n({ createReplayRoomLight, replayRoomBlocked, packReplayRoomLight, carveReplayToy, smoothReplayBody, replayCarTypes, liveryReach, replayWorkshopOpenings, replaySofaPlace })', { atob });
 
 const dark = [0, 0, 0], up = [0, 1, 0];
 const lamp = { at: [0, 10, 0], aim: [0, -1, 0], power: 100, cone: -1, color: [1, .5, .25], size: .2 };
@@ -71,4 +71,20 @@ test('the door and the windows of the workshop fit in its wall without touching,
     gates.slice(1).forEach((gate, i) => assert.ok(gate[0] - gates[i][2] > .8, `${long} ${i}`));
     for (const [from, low, to, high] of gates) assert.ok(low >= 0 && high < 10 && from < to && low < high);
   }
+});
+
+test('the sofa stands clear of the car, and what is beside it fits between it and the far corner', () => {
+  for (const side of [{ wide: 5, off: 3.2, more: 0 }, { wide: 7.15, off: .05, more: 2.98 }]) for (let long = 24; long <= 50; long += .5) {
+    const car = 9.5 - long / 2, place = replaySofaPlace(long, car, side, side.more), name = `${side.wide} at ${long}`;
+    assert.ok(place.x - 5 >= car + .5 - 1e-9 && place.x + 5 < long / 2, name);
+    let taken = place.x + 5 + (place.table ? 2.36 : 0);
+    if (place.beside) {
+      const half = (side.wide + (place.whole ? side.more : 0)) / 2;
+      assert.ok(place.middle - half >= taken - 1e-9 && place.middle + half <= long / 2, name);
+    } else assert.ok(taken <= long / 2, name);
+  }
+  // A course of the usual size has room for all of it, with the sofa a meter nearer the middle than a sixth of the wall.
+  const usual = replaySofaPlace(34, -7.5, { wide: 7.15, off: .05 }, 2.98);
+  assert.deepEqual([usual.beside, usual.whole, usual.table], [true, true, true]);
+  assert.ok(Math.abs(usual.x - (4.4 - 34 * .16)) < 1e-9);
 });

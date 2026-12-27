@@ -176,7 +176,7 @@ function furnishReplayWorkshopCar(kit) {
 }
 
 // The place to sit: an old club sofa with rolled arms and a buttoned back, on the same ground as the other room's.
-function furnishReplayWorkshopSofa(kit, x) {
+function furnishReplayWorkshopSofa(kit, x, table) {
   const { box, soft, tube, solid, shadow, halo, art, tri, style } = kit, hide = { gloss: .6, n: 4, group: 'leather' }, roll = { gloss: .6, group: 'leather', seg: 14, cap: false };
   solid(x, 1.4, 2.5, 8.8, 1.7, 3.8);
   solid(x, 2.4, .95, 8.8, 2.6, 1);
@@ -197,18 +197,20 @@ function furnishReplayWorkshopSofa(kit, x) {
   for (let row = 0; row < 3; row++) for (let i = 0; i < 9 - row % 2; i++) tube([x - 3.6 + (i + row % 2 * .5) * .9, 2.62 + row * .42, 1.33], [x - 3.6 + (i + row % 2 * .5) * .9, 2.62 + row * .42, 1.39], .075, '#23120a', { gloss: .5, seg: 6 });
   soft(x - 3.1, 2.95, 2.1, 1.7, 1.5, .55, .25, '#5c2f26', { n: 4 });
   // A length of trunk serves as a table, its bark still on.
-  const t = x + 6.6, up = 2.05, [u0, v0, u1, v1] = art.rings;
-  solid(t, up / 2, 2.4, 1.6, up, 1.6);
-  shadow(t, 2.4, 2.6, 2.6, .9);
-  tube([t, 0, 2.4], [t, up, 2.4], 1.02, '#a39a8c', { group: 'oak', r1: .94, seg: 18, cap: false });
-  const rim = i => [Math.cos(i / 9 * Math.PI) * .95, Math.sin(i / 9 * Math.PI) * .95];
-  for (let i = 0; i < 18; i++) {
-    const ends = [[0, 0], rim(i), rim(i + 1)];
-    tri('art', ends.map(([a, b]) => [t + a, up, 2.4 + b]), [[0, 1, 0]], ends.map(([a, b]) => [(u0 + u1) / 2 + a * (u1 - u0) / 1.95, (v0 + v1) / 2 + b * (v1 - v0) / 1.95]), [1, 1, 1], .2);
+  if (table) {
+    const t = x + 6.3, up = 2.05, [u0, v0, u1, v1] = art.rings;
+    solid(t, up / 2, 2.4, 1.6, up, 1.6);
+    shadow(t, 2.4, 2.6, 2.6, .9);
+    tube([t, 0, 2.4], [t, up, 2.4], 1.02, '#a39a8c', { group: 'oak', r1: .94, seg: 18, cap: false });
+    const rim = i => [Math.cos(i / 9 * Math.PI) * .95, Math.sin(i / 9 * Math.PI) * .95];
+    for (let i = 0; i < 18; i++) {
+      const ends = [[0, 0], rim(i), rim(i + 1)];
+      tri('art', ends.map(([a, b]) => [t + a, up, 2.4 + b]), [[0, 1, 0]], ends.map(([a, b]) => [(u0 + u1) / 2 + a * (u1 - u0) / 1.95, (v0 + v1) / 2 + b * (v1 - v0) / 1.95]), [1, 1, 1], .2);
+    }
+    box(t - .25, up + .07, 2.2, .85, .13, 1.1, '#3a4a3c');
+    box(t - .22, up + .19, 2.24, .75, .11, 1, '#a8895a');
+    tube([t + .45, up, 2.8], [t + .45, up + .34, 2.8], .17, '#b5691f', { gloss: .9, seg: 10 });
   }
-  box(t - .25, up + .07, 2.2, .85, .13, 1.1, '#3a4a3c');
-  box(t - .22, up + .19, 2.24, .75, .11, 1, '#a8895a');
-  tube([t + .45, up, 2.8], [t + .45, up + .34, 2.8], .17, '#b5691f', { gloss: .9, seg: 10 });
   // A lamp on three legs of turned wood.
   const l = x - 6.6;
   for (let i = 0; i < 3; i++) tube([l + Math.sin(i * 2.094) * .95, 0, 1.4 + Math.cos(i * 2.094) * .95], [l, 5.3, 1.4], .085, '#8a5a30', { gloss: .4, seg: 6 });
@@ -218,8 +220,10 @@ function furnishReplayWorkshopSofa(kit, x) {
 }
 
 // An iron stove on a hearth of stone, with its wood stacked beside it and a guitar near enough to stay warm.
-function furnishReplayWorkshopStove(kit, s, L, x) {
+function furnishReplayWorkshopStove(kit, s, L, x, stand) {
   const { box, tube, torus, tri, solid, shadow, decal, art, hex, h, r, lampAt, wallBeams } = kit, iron = { gloss: .35 }, z = 2.1;
+  wallBeams(L, [-L / 2 + .3, L / 2 - .3]);
+  if (!stand.beside) return;
   box(s, .11, z, 5, .22, 3.8, '#77736b', { split: 1.2 });
   solid(s, .11, z, 5, .22, 3.8);
   // A sheet of dark stone keeps the heat off the timber.
@@ -262,8 +266,8 @@ function furnishReplayWorkshopStove(kit, s, L, x) {
     }
   }
   // The guitar leans on the wall between the table and the hearth.
-  const g = Math.min(x + 9.2, s - 3.4);
-  if (g > x + 8.4) kit.leaning({ angle: -.16, y: 0, z: 1 }, () => {
+  const near = x + (stand.table ? 7.4 : 5.1), g = (near + s - 2.5) / 2, fits = s - 2.5 - near > 1.8;
+  if (fits) kit.leaning({ angle: -.16, y: 0, z: 1 }, () => {
     const half = [[0, .02], [.5, .06], [.8, .35], [.84, .75], [.64, 1.15], [.52, 1.42], [.6, 1.75], [.58, 2.02], [.36, 2.2], [0, 2.24]], corners = [...half, ...half.slice(1, -1).reverse().map(([a, b]) => [-a, b])], z0 = 1, deep = .44;
     // Its corners are cut off once, which rounds it.
     const outline = corners.flatMap((p, i) => { const q = corners[(i + 1) % corners.length]; return [.25, .75].map(share => p.map((v, k) => v + (q[k] - v) * share)); });
@@ -281,6 +285,5 @@ function furnishReplayWorkshopStove(kit, s, L, x) {
     for (const a of [-1, 1]) for (let i = 0; i < 3; i++) tube([g + a * .16, 4.3 + i * .2, z0], [g + a * .3, 4.3 + i * .2, z0], .035, '#d9d4c4', { group: 'steel', gloss: .8, seg: 5 });
     for (let i = 0; i < 6; i++) box(g - .075 + i * .03, 2.5, z0 + .09, .008, 3.6, .008, '#d8c9a0', { group: 'steel', gloss: .8, back: false });
   });
-  if (g > x + 8.4) { solid(g, 1.1, .7, 1.4, 2.2, .4); shadow(g, .8, 1.6, .9, .8); }
-  wallBeams(L, [-L / 2 + .3, L / 2 - .3]);
+  if (fits) { solid(g, 1.1, .7, 1.4, 2.2, .4); shadow(g, .8, 1.6, .9, .8); }
 }

@@ -120,6 +120,16 @@ function replayPitDepth(covered, samplesAt, nearest = 6.2, farthest = 5.1, step 
   return farthest;
 }
 
+// Where along its wall the sofa stands, from the middle of the wall, and what still has room beside it. The owner's car
+// reaches along the same wall from the low end to `car`, and the sofa stands clear of it. `side` is how wide the large
+// piece beside the sofa is and how far it keeps from the far corner, and `more` what is put to it where there is room.
+function replaySofaPlace(long, car, side, more = 0) {
+  const half = 5, table = 2.36, x = Math.max(4.4 - long * .16, car + .5 + half), room = long / 2 - x - half;
+  const wide = side.wide + more, whole = more && room >= wide + side.off + table;
+  const taken = whole ? wide : side.wide, beside = room >= taken + side.off;
+  return { x, beside, whole: Boolean(whole), table: room - (beside ? taken + side.off : 0) >= table, middle: long / 2 - side.off - taken / 2 };
+}
+
 // The pit mat a car is set up on: a dark work mat with a bay for the car, ruled edges and hazard ends.
 // It is drawn the same on the garage's floor and under the car in the pit.
 function paintReplayPitMat(c, w, h) {
@@ -847,6 +857,8 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
   // The owner's car along one wall, nose toward the door.
   let L = face('car');
   const long = Math.min(4.35 * M, L * .72);
+  // The side of its body toward the room.
+  const flank = 5.9 + long * .19;
   addCar(style.car[0], 0, 0, 5.9, long, style.car[1], Math.PI);
   // Its body and its cabin stand in the light. Under it the floor is dark.
   solid(0, long * .115, 5.9, long * .94, long * .12, long * .38);
@@ -867,14 +879,16 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
   }
 
   // Sofa corner: where the driver sits.
-  let seat, places, droneRange, photoWall;
+  let seat, places, droneRange, photoWall, sofaX;
   L = face('sofa');
   {
-    const x = -L * .16,
+    const stand = replaySofaPlace(L, flank - L / 2, style.sun ? { wide: 5, off: 3.2 } : { wide: 7.15, off: .05 }, style.sun ? 0 : 2.98),
+      x = stand.x,
       leather = style.leather,
       deep = style.deep;
+    sofaX = x;
     spread('rug', x - 6.5, x + 6.5, .02, 1.2, 5.2, 8);
-    if (style.sun) furnishReplayWorkshopSofa(kit, x);
+    if (style.sun) furnishReplayWorkshopSofa(kit, x, stand.table);
     else {
       solid(x, 1.6, 2.5, 8.8, 1.1, 3.8);
       solid(x, 2.4, .95, 8.8, 2.4, 1);
@@ -901,16 +915,18 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
     torus([x + .72, 2.7, 3.4], .24, .07, '#202325', { gloss: .3, axis: 0 });
     tube([x + .1, 2.65, 3.4], [x - .5, 3.3, 3.2], .02, '#b9b9b4', { group: 'steel', gloss: .8 });
     if (!style.sun) {
-      // A small stone table with a glass and a book, and a lamp with a linen shade.
-      const t = x + 6.6;
-      solid(t, 2.05, 2.4, 1.7, .1, 1.7);
-      shadow(t, 2.4, 1.6, 1.6, .9);
-      tube([t, 0, 2.4], [t, .09, 2.4], .7, '#17181a', { gloss: .4, seg: 18 });
-      tube([t, .05, 2.4], [t, 2.05, 2.4], .07, '#17181a', { gloss: .4, seg: 6 });
-      tube([t, 2.03, 2.4], [t, 2.15, 2.4], 1.05, '#c9c4ba', { gloss: .5, seg: 22 });
-      box(t - .3, 2.2, 2.3, .8, .1, 1.05, '#22303a');
-      box(t - .28, 2.3, 2.32, .72, .09, .95, '#b9ae9b');
-      tube([t + .45, 2.15, 2.7], [t + .45, 2.5, 2.7], .17, '#9a5a22', { gloss: .9, seg: 10 });
+      if (stand.table) {
+        // A small stone table with a glass and a book, and a lamp with a linen shade.
+        const t = x + 6.3;
+        solid(t, 2.05, 2.4, 1.7, .1, 1.7);
+        shadow(t, 2.4, 1.6, 1.6, .9);
+        tube([t, 0, 2.4], [t, .09, 2.4], .7, '#17181a', { gloss: .4, seg: 18 });
+        tube([t, .05, 2.4], [t, 2.05, 2.4], .07, '#17181a', { gloss: .4, seg: 6 });
+        tube([t, 2.03, 2.4], [t, 2.15, 2.4], 1.05, '#c9c4ba', { gloss: .5, seg: 22 });
+        box(t - .3, 2.2, 2.3, .8, .1, 1.05, '#22303a');
+        box(t - .28, 2.3, 2.32, .72, .09, .95, '#b9ae9b');
+        tube([t + .45, 2.15, 2.7], [t + .45, 2.5, 2.7], .17, '#9a5a22', { gloss: .9, seg: 10 });
+      }
       const l = x - 6.6;
       tube([l, 0, 1.2], [l, .1, 1.2], .75, '#17181a', { gloss: .4, seg: 20 });
       tube([l, .1, 1.2], [l, 6.3, 1.2], .05, '#17181a', { gloss: .5 });
@@ -1037,9 +1053,9 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
       places.photos = photoWall;
       place = sofa;
     }
-    const s = L * .32;
-    if (style.sun) furnishReplayWorkshopStove(kit, s, L, x);
-    else {
+    const s = stand.middle;
+    if (style.sun) furnishReplayWorkshopStove(kit, s, L, x, stand);
+    else if (stand.beside) {
       // A cabinet of thin black steel and walnut: the small cars on show below, music and books above.
       const level = i => .5 + i * 1.95, top = i => level(i) + .05;
       for (let i = 0; i < 5; i++) {
@@ -1065,7 +1081,7 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
       for (const [k, w] of [[0, 1.5], [1, 1.35], [2, 1.2]]) box(s + 1.9, top(3) + .1 + k * .19, 1, w, .17, 1.05, cloths[k * 2]);
       tube([s + .4, top(3), 1], [s + .4, top(3) + .75, 1], .24, '#c9c1b2', { r1: .1, gloss: .3, seg: 14 });
       // Tall speakers to either side.
-      for (const k of [-4.55, 4.55]) {
+      if (stand.whole) for (const k of [-4.48, 4.48]) {
         solid(s + k, 2.2, 1, 1.1, 4.2, 1.3);
         box(s + k, 2.25, 1, 1.15, 4.3, 1.35, '#ffffff', { ...dark, split: 2.2 });
         box(s + k, 2.25, 1.69, 1.05, 4.2, .04, '#141517', { split: 2.1, back: false });
@@ -1153,7 +1169,6 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
       for (const corner of wheel) if (corner[6] === 7) vertex('steel', [X + corner[0] * size, 5.9 + corner[1] * size, .75 + corner[2] * size * .5], corner.slice(3, 6), [corner[0] * 4, corner[1] * 4], hex('#8d6b43'), .9);
       tube([X, 5.9, .1], [X, 5.9, .8], 1.5, '#7a5c3a', { group: 'steel', gloss: .8, seg: 28, cap: false });
       torus([X, 5.9, .8], 1.5, .06, '#a88455', { group: 'steel', gloss: .9, seg: 28 });
-      plant(1.5 - L / 2, 1.5, 7.4);
     }
   }
 
@@ -1219,6 +1234,8 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
     solid(inkX, inkH / 2 + .15, .6, inkW, inkH, .3);
     shadow(inkX, .95, inkW + .6, .8, .8);
     cruiser(x + 7.9);
+    // The corner behind the nose of the car is free.
+    if (L / 2 > x + 11) plant(L / 2 - 1.5, 1.5, 7.4);
     // A lounge chair with its stool in the corner away from the car, turned a little to the room: hide in shells of bent walnut.
     // A short wall has no room for it.
     const chairX = x - 12.2;
@@ -1324,7 +1341,7 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
 
   {
     const L = face('sofa');
-    lamp('sofa', -.16 - 6.6 / L, 6.1, 1.3, [0, -1, 0], style.lines ? 26 : 17, -1, [1.25, .82, .46], 1);
+    lamp('sofa', (sofaX - 6.6) / L, 6.1, 1.3, [0, -1, 0], style.lines ? 26 : 17, -1, [1.25, .82, .46], 1);
   }
   if (style.lines) {
     lamp(null, 0, h - 1, 0, [0, -1, 0], 34, .62);
