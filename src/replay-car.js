@@ -452,7 +452,7 @@ function createReplayCar(model, antialias = true) {
   const lamps = replayLamps(decode(model.body.vertices), model.positionScale);
   const smokeVertices = gl.createBuffer();
   const livery = gl.createTexture();
-  let filmed = null, liveried = false;
+  let filmed = null, liveried = false, cabin;
   const liverySplit = [liveryTop.height, liveryTop.height + liverySide.height];
   const details = gl.createTexture(), drawing = paintReplayCarDetails(model);
   if (drawing) {
@@ -648,6 +648,7 @@ function createReplayCar(model, antialias = true) {
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, details);
       gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, livery);
       gl.uniform3fv(car.at('headlamp'), lamps.head);
       gl.uniform3fv(car.at('taillamp'), lamps.tail);
       gl.uniform2f(car.at('turn'), cos, sin);
@@ -665,6 +666,21 @@ function createReplayCar(model, antialias = true) {
       }
       if (lit) drawHalos(carPoint, size, eye, projection);
       drawSmoke(smoke, projection, light, tail);
+      ctx.drawImage(canvas, 0, 0);
+      return true;
+    },
+    // The inside of the car around a camera in it, laid over what is seen through its windows. `carPoint` takes places
+    // in the body as it leans. It is made when it is first looked at.
+    paintCabin(ctx, carPoint, { focal, scale, turn, hands, dial, paint, light, air = replayOpenAir, place, heading, sun }) {
+      if (gl.isContextLost()) return false;
+      if (cabin === undefined) cabin = createReplayCabin(gl);
+      if (!cabin) return false;
+      const { width, height } = ctx.canvas;
+      startPicture(ctx.canvas, false);
+      const { origin, axes } = measure(carPoint);
+      const eye = axes.map(axis => -axis.reduce((sum, value, i) => sum + value * origin[i], 0) / axis.reduce((sum, value) => sum + value * value, 0));
+      cabin.draw({ projection: lens({ focal, near: .012 * scale, reach: scale }, width, height), origin, axes, eye, turn, hands, dial,
+        paint: replayPaintColor(paint), light, air, place, heading, sun });
       ctx.drawImage(canvas, 0, 0);
       return true;
     },

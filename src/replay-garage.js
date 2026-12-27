@@ -1783,6 +1783,8 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
     room: { left: X0, right: X1, far: Z0, close: Z1, seat, ...places },
     // The car and its smoke take on the color of the lamps but stay brighter than the dark mat.
     lightAt: (x, z) => floorLightAt(x, z).map(level => .55 + .45 * level),
+    // The way to the sun and what of it shines into a car at a place. Null in a room without it.
+    sunAt: (x, z) => sun && { way: sun.way, color: style.sun.color.map(value => value * .6 * sun.through([x, .3, z]) * sun.clear([x, .3, z])) },
     // Indoors a car mirrors the lamps under the ceiling and little else.
     air: { sky: [.05, .05, .055], horizon: [.20, .19, .18], ground: [.05, .045, .04], lamps: [1.5, 1.42, 1.28], every: 2.8, high: 2.6, sun: .35, ...style.air, ...replayCarFinish },
     // Paint the bare floor first. The filmed course goes on top of it before paintRoom adds the light and furniture.
