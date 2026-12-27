@@ -4,10 +4,10 @@ import vm from 'node:vm';
 import { readPageScripts } from '../test-support/page-scripts.mjs';
 
 const { planReplayHands, replayWheelAt, buildReplayCabin, buildReplayCabinWheel, buildReplayCabinHand, buildReplayCabinArms, buildReplayCabinGlass, replayCabinLamps,
-  replayDriverAt, replayCabinHandPart, replayCabinWrist, replayCabinArm, replayCabinLevers, replayCabinBrakePart, replayCabinMoved, buildReplayCabinBrake, replayCabinNeedles } =
+  replayDriverAt, replayCabinHandPart, replayCabinWrist, replayCabinArm, replayCabinLevers, replayCabinBrakePart, replayCabinMoved, buildReplayCabinBrake, buildReplayCabinShift, replayCabinShiftPart, buildReplayCabinHead, replayCabinHeadPart, replayCabinNeedles } =
   vm.runInNewContext(`${readPageScripts('replay-cabin.js')}
     ({ planReplayHands, replayWheelAt, buildReplayCabin, buildReplayCabinWheel, buildReplayCabinHand, buildReplayCabinArms, buildReplayCabinGlass, replayCabinLamps,
-      replayDriverAt, replayCabinHandPart, replayCabinWrist, replayCabinArm, replayCabinLevers, replayCabinBrakePart, replayCabinMoved, buildReplayCabinBrake, replayCabinNeedles })`);
+      replayDriverAt, replayCabinHandPart, replayCabinWrist, replayCabinArm, replayCabinLevers, replayCabinBrakePart, replayCabinMoved, buildReplayCabinBrake, buildReplayCabinShift, replayCabinShiftPart, buildReplayCabinHead, replayCabinHeadPart, replayCabinNeedles })`);
 const degrees = Math.PI / 180;
 
 // Everything a drive has the hands do, a thirtieth of a second apart.
@@ -63,7 +63,7 @@ test('the wheel turns eight times as far as the front wheels and never jumps', (
 
 test('the cabin is light enough for a phone and every corner of it can be drawn', () => {
   const hand = buildReplayCabinHand(), wrists = [[-1, [.02, .2, .02], [0, -1, 0]], [1, [.02, .2, .15], [0, -1, 0]]];
-  const parts = [buildReplayCabin(), buildReplayCabinWheel(), hand, hand, buildReplayCabinArms(wrists), buildReplayCabinGlass(), buildReplayCabinBrake()];
+  const parts = [buildReplayCabin(), buildReplayCabinWheel(), hand, hand, buildReplayCabinArms(wrists), buildReplayCabinGlass(), buildReplayCabinBrake(), buildReplayCabinShift(), buildReplayCabinHead()];
   const triangles = parts.reduce((sum, { order }) => sum + order.length / 3, 0);
   assert.ok(triangles < 10000, `${triangles} triangles`);
   for (const { values, order, stride } of parts) {
@@ -107,11 +107,11 @@ test('the dial in the cabin never takes the place of the pictures on the car', (
   let unit = 'TEXTURE0', made = 0;
   const gl = new Proxy({ createTexture: () => `picture ${made++}`, activeTexture(name) { unit = name; }, bindTexture(_, picture) { bound[unit] = picture; },
     getUniformLocation: (_, name) => name }, { get: (own, name) => own[name] ?? (/^[A-Z0-9_]+$/.test(name) ? name : () => 1) });
-  const pen = new Proxy({}, { get: (own, name) => own[name] ?? (() => {}), set: () => true });
+  const pen = new Proxy({ createLinearGradient: () => ({ addColorStop() {} }), measureText: () => ({ width: 1 }) }, { get: (own, name) => own[name] ?? (() => {}), set: () => true });
   const { createReplayCabin, driver, air } = vm.runInNewContext(`${readPageScripts('replay-cabin.js')}
     const createReplayCarProgram = () => ({ program: 1, at: name => name, attributeAt: () => 1 }), replaySun = [.4, .8, .4];
     ({ createReplayCabin, driver: replayDriverAt(planReplayHands(() => 0, 0, 1), 0), air: { sky: [0, 0, 0], horizon: [0, 0, 0], ground: [0, 0, 0], lamps: [1, 1, 1], every: 3, high: 2, sun: 0 } })`,
-  { document: { createElement: () => ({ getContext: () => pen }) } });
+  { Path2D: class {}, document: { createElement: () => ({ getContext: () => pen }) } });
   const cabin = createReplayCabin(gl);
   bound.TEXTURE0 = 'livery';
   bound.TEXTURE1 = 'details';
@@ -217,7 +217,7 @@ test('the mirrors on both doors are in the picture and face the eye, in a wide m
 test('the cabin has the measures of a real car: it fits under the roof of every kind, and the wheel is one that hands can hold', () => {
   const { replayCarTypes, replayMounts, replayCabinWheel, replayCabinStuff, build } = vm.runInNewContext(
     `${readPageScripts('replay-car-model.js', 'replay-car-types.js', 'perspective.js', 'replay-course.js', 'replay-view.js', 'replay-cabin.js')}
-    ({ replayCarTypes, replayMounts, replayCabinWheel, replayCabinStuff, build: buildReplayCabin })`);
+    ({ replayCarTypes, replayMounts, replayCabinWheel, replayCabinStuff, build: () => { const cabin = buildReplayCabin(); return { stride: cabin.stride, values: [...cabin.values, ...buildReplayCabinHead().values] }; } })`);
   const { values, stride } = build();
   let top = 0, crown = 0;
   for (let i = 0; i < values.length; i += stride) {
@@ -250,4 +250,153 @@ test('the driver sits close to the wheel: both elbows are bent wherever the hand
     const { shoulder } = replayCabinArm(side, at), far = Math.hypot(at[0] - shoulder[0], at[1] - shoulder[1], at[2] + side * radius - shoulder[2]) * 4.3;
     assert.ok(far > .35 && far < .52, `${far} m from the shoulder to the wheel`);
   }
+});
+
+test('the upper edge of the doors comes down to the bonnets in one smooth line, and a sheet leads over to them', () => {
+  const { replayCarTypes, replayCabinBelt, replayCabinStuff, build } = vm.runInNewContext(
+    `${readPageScripts('replay-car-model.js', 'replay-car-types.js', 'perspective.js', 'replay-course.js', 'replay-view.js', 'replay-cabin.js')}
+    ({ replayCarTypes, replayCabinBelt, replayCabinStuff, build: buildReplayCabin })`);
+  for (let x = -.36; x < .3; x += .01) assert.ok(replayCabinBelt(x) - replayCabinBelt(x + .01) < .003, `a step at ${x}`);
+  for (const [name, { body, positionScale }] of Object.entries(replayCarTypes)) {
+    const bytes = Buffer.from(body.vertices, 'base64');
+    let bonnet = 0;
+    for (let at = 0; at < bytes.length; at += 10) {
+      const [x, y, z] = [0, 2, 4].map(k => bytes.readInt16LE(at + k) / positionScale);
+      if (Math.abs(x - .3) < .025 && Math.abs(z) > .13) bonnet = Math.max(bonnet, y);
+    }
+    assert.ok(Math.abs(replayCabinBelt(.24) - bonnet) < .03, `${name}: ${replayCabinBelt(.24)} and ${bonnet}`);
+  }
+  // The sheet goes from side to side, from under the windscreen to where every bonnet has begun.
+  const { values, stride } = build(), sheet = [];
+  for (let i = 0; i < values.length; i += stride) if (values[i + 8] === replayCabinStuff.shell && values[i] > .3) sheet.push(values.slice(i, i + 3));
+  assert.ok(Math.max(...sheet.map(([, , z]) => z)) > .2 && Math.min(...sheet.map(([, , z]) => z)) < -.2);
+});
+
+test('the logos on the driver lie inside their picture and clear of each other', () => {
+  const { wide, tall, ...places } = vm.runInNewContext(`${readPageScripts('replay-cabin.js')}({ ...replayCabinLogos })`), all = Object.values(places);
+  // The card makes smaller copies of a picture only where both sides are powers of two.
+  for (const side of [wide, tall]) assert.equal(Math.log2(side) % 1, 0);
+  for (const [i, [x, y, width, height]] of all.entries()) {
+    assert.ok(x >= 0 && y >= 0 && x + width <= wide && y + height <= tall);
+    for (const [a, b, c, d] of all.slice(i + 1)) assert.ok(x + width + 8 <= a || a + c + 8 <= x || y + height + 8 <= b || b + d + 8 <= y);
+  }
+});
+
+test('the driver changes up as the car gathers speed and down where it is slow, but never in a deep slide or across a pull', () => {
+  const { replayGearShifts, replayBrakePulls, replayCourseDriverAt } = vm.runInNewContext(`${readPageScripts('replay-course.js')}${readPageScripts('replay-cabin.js')}
+    ({ replayGearShifts, replayBrakePulls, replayCourseDriverAt })`, { document: {} });
+  const smooth = share => { const t = Math.min(1, Math.max(0, share)); return t * t * (3 - 2 * t); };
+  // A drive told by its speed and its slide at each moment.
+  const drive = (speedAt, slipAt = () => 0, seconds = 8) => {
+    let x = 0;
+    return { carScale: 1, points: Array.from({ length: seconds * 40 + 1 }, (_, i) => ({ t: i / 40, x: x += speedAt(i / 40) / 40, z: 0, heading: slipAt(i / 40) * degrees, travel: 0, distance: x, roll: 0, pitch: 0, stopped: false })) };
+  };
+  const gears = (course, pulls = replayBrakePulls(course)) => Array.from(replayGearShifts(course, pulls), ({ gear }) => gear);
+  const lap = time => 2 + 3 * smooth((time - 1) / 1.5) - 3 * smooth((time - 4) / 1.5);
+  assert.deepEqual(gears(drive(lap)), [3, 2]);
+  assert.deepEqual(gears(drive(() => 2)), []);
+  assert.deepEqual(gears(drive(() => 5)), []);
+  assert.deepEqual(gears(drive(lap, () => 60)), []);
+  // A pull of the handbrake is never cut into, and the hand has the time to get there.
+  const pulls = [{ from: 1.9, to: 2.4 }];
+  for (const { from, to } of replayGearShifts(drive(lap), pulls)) assert.ok(to <= 1.9 - .2 || from >= 2.4 + .4, `${from} to ${to}`);
+
+  // The hand is on the knob whenever the lever moves, and moves without a jump, also from one lever straight to the other.
+  const course = drive(lap, time => 50 * smooth((time - 2.55) / .6)), found = replayGearShifts(course, replayBrakePulls(course));
+  assert.ok(found.length > 0 && replayBrakePulls(course).length > 0);
+  let before = null;
+  for (let time = 0; time < 8; time += 1 / 60) {
+    const { left } = replayCourseDriverAt(course, time).hands, part = replayCabinHandPart(-1, left), place = Array.from(part).slice(12, 15);
+    if (before) {
+      const moved = Math.hypot(...place.map((value, k) => value - before.place[k])) * 4.3 * 60;
+      assert.ok(moved < 4, `${moved} m/s at ${time}`);
+      if (Math.abs(left.gear - before.gear) > .01) {
+        assert.ok(left.lever > .97 && left.shift > .97, `the lever moves by itself at ${time}`);
+        const knob = replayCabinMoved(replayCabinShiftPart(left.gear), replayCabinLevers.shift[1]);
+        assert.ok(Math.hypot(...knob.map((value, k) => value - place[k])) < .008);
+      }
+    }
+    before = { place, gear: left.gear };
+  }
+});
+
+test('the hands sit at a quarter to three, stay on the rim for a little steering, and one of them stays low in a big turn', () => {
+  for (const { hands: { left, right } } of handsOf(() => 0, 2)) assert.ok(Math.abs(left.angle + 94 * degrees) < .01 && Math.abs(right.angle - 94 * degrees) < .01);
+  for (const { time, hands: { left, right } } of handsOf(time => .05 * Math.sin(time * 3))) assert.ok(left.off < .01 && right.off < .01, `a hand lets go at ${time}`);
+  const turned = handsOf(time => Math.min(.6, Math.max(0, time - 1) * .6)).filter(({ time }) => time > 1.1 && time < 2);
+  for (const { time, hands: { right } } of turned) assert.ok(right.angle > 90 * degrees && right.angle < 137 * degrees, `${right.angle / degrees} at ${time}`);
+
+  // Beside the wheel the wrist is below the hand, and over the top it is on the driver's side of it. It is never above.
+  for (const which of [-1, 1]) for (let angle = -45; angle <= 135; angle += 15) {
+    const part = replayCabinHandPart(which, { angle: which * angle * degrees, off: 0 }), [, wrist] = replayCabinWrist(which, part);
+    assert.ok(wrist[1] < part[13] + .012, `the wrist is above the hand at ${angle}`);
+    if (angle > 60 && angle < 120) assert.ok(wrist[1] < part[13] - .005, `the wrist is not below the hand at ${angle}`);
+  }
+});
+
+test('the right forearm lies nearly level as its hand goes across, the left one comes from below, and no wrist is folded', () => {
+  for (const which of [-1, 1]) {
+    const armAt = angle => {
+      const [side, wrist, way] = replayCabinWrist(which, replayCabinHandPart(which, { angle: which * angle * degrees, off: 0 })), { elbow } = replayCabinArm(side, wrist);
+      const arm = wrist.map((value, k) => value - elbow[k]), size = Math.hypot(...arm) * Math.hypot(...way);
+      return { elbow, wrist, slope: Math.asin(arm[1] / Math.hypot(...arm)) / degrees, bent: Math.acos(arm.reduce((sum, value, k) => sum + value * way[k], 0) / size) / degrees };
+    };
+    const { slope } = armAt(-38);
+    assert.ok(which > 0 ? Math.abs(slope) < 25 : slope > 30 && slope < 65, `the forearm slopes by ${slope}`);
+    // At rest each elbow is below its hand: the left one nearly right below, and the right one toward the door.
+    const { elbow, wrist } = armAt(94), outside = which * (elbow[2] - wrist[2]);
+    assert.ok(elbow[1] < wrist[1] && (which > 0 ? outside > .01 : Math.abs(outside) < .025), `the elbow is ${outside} outside of the hand`);
+    for (let angle = which < 0 ? -58 : -44; angle <= 110; angle += 4) assert.ok(armAt(angle).bent < 75, `the wrist is bent by ${armAt(angle).bent} at ${angle}`);
+  }
+});
+
+test('the arms are as long as those of a person, reach all there is to reach, and keep out of the body', () => {
+  const metres = (a, b) => Math.hypot(...a.map((value, k) => value - b[k])) * 4.3;
+  const poses = [-135, -120, -94, -60, 0, 42, 58].map(angle => ({ angle: angle * degrees, off: 0 }));
+  for (const which of [-1, 1]) for (const pose of [...poses, ...which < 0 ? [{ angle: -1.6, off: 0, lever: 1 }, { angle: -1.6, off: 0, lever: 1, shift: 1, gear: 1 }] : []]) {
+    const part = replayCabinHandPart(which, { ...pose, angle: -which * pose.angle }), [side, wrist] = replayCabinWrist(which, part), { shoulder, elbow } = replayCabinArm(side, wrist);
+    const upper = metres(shoulder, elbow), lower = metres(elbow, wrist), hand = metres(wrist, Array.from(part).slice(12, 15));
+    assert.ok(upper > .27 && upper < .33 && lower > .23 && lower < .28 && hand > .09 && hand < .14, `${upper}, ${lower} and ${hand} m`);
+    // The body is about .027 by .04 around where the driver sits.
+    if (elbow[1] < .165) assert.ok(Math.hypot((elbow[0] + .076) / .027, (elbow[2] - .086) / .04) > 1.4, `the elbow is in the body at ${pose.angle / degrees}`);
+  }
+});
+
+test('the driver looks into the corner ahead of the car, leans into it, and the head never jerks', () => {
+  const { planReplayHead } = vm.runInNewContext(`${readPageScripts('replay-course.js')}${readPageScripts('replay-cabin.js')}({ planReplayHead })`, { document: {} });
+  const smooth = share => { const t = Math.min(1, Math.max(0, share)); return t * t * (3 - 2 * t); };
+  // A drive at an even speed: which way it goes at a time, and how far its nose is turned from that, to the right.
+  const drive = (wayAt, slipAt, seconds = 8) => {
+    let x = 0, z = 0;
+    return { carScale: 1, points: Array.from({ length: seconds * 40 + 1 }, (_, i) => {
+      const t = i / 40, way = wayAt(t) * degrees;
+      x += Math.cos(way) / 10; z += Math.sin(way) / 10;
+      return { t, x, z, heading: Math.atan2(Math.sin(way + slipAt(t) * degrees), Math.cos(way + slipAt(t) * degrees)), travel: 0, distance: i / 10, roll: 0, pitch: 0, stopped: false };
+    }) };
+  };
+  const jerks = (headAt, seconds = 8) => { for (let time = 0; time < seconds; time += 1 / 60) assert.ok(Math.abs(headAt(time + 1 / 60).turn - headAt(time).turn) * 60 < 200 * degrees, `the head jerks at ${time}`); };
+  for (const value of Object.values(planReplayHead(drive(() => 0, () => 0))(3))) assert.ok(Math.abs(value) < 1e-6);
+  for (const side of [-1, 1]) {
+    // On a way that goes straight on, with the nose out to one side, the driver looks over to the other.
+    const aside = planReplayHead(drive(() => 0, time => side * 50 * smooth((time - 2) / .5)));
+    assert.ok(-side * aside(5).turn > 20 * degrees);
+    jerks(aside);
+    // In a long drift around a corner the driver looks and leans to the inside, although the nose is far inside already.
+    // A car that goes around more than once does not turn the head over to the other side.
+    const around = planReplayHead(drive(time => side * 130 * time, () => side * 45));
+    for (let time = 1; time < 6; time += .1) assert.ok(side * around(time).turn > 10 * degrees && side * around(time).turn < 50 * degrees && side * around(time).sway > 5 * degrees, `${side} at ${time}: ${around(time).turn / degrees}`);
+    jerks(around, 6);
+    // From one corner into the other, at the fourth second: the eyes are there first, then the shoulders, and then the car.
+    const swing = planReplayHead(drive(time => side * (time < 4 ? 100 * time : 800 - 100 * time), time => side * 40 * (1 - 2 * smooth((time - 3.7) / .6))));
+    const over = part => { let time = 5; while (time > 2 && side * swing(time)[part] < 0) time -= .01; return time; };
+    assert.ok(over('turn') > 2.7 && over('turn') < 3.5 && over('sway') > over('turn') && over('sway') < 3.8, `${over('turn')} ${over('sway')}`);
+    jerks(swing);
+  }
+
+  // Turned to the right the visor goes to the right, and the neck goes only a little along with the shoulders.
+  const part = replayCabinHeadPart({ turn: .6, sway: .1, nod: .05 }), front = replayCabinMoved(part, [1, 0, 0], 0), neck = replayCabinMoved(part, [-.083, .22, .086]);
+  assert.ok(front[2] > .5 && replayCabinMoved(part, [0, 1, 0], 0)[2] > 0 && replayCabinMoved(part, [0, 1, 0], 0)[0] > 0);
+  assert.ok(neck[2] > .087 && Math.hypot(neck[0] + .083, neck[1] - .22, neck[2] - .086) < .006);
+  const still = replayCabinMoved(replayCabinHeadPart(), [-.083, .22, .086]);
+  assert.ok(Math.hypot(still[0] + .083, still[1] - .22, still[2] - .086) < 1e-9);
 });
