@@ -247,7 +247,7 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
   }
   video.onloadedmetadata = arrange;
   video.onloadeddata = video.onseeked = refresh;
-  video.onerror = () => { if (!root.hidden) { note.hidden = false; setUiText(note,'replayShiftFailed'); } };
+  video.onerror = () => { if (!root.hidden) { note.hidden = false; setUiText(note,'replayShiftFailedAt',`preview / ${video.error?.code ?? '?'} ${video.error?.message ?? ''}`.trim()); } };
   video.onplay = () => { setUiText(play,'replayPause'); cancelAnimationFrame(frame); tick(); };
   video.onpause = () => { setUiText(play,'replayPlay'); cancelAnimationFrame(frame); refresh(); };
   seek.oninput = () => { video.pause(); jump(Number(seek.value)); };

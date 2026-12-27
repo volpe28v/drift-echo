@@ -144,6 +144,20 @@ function forgetReplayVideo() {
   setUiText($('replaySaveStatus'), '');
 }
 
+// What went wrong as a movie was made, in few words: how far it was, what was thrown, and whether 3D can still be drawn.
+// A phone shows no console, so it is told on the page.
+function movieFailure(error) {
+  let drawing = 'none';
+  try {
+    const gl = document.createElement('canvas').getContext('webgl');
+    if (gl) drawing = gl.isContextLost() ? 'lost' : 'ok';
+    gl?.getExtension('WEBGL_lose_context')?.loseContext();
+  } catch (failed) {
+    drawing = failed?.name ?? 'none';
+  }
+  return [error?.movieStep, `${error?.name ?? 'Error'}: ${error?.message ?? error}`.slice(0, 160), `WebGL ${drawing}`].filter(Boolean).join(' / ');
+}
+
 // The drive as a video of its own, from its start to its end with the video's sound: the cameras, the car and the
 // surroundings that `shift` asks for.
 // `progress` is told of each frame of the drive as it is made: the picture, its time, and the part that is done.
@@ -170,7 +184,7 @@ async function makeReplayVideo(shift, previewCanvas = null, progress = null) {
   // While it is made, the page shows the drive alone. The cards belong to the finished video.
   if (previewCanvas) Object.assign(previewCanvas, { width: canvas.width, height: canvas.height });
   const shown = previewCanvas?.getContext('2d');
-  let session, iterator, source, intro;
+  let session, iterator, source, intro, step = 'encoder';
   try {
     await loadCardWordmark();
     session = filmed ? await DriftAudio.openFrameExport(original, canvas, rate, 8000000)
@@ -186,6 +200,7 @@ async function makeReplayVideo(shift, previewCanvas = null, progress = null) {
         await session.addFrame(written++);
       }
     };
+    step = 'intro';
     intro = createOutputIntro(canvas);
     if (previewCanvas) keepOutputPoster(intro, canvas);
     await appendIntro(canvas, intro, animate);
@@ -193,6 +208,7 @@ async function makeReplayVideo(shift, previewCanvas = null, progress = null) {
     if (filmed) iterator = session.frames(frames);
     let shownPercent = -1;
     for (let index = 0; index < frames; index++) {
+      step = `frame ${index}/${frames}`;
       if (iterator) {
         const { value, done } = await iterator.next();
         source = value?.canvas ?? source;
@@ -225,6 +241,7 @@ async function makeReplayVideo(shift, previewCanvas = null, progress = null) {
     }
     // The cutouts of a filmed video lie where the camera saw them, so a 3D video closes on the line of its opening.
     progress?.({ time: length, done: 1 });
+    step = 'ending';
     await appendEndCard(canvas, animate, createEndLine(canvas));
     let video = await session.finish(), message = 'replayMade';
     if (previewCanvas) return { video, driveStart };
@@ -242,9 +259,10 @@ async function makeReplayVideo(shift, previewCanvas = null, progress = null) {
     setUiText(status, message);
   } catch (error) {
     if (replayVideoSource !== original) return;
+    if (error instanceof Object) error.movieStep = step;
     if (previewCanvas) throw error;
     console.warn('The 3D video could not be made:', error);
-    setUiText(status, 'replayShiftFailed');
+    setUiText(status, 'replayShiftFailedAt', movieFailure(error));
   } finally {
     await iterator?.return().catch(() => {});
     await session?.close().catch(() => {});
@@ -3470,7 +3488,7 @@ async function makeShiftEffect(file) {
     const filmed = garage.shiftPaint === 'original';
     if (filmed) showWorkProgress('replayReadingColor');
     const defaults = await driveReplayViewer.prepareShift(selectedCar, filmed);
-    if (!defaults) throw new Error('3D renderer unavailable');
+    if (!defaults) throw new Error(driveReplayViewer.duration ? '3D renderer unavailable' : 'No drive to draw');
     const made = await makeReplayVideo(shiftEffectSettings(defaults), $('shiftRender'));
     preparedMp4 = made?.video;
     const message = await completeVideoExport(file, made?.driveStart, outputSourceStart);
@@ -3551,7 +3569,10 @@ async function makeFromVideo(garageOnly = false) {
       setUiText($('progress'), '');
     } else {
     finishedPhase = 'failed';
-    state(garageOnly || $('visualMode').value === 'shift' ? error.shiftReason ?? 'replayShiftFailed' : 'exportFailed');
+    if (garageOnly || $('visualMode').value === 'shift') {
+      if (error.shiftReason) state(error.shiftReason);
+      else setUiText($('setupStatus'), 'replayShiftFailedAt', movieFailure(error));
+    } else state('exportFailed');
     setUiText($('progress'), '');
     }
   } finally {
