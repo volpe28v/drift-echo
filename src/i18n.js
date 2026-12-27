@@ -215,6 +215,7 @@ const uiStrings = {
   shiftMonitor: ["モニター放送", "Broadcast"],
   shiftAnalysis: ["分析画面", "Analysis screen"],
   replayShiftFailed: ["実写との合成ができませんでした。MP4またはMOVの元動画と対応ブラウザが必要です。", "Could not combine the footage. Use an MP4 or MOV source and a supported browser."],
+  replayEncoderBusy: ["動画を作る準備ができませんでした。少し待ってから、もう一度お試しください。続くときは、ページを読み込み直してください。［{0}］", "Could not get ready to make the video. Wait a moment and try again. If it keeps happening, reload the page. [{0}]"],
   replayShiftFailedAt: ["実写との合成ができませんでした。MP4またはMOVの元動画と対応ブラウザが必要です。［{0}］", "Could not combine the footage. Use an MP4 or MOV source and a supported browser. [{0}]"],
   replayMaking: ["3D動画を作成中 {0}%", "Making the 3D video {0}%"],
   shiftFootage: ["実写", "Footage"],

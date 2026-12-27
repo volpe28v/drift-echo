@@ -5,6 +5,7 @@ import {
 } from 'mediabunny';
 import { createCabinSound } from './cabin-sound.mjs';
 
+import { canEncodeSoon } from './encoder-check.mjs';
 import { canReadPlanes, rgbaFromPlanes } from './frame-pixels.mjs';
 
 const audioBitrate = 192000;
@@ -181,7 +182,7 @@ async function readSmallPicture(sample, width, height, raw) {
 export async function openCanvasExport(canvas, rate) {
   const { width, height } = canvas;
   const bitrate = 8000000, latencyMode = 'quality';
-  if (!await canEncodeVideo('avc', { width, height, bitrate, frameRate: rate, latencyMode })) return null;
+  if (!await canEncodeSoon(canEncodeVideo, { width, height, bitrate, frameRate: rate, latencyMode })) return null;
   const target = new BufferTarget();
   const output = new Output({ target, format: new Mp4OutputFormat() });
   const source = new CanvasSource(canvas, { codec: 'avc', bitrate, latencyMode });
@@ -204,7 +205,7 @@ export async function openFrameExport(original, canvas, rate, bitrate = 16000000
   // A null canvas is an analysis-only pass. No output, encoder or video is created.
   const { width, height } = canvas ?? {};
   const latencyMode = 'quality';
-  if (canvas && !await canEncodeVideo('avc', { width, height, bitrate, frameRate: rate, latencyMode })) return null;
+  if (canvas && !await canEncodeSoon(canEncodeVideo, { width, height, bitrate, frameRate: rate, latencyMode })) return null;
   const input = new Input({ source: new BlobSource(original), formats: [MP4, QTFF] });
   let output;
   try {

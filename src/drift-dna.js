@@ -158,6 +158,9 @@ function movieFailure(error) {
   return [error?.movieStep, `${error?.name ?? 'Error'}: ${error?.message ?? error}`.slice(0, 160), `WebGL ${drawing}`].filter(Boolean).join(' / ');
 }
 
+// An encoder that could not be had is no fault of the footage, and may be there on another try.
+const movieFailureText = error => error?.movieStep === 'encoder' ? 'replayEncoderBusy' : 'replayShiftFailedAt';
+
 // The drive as a video of its own, from its start to its end with the video's sound: the cameras, the car and the
 // surroundings that `shift` asks for.
 // `progress` is told of each frame of the drive as it is made: the picture, its time, and the part that is done.
@@ -262,7 +265,7 @@ async function makeReplayVideo(shift, previewCanvas = null, progress = null) {
     if (error instanceof Object) error.movieStep = step;
     if (previewCanvas) throw error;
     console.warn('The 3D video could not be made:', error);
-    setUiText(status, 'replayShiftFailedAt', movieFailure(error));
+    setUiText(status, movieFailureText(error), movieFailure(error));
   } finally {
     await iterator?.return().catch(() => {});
     await session?.close().catch(() => {});
@@ -3571,7 +3574,7 @@ async function makeFromVideo(garageOnly = false) {
     finishedPhase = 'failed';
     if (garageOnly || $('visualMode').value === 'shift') {
       if (error.shiftReason) state(error.shiftReason);
-      else setUiText($('setupStatus'), 'replayShiftFailedAt', movieFailure(error));
+      else setUiText($('setupStatus'), movieFailureText(error), movieFailure(error));
     } else state('exportFailed');
     setUiText($('progress'), '');
     }
