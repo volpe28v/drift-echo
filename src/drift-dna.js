@@ -155,7 +155,7 @@ function movieFailure(error) {
   } catch (failed) {
     drawing = failed?.name ?? 'none';
   }
-  return [error?.movieStep, `${error?.name ?? 'Error'}: ${error?.message ?? error}`.slice(0, 160), `WebGL ${drawing}`].filter(Boolean).join(' / ');
+  return [error?.movieStep, `${error?.name ?? 'Error'}: ${error?.message ?? error}`.slice(0, 320), `WebGL ${drawing}`].filter(Boolean).join(' / ');
 }
 
 // An encoder that could not be had is no fault of the footage, and may be there on another try.
@@ -192,7 +192,7 @@ async function makeReplayVideo(shift, previewCanvas = null, progress = null) {
     await loadCardWordmark();
     session = filmed ? await DriftAudio.openFrameExport(original, canvas, rate, 8000000)
       : await DriftAudio.openCanvasExport(canvas, rate);
-    if (!session) throw new Error('This browser cannot encode the video');
+    if (!session) throw new Error(`No encoder or unreadable source: ${await DriftAudio.describeEncoders({ width: canvas.width, height: canvas.height, bitrate: 8000000, rate })}`);
     const ctx = canvas.getContext('2d'), frames = Math.max(1, Math.ceil(length * rate - .000001));
     // The 3D video opens and closes with the same cards as every other video.
     let written = 0;
