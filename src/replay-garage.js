@@ -1425,9 +1425,7 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
 
   // How fast a surface bends from pixel to pixel keeps what it mirrors from breaking into dots on thin rods.
   const bends = gl.getExtension('OES_standard_derivatives') ? '#extension GL_OES_standard_derivatives : enable\n#define BEND(n) length(fwidth(n))\n' : '#define BEND(n) 0.\n';
-  const program = createReplayCarProgram(
-    gl,
-    `
+  const cornerShader = `
     attribute vec3 position;
     attribute vec4 normal;
     attribute vec2 uv;
@@ -1454,8 +1452,10 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
       tone = color.rgb;
       fallen = light;
     }
-  `,
-    bends + (sun ? '#define SUN\n' : '') + `
+  `;
+  // Nearly all of the room hides what is behind it. Told so by a program that never leaves a pixel out, the graphics card
+  // works out only what is seen, and not each wall behind each thing. The other program is for shadows, glows and cut-outs.
+  const [mixing, hiding] = ['', '#define SOLID\n'].map(way => createReplayCarProgram(gl, cornerShader, bends + way + (sun ? '#define SUN\n' : '') + `
     precision highp float;
     uniform sampler2D image;
     uniform sampler2D walls;
@@ -1541,6 +1541,9 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
     }
     void main() {
       vec4 picture = texture2D(image, place);
+      #ifndef SOLID
+      // Mode 8 is the filmed course, which fades out along its rim.
+      if (mode > 7.5) { gl_FragColor = vec4(picture.rgb * picture.a, picture.a); return; }
       if (mode > 3.5 && mode < 4.5) {
         float away = length(place * 2. - 1.);
         gl_FragColor = vec4(tone * pow(max(0., 1. - away), 2.4), 0.);
@@ -1558,15 +1561,26 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
       // Mode 2 is a soft shadow, mode 1 an unlit picture. The others are surfaces in the light: 3 has its light in a
       // picture of its own, and 5 is a car, whose picture tells of the gaps in its panels.
       if (mode > 1.5 && mode < 2.5) { gl_FragColor = vec4(0., 0., 0., picture.a * tone.r * .8); return; }
+      #endif
       if (mode > .5 && mode < 1.5) {
         // Close by, the floor shows a grain that its picture is too coarse for.
         if (finish.x > .5) picture.rgb *= .8 + .22 * texture2D(grain, at.xz * 1.3).r + .2 * texture2D(grain, at.zx * .43).g;
         gl_FragColor = vec4(picture.rgb, 1.);
         return;
       }
+      #ifndef SOLID
       if (picture.a < .02) discard;
+      #else
+      picture.a = max(picture.a, .02);
+      #endif
       // Negative gloss marks things that shine by themselves.
-      if (gloss < -.5) { gl_FragColor = vec4(picture.rgb * tone, picture.a); return; }
+      if (gloss < -.5) {
+        gl_FragColor = vec4(picture.rgb * tone, picture.a);
+        #ifdef SOLID
+        gl_FragColor.a = 1.;
+        #endif
+        return;
+      }
       vec4 light = fallen;
       vec3 base = picture.rgb / max(picture.a, .001);
       float open = 1.;
@@ -1601,28 +1615,29 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
       #endif
       gl_FragColor = vec4(pow(film(color * 1.25), vec3(1. / 2.2)), 1.);
     }
-  `,
-  );
+  `));
   const release = () => gl.getExtension('WEBGL_lose_context')?.loseContext();
-  if (!program) {
+  if (!mixing || !hiding) {
     release();
     return null;
   }
-  gl.useProgram(program.program);
-  gl.uniform4f(program.at('rows'), cx, LX, ...lampRows.map(z => cz + z * K));
-  gl.uniform1f(program.at('high'), (h - 1.05) * K);
-  gl.uniform3fv(program.at('lampColor'), (style.lines ?? style.tint.map(v => v * .4)).map(v => v * 5));
-  gl.uniform3fv(program.at('stripColor'), style.strip ?? [0, 0, 0]);
-  gl.uniform3fv(program.at('haze'), style.sky.map(v => v * 2.6));
-  if (sun) {
-    gl.uniform4fv(program.at('slopes[0]'), sun.planes.flat());
-    gl.uniform4fv(program.at('gates[0]'), sun.gates.flatMap(({ gate }) => gate));
-    gl.uniform2fv(program.at('panes[0]'), sun.gates.flatMap(({ panes }) => panes));
-    gl.uniform3fv(program.at('sunWay'), sun.way);
-    for (const [name, color] of [['sunColor', style.sun.color], ['sunFloor', style.sun.floor], ['sunSky', style.sun.sky], ['sunHaze', style.sun.haze]]) gl.uniform3fv(program.at(name), color);
+  for (const program of [mixing, hiding]) {
+    gl.useProgram(program.program);
+    gl.uniform4f(program.at('rows'), cx, LX, ...lampRows.map(z => cz + z * K));
+    gl.uniform1f(program.at('high'), (h - 1.05) * K);
+    gl.uniform3fv(program.at('lampColor'), (style.lines ?? style.tint.map(v => v * .4)).map(v => v * 5));
+    gl.uniform3fv(program.at('stripColor'), style.strip ?? [0, 0, 0]);
+    gl.uniform3fv(program.at('haze'), style.sky.map(v => v * 2.6));
+    if (sun) {
+      gl.uniform4fv(program.at('slopes[0]'), sun.planes.flat());
+      gl.uniform4fv(program.at('gates[0]'), sun.gates.flatMap(({ gate }) => gate));
+      gl.uniform2fv(program.at('panes[0]'), sun.gates.flatMap(({ panes }) => panes));
+      gl.uniform3fv(program.at('sunWay'), sun.way);
+      for (const [name, color] of [['sunColor', style.sun.color], ['sunFloor', style.sun.floor], ['sunSky', style.sun.sky], ['sunHaze', style.sun.haze]]) gl.uniform3fv(program.at(name), color);
+    }
+    gl.uniform1i(program.at('walls'), 1);
+    gl.uniform1i(program.at('grain'), 2);
   }
-  gl.uniform1i(program.at('walls'), 1);
-  gl.uniform1i(program.at('grain'), 2);
   at(0, 0, 0);
   quad('floor', [X0, 0, Z0], [X1, 0, Z0], [X1, 0, Z1], [X0, 0, Z1], [0, 1, 0], [X0 / 11, Z0 / 11, X1 / 11, Z1 / 11]);
   quad('light', [X0, 0, Z0], [X1, 0, Z0], [X1, 0, Z1], [X0, 0, Z1], [0, 1, 0], [0, 0, 1, 1]);
@@ -1739,25 +1754,35 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
     ['uv', 2, gl.FLOAT, false, 16],
     ['color', 4, gl.UNSIGNED_BYTE, true, 24],
     ['light', 4, gl.UNSIGNED_BYTE, true, 28],
-  ].map(([name, ...rest]) => [gl.getAttribLocation(program.program, name), ...rest]);
-  for (const [location] of attributes) gl.enableVertexAttribArray(location);
+  ];
+  let program = null;
+  // Takes up one of the two programs. What is solid needs no mixing with what is behind it.
+  const use = next => {
+    if (program === next) return;
+    program = next;
+    gl.useProgram(program.program);
+    for (const [name] of attributes) if (program.attributeAt(name) >= 0) gl.enableVertexAttribArray(program.attributeAt(name));
+    if (program === hiding) gl.disable(gl.BLEND);
+    else gl.enable(gl.BLEND);
+  };
   gl.enable(gl.BLEND);
   gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   gl.enable(gl.DEPTH_TEST);
   gl.depthFunc(gl.LEQUAL);
-  const uniforms = Object.fromEntries(['view', 'projection', 'eye', 'mode', 'finish'].map(name => [name, program.at(name)]));
   const clear = () => gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
   const finishes = { steel: [1, .14], leather: [0, .24], rubber: [0, .7], plain: [0, .12], car: [0, .05], floor: [1, 0], pine: [0, .5], oak: [0, .3], slat: [0, .5] };
   // `skip` leaves out the corners between two places of the part, counted in values.
   function draw(name, mode = 0, skip = null) {
     const part = parts[name];
     if (!part) return;
-    gl.uniform1f(uniforms.mode, mode);
-    gl.uniform2fv(uniforms.finish, finishes[name] ?? [0, .3]);
+    gl.uniform1f(program.at('mode'), mode);
+    gl.uniform2fv(program.at('finish'), finishes[name] ?? [0, .3]);
     gl.bindTexture(gl.TEXTURE_2D, part.texture);
     gl.bindBuffer(gl.ARRAY_BUFFER, part.buffer);
-    for (const [location, size, type, normalized, offset] of attributes)
-      gl.vertexAttribPointer(location, size, type, normalized, stride, offset);
+    for (const [attribute, size, type, normalized, offset] of attributes) {
+      const location = program.attributeAt(attribute);
+      if (location >= 0) gl.vertexAttribPointer(location, size, type, normalized, stride, offset);
+    }
     if (part.batches) {
       const cut = skip ? skip[0]/values : Infinity, resume = skip ? skip[1]/values : Infinity;
       let start = 0, end = 0;
@@ -1779,6 +1804,47 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
     gl.drawArrays(gl.TRIANGLES, 0, from);
     gl.drawArrays(gl.TRIANGLES, to, part.count - to);
   }
+  // The filmed course lies on the floor here, so that floor, course, light and room reach the picture in one copy, where
+  // each had its own. Making and copying a picture costs a phone more than what is on it.
+  let laidCourse = null;
+  function layCourse({ pixels, w, h, corners: [[left, front], , , [right, back]] }) {
+    const buffer = gl.createBuffer(), texture = gl.createTexture(), at = (x, z, u, v) => [x, 0, z, 0, 1, 0, u, v, 1, 1, 1, 0];
+    const [a, b, c, d] = [at(left, front, 0, 0), at(right, front, 1, 0), at(left, back, 0, 1), at(right, back, 1, 1)];
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, pack([...a, ...b, ...c, ...c, ...b, ...d], false), gl.STATIC_DRAW);
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    upload({ pixels, width: w, height: h }, true);
+    plainly();
+    parts.course = { buffer, texture, count: 6, batches: null };
+  }
+  // The light darkens what is there already.
+  function shadeFloor() {
+    gl.blendFuncSeparate(gl.DST_COLOR, gl.ZERO, gl.ZERO, gl.ONE);
+    draw('light', sun ? 7 : 1);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  }
+  // The lamps of a car light the floor. They divide it by what they leave of the dark, so its markings stay, in two steps.
+  const beamProgram = createReplayCarProgram(gl, replayBeamVertexShader, '#define TWICE\n' + replayBeamFragmentShader), beamGround = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, beamGround);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1.5, -2, 4.7, -2, -1.5, 2, 4.7, 2]), gl.STATIC_DRAW);
+  function shineOnFloor({ head, tail, point }, projection) {
+    if (!beamProgram) return;
+    const { at, attributeAt } = beamProgram, origin = point([0, 0, 0]);
+    gl.useProgram(beamProgram.program);
+    program = null;
+    gl.uniform4fv(at('projection'), projection);
+    gl.uniform3fv(at('origin'), origin);
+    gl.uniformMatrix3fv(at('axes'), false, [[1, 0, 0], [0, 1, 0], [0, 0, 1]].flatMap(axis => point(axis).map((value, i) => value - origin[i])));
+    gl.uniform3fv(at('headlamp'), head);
+    gl.uniform3fv(at('taillamp'), tail);
+    gl.bindBuffer(gl.ARRAY_BUFFER, beamGround);
+    gl.enableVertexAttribArray(attributeAt('corner'));
+    gl.vertexAttribPointer(attributeAt('corner'), 2, gl.FLOAT, false, 8, 0);
+    gl.blendFuncSeparate(gl.DST_COLOR, gl.ONE, gl.ZERO, gl.ONE);
+    for (let i = 0; i < 2; i++) gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  }
+  let waiting = false;
   return {
     room: { left: X0, right: X1, far: Z0, close: Z1, seat, ...places },
     // The car and its smoke take on the color of the lamps but stay brighter than the dark mat.
@@ -1788,10 +1854,13 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
     // Indoors a car mirrors the lamps under the ceiling and little else.
     air: { sky: [.05, .05, .055], horizon: [.20, .19, .18], ground: [.05, .045, .04], lamps: [1.5, 1.42, 1.28], every: 2.8, high: 2.6, sun: .35, ...style.air, ...replayCarFinish },
     // Paint the bare floor first. The filmed course goes on top of it before paintRoom adds the light and furniture.
-    paintGround(ctx, camera, focal, near, eye) {
+    // Given the picture of the course as `laid`, it lays that on the floor too, with the light of the `beams`, and says so.
+    // All of it then waits for paintRoom.
+    paintGround(ctx, camera, focal, near, eye, { laid = null, beams = null } = {}) {
       if (gl.isContextLost()) return false;
       const { width, height } = ctx.canvas;
-      if (canvas.width !== width || canvas.height !== height) {
+      // A small picture, as the mirror in the cockpit has, uses a corner of what is there: made anew twice for each frame, it would cost far more.
+      if (height > 128 ? canvas.width !== width || canvas.height !== height : canvas.width < width || canvas.height < height) {
         canvas.width = width;
         canvas.height = height;
       }
@@ -1801,39 +1870,62 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
       const origin = camera(0, 0, 0),
         axes = [camera(1, 0, 0), camera(0, 1, 0), camera(0, 0, 1)].flatMap(axis => [...axis.map((value, i) => value - origin[i]), 0]),
         far = 160;
-      gl.viewport(0, 0, width, height);
-      gl.uniformMatrix4fv(uniforms.view, false, [...axes, ...origin, 1]);
-      gl.uniform4f(
-        uniforms.projection,
-        (2 * focal) / width,
-        (2 * focal) / height,
-        (far + near) / (far - near),
-        (-2 * far * near) / (far - near),
-      );
-      gl.uniform3fv(uniforms.eye, eye);
+      gl.viewport(0, canvas.height - height, width, height);
+      for (const next of [hiding, mixing]) {
+        use(next);
+        gl.uniformMatrix4fv(program.at('view'), false, [...axes, ...origin, 1]);
+        gl.uniform4f(
+          program.at('projection'),
+          (2 * focal) / width,
+          (2 * focal) / height,
+          (far + near) / (far - near),
+          (-2 * far * near) / (far - near),
+        );
+        gl.uniform3fv(program.at('eye'), eye);
+      }
+      if (laid && laidCourse !== laid) {
+        layCourse(laid);
+        laidCourse = laid;
+      }
       clear();
+      gl.depthMask(false);
       draw('floor', 1);
+      if (laid) draw('course', 8);
+      if (laid && beams) shineOnFloor(beams, [2 * focal / width, 2 * focal / height, (far + near) / (far - near), -2 * far * near / (far - near)]);
       ctx.fillStyle = '#1a120c';
       ctx.fillRect(0, 0, width, height);
-      ctx.drawImage(canvas, 0, 0);
-      return true;
+      waiting = Boolean(laid);
+      if (!waiting) ctx.drawImage(canvas, 0, 0);
+      return laid ? 'laid' : true;
     },
     // `flown` leaves out the drone, which is then where the picture is seen from.
     paintRoom(ctx, flown = false) {
-      clear();
-      draw('light', sun ? 7 : 1);
-      ctx.save();
-      ctx.globalCompositeOperation = 'multiply';
-      ctx.drawImage(canvas, 0, 0);
-      ctx.restore();
-      clear();
+      use(mixing);
       gl.depthMask(false);
+      if (waiting) shadeFloor();
+      else {
+        gl.depthMask(true);
+        clear();
+        gl.depthMask(false);
+        draw('light', sun ? 7 : 1);
+        ctx.save();
+        ctx.globalCompositeOperation = 'multiply';
+        ctx.drawImage(canvas, 0, 0);
+        ctx.restore();
+        gl.depthMask(true);
+        clear();
+        gl.depthMask(false);
+      }
+      waiting = false;
       draw('shadow', 2);
       gl.depthMask(true);
-      draw('outside', 1);
-      for (const name of ['wall', 'roof']) draw(name, 3);
+      use(hiding);
       draw('car', 5);
-      for (const name of ['pine', 'oak', 'slat', 'plain', 'leather', 'steel', 'rubber', 'art', 'screen', 'laptop', 'photos']) draw(name, 0, flown && name === 'plain' ? droneRange : null);
+      for (const name of ['plain', 'leather', 'steel', 'rubber', 'oak', 'pine', 'slat', 'screen', 'laptop', 'photos']) draw(name, 0, flown && name === 'plain' ? droneRange : null);
+      for (const name of ['wall', 'roof']) draw(name, 3);
+      draw('outside', 1);
+      use(mixing);
+      draw('art');
       gl.depthMask(false);
       if (sun) draw('light', 6);
       draw('halo', 4);

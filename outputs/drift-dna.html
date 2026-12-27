@@ -5955,16 +5955,19 @@ function createReplayFloor(course, background) {
   const { corners } = image;
   return {
     covers: replayFloorCover(image),
+    // The picture itself, for a place that lays it on a floor of its own.
+    image,
     // Average the cameras here, so that a blurred frame still costs one copy into the 2D canvas.
     paint(ctx, cameras, focal, near, reach) {
       if (gl.isContextLost()) return false;
       const { width, height } = ctx.canvas;
-      if (canvas.width !== width || canvas.height !== height) {
+      // A small picture, as the mirror in the cockpit has, uses a corner of what is there: made anew twice for each frame, it would cost far more.
+      if (height > 128 ? canvas.width !== width || canvas.height !== height : canvas.width < width || canvas.height < height) {
         canvas.width = width;
         canvas.height = height;
       }
       const far = reach * 2;
-      gl.viewport(0, 0, width, height);
+      gl.viewport(0, canvas.height - height, width, height);
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.uniform4f(projection, 2 * focal / width, 2 * focal / height, (far + near) / (far - near), -2 * far * near / (far - near));
       gl.blendColor(0, 0, 0, 1 / cameras.length);
@@ -7310,7 +7313,7 @@ const replayCabinWheel = (() => {
 })();
 
 // The kinds of stuff in the cabin, as the shader tells them apart.
-const replayCabinStuff = { shell: 0, cage: 1, flock: 2, suede: 3, metal: 4, carbon: 5, suit: 6, rubber: 7, screen: 8, helmet: 9, belt: 10, glove: 11, mark: 12, visor: 13, glass: 14, bar: 15 };
+const replayCabinStuff = { shell: 0, cage: 1, flock: 2, suede: 3, metal: 4, carbon: 5, suit: 6, rubber: 7, screen: 8, helmet: 9, belt: 10, glove: 11, mark: 12, visor: 13, glass: 14, bar: 15, gauge: 16, mirror: 17 };
 
 // The levers on the tunnel, from their feet to their tops. They stand clear of the arm that goes by above them.
 const replayCabinLevers = {
@@ -7615,7 +7618,7 @@ function replayCabinShade(at, normal) {
 
 // Everything that keeps its place in the cabin.
 function buildReplayCabin() {
-  const mesh = createReplayCabinMesh(), { shell, cage, flock, suede, metal, carbon, suit, rubber, screen, helmet, belt, mark, visor } = replayCabinStuff;
+  const mesh = createReplayCabinMesh(), { shell, cage, flock, suede, metal, carbon, suit, rubber, screen, helmet, belt, mark, visor, gauge, mirror } = replayCabinStuff;
   const { add } = replayVector, mix = (a, b, t) => a + (b - a) * t;
   // The bare shell in the color of the car: floor, tunnel, doors, sills, pillars, the roof and the wall behind.
   mesh.sheet((u, v) => [mix(-.36, .2, u), .034 + .004 * Math.max(0, Math.cos(v * 40)) * (u < .9), mix(-.2, .2, v)], 10, 26, shell);
@@ -7675,6 +7678,21 @@ function buildReplayCabin() {
   mesh.box([.1, .2075, -.086], [.109, .2375, -.026], rubber);
   mesh.flat([[.0995, .2355, -.084], [.0995, .2355, -.028], [.0995, .2095, -.028], [.0995, .2095, -.084]], screen);
   mesh.sheet((u, v) => { const t = mix(-.2, Math.PI + .2, u); return [mix(.092, .112, v), .2095 + .031 * Math.min(1, Math.sin(t) * 1.6 + .1), -.056 - Math.cos(t) * .0325]; }, 16, 1, rubber);
+  // Three round gauges in a row beside it.
+  for (let i = 0; i < 3; i++) {
+    const z = -.170 + i * .031, y = .2222, r = .0133;
+    mesh.tube([[.116, y, z], [.0945, y, z]], .0145, rubber, { sides: 18 });
+    mesh.tube([[.0955, y, z], [.0935, y, z]], share => [.0148 - share * .0012, .0148 - share * .0012], metal, { sides: 18 });
+    // Each has a whole number of its own in the first share, and keeps clear of the next one's.
+    const first = mesh.values.length;
+    mesh.flat([[.098, y + r, z - r], [.098, y + r, z + r], [.098, y - r, z + r], [.098, y - r, z - r]], gauge);
+    for (let k = first; k < mesh.values.length; k += mesh.stride) mesh.values[k + 6] = i + .002 + mesh.values[k + 6] * .996;
+  }
+  // The mirror hangs from the bar over the windscreen.
+  const { x: glass, y: height, z: middle, tall, wide } = replayCabinMirror;
+  mesh.box([glass + .0006, height - tall / 2 - .0016, middle - wide / 2 - .0016], [glass + .008, height + tall / 2 + .0016, middle + wide / 2 + .0016], rubber);
+  mesh.flat([[glass, height + tall / 2, middle - wide / 2], [glass, height + tall / 2, middle + wide / 2], [glass, height - tall / 2, middle + wide / 2], [glass, height - tall / 2, middle - wide / 2]], mirror);
+  mesh.tube([[glass + .005, height + .006, middle], [.042, .39, middle]], .003, metal, { sides: 7 });
   // The column, and the round boss that brings the wheel toward the driver.
   const { at: hub, out } = replayCabinWheel;
   mesh.tube([add(hub, out, -.075), add(hub, out, -.03)], .0105, rubber, { sides: 9, capped: true });
@@ -7718,6 +7736,16 @@ function buildReplayCabin() {
   mesh.tube([[-.1075, .3185, .086], [-.1065, .3065, .086]], share => [.0315 - .004 * share, .0275 - .003 * share], rubber, { sides: 12, flat: [1, 0, 0] });
   mesh.sheet((u, v) => { const a = mix(-1.25, 1.25, u), b = mix(-.32, .3, v); return [-.106 + Math.cos(a) * Math.cos(b) * .0365, .338 + Math.sin(b) * .0355, .086 + Math.sin(a) * Math.cos(b) * .0315]; }, 10, 4, visor, [.4, .34, .086]);
   return mesh;
+}
+
+// The mirror: where its glass is, and how large. The picture in it has the same shape.
+const replayCabinMirror = { x: .032, y: .3745, z: -.004, wide: .088, tall: .0225, pixels: [320, 82] };
+
+// Where the needles of the gauges stand, as shares of their way: the boost, the warmth of the water and the pressure of the
+// oil. Nothing of this was measured. It follows from how hard the car works: a slide is driven with the throttle open.
+function replayCabinNeedles({ kmh, slip }) {
+  const work = Math.min(1, slip / 45), fast = Math.min(1, kmh / 90);
+  return [.12 + .66 * work * (.4 + .6 * fast) + .08 * fast, .52, .30 + .30 * fast + .16 * work];
 }
 
 // The handbrake, which moves by itself: a flat bar of bright metal with a rounded end and a row of holes through it, which
@@ -7878,6 +7906,8 @@ const replayCabinFragmentShader = `
   uniform vec3 ways[4];
   uniform vec3 colors[4];
   uniform sampler2D picture;
+  uniform sampler2D behind;
+  uniform vec3 needles;
   varying vec3 at;
   varying vec3 facing;
   varying vec2 place;
@@ -7907,9 +7937,33 @@ const replayCabinFragmentShader = `
   }
   // How long the bar of the handbrake is, in its own widths, and how many holes it has.
   const float BAR_LONG = ${(replayCabinBarLong()).toFixed(3)}, BAR_HOLES = ${replayCabinBar.holes.toFixed(1)};
+  // How much of the picture of the dials the display takes, and the shape of the mirror.
+  const float SCREEN = ${(118 / 206).toFixed(5)}, MIRROR = ${(replayCabinMirror.wide / replayCabinMirror.tall).toFixed(3)};
   bool is(float stuff) { return abs(kind - stuff) < .5; }
   void main() {
-    if (is(8.)) { gl_FragColor = vec4(texture2D(picture, vec2(place.x, place.y)).rgb, 1.); return; }
+    if (is(8.)) { gl_FragColor = vec4(texture2D(picture, vec2(place.x, place.y * SCREEN)).rgb, 1.); return; }
+    if (is(16.)) {
+      // The face of a gauge, and its needle.
+      float which = floor(place.x);
+      vec2 on = vec2(fract(place.x), place.y) - .5;
+      if (length(on) > .5) discard;
+      vec3 face = texture2D(picture, vec2((which + on.x + .5) / 3., SCREEN + (1. - SCREEN) * (on.y + .5))).rgb;
+      float value = which < .5 ? needles.x : which < 1.5 ? needles.y : needles.z, turn = (value * 1.5 - .75) * 3.14159;
+      vec2 way = vec2(sin(turn), -cos(turn));
+      float along = dot(on, way), off = abs(on.x * way.y - on.y * way.x);
+      float needle = (1. - smoothstep(.014, .03, off + max(along, 0.) * .02)) * step(-.09, along) * step(along, .40);
+      face = mix(face, vec3(1., .30, .10), needle);
+      face = mix(face, vec3(.05), 1. - smoothstep(.05, .065, length(on)));
+      gl_FragColor = vec4(face * (.55 + .35 * light), 1.);
+      return;
+    }
+    if (is(17.)) {
+      // What is behind, turned round as a mirror does, a little dimmer, and with a dark rim.
+      vec2 rim = min(place, 1. - place) * vec2(MIRROR, 1.);
+      vec3 seen = texture2D(behind, vec2(1. - place.x, place.y)).rgb * vec3(.88, .92, .92);
+      gl_FragColor = vec4(seen * smoothstep(.0, .09, min(rim.x, rim.y)), 1.);
+      return;
+    }
     vec3 view = normalize(eye - at), n = normalize(facing);
     if (dot(n, view) < 0.) n = -n;
     if (is(15.) && place.x > 0.) {
@@ -8026,6 +8080,8 @@ const replayCabinFragmentShader = `
     vec3 color = base * (1. - metal * .82) * diffuse + shine + seen * (tint * (1. - rough * .7) + graze * .7);
     // A nap glows where it is seen from the side.
     color += nap * pow(1. - straight, 2.2) * diffuse * .55;
+    // The cabin is dim next to the day or the lamps outside.
+    color *= .74;
     color = color * (1. + color * .12) / (1. + color * .55);
     gl_FragColor = vec4(pow(min(color, vec3(1.)), vec3(1. / 2.2)), 1.);
   }
@@ -8081,10 +8137,34 @@ function paintReplayCabinScreen(ctx, width, height, { kmh, slip }) {
   ctx.fillText('km/h', width - 14, height - 14);
 }
 
+// The faces of the three gauges, side by side. The needles are drawn over them by the shader.
+function paintReplayCabinGauges(ctx, top, width, height) {
+  const each = width / 3, r = Math.min(each, height) / 2;
+  ctx.fillStyle = '#07090b';
+  ctx.fillRect(0, top, width, height);
+  ctx.textAlign = 'center';
+  for (const [i, name] of ['BOOST', 'WATER', 'OIL'].entries()) {
+    const x = each * (i + .5), y = top + height / 2;
+    for (let k = 0; k <= 10; k++) {
+      const turn = (k / 10 * 1.5 - .75) * Math.PI, long = k % 5 ? .10 : .18;
+      ctx.strokeStyle = k > 8 ? '#ff4d3a' : '#dfe8ec';
+      ctx.lineWidth = k % 5 ? 2 : 3.4;
+      ctx.beginPath();
+      ctx.moveTo(x + Math.sin(turn) * r * .9, y - Math.cos(turn) * r * .9);
+      ctx.lineTo(x + Math.sin(turn) * r * (.9 - long), y - Math.cos(turn) * r * (.9 - long));
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#9fb0b9';
+    ctx.font = '700 13px ui-sans-serif, system-ui, sans-serif';
+    ctx.fillText(name, x, y + r * .66);
+  }
+}
+
 // Puts the cabin on the graphics card of the car it belongs to. Null where it cannot be drawn.
 function createReplayCabin(gl) {
   const shader = createReplayCarProgram(gl, replayCabinVertexShader, replayCabinFragmentShader);
-  const panel = Object.assign(document.createElement('canvas'), { width: 256, height: 118 }), pen = panel.getContext('2d');
+  const panel = Object.assign(document.createElement('canvas'), { width: 256, height: 206 }), pen = panel.getContext('2d');
+  const screenHeight = 118, mirror = Object.assign(document.createElement('canvas'), { width: replayCabinMirror.pixels[0], height: replayCabinMirror.pixels[1] }).getContext('2d');
   if (!shader || !pen) return null;
   const { add } = replayVector, { at: hub, up, out, side } = replayCabinWheel;
   const still = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
@@ -8105,7 +8185,18 @@ function createReplayCabin(gl) {
   const rest = { left: { angle: -75 * Math.PI / 180, off: 0 }, right: { angle: 75 * Math.PI / 180, off: 0 } };
   const parts = { cabin: put(buildReplayCabin()), wheel: put(buildReplayCabinWheel(), wheelPart(0)), hand: put(buildReplayCabinHand(), replayCabinHandPart(1, rest.right)), glass: put(buildReplayCabinGlass()), brake: put(buildReplayCabinBrake()) };
   const arms = { corners: gl.createBuffer(), order: gl.createBuffer(), count: 0 };
-  const picture = gl.createTexture();
+  const picture = gl.createTexture(), behind = gl.createTexture();
+  const send = image => {
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
+    for (const name of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, name, gl.CLAMP_TO_EDGE);
+    for (const name of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, name, gl.LINEAR);
+  };
+  const showMirror = () => {
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, behind);
+    if (mirror) send(mirror.canvas);
+    gl.activeTexture(gl.TEXTURE0);
+  };
   let shown;
   const showDial = dial => {
     const said = `${dial.kmh.toFixed(0)} ${Math.round(dial.slip)}`;
@@ -8114,10 +8205,9 @@ function createReplayCabin(gl) {
     gl.bindTexture(gl.TEXTURE_2D, picture);
     if (said === shown) return gl.activeTexture(gl.TEXTURE0);
     shown = said;
-    paintReplayCabinScreen(pen, panel.width, panel.height, dial);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, panel);
-    for (const name of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, name, gl.CLAMP_TO_EDGE);
-    for (const name of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, name, gl.LINEAR);
+    paintReplayCabinScreen(pen, panel.width, screenHeight, dial);
+    paintReplayCabinGauges(pen, screenHeight, panel.width, panel.height - screenHeight);
+    send(panel);
     gl.activeTexture(gl.TEXTURE0);
   };
   const draw = ({ corners, order, count }, part) => {
@@ -8132,6 +8222,8 @@ function createReplayCabin(gl) {
     gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, 0);
   };
   return {
+    // The pen for the picture that the mirror shows.
+    mirror,
     triangles: (parts.cabin.count + parts.wheel.count + parts.brake.count + parts.hand.count * 2) / 3,
     draw({ projection, origin, axes, eye, turn, hands, dial, paint, light, air, place, heading, sun }) {
       const left = replayCabinHandPart(-1, hands.left), right = replayCabinHandPart(1, hands.right);
@@ -8147,7 +8239,10 @@ function createReplayCabin(gl) {
       }
       gl.useProgram(shader.program);
       showDial(dial);
+      showMirror();
       gl.uniform1i(shader.at('picture'), 2);
+      gl.uniform1i(shader.at('behind'), 3);
+      gl.uniform3fv(shader.at('needles'), replayCabinNeedles(dial));
       gl.uniform4fv(shader.at('projection'), projection);
       gl.uniform3fv(shader.at('origin'), origin);
       gl.uniformMatrix3fv(shader.at('axes'), false, axes.flat());
@@ -8433,7 +8528,12 @@ const replayBeamFragmentShader = `
     vec2 behind = (at - vec2(taillamp.x - .10, 0.)) / vec2(.62, .46);
     float red = step(at.x, taillamp.x) * pow(max(0., 1. - dot(behind, behind)), 1.5);
     // Two beams add up where they cross, but never enough to wash out the markings.
-    gl_FragColor = vec4(vec3(1., .95, .86) * .68 * (1. - exp(-ahead * 1.2)) + vec3(.34, .02, .01) * red, 1.);
+    vec3 light = vec3(1., .95, .86) * .68 * (1. - exp(-ahead * 1.2)) + vec3(.34, .02, .01) * red;
+    #ifdef TWICE
+    // Half of the way to dividing by what the light leaves, as a share to add. Added twice, it comes to the same.
+    light = inversesqrt(1. - light) - 1.;
+    #endif
+    gl_FragColor = vec4(light, 1.);
   }
 `;
 
@@ -8542,7 +8642,8 @@ const replaySmokeFragmentShader = `
 `;
 
 function replayPaintColor(color) {
-  return color.match(/\d+/g).map(channel => (Number(channel) / 255) ** 2.2);
+  const channels = color[0] === '#' ? color.slice(1).match(/../g).map(pair => parseInt(pair, 16)) : color.match(/\d+/g);
+  return channels.map(channel => (Number(channel) / 255) ** 2.2);
 }
 
 function createReplayCarProgram(gl, vertexSource, fragmentSource) {
@@ -8668,11 +8769,13 @@ function createReplayCar(model, antialias = true) {
     const detail = hidden ? .5 : 1;
     const w = Math.ceil(width * detail), h = Math.ceil(height * detail);
     // Keep one backing store when beams, smoke and the other car share a frame.
-    if (canvas.width !== width) canvas.width = width;
-    if (canvas.height !== height) canvas.height = height;
+    // A small picture, as the mirror in the cockpit has, uses a corner of what is there: made anew twice for each frame, it would cost far more.
+    const small = height <= 128;
+    if (small ? canvas.width < width : canvas.width !== width) canvas.width = width;
+    if (small ? canvas.height < height : canvas.height !== height) canvas.height = height;
     viewportWidth = w;
     viewportHeight = h;
-    gl.viewport(0, height-h, w, h);
+    gl.viewport(0, canvas.height - h, w, h);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
   }
   function measure(carPoint) {
@@ -8730,6 +8833,8 @@ function createReplayCar(model, antialias = true) {
   }
 
   return {
+    // Where the lamps are, for a place that throws their light on its floor by itself.
+    lamps,
     // Pass null to return to the plain paint.
     // How bright and how vivid the car was filmed, next to its paint here.
     get filmed() { return liveried ? filmed : null; },
@@ -8841,6 +8946,12 @@ function createReplayCar(model, antialias = true) {
       ctx.drawImage(canvas, 0, 0);
       return true;
     },
+    // Where the picture in the mirror of the cabin is to be drawn before the cabin is. Null without a cabin.
+    get mirror() {
+      if (gl.isContextLost()) return null;
+      if (cabin === undefined) cabin = createReplayCabin(gl);
+      return cabin?.mirror ?? null;
+    },
     // The inside of the car around a camera in it, laid over what is seen through its windows. `carPoint` takes places
     // in the body as it leans. It is made when it is first looked at.
     paintCabin(ctx, carPoint, { focal, scale, turn, hands, dial, paint, light, air = replayOpenAir, place, heading, sun }) {
@@ -8853,6 +8964,12 @@ function createReplayCar(model, antialias = true) {
       const eye = axes.map(axis => -axis.reduce((sum, value, i) => sum + value * origin[i], 0) / axis.reduce((sum, value) => sum + value * value, 0));
       cabin.draw({ projection: lens({ focal, near: .012 * scale, reach: scale }, width, height), origin, axes, eye, turn, hands, dial,
         paint: replayPaintColor(paint), light, air, place, heading, sun });
+      // The camera is set for the dim cabin, so what is outside comes out brighter, and its lights burn out.
+      ctx.save();
+      ctx.globalCompositeOperation = 'color-dodge';
+      ctx.fillStyle = 'rgb(54,54,54)';
+      ctx.fillRect(0, 0, width, height);
+      ctx.restore();
       ctx.drawImage(canvas, 0, 0);
       return true;
     },
@@ -11158,9 +11275,7 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
 
   // How fast a surface bends from pixel to pixel keeps what it mirrors from breaking into dots on thin rods.
   const bends = gl.getExtension('OES_standard_derivatives') ? '#extension GL_OES_standard_derivatives : enable\n#define BEND(n) length(fwidth(n))\n' : '#define BEND(n) 0.\n';
-  const program = createReplayCarProgram(
-    gl,
-    `
+  const cornerShader = `
     attribute vec3 position;
     attribute vec4 normal;
     attribute vec2 uv;
@@ -11187,8 +11302,10 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
       tone = color.rgb;
       fallen = light;
     }
-  `,
-    bends + (sun ? '#define SUN\n' : '') + `
+  `;
+  // Nearly all of the room hides what is behind it. Told so by a program that never leaves a pixel out, the graphics card
+  // works out only what is seen, and not each wall behind each thing. The other program is for shadows, glows and cut-outs.
+  const [mixing, hiding] = ['', '#define SOLID\n'].map(way => createReplayCarProgram(gl, cornerShader, bends + way + (sun ? '#define SUN\n' : '') + `
     precision highp float;
     uniform sampler2D image;
     uniform sampler2D walls;
@@ -11274,6 +11391,9 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
     }
     void main() {
       vec4 picture = texture2D(image, place);
+      #ifndef SOLID
+      // Mode 8 is the filmed course, which fades out along its rim.
+      if (mode > 7.5) { gl_FragColor = vec4(picture.rgb * picture.a, picture.a); return; }
       if (mode > 3.5 && mode < 4.5) {
         float away = length(place * 2. - 1.);
         gl_FragColor = vec4(tone * pow(max(0., 1. - away), 2.4), 0.);
@@ -11291,15 +11411,26 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
       // Mode 2 is a soft shadow, mode 1 an unlit picture. The others are surfaces in the light: 3 has its light in a
       // picture of its own, and 5 is a car, whose picture tells of the gaps in its panels.
       if (mode > 1.5 && mode < 2.5) { gl_FragColor = vec4(0., 0., 0., picture.a * tone.r * .8); return; }
+      #endif
       if (mode > .5 && mode < 1.5) {
         // Close by, the floor shows a grain that its picture is too coarse for.
         if (finish.x > .5) picture.rgb *= .8 + .22 * texture2D(grain, at.xz * 1.3).r + .2 * texture2D(grain, at.zx * .43).g;
         gl_FragColor = vec4(picture.rgb, 1.);
         return;
       }
+      #ifndef SOLID
       if (picture.a < .02) discard;
+      #else
+      picture.a = max(picture.a, .02);
+      #endif
       // Negative gloss marks things that shine by themselves.
-      if (gloss < -.5) { gl_FragColor = vec4(picture.rgb * tone, picture.a); return; }
+      if (gloss < -.5) {
+        gl_FragColor = vec4(picture.rgb * tone, picture.a);
+        #ifdef SOLID
+        gl_FragColor.a = 1.;
+        #endif
+        return;
+      }
       vec4 light = fallen;
       vec3 base = picture.rgb / max(picture.a, .001);
       float open = 1.;
@@ -11334,28 +11465,29 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
       #endif
       gl_FragColor = vec4(pow(film(color * 1.25), vec3(1. / 2.2)), 1.);
     }
-  `,
-  );
+  `));
   const release = () => gl.getExtension('WEBGL_lose_context')?.loseContext();
-  if (!program) {
+  if (!mixing || !hiding) {
     release();
     return null;
   }
-  gl.useProgram(program.program);
-  gl.uniform4f(program.at('rows'), cx, LX, ...lampRows.map(z => cz + z * K));
-  gl.uniform1f(program.at('high'), (h - 1.05) * K);
-  gl.uniform3fv(program.at('lampColor'), (style.lines ?? style.tint.map(v => v * .4)).map(v => v * 5));
-  gl.uniform3fv(program.at('stripColor'), style.strip ?? [0, 0, 0]);
-  gl.uniform3fv(program.at('haze'), style.sky.map(v => v * 2.6));
-  if (sun) {
-    gl.uniform4fv(program.at('slopes[0]'), sun.planes.flat());
-    gl.uniform4fv(program.at('gates[0]'), sun.gates.flatMap(({ gate }) => gate));
-    gl.uniform2fv(program.at('panes[0]'), sun.gates.flatMap(({ panes }) => panes));
-    gl.uniform3fv(program.at('sunWay'), sun.way);
-    for (const [name, color] of [['sunColor', style.sun.color], ['sunFloor', style.sun.floor], ['sunSky', style.sun.sky], ['sunHaze', style.sun.haze]]) gl.uniform3fv(program.at(name), color);
+  for (const program of [mixing, hiding]) {
+    gl.useProgram(program.program);
+    gl.uniform4f(program.at('rows'), cx, LX, ...lampRows.map(z => cz + z * K));
+    gl.uniform1f(program.at('high'), (h - 1.05) * K);
+    gl.uniform3fv(program.at('lampColor'), (style.lines ?? style.tint.map(v => v * .4)).map(v => v * 5));
+    gl.uniform3fv(program.at('stripColor'), style.strip ?? [0, 0, 0]);
+    gl.uniform3fv(program.at('haze'), style.sky.map(v => v * 2.6));
+    if (sun) {
+      gl.uniform4fv(program.at('slopes[0]'), sun.planes.flat());
+      gl.uniform4fv(program.at('gates[0]'), sun.gates.flatMap(({ gate }) => gate));
+      gl.uniform2fv(program.at('panes[0]'), sun.gates.flatMap(({ panes }) => panes));
+      gl.uniform3fv(program.at('sunWay'), sun.way);
+      for (const [name, color] of [['sunColor', style.sun.color], ['sunFloor', style.sun.floor], ['sunSky', style.sun.sky], ['sunHaze', style.sun.haze]]) gl.uniform3fv(program.at(name), color);
+    }
+    gl.uniform1i(program.at('walls'), 1);
+    gl.uniform1i(program.at('grain'), 2);
   }
-  gl.uniform1i(program.at('walls'), 1);
-  gl.uniform1i(program.at('grain'), 2);
   at(0, 0, 0);
   quad('floor', [X0, 0, Z0], [X1, 0, Z0], [X1, 0, Z1], [X0, 0, Z1], [0, 1, 0], [X0 / 11, Z0 / 11, X1 / 11, Z1 / 11]);
   quad('light', [X0, 0, Z0], [X1, 0, Z0], [X1, 0, Z1], [X0, 0, Z1], [0, 1, 0], [0, 0, 1, 1]);
@@ -11472,25 +11604,35 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
     ['uv', 2, gl.FLOAT, false, 16],
     ['color', 4, gl.UNSIGNED_BYTE, true, 24],
     ['light', 4, gl.UNSIGNED_BYTE, true, 28],
-  ].map(([name, ...rest]) => [gl.getAttribLocation(program.program, name), ...rest]);
-  for (const [location] of attributes) gl.enableVertexAttribArray(location);
+  ];
+  let program = null;
+  // Takes up one of the two programs. What is solid needs no mixing with what is behind it.
+  const use = next => {
+    if (program === next) return;
+    program = next;
+    gl.useProgram(program.program);
+    for (const [name] of attributes) if (program.attributeAt(name) >= 0) gl.enableVertexAttribArray(program.attributeAt(name));
+    if (program === hiding) gl.disable(gl.BLEND);
+    else gl.enable(gl.BLEND);
+  };
   gl.enable(gl.BLEND);
   gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   gl.enable(gl.DEPTH_TEST);
   gl.depthFunc(gl.LEQUAL);
-  const uniforms = Object.fromEntries(['view', 'projection', 'eye', 'mode', 'finish'].map(name => [name, program.at(name)]));
   const clear = () => gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
   const finishes = { steel: [1, .14], leather: [0, .24], rubber: [0, .7], plain: [0, .12], car: [0, .05], floor: [1, 0], pine: [0, .5], oak: [0, .3], slat: [0, .5] };
   // `skip` leaves out the corners between two places of the part, counted in values.
   function draw(name, mode = 0, skip = null) {
     const part = parts[name];
     if (!part) return;
-    gl.uniform1f(uniforms.mode, mode);
-    gl.uniform2fv(uniforms.finish, finishes[name] ?? [0, .3]);
+    gl.uniform1f(program.at('mode'), mode);
+    gl.uniform2fv(program.at('finish'), finishes[name] ?? [0, .3]);
     gl.bindTexture(gl.TEXTURE_2D, part.texture);
     gl.bindBuffer(gl.ARRAY_BUFFER, part.buffer);
-    for (const [location, size, type, normalized, offset] of attributes)
-      gl.vertexAttribPointer(location, size, type, normalized, stride, offset);
+    for (const [attribute, size, type, normalized, offset] of attributes) {
+      const location = program.attributeAt(attribute);
+      if (location >= 0) gl.vertexAttribPointer(location, size, type, normalized, stride, offset);
+    }
     if (part.batches) {
       const cut = skip ? skip[0]/values : Infinity, resume = skip ? skip[1]/values : Infinity;
       let start = 0, end = 0;
@@ -11512,6 +11654,47 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
     gl.drawArrays(gl.TRIANGLES, 0, from);
     gl.drawArrays(gl.TRIANGLES, to, part.count - to);
   }
+  // The filmed course lies on the floor here, so that floor, course, light and room reach the picture in one copy, where
+  // each had its own. Making and copying a picture costs a phone more than what is on it.
+  let laidCourse = null;
+  function layCourse({ pixels, w, h, corners: [[left, front], , , [right, back]] }) {
+    const buffer = gl.createBuffer(), texture = gl.createTexture(), at = (x, z, u, v) => [x, 0, z, 0, 1, 0, u, v, 1, 1, 1, 0];
+    const [a, b, c, d] = [at(left, front, 0, 0), at(right, front, 1, 0), at(left, back, 0, 1), at(right, back, 1, 1)];
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, pack([...a, ...b, ...c, ...c, ...b, ...d], false), gl.STATIC_DRAW);
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    upload({ pixels, width: w, height: h }, true);
+    plainly();
+    parts.course = { buffer, texture, count: 6, batches: null };
+  }
+  // The light darkens what is there already.
+  function shadeFloor() {
+    gl.blendFuncSeparate(gl.DST_COLOR, gl.ZERO, gl.ZERO, gl.ONE);
+    draw('light', sun ? 7 : 1);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  }
+  // The lamps of a car light the floor. They divide it by what they leave of the dark, so its markings stay, in two steps.
+  const beamProgram = createReplayCarProgram(gl, replayBeamVertexShader, '#define TWICE\n' + replayBeamFragmentShader), beamGround = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, beamGround);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1.5, -2, 4.7, -2, -1.5, 2, 4.7, 2]), gl.STATIC_DRAW);
+  function shineOnFloor({ head, tail, point }, projection) {
+    if (!beamProgram) return;
+    const { at, attributeAt } = beamProgram, origin = point([0, 0, 0]);
+    gl.useProgram(beamProgram.program);
+    program = null;
+    gl.uniform4fv(at('projection'), projection);
+    gl.uniform3fv(at('origin'), origin);
+    gl.uniformMatrix3fv(at('axes'), false, [[1, 0, 0], [0, 1, 0], [0, 0, 1]].flatMap(axis => point(axis).map((value, i) => value - origin[i])));
+    gl.uniform3fv(at('headlamp'), head);
+    gl.uniform3fv(at('taillamp'), tail);
+    gl.bindBuffer(gl.ARRAY_BUFFER, beamGround);
+    gl.enableVertexAttribArray(attributeAt('corner'));
+    gl.vertexAttribPointer(attributeAt('corner'), 2, gl.FLOAT, false, 8, 0);
+    gl.blendFuncSeparate(gl.DST_COLOR, gl.ONE, gl.ZERO, gl.ONE);
+    for (let i = 0; i < 2; i++) gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  }
+  let waiting = false;
   return {
     room: { left: X0, right: X1, far: Z0, close: Z1, seat, ...places },
     // The car and its smoke take on the color of the lamps but stay brighter than the dark mat.
@@ -11521,10 +11704,13 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
     // Indoors a car mirrors the lamps under the ceiling and little else.
     air: { sky: [.05, .05, .055], horizon: [.20, .19, .18], ground: [.05, .045, .04], lamps: [1.5, 1.42, 1.28], every: 2.8, high: 2.6, sun: .35, ...style.air, ...replayCarFinish },
     // Paint the bare floor first. The filmed course goes on top of it before paintRoom adds the light and furniture.
-    paintGround(ctx, camera, focal, near, eye) {
+    // Given the picture of the course as `laid`, it lays that on the floor too, with the light of the `beams`, and says so.
+    // All of it then waits for paintRoom.
+    paintGround(ctx, camera, focal, near, eye, { laid = null, beams = null } = {}) {
       if (gl.isContextLost()) return false;
       const { width, height } = ctx.canvas;
-      if (canvas.width !== width || canvas.height !== height) {
+      // A small picture, as the mirror in the cockpit has, uses a corner of what is there: made anew twice for each frame, it would cost far more.
+      if (height > 128 ? canvas.width !== width || canvas.height !== height : canvas.width < width || canvas.height < height) {
         canvas.width = width;
         canvas.height = height;
       }
@@ -11534,39 +11720,62 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
       const origin = camera(0, 0, 0),
         axes = [camera(1, 0, 0), camera(0, 1, 0), camera(0, 0, 1)].flatMap(axis => [...axis.map((value, i) => value - origin[i]), 0]),
         far = 160;
-      gl.viewport(0, 0, width, height);
-      gl.uniformMatrix4fv(uniforms.view, false, [...axes, ...origin, 1]);
-      gl.uniform4f(
-        uniforms.projection,
-        (2 * focal) / width,
-        (2 * focal) / height,
-        (far + near) / (far - near),
-        (-2 * far * near) / (far - near),
-      );
-      gl.uniform3fv(uniforms.eye, eye);
+      gl.viewport(0, canvas.height - height, width, height);
+      for (const next of [hiding, mixing]) {
+        use(next);
+        gl.uniformMatrix4fv(program.at('view'), false, [...axes, ...origin, 1]);
+        gl.uniform4f(
+          program.at('projection'),
+          (2 * focal) / width,
+          (2 * focal) / height,
+          (far + near) / (far - near),
+          (-2 * far * near) / (far - near),
+        );
+        gl.uniform3fv(program.at('eye'), eye);
+      }
+      if (laid && laidCourse !== laid) {
+        layCourse(laid);
+        laidCourse = laid;
+      }
       clear();
+      gl.depthMask(false);
       draw('floor', 1);
+      if (laid) draw('course', 8);
+      if (laid && beams) shineOnFloor(beams, [2 * focal / width, 2 * focal / height, (far + near) / (far - near), -2 * far * near / (far - near)]);
       ctx.fillStyle = '#1a120c';
       ctx.fillRect(0, 0, width, height);
-      ctx.drawImage(canvas, 0, 0);
-      return true;
+      waiting = Boolean(laid);
+      if (!waiting) ctx.drawImage(canvas, 0, 0);
+      return laid ? 'laid' : true;
     },
     // `flown` leaves out the drone, which is then where the picture is seen from.
     paintRoom(ctx, flown = false) {
-      clear();
-      draw('light', sun ? 7 : 1);
-      ctx.save();
-      ctx.globalCompositeOperation = 'multiply';
-      ctx.drawImage(canvas, 0, 0);
-      ctx.restore();
-      clear();
+      use(mixing);
       gl.depthMask(false);
+      if (waiting) shadeFloor();
+      else {
+        gl.depthMask(true);
+        clear();
+        gl.depthMask(false);
+        draw('light', sun ? 7 : 1);
+        ctx.save();
+        ctx.globalCompositeOperation = 'multiply';
+        ctx.drawImage(canvas, 0, 0);
+        ctx.restore();
+        gl.depthMask(true);
+        clear();
+        gl.depthMask(false);
+      }
+      waiting = false;
       draw('shadow', 2);
       gl.depthMask(true);
-      draw('outside', 1);
-      for (const name of ['wall', 'roof']) draw(name, 3);
+      use(hiding);
       draw('car', 5);
-      for (const name of ['pine', 'oak', 'slat', 'plain', 'leather', 'steel', 'rubber', 'art', 'screen', 'laptop', 'photos']) draw(name, 0, flown && name === 'plain' ? droneRange : null);
+      for (const name of ['plain', 'leather', 'steel', 'rubber', 'oak', 'pine', 'slat', 'screen', 'laptop', 'photos']) draw(name, 0, flown && name === 'plain' ? droneRange : null);
+      for (const name of ['wall', 'roof']) draw(name, 3);
+      draw('outside', 1);
+      use(mixing);
+      draw('art');
       gl.depthMask(false);
       if (sun) draw('light', 6);
       draw('halo', 4);
@@ -13411,7 +13620,7 @@ function createReplaySmoke(course, { amount, startAngle, dust }) {
   return puffs;
 }
 
-function replaySmokeAt(puffs, time, camera, carScale) {
+function replaySmokeAt(puffs, time, camera, carScale, clear = [.35, 1.3]) {
   const visible = [];
   for (const puff of puffs) {
     const age = time - puff.t;
@@ -13423,8 +13632,9 @@ function replaySmokeAt(puffs, time, camera, carScale) {
     const drift = .5 * (1 - Math.exp(-age / .5));
     const [x, y, z] = camera(puff.x + (puff.offsetX + puff.vx * drift) * carScale,
       size * .55 + puff.rise * progress * carScale, puff.z + (puff.offsetZ + puff.vz * drift) * carScale);
-    // Thin out clouds right in front of the lens so the chase view can still see the car.
-    const lens = Math.max(0, Math.min(1, (z - .35) / 1.3));
+    // Thin out clouds right in front of the lens so the chase view can still see the car: gone at the first distance of
+    // `clear`, and whole that much beyond it as the second says.
+    const lens = Math.max(0, Math.min(1, (z - clear[0]) / clear[1]));
     const alpha = puff.alpha * (1 - progress) ** 1.5 * Math.min(1, .25 + age / .12) * lens;
     if (alpha > .006) visible.push({ x, y, z, size, alpha, seed: puff.seed, dust: puff.dust });
   }
@@ -15331,10 +15541,13 @@ const replayMounts = {
   wheel: { along: -.78, up: .20, across: .40, pitch: .12, lens: .61, turn: -.24 },
   // Look back along the road just driven, where the smoke hangs, not along the tail of a sliding car.
   rear: { along: -.40, up: .30, across: 0, pitch: .13, lens: .61, back: true },
+  // What the mirror of the cockpit shows, along the tail of the car. A sliding car leaves its smoke at the side, out of
+  // the sight of a mirror that is fixed, so this one turns a share of the way toward it.
+  mirror: { along: .03, up: .37, across: 0, pitch: .10, lens: .38, turn: Math.PI, trail: .5 },
 };
 
 // The seats of the car that chases, after the driver's own, and the camera of the car ahead that each is like.
-const replayChaserSeats = { tandemCockpit: 'cockpit', tandemRoad: 'road', tandemWheel: 'wheel', tandemRear: 'rear' };
+const replayChaserSeats = { tandemCockpit: 'cockpit', tandemRoad: 'road', tandemWheel: 'wheel', tandemRear: 'rear', tandemMirror: 'mirror' };
 
 // Follow the direction of travel rather than the nose, so a drifting car shows its angle.
 // The camera swings round a beat late, but only by a limited angle so a fast spin cannot leave it behind.
@@ -15459,7 +15672,7 @@ function replayCameraAt(course, time, view, orbit, carScale, look, width, height
   const orbitDistance = free ? 3.35 * Math.cos(orbit.pitch) : 0;
   const eyeX = free ? pose.x - Math.cos(orbit.yaw) * orbitDistance : pose.x + Math.cos(follow) * offset - Math.sin(follow) * aside;
   const eyeZ = free ? pose.z - Math.sin(orbit.yaw) * orbitDistance : pose.z + Math.sin(follow) * offset + Math.cos(follow) * aside;
-  const ahead = mount?.back ? replayTrailAt(course, time)
+  const ahead = mount?.back ? replayTrailAt(course, time) : mount?.trail ? mixReplayAngle(follow + mount.turn, replayTrailAt(course, time), mount.trail)
     : mount && mount.turn === undefined ? pose.gaze ?? follow : follow + (mount?.turn ?? 0);
   const glance = (mixReplayAngle(follow, ahead, 1) - follow) + (mount && look ? look.yaw : 0);
   const reachable = mount?.reach ?? Infinity;
@@ -15499,6 +15712,9 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
   const near = .12, reach = 34;
   const cameraAt = moment => shift ? replayShiftCamera(course, moment, width, height, shift, carScale) : replayCameraAt(course, moment, view, orbit, carScale, look, width, height);
   const { camera, pose, eyeX, eyeHeight, eyeZ, yaw, tilt, tiltCos, tiltSin, pitch, focal, rider, riderMount } = cameraAt(time);
+  // The mirror goes first, because it is drawn with the same tools as the picture it hangs in.
+  const mirror = view === 'cockpit' || riderMount === 'cockpit' ? car?.mirror : null;
+  if (mirror) drawDriveReplay(mirror, course, time, rider ? 'tandemMirror' : 'mirror', { floor, carScale, car, smoke, backdrop, lights, chased, parked, plain, dimmed, air });
   // The car that chases: the one the view rides in, or a second car to watch from outside.
   const chaser = rider ?? (chased ? replayChaserAt(course, time, carScale) : parked ? { ...parked, at: course.points[0].t, still: true } : null);
 
@@ -15568,10 +15784,17 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
     }
   }
 
-  const moment = { time, lights, scale: carScale, cars: chaser ? [pose, chaser] : [pose] };
-  const garage = backdrop?.paintGround?.(ctx, camera, focal, near, [eyeX, eyeHeight, eyeZ], moment) ? backdrop : null;
+  const carForwardX = Math.cos(pose.heading), carForwardZ = Math.sin(pose.heading);
+  function carPoint([along, y, across]) {
+    return camera(pose.x + (carForwardX * along - carForwardZ * across) * carScale, y * carScale,
+      pose.z + (carForwardZ * along + carForwardX * across) * carScale);
+  }
+  // A place may lay the filmed course on its floor by itself, with the light of the lamps on it, which saves copies.
+  const moment = { time, lights, scale: carScale, cars: chaser ? [pose, chaser] : [pose], laid: exposures.length === 1 ? floor?.image : null,
+    beams: lights && car?.lamps ? { ...car.lamps, point: carPoint } : null };
+  const ground = backdrop?.paintGround?.(ctx, camera, focal, near, [eyeX, eyeHeight, eyeZ], moment), garage = ground ? backdrop : null;
   if (!garage) paintSurroundings(backdrop?.strip ? backdrop : null);
-  const textured = floor?.paint(ctx, exposures.map(offset => offset ? cameraAt(time + offset).camera : camera), focal, near, reach);
+  const textured = ground === 'laid' || floor?.paint(ctx, exposures.map(offset => offset ? cameraAt(time + offset).camera : camera), focal, near, reach);
   if (!textured) {
     const grid = 2;
     const gridX = Math.round(eyeX / grid) * grid, gridZ = Math.round(eyeZ / grid) * grid;
@@ -15584,12 +15807,7 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
     }
   }
 
-  const carForwardX = Math.cos(pose.heading), carForwardZ = Math.sin(pose.heading);
-  function carPoint([along, y, across]) {
-    return camera(pose.x + (carForwardX * along - carForwardZ * across) * carScale, y * carScale,
-      pose.z + (carForwardZ * along + carForwardX * across) * carScale);
-  }
-  const hidden = view === 'road' || view === 'rear';
+  const hidden = view === 'road' || view === 'rear' || view === 'mirror';
   // The dial is for the road ahead. Looking back, the picture is left clear.
   const dial = () => {
     if (view !== 'road') return;
@@ -15604,7 +15822,7 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
     }
   };
   // Some places light themselves with the lamps of the cars, and by day no such light could be seen.
-  if (lights && !garage?.ownBeams) car?.paintBeams(ctx, carPoint, { focal, near, reach, hidden });
+  if (lights && !garage?.ownBeams && ground !== 'laid') car?.paintBeams(ctx, carPoint, { focal, near, reach, hidden });
   garage?.paintRoom(ctx, flown);
 
   const breadthScale = replayBreadthScale(course);
@@ -15620,7 +15838,7 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
     return car?.paint(ctx, ([along, y, across]) => camera(chaser.x + (cos * along - sin * across * breadthScale) * carScale, y * carScale,
       chaser.z + (sin * along + cos * across * breadthScale) * carScale), {
       focal, near, reach, heading: chaser.heading, paint: replayChaserPaint, steer: chaser.still ? 0 : replaySteerAt(course, chaser.at),
-      distance: (chaser.distance ?? 0) / carScale, open: Boolean(rider) && (!riderMount || riderMount === 'cockpit'), hidden: riderMount === 'road' || riderMount === 'rear', roll: (chaser.roll ?? 0) * (riderMount === 'cockpit' ? replaySeatRoll : 1), pitch: chaser.pitch ?? 0,
+      distance: (chaser.distance ?? 0) / carScale, open: Boolean(rider) && (!riderMount || riderMount === 'cockpit'), hidden: riderMount === 'road' || riderMount === 'rear' || riderMount === 'mirror', roll: (chaser.roll ?? 0) * (riderMount === 'cockpit' ? replaySeatRoll : 1), pitch: chaser.pitch ?? 0,
       smoke: [], light: garage ? garage.lightAt(chaser.x, chaser.z) : [1, 1, 1], lit: lights && !rider && !chaser.still,
       place: [chaser.x / carScale, chaser.z / carScale], air: garage?.air,
     });
@@ -15646,7 +15864,7 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
   if (car?.paint(ctx, ([along, y, across]) => carPoint([along, y, across * breadthScale]), {
     focal, near, reach, heading: pose.heading, paint: course.paint[4], steer: replaySteerAt(course, time),
     distance: (pose.distance ?? 0) / carScale, open: view === 'onboard' || view === 'cockpit', hidden, roll: (pose.roll ?? 0) * (view === 'cockpit' ? replaySeatRoll : 1), pitch: pose.pitch ?? 0,
-    smoke: smoke ? replaySmokeAt(smoke, time, camera, carScale) : [],
+    smoke: smoke ? replaySmokeAt(smoke, time, camera, carScale, view === 'mirror' ? [.2, .3] : undefined) : [],
     light: garage ? garage.lightAt(pose.x, pose.z) : [1, 1, 1], lit: lights, plain, dimmed,
     place: [pose.x / carScale, pose.z / carScale], air: air ?? garage?.air,
   })) {

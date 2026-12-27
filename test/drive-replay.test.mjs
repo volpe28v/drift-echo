@@ -1216,6 +1216,13 @@ test('the beams fall on the course before the furniture covers them, and only wi
   assert.deepEqual(steps.splice(0), ['ground', 'course', 'beams', 'room', 'lit car']);
   draw(false);
   assert.deepEqual(steps.splice(0), ['ground', 'course', 'room', 'car']);
+  // A place that lays the course by itself gets its picture and the lamps, and neither is painted a second time.
+  let given = null;
+  const own = { ...garage, paintGround: (...all) => { given = all.at(-1); steps.push('ground'); return 'laid'; } };
+  drawDriveReplay(ctx, course, 1, 'chase', { orbit: null, floor: { ...floor, image: 'picture' }, carScale: 1, car: { ...painted, lamps: { head: [1, 0, 0], tail: [-1, 0, 0] } }, smoke: null, look: null, backdrop: own, lights: true });
+  assert.deepEqual(steps.splice(0), ['ground', 'room', 'lit car']);
+  assert.equal(given.laid, 'picture');
+  assert.deepEqual([...given.beams.head], [1, 0, 0]);
   // A place that lights itself with the lamps of the cars is told where they are, and no second light is laid on it.
   let told = null;
   Object.assign(garage, { ownBeams: true, paintGround: (...given) => { told = given.at(-1); return Boolean(steps.push('ground')); } });

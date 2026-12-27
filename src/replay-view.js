@@ -16,10 +16,13 @@ const replayMounts = {
   wheel: { along: -.78, up: .20, across: .40, pitch: .12, lens: .61, turn: -.24 },
   // Look back along the road just driven, where the smoke hangs, not along the tail of a sliding car.
   rear: { along: -.40, up: .30, across: 0, pitch: .13, lens: .61, back: true },
+  // What the mirror of the cockpit shows, along the tail of the car. A sliding car leaves its smoke at the side, out of
+  // the sight of a mirror that is fixed, so this one turns a share of the way toward it.
+  mirror: { along: .03, up: .37, across: 0, pitch: .10, lens: .38, turn: Math.PI, trail: .5 },
 };
 
 // The seats of the car that chases, after the driver's own, and the camera of the car ahead that each is like.
-const replayChaserSeats = { tandemCockpit: 'cockpit', tandemRoad: 'road', tandemWheel: 'wheel', tandemRear: 'rear' };
+const replayChaserSeats = { tandemCockpit: 'cockpit', tandemRoad: 'road', tandemWheel: 'wheel', tandemRear: 'rear', tandemMirror: 'mirror' };
 
 // Follow the direction of travel rather than the nose, so a drifting car shows its angle.
 // The camera swings round a beat late, but only by a limited angle so a fast spin cannot leave it behind.
@@ -144,7 +147,7 @@ function replayCameraAt(course, time, view, orbit, carScale, look, width, height
   const orbitDistance = free ? 3.35 * Math.cos(orbit.pitch) : 0;
   const eyeX = free ? pose.x - Math.cos(orbit.yaw) * orbitDistance : pose.x + Math.cos(follow) * offset - Math.sin(follow) * aside;
   const eyeZ = free ? pose.z - Math.sin(orbit.yaw) * orbitDistance : pose.z + Math.sin(follow) * offset + Math.cos(follow) * aside;
-  const ahead = mount?.back ? replayTrailAt(course, time)
+  const ahead = mount?.back ? replayTrailAt(course, time) : mount?.trail ? mixReplayAngle(follow + mount.turn, replayTrailAt(course, time), mount.trail)
     : mount && mount.turn === undefined ? pose.gaze ?? follow : follow + (mount?.turn ?? 0);
   const glance = (mixReplayAngle(follow, ahead, 1) - follow) + (mount && look ? look.yaw : 0);
   const reachable = mount?.reach ?? Infinity;
@@ -184,6 +187,9 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
   const near = .12, reach = 34;
   const cameraAt = moment => shift ? replayShiftCamera(course, moment, width, height, shift, carScale) : replayCameraAt(course, moment, view, orbit, carScale, look, width, height);
   const { camera, pose, eyeX, eyeHeight, eyeZ, yaw, tilt, tiltCos, tiltSin, pitch, focal, rider, riderMount } = cameraAt(time);
+  // The mirror goes first, because it is drawn with the same tools as the picture it hangs in.
+  const mirror = view === 'cockpit' || riderMount === 'cockpit' ? car?.mirror : null;
+  if (mirror) drawDriveReplay(mirror, course, time, rider ? 'tandemMirror' : 'mirror', { floor, carScale, car, smoke, backdrop, lights, chased, parked, plain, dimmed, air });
   // The car that chases: the one the view rides in, or a second car to watch from outside.
   const chaser = rider ?? (chased ? replayChaserAt(course, time, carScale) : parked ? { ...parked, at: course.points[0].t, still: true } : null);
 
@@ -253,10 +259,17 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
     }
   }
 
-  const moment = { time, lights, scale: carScale, cars: chaser ? [pose, chaser] : [pose] };
-  const garage = backdrop?.paintGround?.(ctx, camera, focal, near, [eyeX, eyeHeight, eyeZ], moment) ? backdrop : null;
+  const carForwardX = Math.cos(pose.heading), carForwardZ = Math.sin(pose.heading);
+  function carPoint([along, y, across]) {
+    return camera(pose.x + (carForwardX * along - carForwardZ * across) * carScale, y * carScale,
+      pose.z + (carForwardZ * along + carForwardX * across) * carScale);
+  }
+  // A place may lay the filmed course on its floor by itself, with the light of the lamps on it, which saves copies.
+  const moment = { time, lights, scale: carScale, cars: chaser ? [pose, chaser] : [pose], laid: exposures.length === 1 ? floor?.image : null,
+    beams: lights && car?.lamps ? { ...car.lamps, point: carPoint } : null };
+  const ground = backdrop?.paintGround?.(ctx, camera, focal, near, [eyeX, eyeHeight, eyeZ], moment), garage = ground ? backdrop : null;
   if (!garage) paintSurroundings(backdrop?.strip ? backdrop : null);
-  const textured = floor?.paint(ctx, exposures.map(offset => offset ? cameraAt(time + offset).camera : camera), focal, near, reach);
+  const textured = ground === 'laid' || floor?.paint(ctx, exposures.map(offset => offset ? cameraAt(time + offset).camera : camera), focal, near, reach);
   if (!textured) {
     const grid = 2;
     const gridX = Math.round(eyeX / grid) * grid, gridZ = Math.round(eyeZ / grid) * grid;
@@ -269,12 +282,7 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
     }
   }
 
-  const carForwardX = Math.cos(pose.heading), carForwardZ = Math.sin(pose.heading);
-  function carPoint([along, y, across]) {
-    return camera(pose.x + (carForwardX * along - carForwardZ * across) * carScale, y * carScale,
-      pose.z + (carForwardZ * along + carForwardX * across) * carScale);
-  }
-  const hidden = view === 'road' || view === 'rear';
+  const hidden = view === 'road' || view === 'rear' || view === 'mirror';
   // The dial is for the road ahead. Looking back, the picture is left clear.
   const dial = () => {
     if (view !== 'road') return;
@@ -289,7 +297,7 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
     }
   };
   // Some places light themselves with the lamps of the cars, and by day no such light could be seen.
-  if (lights && !garage?.ownBeams) car?.paintBeams(ctx, carPoint, { focal, near, reach, hidden });
+  if (lights && !garage?.ownBeams && ground !== 'laid') car?.paintBeams(ctx, carPoint, { focal, near, reach, hidden });
   garage?.paintRoom(ctx, flown);
 
   const breadthScale = replayBreadthScale(course);
@@ -305,7 +313,7 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
     return car?.paint(ctx, ([along, y, across]) => camera(chaser.x + (cos * along - sin * across * breadthScale) * carScale, y * carScale,
       chaser.z + (sin * along + cos * across * breadthScale) * carScale), {
       focal, near, reach, heading: chaser.heading, paint: replayChaserPaint, steer: chaser.still ? 0 : replaySteerAt(course, chaser.at),
-      distance: (chaser.distance ?? 0) / carScale, open: Boolean(rider) && (!riderMount || riderMount === 'cockpit'), hidden: riderMount === 'road' || riderMount === 'rear', roll: (chaser.roll ?? 0) * (riderMount === 'cockpit' ? replaySeatRoll : 1), pitch: chaser.pitch ?? 0,
+      distance: (chaser.distance ?? 0) / carScale, open: Boolean(rider) && (!riderMount || riderMount === 'cockpit'), hidden: riderMount === 'road' || riderMount === 'rear' || riderMount === 'mirror', roll: (chaser.roll ?? 0) * (riderMount === 'cockpit' ? replaySeatRoll : 1), pitch: chaser.pitch ?? 0,
       smoke: [], light: garage ? garage.lightAt(chaser.x, chaser.z) : [1, 1, 1], lit: lights && !rider && !chaser.still,
       place: [chaser.x / carScale, chaser.z / carScale], air: garage?.air,
     });
@@ -331,7 +339,7 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
   if (car?.paint(ctx, ([along, y, across]) => carPoint([along, y, across * breadthScale]), {
     focal, near, reach, heading: pose.heading, paint: course.paint[4], steer: replaySteerAt(course, time),
     distance: (pose.distance ?? 0) / carScale, open: view === 'onboard' || view === 'cockpit', hidden, roll: (pose.roll ?? 0) * (view === 'cockpit' ? replaySeatRoll : 1), pitch: pose.pitch ?? 0,
-    smoke: smoke ? replaySmokeAt(smoke, time, camera, carScale) : [],
+    smoke: smoke ? replaySmokeAt(smoke, time, camera, carScale, view === 'mirror' ? [.2, .3] : undefined) : [],
     light: garage ? garage.lightAt(pose.x, pose.z) : [1, 1, 1], lit: lights, plain, dimmed,
     place: [pose.x / carScale, pose.z / carScale], air: air ?? garage?.air,
   })) {

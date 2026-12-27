@@ -261,7 +261,12 @@ const replayBeamFragmentShader = `
     vec2 behind = (at - vec2(taillamp.x - .10, 0.)) / vec2(.62, .46);
     float red = step(at.x, taillamp.x) * pow(max(0., 1. - dot(behind, behind)), 1.5);
     // Two beams add up where they cross, but never enough to wash out the markings.
-    gl_FragColor = vec4(vec3(1., .95, .86) * .68 * (1. - exp(-ahead * 1.2)) + vec3(.34, .02, .01) * red, 1.);
+    vec3 light = vec3(1., .95, .86) * .68 * (1. - exp(-ahead * 1.2)) + vec3(.34, .02, .01) * red;
+    #ifdef TWICE
+    // Half of the way to dividing by what the light leaves, as a share to add. Added twice, it comes to the same.
+    light = inversesqrt(1. - light) - 1.;
+    #endif
+    gl_FragColor = vec4(light, 1.);
   }
 `;
 
@@ -370,7 +375,8 @@ const replaySmokeFragmentShader = `
 `;
 
 function replayPaintColor(color) {
-  return color.match(/\d+/g).map(channel => (Number(channel) / 255) ** 2.2);
+  const channels = color[0] === '#' ? color.slice(1).match(/../g).map(pair => parseInt(pair, 16)) : color.match(/\d+/g);
+  return channels.map(channel => (Number(channel) / 255) ** 2.2);
 }
 
 function createReplayCarProgram(gl, vertexSource, fragmentSource) {
@@ -496,11 +502,13 @@ function createReplayCar(model, antialias = true) {
     const detail = hidden ? .5 : 1;
     const w = Math.ceil(width * detail), h = Math.ceil(height * detail);
     // Keep one backing store when beams, smoke and the other car share a frame.
-    if (canvas.width !== width) canvas.width = width;
-    if (canvas.height !== height) canvas.height = height;
+    // A small picture, as the mirror in the cockpit has, uses a corner of what is there: made anew twice for each frame, it would cost far more.
+    const small = height <= 128;
+    if (small ? canvas.width < width : canvas.width !== width) canvas.width = width;
+    if (small ? canvas.height < height : canvas.height !== height) canvas.height = height;
     viewportWidth = w;
     viewportHeight = h;
-    gl.viewport(0, height-h, w, h);
+    gl.viewport(0, canvas.height - h, w, h);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
   }
   function measure(carPoint) {
@@ -558,6 +566,8 @@ function createReplayCar(model, antialias = true) {
   }
 
   return {
+    // Where the lamps are, for a place that throws their light on its floor by itself.
+    lamps,
     // Pass null to return to the plain paint.
     // How bright and how vivid the car was filmed, next to its paint here.
     get filmed() { return liveried ? filmed : null; },
@@ -669,6 +679,12 @@ function createReplayCar(model, antialias = true) {
       ctx.drawImage(canvas, 0, 0);
       return true;
     },
+    // Where the picture in the mirror of the cabin is to be drawn before the cabin is. Null without a cabin.
+    get mirror() {
+      if (gl.isContextLost()) return null;
+      if (cabin === undefined) cabin = createReplayCabin(gl);
+      return cabin?.mirror ?? null;
+    },
     // The inside of the car around a camera in it, laid over what is seen through its windows. `carPoint` takes places
     // in the body as it leans. It is made when it is first looked at.
     paintCabin(ctx, carPoint, { focal, scale, turn, hands, dial, paint, light, air = replayOpenAir, place, heading, sun }) {
@@ -681,6 +697,12 @@ function createReplayCar(model, antialias = true) {
       const eye = axes.map(axis => -axis.reduce((sum, value, i) => sum + value * origin[i], 0) / axis.reduce((sum, value) => sum + value * value, 0));
       cabin.draw({ projection: lens({ focal, near: .012 * scale, reach: scale }, width, height), origin, axes, eye, turn, hands, dial,
         paint: replayPaintColor(paint), light, air, place, heading, sun });
+      // The camera is set for the dim cabin, so what is outside comes out brighter, and its lights burn out.
+      ctx.save();
+      ctx.globalCompositeOperation = 'color-dodge';
+      ctx.fillStyle = 'rgb(54,54,54)';
+      ctx.fillRect(0, 0, width, height);
+      ctx.restore();
       ctx.drawImage(canvas, 0, 0);
       return true;
     },

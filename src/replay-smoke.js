@@ -55,7 +55,7 @@ function createReplaySmoke(course, { amount, startAngle, dust }) {
   return puffs;
 }
 
-function replaySmokeAt(puffs, time, camera, carScale) {
+function replaySmokeAt(puffs, time, camera, carScale, clear = [.35, 1.3]) {
   const visible = [];
   for (const puff of puffs) {
     const age = time - puff.t;
@@ -67,8 +67,9 @@ function replaySmokeAt(puffs, time, camera, carScale) {
     const drift = .5 * (1 - Math.exp(-age / .5));
     const [x, y, z] = camera(puff.x + (puff.offsetX + puff.vx * drift) * carScale,
       size * .55 + puff.rise * progress * carScale, puff.z + (puff.offsetZ + puff.vz * drift) * carScale);
-    // Thin out clouds right in front of the lens so the chase view can still see the car.
-    const lens = Math.max(0, Math.min(1, (z - .35) / 1.3));
+    // Thin out clouds right in front of the lens so the chase view can still see the car: gone at the first distance of
+    // `clear`, and whole that much beyond it as the second says.
+    const lens = Math.max(0, Math.min(1, (z - clear[0]) / clear[1]));
     const alpha = puff.alpha * (1 - progress) ** 1.5 * Math.min(1, .25 + age / .12) * lens;
     if (alpha > .006) visible.push({ x, y, z, size, alpha, seed: puff.seed, dust: puff.dust });
   }

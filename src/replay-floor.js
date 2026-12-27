@@ -120,16 +120,19 @@ function createReplayFloor(course, background) {
   const { corners } = image;
   return {
     covers: replayFloorCover(image),
+    // The picture itself, for a place that lays it on a floor of its own.
+    image,
     // Average the cameras here, so that a blurred frame still costs one copy into the 2D canvas.
     paint(ctx, cameras, focal, near, reach) {
       if (gl.isContextLost()) return false;
       const { width, height } = ctx.canvas;
-      if (canvas.width !== width || canvas.height !== height) {
+      // A small picture, as the mirror in the cockpit has, uses a corner of what is there: made anew twice for each frame, it would cost far more.
+      if (height > 128 ? canvas.width !== width || canvas.height !== height : canvas.width < width || canvas.height < height) {
         canvas.width = width;
         canvas.height = height;
       }
       const far = reach * 2;
-      gl.viewport(0, 0, width, height);
+      gl.viewport(0, canvas.height - height, width, height);
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.uniform4f(projection, 2 * focal / width, 2 * focal / height, (far + near) / (far - near), -2 * far * near / (far - near));
       gl.blendColor(0, 0, 0, 1 / cameras.length);

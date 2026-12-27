@@ -8,7 +8,7 @@ const replayCabinWheel = (() => {
 })();
 
 // The kinds of stuff in the cabin, as the shader tells them apart.
-const replayCabinStuff = { shell: 0, cage: 1, flock: 2, suede: 3, metal: 4, carbon: 5, suit: 6, rubber: 7, screen: 8, helmet: 9, belt: 10, glove: 11, mark: 12, visor: 13, glass: 14, bar: 15 };
+const replayCabinStuff = { shell: 0, cage: 1, flock: 2, suede: 3, metal: 4, carbon: 5, suit: 6, rubber: 7, screen: 8, helmet: 9, belt: 10, glove: 11, mark: 12, visor: 13, glass: 14, bar: 15, gauge: 16, mirror: 17 };
 
 // The levers on the tunnel, from their feet to their tops. They stand clear of the arm that goes by above them.
 const replayCabinLevers = {
@@ -313,7 +313,7 @@ function replayCabinShade(at, normal) {
 
 // Everything that keeps its place in the cabin.
 function buildReplayCabin() {
-  const mesh = createReplayCabinMesh(), { shell, cage, flock, suede, metal, carbon, suit, rubber, screen, helmet, belt, mark, visor } = replayCabinStuff;
+  const mesh = createReplayCabinMesh(), { shell, cage, flock, suede, metal, carbon, suit, rubber, screen, helmet, belt, mark, visor, gauge, mirror } = replayCabinStuff;
   const { add } = replayVector, mix = (a, b, t) => a + (b - a) * t;
   // The bare shell in the color of the car: floor, tunnel, doors, sills, pillars, the roof and the wall behind.
   mesh.sheet((u, v) => [mix(-.36, .2, u), .034 + .004 * Math.max(0, Math.cos(v * 40)) * (u < .9), mix(-.2, .2, v)], 10, 26, shell);
@@ -373,6 +373,21 @@ function buildReplayCabin() {
   mesh.box([.1, .2075, -.086], [.109, .2375, -.026], rubber);
   mesh.flat([[.0995, .2355, -.084], [.0995, .2355, -.028], [.0995, .2095, -.028], [.0995, .2095, -.084]], screen);
   mesh.sheet((u, v) => { const t = mix(-.2, Math.PI + .2, u); return [mix(.092, .112, v), .2095 + .031 * Math.min(1, Math.sin(t) * 1.6 + .1), -.056 - Math.cos(t) * .0325]; }, 16, 1, rubber);
+  // Three round gauges in a row beside it.
+  for (let i = 0; i < 3; i++) {
+    const z = -.170 + i * .031, y = .2222, r = .0133;
+    mesh.tube([[.116, y, z], [.0945, y, z]], .0145, rubber, { sides: 18 });
+    mesh.tube([[.0955, y, z], [.0935, y, z]], share => [.0148 - share * .0012, .0148 - share * .0012], metal, { sides: 18 });
+    // Each has a whole number of its own in the first share, and keeps clear of the next one's.
+    const first = mesh.values.length;
+    mesh.flat([[.098, y + r, z - r], [.098, y + r, z + r], [.098, y - r, z + r], [.098, y - r, z - r]], gauge);
+    for (let k = first; k < mesh.values.length; k += mesh.stride) mesh.values[k + 6] = i + .002 + mesh.values[k + 6] * .996;
+  }
+  // The mirror hangs from the bar over the windscreen.
+  const { x: glass, y: height, z: middle, tall, wide } = replayCabinMirror;
+  mesh.box([glass + .0006, height - tall / 2 - .0016, middle - wide / 2 - .0016], [glass + .008, height + tall / 2 + .0016, middle + wide / 2 + .0016], rubber);
+  mesh.flat([[glass, height + tall / 2, middle - wide / 2], [glass, height + tall / 2, middle + wide / 2], [glass, height - tall / 2, middle + wide / 2], [glass, height - tall / 2, middle - wide / 2]], mirror);
+  mesh.tube([[glass + .005, height + .006, middle], [.042, .39, middle]], .003, metal, { sides: 7 });
   // The column, and the round boss that brings the wheel toward the driver.
   const { at: hub, out } = replayCabinWheel;
   mesh.tube([add(hub, out, -.075), add(hub, out, -.03)], .0105, rubber, { sides: 9, capped: true });
@@ -416,6 +431,16 @@ function buildReplayCabin() {
   mesh.tube([[-.1075, .3185, .086], [-.1065, .3065, .086]], share => [.0315 - .004 * share, .0275 - .003 * share], rubber, { sides: 12, flat: [1, 0, 0] });
   mesh.sheet((u, v) => { const a = mix(-1.25, 1.25, u), b = mix(-.32, .3, v); return [-.106 + Math.cos(a) * Math.cos(b) * .0365, .338 + Math.sin(b) * .0355, .086 + Math.sin(a) * Math.cos(b) * .0315]; }, 10, 4, visor, [.4, .34, .086]);
   return mesh;
+}
+
+// The mirror: where its glass is, and how large. The picture in it has the same shape.
+const replayCabinMirror = { x: .032, y: .3745, z: -.004, wide: .088, tall: .0225, pixels: [320, 82] };
+
+// Where the needles of the gauges stand, as shares of their way: the boost, the warmth of the water and the pressure of the
+// oil. Nothing of this was measured. It follows from how hard the car works: a slide is driven with the throttle open.
+function replayCabinNeedles({ kmh, slip }) {
+  const work = Math.min(1, slip / 45), fast = Math.min(1, kmh / 90);
+  return [.12 + .66 * work * (.4 + .6 * fast) + .08 * fast, .52, .30 + .30 * fast + .16 * work];
 }
 
 // The handbrake, which moves by itself: a flat bar of bright metal with a rounded end and a row of holes through it, which
@@ -576,6 +601,8 @@ const replayCabinFragmentShader = `
   uniform vec3 ways[4];
   uniform vec3 colors[4];
   uniform sampler2D picture;
+  uniform sampler2D behind;
+  uniform vec3 needles;
   varying vec3 at;
   varying vec3 facing;
   varying vec2 place;
@@ -605,9 +632,33 @@ const replayCabinFragmentShader = `
   }
   // How long the bar of the handbrake is, in its own widths, and how many holes it has.
   const float BAR_LONG = ${(replayCabinBarLong()).toFixed(3)}, BAR_HOLES = ${replayCabinBar.holes.toFixed(1)};
+  // How much of the picture of the dials the display takes, and the shape of the mirror.
+  const float SCREEN = ${(118 / 206).toFixed(5)}, MIRROR = ${(replayCabinMirror.wide / replayCabinMirror.tall).toFixed(3)};
   bool is(float stuff) { return abs(kind - stuff) < .5; }
   void main() {
-    if (is(8.)) { gl_FragColor = vec4(texture2D(picture, vec2(place.x, place.y)).rgb, 1.); return; }
+    if (is(8.)) { gl_FragColor = vec4(texture2D(picture, vec2(place.x, place.y * SCREEN)).rgb, 1.); return; }
+    if (is(16.)) {
+      // The face of a gauge, and its needle.
+      float which = floor(place.x);
+      vec2 on = vec2(fract(place.x), place.y) - .5;
+      if (length(on) > .5) discard;
+      vec3 face = texture2D(picture, vec2((which + on.x + .5) / 3., SCREEN + (1. - SCREEN) * (on.y + .5))).rgb;
+      float value = which < .5 ? needles.x : which < 1.5 ? needles.y : needles.z, turn = (value * 1.5 - .75) * 3.14159;
+      vec2 way = vec2(sin(turn), -cos(turn));
+      float along = dot(on, way), off = abs(on.x * way.y - on.y * way.x);
+      float needle = (1. - smoothstep(.014, .03, off + max(along, 0.) * .02)) * step(-.09, along) * step(along, .40);
+      face = mix(face, vec3(1., .30, .10), needle);
+      face = mix(face, vec3(.05), 1. - smoothstep(.05, .065, length(on)));
+      gl_FragColor = vec4(face * (.55 + .35 * light), 1.);
+      return;
+    }
+    if (is(17.)) {
+      // What is behind, turned round as a mirror does, a little dimmer, and with a dark rim.
+      vec2 rim = min(place, 1. - place) * vec2(MIRROR, 1.);
+      vec3 seen = texture2D(behind, vec2(1. - place.x, place.y)).rgb * vec3(.88, .92, .92);
+      gl_FragColor = vec4(seen * smoothstep(.0, .09, min(rim.x, rim.y)), 1.);
+      return;
+    }
     vec3 view = normalize(eye - at), n = normalize(facing);
     if (dot(n, view) < 0.) n = -n;
     if (is(15.) && place.x > 0.) {
@@ -724,6 +775,8 @@ const replayCabinFragmentShader = `
     vec3 color = base * (1. - metal * .82) * diffuse + shine + seen * (tint * (1. - rough * .7) + graze * .7);
     // A nap glows where it is seen from the side.
     color += nap * pow(1. - straight, 2.2) * diffuse * .55;
+    // The cabin is dim next to the day or the lamps outside.
+    color *= .74;
     color = color * (1. + color * .12) / (1. + color * .55);
     gl_FragColor = vec4(pow(min(color, vec3(1.)), vec3(1. / 2.2)), 1.);
   }
@@ -779,10 +832,34 @@ function paintReplayCabinScreen(ctx, width, height, { kmh, slip }) {
   ctx.fillText('km/h', width - 14, height - 14);
 }
 
+// The faces of the three gauges, side by side. The needles are drawn over them by the shader.
+function paintReplayCabinGauges(ctx, top, width, height) {
+  const each = width / 3, r = Math.min(each, height) / 2;
+  ctx.fillStyle = '#07090b';
+  ctx.fillRect(0, top, width, height);
+  ctx.textAlign = 'center';
+  for (const [i, name] of ['BOOST', 'WATER', 'OIL'].entries()) {
+    const x = each * (i + .5), y = top + height / 2;
+    for (let k = 0; k <= 10; k++) {
+      const turn = (k / 10 * 1.5 - .75) * Math.PI, long = k % 5 ? .10 : .18;
+      ctx.strokeStyle = k > 8 ? '#ff4d3a' : '#dfe8ec';
+      ctx.lineWidth = k % 5 ? 2 : 3.4;
+      ctx.beginPath();
+      ctx.moveTo(x + Math.sin(turn) * r * .9, y - Math.cos(turn) * r * .9);
+      ctx.lineTo(x + Math.sin(turn) * r * (.9 - long), y - Math.cos(turn) * r * (.9 - long));
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#9fb0b9';
+    ctx.font = '700 13px ui-sans-serif, system-ui, sans-serif';
+    ctx.fillText(name, x, y + r * .66);
+  }
+}
+
 // Puts the cabin on the graphics card of the car it belongs to. Null where it cannot be drawn.
 function createReplayCabin(gl) {
   const shader = createReplayCarProgram(gl, replayCabinVertexShader, replayCabinFragmentShader);
-  const panel = Object.assign(document.createElement('canvas'), { width: 256, height: 118 }), pen = panel.getContext('2d');
+  const panel = Object.assign(document.createElement('canvas'), { width: 256, height: 206 }), pen = panel.getContext('2d');
+  const screenHeight = 118, mirror = Object.assign(document.createElement('canvas'), { width: replayCabinMirror.pixels[0], height: replayCabinMirror.pixels[1] }).getContext('2d');
   if (!shader || !pen) return null;
   const { add } = replayVector, { at: hub, up, out, side } = replayCabinWheel;
   const still = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
@@ -803,7 +880,18 @@ function createReplayCabin(gl) {
   const rest = { left: { angle: -75 * Math.PI / 180, off: 0 }, right: { angle: 75 * Math.PI / 180, off: 0 } };
   const parts = { cabin: put(buildReplayCabin()), wheel: put(buildReplayCabinWheel(), wheelPart(0)), hand: put(buildReplayCabinHand(), replayCabinHandPart(1, rest.right)), glass: put(buildReplayCabinGlass()), brake: put(buildReplayCabinBrake()) };
   const arms = { corners: gl.createBuffer(), order: gl.createBuffer(), count: 0 };
-  const picture = gl.createTexture();
+  const picture = gl.createTexture(), behind = gl.createTexture();
+  const send = image => {
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
+    for (const name of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, name, gl.CLAMP_TO_EDGE);
+    for (const name of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, name, gl.LINEAR);
+  };
+  const showMirror = () => {
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, behind);
+    if (mirror) send(mirror.canvas);
+    gl.activeTexture(gl.TEXTURE0);
+  };
   let shown;
   const showDial = dial => {
     const said = `${dial.kmh.toFixed(0)} ${Math.round(dial.slip)}`;
@@ -812,10 +900,9 @@ function createReplayCabin(gl) {
     gl.bindTexture(gl.TEXTURE_2D, picture);
     if (said === shown) return gl.activeTexture(gl.TEXTURE0);
     shown = said;
-    paintReplayCabinScreen(pen, panel.width, panel.height, dial);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, panel);
-    for (const name of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, name, gl.CLAMP_TO_EDGE);
-    for (const name of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, name, gl.LINEAR);
+    paintReplayCabinScreen(pen, panel.width, screenHeight, dial);
+    paintReplayCabinGauges(pen, screenHeight, panel.width, panel.height - screenHeight);
+    send(panel);
     gl.activeTexture(gl.TEXTURE0);
   };
   const draw = ({ corners, order, count }, part) => {
@@ -830,6 +917,8 @@ function createReplayCabin(gl) {
     gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, 0);
   };
   return {
+    // The pen for the picture that the mirror shows.
+    mirror,
     triangles: (parts.cabin.count + parts.wheel.count + parts.brake.count + parts.hand.count * 2) / 3,
     draw({ projection, origin, axes, eye, turn, hands, dial, paint, light, air, place, heading, sun }) {
       const left = replayCabinHandPart(-1, hands.left), right = replayCabinHandPart(1, hands.right);
@@ -845,7 +934,10 @@ function createReplayCabin(gl) {
       }
       gl.useProgram(shader.program);
       showDial(dial);
+      showMirror();
       gl.uniform1i(shader.at('picture'), 2);
+      gl.uniform1i(shader.at('behind'), 3);
+      gl.uniform3fv(shader.at('needles'), replayCabinNeedles(dial));
       gl.uniform4fv(shader.at('projection'), projection);
       gl.uniform3fv(shader.at('origin'), origin);
       gl.uniformMatrix3fv(shader.at('axes'), false, axes.flat());

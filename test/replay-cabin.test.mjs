@@ -4,10 +4,10 @@ import vm from 'node:vm';
 import { readPageScripts } from '../test-support/page-scripts.mjs';
 
 const { planReplayHands, replayWheelAt, buildReplayCabin, buildReplayCabinWheel, buildReplayCabinHand, buildReplayCabinArms, buildReplayCabinGlass, replayCabinLamps,
-  replayDriverAt, replayCabinHandPart, replayCabinWrist, replayCabinArm, replayCabinLevers, replayCabinBrakePart, replayCabinMoved, buildReplayCabinBrake } =
+  replayDriverAt, replayCabinHandPart, replayCabinWrist, replayCabinArm, replayCabinLevers, replayCabinBrakePart, replayCabinMoved, buildReplayCabinBrake, replayCabinNeedles } =
   vm.runInNewContext(`${readPageScripts('replay-cabin.js')}
     ({ planReplayHands, replayWheelAt, buildReplayCabin, buildReplayCabinWheel, buildReplayCabinHand, buildReplayCabinArms, buildReplayCabinGlass, replayCabinLamps,
-      replayDriverAt, replayCabinHandPart, replayCabinWrist, replayCabinArm, replayCabinLevers, replayCabinBrakePart, replayCabinMoved, buildReplayCabinBrake })`);
+      replayDriverAt, replayCabinHandPart, replayCabinWrist, replayCabinArm, replayCabinLevers, replayCabinBrakePart, replayCabinMoved, buildReplayCabinBrake, replayCabinNeedles })`);
 const degrees = Math.PI / 180;
 
 // Everything a drive has the hands do, a thirtieth of a second apart.
@@ -178,4 +178,17 @@ test('the bar of the handbrake has its edge toward the driver, as it is pulled a
   const { values, stride } = buildReplayCabinBrake(), foot = values.slice(0, stride * 2);
   const span = k => Math.abs(foot[k] - foot[stride + k]);
   assert.ok(span(0) > .01 && span(2) < .001, 'its broad side is turned the wrong way');
+});
+
+test('the needles of the gauges stay on their faces, and the boost rises as the car slides', () => {
+  for (const kmh of [0, 40, 90, 200]) for (const slip of [0, 30, 90, 180]) {
+    assert.ok(replayCabinNeedles({ kmh, slip }).every(value => value >= 0 && value <= 1));
+  }
+  assert.ok(replayCabinNeedles({ kmh: 60, slip: 50 })[0] > replayCabinNeedles({ kmh: 60, slip: 0 })[0] + .3);
+});
+
+test('a car takes its color however it is written', () => {
+  const { replayPaintColor } = vm.runInNewContext(`${readPageScripts('replay-livery.js')}${readPageScripts('replay-car-finish.js')}${readPageScripts('replay-car.js')}
+    ({ replayPaintColor })`, { document: {} });
+  assert.deepEqual([...replayPaintColor('#3d4a57')], [...replayPaintColor('rgb(61, 74, 87)')]);
 });
