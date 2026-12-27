@@ -1,5 +1,5 @@
 // What the pilot of the drone sees over its picture: how high it hangs, where it looks, how far the car is, and a frame
-// that keeps to the car. All of it is read from the camera itself, so a movie made twice shows the same numbers.
+// that keeps to the car. It is for flying in the garage: a movie taken by the drone shows the picture alone.
 const replayDroneCompass = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 
 // Heights and distances as they would be beside a real car, on the same scale as the speed. The far side of the mat is north.
@@ -11,7 +11,7 @@ function replayDroneReadings(course, time, { eyeX, eyeHeight, eyeZ, yaw, pitch }
     kmh: replayDialAt(course, time, scale).kmh, lost: Boolean(pose.gap) };
 }
 
-// `strength` fades the whole of it in with the lens that leaves the footage.
+// `strength` fades the whole of it in as the drone leaves the floor.
 function paintReplayDroneView(ctx, course, time, view, scale, strength = 1) {
   if (!(strength > 0)) return;
   const { width, height } = ctx.canvas, unit = Math.min(width, height), now = replayDroneReadings(course, time, view, scale);

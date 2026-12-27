@@ -1260,10 +1260,6 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
             air: filmed && !options.compare ? replayFilmedAir : null,
             backdrop: filmed ?? (placed || solid ? backdrop : null),
           });
-        // The drone's take carries what its pilot sees, once the lens has left the footage.
-        if (shot === 'tour' && !options.compare) {
-          paintReplayDroneView(target, course, time, replayShiftCamera(course, time, width, height, shift, scale), scale, solid ? 1 : shift.lift ** 2);
-        }
       }
       if (shift.mix < 1) {
         target.save();

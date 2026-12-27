@@ -1956,6 +1956,13 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
   assert.equal(eyes.at(-1)[0], 'shift');
   assert.ok(viewer.drawShiftTo({ canvas }, viewer.shiftTime(0, 1, false), null, { cameras: ['sofa'], smoke: false, footage: false }));
   assert.equal(eyes.at(-1)[0], 'placed');
+  // A movie from the drone is the picture alone, without what its pilot sees over it.
+  for (const footage of [false, true]) {
+    const texts = [];
+    assert.ok(viewer.drawShiftTo(blankSurface({ canvas, fillText: text => texts.push(text) }), viewer.shiftTime(0, 1, footage), {},
+      { cameras: ['tour'], smoke: false, footage }));
+    assert.deepEqual(texts, []);
+  }
   // Laid over the footage to compare, the car is seen from the footage's own camera whatever cameras were chosen,
   // in a color of its own that is kept out of every other picture.
   const usual = eyes.at(-1)[5];
