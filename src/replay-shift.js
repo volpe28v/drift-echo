@@ -169,10 +169,10 @@ function replayShiftCamera(course, time, width, height, shift, size) {
 
 // The light on the 3D car in a movie with footage. Where it meets the footage it looks as dark as it was `filmed`, and while
 // the lens is away from there it comes a little of the way to its paint, slowly enough that nobody sees it change.
-// The 3D car has shade, black glass and black parts of its own, so the light goes only part of the way down: dimmed by all
-// that was filmed, a dark car came out nearly black.
+// The 3D car has shade, black glass and black parts of its own, so the light goes only a little of the way down: dimmed by
+// all that was filmed, or by half of it, a dark car came out nearly black.
 function replayShiftDimmed(filmed, lift) {
-  return filmed ? { light: filmed.light ** (.6 - .15 * lift), vivid: filmed.vivid ** (1 - .5 * lift) } : null;
+  return filmed ? { light: filmed.light ** (.3 - .1 * lift), vivid: filmed.vivid ** (1 - .5 * lift) } : null;
 }
 
 // The 3D part is divided evenly among as many shots as there are cameras. Between the footage it is the middle of the

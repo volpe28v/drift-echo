@@ -361,9 +361,9 @@ test('a movie starts with the smoke the garage shows, takes the new one when the
 
 test('a car filmed darkly is not dimmed all the way, and a bright one is left as it was', () => {
   const dimmed = runInNewContext(readPageScripts('perspective.js', 'replay-course.js', 'replay-view.js', 'replay-shift.js') + '\nreplayShiftDimmed');
-  // The most a paint is ever brightened is 1.9 times. Dimmed by as much, a dark car came out half as bright as in the footage.
+  // The most a paint is ever brightened is 1.9 times. Dimmed by as much, or by half of that, a dark car came out nearly black.
   const dark = dimmed({ light: 1 / 1.9, vivid: 1 / 1.2 }, 0), bright = dimmed({ light: .98, vivid: 1 }, 0);
-  assert.ok(dark.light > .62 && dark.light < .76, `${dark.light}`);
+  assert.ok(dark.light > .78 && dark.light < .90, `${dark.light}`);
   assert.ok(bright.light > .97 && bright.light <= 1);
   for (let lift = .1; lift <= 1; lift += .1) {
     const { light } = dimmed({ light: 1 / 1.9, vivid: 1 }, lift);

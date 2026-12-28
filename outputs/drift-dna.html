@@ -1056,6 +1056,10 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
 
 #shiftSettings { padding:12px; border-radius:8px; background:#222932; color:white; }
 #shiftSettings strong { color:#ffcf82; }
+.shiftPreview { position:relative; margin:-12px -12px 12px; border-radius:8px 8px 0 0; overflow:hidden; background:radial-gradient(ellipse at 50% 45%,#4a4038,#1b2026 68%); }
+.shiftPreview[hidden], .shiftPreview [hidden] { display:none; }
+.shiftPreview canvas { display:block; width:100%; max-width:440px; margin:auto; }
+.shiftPreview small { position:absolute; inset:8px 0 auto; text-align:center; font-size:12px; color:#e5e6e8; text-shadow:0 1px 3px #000; }
 #shiftSettings p { margin:6px 0 0; font-size:14px; line-height:1.55; color:#f3f3f3; }
 #shiftSettings .setting { color:white; }
 #shiftSettings .setting .value { color:#ffcf82; }
@@ -1239,6 +1243,7 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
 <div class="toolContents">
 <input id="rate" type="hidden" value="30">
 <div id="shiftSettings" class="modeSettings hidden" role="tabpanel" aria-labelledby="shiftTab">
+  <div id="shiftPreview" class="shiftPreview" hidden><canvas id="shiftPreviewCar" width="760" height="420" role="img" aria-label="選んだ車" data-i18n-aria-label="shiftPreviewCar"></canvas><small id="shiftPreviewNote" data-i18n="shiftPreviewNote">車の色は、作るときに動画から読み取ります</small></div>
   <strong id="shiftCarLabel" data-i18n="replayCarType">車のタイプ</strong>
   <fieldset id="shiftCars" aria-labelledby="shiftCarLabel"></fieldset>
   <fieldset id="shiftKits" class="carKits"></fieldset>
@@ -1939,6 +1944,9 @@ const uiStrings = {
   carTab_r34: ["R34", "R34"],
   carTab_gr86: ["GR86", "GR86"],
   carTab_f430: ["F430", "F430"],
+  shiftPreviewCar: ["選んだ車", "The chosen car"],
+  shiftPreviewGlimpse: ["選んだコマの色です。作るときに動画全体から仕上げます", "Colors from the frame you chose. The movie refines them from the whole video"],
+  shiftPreviewNote: ["車の色は、作るときに動画から読み取ります", "The color is read from your video when the movie is made"],
   shiftHint: ["車のサイズは動画から自動で合わせます。大きさが合わないときは車体サイズで調整できます。", "The size is matched to your video automatically. Adjust the car size if it looks off."],
   shiftSizeAuto: ["自動", "Auto"],
   shiftCamera: ["カメラワーク", "Camera work"],
@@ -10471,7 +10479,7 @@ const replayCarFragmentShader = `
     if (body) {
       if (pictured) base = liveryColor() * 1.12;
       // Metal in the paint: brighter where it faces the eye, deeper where the panel turns away.
-      base *= mix(.62, 1.16, straight * straight);
+      base *= mix(.80, 1.12, straight * straight);
       base += .05 * base * straight;
       if (detailed > .5 && is(STUFF_PAINT)) {
         vec3 drawn = detail();
@@ -10530,11 +10538,12 @@ const replayCarFragmentShader = `
 
     float direct = max(0., dot(n, sun));
     // The ground throws its light up under the body, and close to it the body shuts out the sky.
-    vec3 ambient = mix(vec3(.18, .155, .135), vec3(.50, .54, .60), n.y * .5 + .5);
+    // A painted panel in the shade still tells its color: a picture taken of the car is worn as it is.
+    vec3 ambient = mix(vec3(.18, .155, .135), vec3(.50, .54, .60), n.y * .5 + .5) + (body ? vec3(.15, .15, .15) : vec3(0.));
     float low = mix(.35, 1., smoothstep(.015, .15, at.y));
     vec3 color = base * (ambient * low * open + direct * vec3(1.05, .98, .88));
     float highlight = shine * pow(max(0., dot(n, normalize(sun + view))), gloss) * step(.0001, direct) * open;
-    vec3 shade = pow(light, vec3(2.2));
+    vec3 shade = pow(body ? mix(light, max(light, vec3(1.)), .3) : light, vec3(2.2));
     color = (color + highlight * airRows.z * .6) * shade;
     float fresnel = pow(1. - straight, 4.);
     // A glossy car mirrors the lamps of a dim room nearly as brightly as those of a bright one.
@@ -10567,7 +10576,7 @@ const replayCarFragmentShader = `
       // A white car is near the top already: its shade is what gives it a shape. In a dim place it is still white.
       float white = body ? smoothstep(.35, .65, min(base.r, min(base.g, base.b))) : 0.;
       tone /= mix(1., clamp(dot(light, vec3(.30, .59, .11)), .35, 1.), white);
-      color *= pow(mix(1., mix(.66, mix(1.10, 1., white), smoothstep(mix(.12, .50, white), mix(.72, .97, white), tone)), depth), 2.2);
+      color *= pow(mix(1., mix(body ? .86 : .66, mix(1.10, 1., white), smoothstep(mix(.12, .50, white), mix(.72, .97, white), tone)), depth), 2.2);
     }
     color += glow;
     gl_FragColor = vec4(pow(min(color, vec3(1.)), vec3(1. / 2.2)), 1.);
@@ -10849,7 +10858,7 @@ function createReplayCar(model, antialias = true) {
   const lamps = replayLamps(decode(model.body.vertices), model.positionScale);
   const smokeVertices = gl.createBuffer();
   const livery = gl.createTexture();
-  let filmed = null, liveried = false, cabin;
+  let filmed = null, liveried = false, pictured = null, dressed = null, cabin;
   // The racing liveries this car has worn, each drawn once when it is first asked for. Null for one that cannot be.
   const raced = {};
   // A car somebody made of their own is one of them, once its pictures are read. Only the last of those is held on to.
@@ -10995,10 +11004,14 @@ function createReplayCar(model, antialias = true) {
     // Pass null to return to the plain paint.
     // How bright and how vivid the car was filmed, next to its paint here.
     get filmed() { return liveried ? filmed : null; },
+    get livery() { return dressed; },
     setLivery(image) {
       liveried = Boolean(image);
       filmed = image?.filmed ?? null;
-      if (!image || gl.isContextLost()) return;
+      dressed = image ?? null;
+      // The last picture stays in the graphics memory, so that it can be taken off and put on again for every drawing.
+      if (!image || image === pictured || gl.isContextLost()) return;
+      pictured = image;
       gl.bindTexture(gl.TEXTURE_2D, livery);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, image.width, image.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, image.pixels);
       for (const side of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, side, gl.CLAMP_TO_EDGE);
@@ -18146,10 +18159,10 @@ function replayShiftCamera(course, time, width, height, shift, size) {
 
 // The light on the 3D car in a movie with footage. Where it meets the footage it looks as dark as it was `filmed`, and while
 // the lens is away from there it comes a little of the way to its paint, slowly enough that nobody sees it change.
-// The 3D car has shade, black glass and black parts of its own, so the light goes only part of the way down: dimmed by all
-// that was filmed, a dark car came out nearly black.
+// The 3D car has shade, black glass and black parts of its own, so the light goes only a little of the way down: dimmed by
+// all that was filmed, or by half of it, a dark car came out nearly black.
 function replayShiftDimmed(filmed, lift) {
-  return filmed ? { light: filmed.light ** (.6 - .15 * lift), vivid: filmed.vivid ** (1 - .5 * lift) } : null;
+  return filmed ? { light: filmed.light ** (.3 - .1 * lift), vivid: filmed.vivid ** (1 - .5 * lift) } : null;
 }
 
 // The 3D part is divided evenly among as many shots as there are cameras. Between the footage it is the middle of the
@@ -19168,6 +19181,9 @@ function driveOnCards(course) {
   const slides = driveSlides(course);
   return slides.some(slide => slide !== null) ? { course, slides, peak: analyzeDrive(course).stats.peak } : null;
 }
+
+// A car whose color is not read from the video yet: a gray that no one takes for the color of theirs.
+const replayUnreadPaint = [.84, .96, .70, .90, 1.08].map(shade => `rgb(${[158, 164, 171].map(value => Math.round(value * shade)).join(', ')})`);
 
 // The places that are laid along the drive itself, with no garage and no mat: how each is made, and whether the car
 // raises dust on it and not smoke. The other places are the garages and the colors of the video.
@@ -20618,7 +20634,11 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
         distance: 0, open: false, hidden: false, roll: 0, pitch: 0, smoke: [], light: [1, 1, 1], lit: false, plain: true,
       }));
     },
-    previewCar(surface, palette, turn = 0, size = 1) {
+    // Without a palette it has the color read from the drive, or a plain gray before a drive is read. `plain` leaves the
+    // filmed car's picture off. Answers whether there was anything to draw it with.
+    previewCar(surface, palette, turn = 0, size = 1, plain = false, picture = null) {
+      if (!car) car = createReplayCar(carModel());
+      if (!car && !course) return false;
       const ctx = surface.getContext('2d');
       ctx.clearRect(0,0,surface.width,surface.height);
       const yaw = 2.19, pitch = .3, focal = surface.width * 1.38;
@@ -20646,18 +20666,26 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
         }
         ctx.setTransform(1, 0, 0, 1, 0, 0);
       }
-      const color = palette ?? course.paint;
+      const color = palette ?? course?.paint ?? replayUnreadPaint;
       const cos = Math.cos(turn) * size, sin = Math.sin(turn) * size;
-      if (!car?.paint(ctx, ([x, y, z]) => camera.camera(x * cos - z * sin, y * size, x * sin + z * cos), {
+      // The picture of a filmed car is put on for this drawing alone. The garage's car goes on as it was.
+      const worn = car?.livery;
+      if (picture) car?.setLivery(picture);
+      const shown = car?.paint(ctx, ([x, y, z]) => camera.camera(x * cos - z * sin, y * size, x * sin + z * cos), {
         focal, near:.03, reach:10, heading:turn, paint:color[4], steer:-.18, distance:0,
-        open:false, hidden:false, roll:0, pitch:0, smoke:[], light:[1,1,1], lit:carLights.checked, racing:color.racing,
-      })) {
+        open:false, hidden:false, roll:0, pitch:0, smoke:[], light:[1,1,1], lit:carLights.checked, racing:color.racing, plain:plain && !picture,
+      });
+      if (picture) car?.setLivery(worn);
+      if (!shown) {
         drawDriveReplay(ctx,{ ...course,points:[{t:0,x:0,z:0,heading:turn}],paint:color },0,'placed',{
           orbit:{eye:[camera.eyeX,camera.eyeHeight,camera.eyeZ],yaw,pitch,tilt:0,lens:1.38},
           floor:{paint:()=>true}
         });
       }
+      return true;
     },
+    // The model of the car as it is chosen now, with its kit and wing.
+    get shownModel() { return carModel(); },
     setCarType,
     setCarKit,
     setCarWing,
@@ -23143,6 +23171,36 @@ function showWings(row, type, kit) {
 // The one that a car wears, when `wing` was asked for.
 const wornWing = (type, wing) => replayWingsFor(type).includes(wing) ? wing : 'own';
 
+// A car that turns on its stand, to be seen from every side. `draw` is given how far it has come round, for as long as
+// `shown` says that somebody sees it. It stands still for whoever asked for less motion.
+function createTurntable(draw, shown) {
+  let turn = 0, next = null, turnedAt, drawnAt = 0;
+  function step(now) {
+    next = null;
+    if (!shown()) return;
+    if (turnedAt !== undefined) turn = (turn + Math.min(.1, (now - turnedAt) / 1000) * .5) % (Math.PI * 2);
+    turnedAt = now;
+    if (now - drawnAt > 30) {
+      drawnAt = now;
+      draw(turn);
+    }
+    next = requestAnimationFrame(step);
+  }
+  return {
+    get turn() { return turn; },
+    front() { turn = 0; },
+    start() {
+      turnedAt = undefined;
+      const still = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      if (!still && globalThis.requestAnimationFrame && next === null) next = requestAnimationFrame(step);
+    },
+    stop() {
+      if (next !== null) globalThis.cancelAnimationFrame?.(next);
+      next = null;
+    },
+  };
+}
+
 function drawWingTab(canvas, model) {
   canvas.width = 168;
   canvas.height = 78;
@@ -23197,7 +23255,7 @@ function drawCarTab(canvas, model) {
 // do, and tells whether there is one to show.
 // `album` gives the drives that are kept on this device, to show their photos, step into one, and keep the one shown.
 // `left` is told when the garage is left.
-function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, isExporting, source, pauseOutput,
+function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, makeMovie, isExporting, source, pauseOutput,
   prepare = async () => true, album = null, left = () => {}, sheet = document }) {
   const panel = find('driveReplay'), stage = find('replayStage'), canvas = find('replayCanvas');
   const type = find('replayCarType'), kit = find('replayCarKit'), wing = find('replayCarWing'), real = find('replayRealColor');
@@ -23550,8 +23608,7 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     if (fullscreen.open) fullscreen.leave();
     const card = id && ownBodies.card(id);
     if (id && !await ownBodies.ready(id)) return;
-    if (turning !== null) globalThis.cancelAnimationFrame?.(turning);
-    turning = null;
+    turntable.stop();
     const made = await capture.start({ carType: card?.carType ?? model.value, carKit: card?.carKit ?? draftKit,
       carWing: card ? card.carWing ?? 'own' : wornWing(model.value, draftWing), card, views: id ? ownBodies.worn(id)?.views : null, light: id ? ownBodies.worn(id)?.light : 1 });
     if (setup.hidden) return;
@@ -23575,27 +23632,14 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   const notice = node('div', display, 'cutoutNotice');
   notice.setAttribute('role', 'status');
   // The car turns on its stand while it is chosen, to be seen from every side.
-  let turn = 0, turning = null, turnedAt, drawnAt = 0;
   const sizeInput = find('replayCarSize');
-  const drawCar = () => viewer.previewCar(preview, draft === 'original' ? null : garagePalette(draft), turn, Number(sizeInput.value) / 100 || 1);
+  const drawCar = () => viewer.previewCar(preview, draft === 'original' ? null : garagePalette(draft), turntable.turn, Number(sizeInput.value) / 100 || 1);
+  const turntable = createTurntable(drawCar, () => !setup.hidden);
   // The size shows beside the mat as it is changed, also where the car does not turn.
   sizeInput.addEventListener?.('input', () => { if (!setup.hidden && draft !== 'original') drawCar(); });
-  function turnCar(now) {
-    turning = null;
-    if (setup.hidden) return;
-    if (turnedAt !== undefined) turn = (turn + Math.min(.1, (now - turnedAt) / 1000) * .5) % (Math.PI * 2);
-    turnedAt = now;
-    if (now - drawnAt > 30) {
-      drawnAt = now;
-      drawCar();
-    }
-    turning = requestAnimationFrame(turnCar);
-  }
   function startTurning() {
-    turn = 0;
-    turnedAt = undefined;
-    const still = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    if (!still && globalThis.requestAnimationFrame && turning === null) turning = requestAnimationFrame(turnCar);
+    turntable.front();
+    turntable.start();
   }
   function refreshCar() {
     dots.forEach((dot, index) => dot.classList.toggle('current', index === model.selectedIndex));
@@ -23639,8 +23683,7 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     swipe = null;
     choosing = false;
     setup.hidden = true;
-    if (turning !== null) globalThis.cancelAnimationFrame?.(turning);
-    turning = null;
+    turntable.stop();
     for (const child of stage.children) if (child !== setup) child.inert = false;
     stage.classList.remove('choosingCar');
     prior = null;
@@ -23759,11 +23802,40 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     for (const input of shiftWings.elements) input.checked = input.value === wornWing(type.value, wing.value);
     drawCarIcons(cars, label => label.querySelector('input').value, kit.value, wing.value);
     showWings(shiftWings, type.value, kit.value);
+    drawShiftCar();
   }
 
   // The effect's own paint: the car as it was filmed unless another is chosen, whatever the garage's car wears.
   const shiftPaints = find('shiftPaints');
   let shiftPaint = 'original';
+  // The car as it is chosen here, turning on its mat. The colors of the video are read only when the movie is made, so
+  // until then a car in them stands in gray, and says so.
+  const shiftPreview = find('shiftPreview'), shiftCanvas = find('shiftPreviewCar'), shiftSize = find('shiftSize');
+  function drawShiftCar() {
+    if (find('visualMode').value !== 'shift' || isExporting()) return;
+    const palette = garagePalette(shiftPaint);
+    let drawn = false;
+    try {
+      // The color it was filmed in is known, near enough, from the moment the car is chosen.
+      const filmed = palette ? null : filmedCar?.(viewer.shownModel) ?? null, picture = shiftPaint === 'original' ? filmed?.picture ?? null : null;
+      const note = find('shiftPreviewNote');
+      note.hidden = Boolean(palette || (filmed && (shiftPaint !== 'original' || filmed.read)));
+      if (!note.hidden) setUiText(note, filmed ? 'shiftPreviewGlimpse' : 'shiftPreviewNote');
+      drawn = viewer.previewCar(shiftCanvas, palette ?? filmed?.paint, shiftTable.turn, Number(shiftSize.value) / 100 || 1, true, picture);
+    } catch (error) {
+      console.warn('Could not draw the chosen car:', error);
+    }
+    shiftPreview.hidden = !drawn;
+  }
+  let shiftSeen = false;
+  const shiftTable = createTurntable(drawShiftCar, () => shiftSeen);
+  // It turns only while it is on the screen.
+  if (globalThis.IntersectionObserver) new IntersectionObserver(entries => {
+    shiftSeen = entries.at(-1).isIntersecting;
+    if (shiftSeen) shiftTable.start();
+    else shiftTable.stop();
+  }).observe(shiftCanvas);
+  shiftSize.addEventListener?.('input', drawShiftCar);
   const shiftOwn = ownRow(find('shiftOwn'), card => {
     if (isExporting()) return;
     setShiftPaint(card.id);
@@ -23780,6 +23852,9 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   function setShiftPaint(id) {
     shiftPaint = knownGaragePaint(id) ?? 'original';
     showShiftPaint();
+    drawShiftCar();
+    const chosen = shiftPaint;
+    if (isOwnBody(chosen)) ownBodies.ready(chosen).then(ready => { if (ready && chosen === shiftPaint) drawShiftCar(); });
   }
   for (const name of ['original', ...Object.keys(garagePaints)]) {
     const swatch = name === 'original' ? button(shiftPaints, '', 'shiftPaintOriginal', () => setShiftPaint(name))
@@ -24540,7 +24615,7 @@ const outputAnalysis = createAnalysisScreen({
 $('analyzeOutput').onclick = () => outputAnalysis.show();
 
 const garage = createGarageScreen({
-  find: $, viewer: driveReplayViewer, clock: replayClock, fullscreen: garageScreen,
+  find: $, viewer: driveReplayViewer, filmedCar: model => glimpseFilmedCar(model), clock: replayClock, fullscreen: garageScreen,
   save: choice => saveReplayChoice(choice), makeMovie: (settings, progress) => makeReplayVideo(settings, null, progress), isExporting: () => isExporting(),
   source: () => ({ url: replayClockUrl, start: outputSourceStart, filmed: !keptDrive, engine: engineVoice.url }), pauseOutput: () => outputVideo.pause(),
   prepare: () => prepareGarage(),
@@ -25597,6 +25672,28 @@ function captureSelectionImage(frame, car) {
     w: car.w / frame.scale, h: car.h / frame.scale,
   };
   return { sprite, mask };
+}
+
+// The colors of the chosen car, for the 3D car that is shown before a video is made. At first they are those of the frame it
+// was chosen on. Once the drive was read for this model they are the ones the video will have, which `read` tells.
+const carGlimpses = new WeakMap();
+function glimpseFilmedCar(model) {
+  const car = selectedCar;
+  if (!car?.sprite) return null;
+  if (!carGlimpses.has(car)) carGlimpses.set(car, { paint: replayPaintPalette(car.sprite.canvas), pictures: new Map() });
+  const { paint, pictures } = carGlimpses.get(car);
+  if (!pictures.has(model)) pictures.set(model, { paint, picture: replayCutoutLivery(car, model), read: null });
+  const glimpse = pictures.get(model);
+  const reading = cachedDriveAnalysis?.car === car ? replayLiveries.get(driveTrack?.replayCourse)?.get(model) : null;
+  if (reading && glimpse.read !== reading && glimpse.awaited !== reading) {
+    glimpse.awaited = reading;
+    reading.then(image => {
+      if (glimpse.awaited !== reading || !image) return;
+      Object.assign(glimpse, { picture: image, read: reading });
+      if (selectedCar === car) garage.syncCarTabs();
+    }, () => {});
+  }
+  return glimpse;
 }
 
 function confirmCar(box, heading, length, shape, sprite, cropOrigin, mask, frame) {

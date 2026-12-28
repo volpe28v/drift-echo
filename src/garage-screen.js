@@ -65,6 +65,36 @@ function showWings(row, type, kit) {
 // The one that a car wears, when `wing` was asked for.
 const wornWing = (type, wing) => replayWingsFor(type).includes(wing) ? wing : 'own';
 
+// A car that turns on its stand, to be seen from every side. `draw` is given how far it has come round, for as long as
+// `shown` says that somebody sees it. It stands still for whoever asked for less motion.
+function createTurntable(draw, shown) {
+  let turn = 0, next = null, turnedAt, drawnAt = 0;
+  function step(now) {
+    next = null;
+    if (!shown()) return;
+    if (turnedAt !== undefined) turn = (turn + Math.min(.1, (now - turnedAt) / 1000) * .5) % (Math.PI * 2);
+    turnedAt = now;
+    if (now - drawnAt > 30) {
+      drawnAt = now;
+      draw(turn);
+    }
+    next = requestAnimationFrame(step);
+  }
+  return {
+    get turn() { return turn; },
+    front() { turn = 0; },
+    start() {
+      turnedAt = undefined;
+      const still = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      if (!still && globalThis.requestAnimationFrame && next === null) next = requestAnimationFrame(step);
+    },
+    stop() {
+      if (next !== null) globalThis.cancelAnimationFrame?.(next);
+      next = null;
+    },
+  };
+}
+
 function drawWingTab(canvas, model) {
   canvas.width = 168;
   canvas.height = 78;
@@ -119,7 +149,7 @@ function drawCarTab(canvas, model) {
 // do, and tells whether there is one to show.
 // `album` gives the drives that are kept on this device, to show their photos, step into one, and keep the one shown.
 // `left` is told when the garage is left.
-function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, isExporting, source, pauseOutput,
+function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, makeMovie, isExporting, source, pauseOutput,
   prepare = async () => true, album = null, left = () => {}, sheet = document }) {
   const panel = find('driveReplay'), stage = find('replayStage'), canvas = find('replayCanvas');
   const type = find('replayCarType'), kit = find('replayCarKit'), wing = find('replayCarWing'), real = find('replayRealColor');
@@ -472,8 +502,7 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     if (fullscreen.open) fullscreen.leave();
     const card = id && ownBodies.card(id);
     if (id && !await ownBodies.ready(id)) return;
-    if (turning !== null) globalThis.cancelAnimationFrame?.(turning);
-    turning = null;
+    turntable.stop();
     const made = await capture.start({ carType: card?.carType ?? model.value, carKit: card?.carKit ?? draftKit,
       carWing: card ? card.carWing ?? 'own' : wornWing(model.value, draftWing), card, views: id ? ownBodies.worn(id)?.views : null, light: id ? ownBodies.worn(id)?.light : 1 });
     if (setup.hidden) return;
@@ -497,27 +526,14 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   const notice = node('div', display, 'cutoutNotice');
   notice.setAttribute('role', 'status');
   // The car turns on its stand while it is chosen, to be seen from every side.
-  let turn = 0, turning = null, turnedAt, drawnAt = 0;
   const sizeInput = find('replayCarSize');
-  const drawCar = () => viewer.previewCar(preview, draft === 'original' ? null : garagePalette(draft), turn, Number(sizeInput.value) / 100 || 1);
+  const drawCar = () => viewer.previewCar(preview, draft === 'original' ? null : garagePalette(draft), turntable.turn, Number(sizeInput.value) / 100 || 1);
+  const turntable = createTurntable(drawCar, () => !setup.hidden);
   // The size shows beside the mat as it is changed, also where the car does not turn.
   sizeInput.addEventListener?.('input', () => { if (!setup.hidden && draft !== 'original') drawCar(); });
-  function turnCar(now) {
-    turning = null;
-    if (setup.hidden) return;
-    if (turnedAt !== undefined) turn = (turn + Math.min(.1, (now - turnedAt) / 1000) * .5) % (Math.PI * 2);
-    turnedAt = now;
-    if (now - drawnAt > 30) {
-      drawnAt = now;
-      drawCar();
-    }
-    turning = requestAnimationFrame(turnCar);
-  }
   function startTurning() {
-    turn = 0;
-    turnedAt = undefined;
-    const still = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    if (!still && globalThis.requestAnimationFrame && turning === null) turning = requestAnimationFrame(turnCar);
+    turntable.front();
+    turntable.start();
   }
   function refreshCar() {
     dots.forEach((dot, index) => dot.classList.toggle('current', index === model.selectedIndex));
@@ -561,8 +577,7 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     swipe = null;
     choosing = false;
     setup.hidden = true;
-    if (turning !== null) globalThis.cancelAnimationFrame?.(turning);
-    turning = null;
+    turntable.stop();
     for (const child of stage.children) if (child !== setup) child.inert = false;
     stage.classList.remove('choosingCar');
     prior = null;
@@ -681,11 +696,40 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     for (const input of shiftWings.elements) input.checked = input.value === wornWing(type.value, wing.value);
     drawCarIcons(cars, label => label.querySelector('input').value, kit.value, wing.value);
     showWings(shiftWings, type.value, kit.value);
+    drawShiftCar();
   }
 
   // The effect's own paint: the car as it was filmed unless another is chosen, whatever the garage's car wears.
   const shiftPaints = find('shiftPaints');
   let shiftPaint = 'original';
+  // The car as it is chosen here, turning on its mat. The colors of the video are read only when the movie is made, so
+  // until then a car in them stands in gray, and says so.
+  const shiftPreview = find('shiftPreview'), shiftCanvas = find('shiftPreviewCar'), shiftSize = find('shiftSize');
+  function drawShiftCar() {
+    if (find('visualMode').value !== 'shift' || isExporting()) return;
+    const palette = garagePalette(shiftPaint);
+    let drawn = false;
+    try {
+      // The color it was filmed in is known, near enough, from the moment the car is chosen.
+      const filmed = palette ? null : filmedCar?.(viewer.shownModel) ?? null, picture = shiftPaint === 'original' ? filmed?.picture ?? null : null;
+      const note = find('shiftPreviewNote');
+      note.hidden = Boolean(palette || (filmed && (shiftPaint !== 'original' || filmed.read)));
+      if (!note.hidden) setUiText(note, filmed ? 'shiftPreviewGlimpse' : 'shiftPreviewNote');
+      drawn = viewer.previewCar(shiftCanvas, palette ?? filmed?.paint, shiftTable.turn, Number(shiftSize.value) / 100 || 1, true, picture);
+    } catch (error) {
+      console.warn('Could not draw the chosen car:', error);
+    }
+    shiftPreview.hidden = !drawn;
+  }
+  let shiftSeen = false;
+  const shiftTable = createTurntable(drawShiftCar, () => shiftSeen);
+  // It turns only while it is on the screen.
+  if (globalThis.IntersectionObserver) new IntersectionObserver(entries => {
+    shiftSeen = entries.at(-1).isIntersecting;
+    if (shiftSeen) shiftTable.start();
+    else shiftTable.stop();
+  }).observe(shiftCanvas);
+  shiftSize.addEventListener?.('input', drawShiftCar);
   const shiftOwn = ownRow(find('shiftOwn'), card => {
     if (isExporting()) return;
     setShiftPaint(card.id);
@@ -702,6 +746,9 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   function setShiftPaint(id) {
     shiftPaint = knownGaragePaint(id) ?? 'original';
     showShiftPaint();
+    drawShiftCar();
+    const chosen = shiftPaint;
+    if (isOwnBody(chosen)) ownBodies.ready(chosen).then(ready => { if (ready && chosen === shiftPaint) drawShiftCar(); });
   }
   for (const name of ['original', ...Object.keys(garagePaints)]) {
     const swatch = name === 'original' ? button(shiftPaints, '', 'shiftPaintOriginal', () => setShiftPaint(name))

@@ -1037,6 +1037,10 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
 
 #shiftSettings { padding:12px; border-radius:8px; background:#222932; color:white; }
 #shiftSettings strong { color:#ffcf82; }
+.shiftPreview { position:relative; margin:-12px -12px 12px; border-radius:8px 8px 0 0; overflow:hidden; background:radial-gradient(ellipse at 50% 45%,#4a4038,#1b2026 68%); }
+.shiftPreview[hidden], .shiftPreview [hidden] { display:none; }
+.shiftPreview canvas { display:block; width:100%; max-width:440px; margin:auto; }
+.shiftPreview small { position:absolute; inset:8px 0 auto; text-align:center; font-size:12px; color:#e5e6e8; text-shadow:0 1px 3px #000; }
 #shiftSettings p { margin:6px 0 0; font-size:14px; line-height:1.55; color:#f3f3f3; }
 #shiftSettings .setting { color:white; }
 #shiftSettings .setting .value { color:#ffcf82; }

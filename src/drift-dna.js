@@ -117,7 +117,7 @@ const outputAnalysis = createAnalysisScreen({
 $('analyzeOutput').onclick = () => outputAnalysis.show();
 
 const garage = createGarageScreen({
-  find: $, viewer: driveReplayViewer, clock: replayClock, fullscreen: garageScreen,
+  find: $, viewer: driveReplayViewer, filmedCar: model => glimpseFilmedCar(model), clock: replayClock, fullscreen: garageScreen,
   save: choice => saveReplayChoice(choice), makeMovie: (settings, progress) => makeReplayVideo(settings, null, progress), isExporting: () => isExporting(),
   source: () => ({ url: replayClockUrl, start: outputSourceStart, filmed: !keptDrive, engine: engineVoice.url }), pauseOutput: () => outputVideo.pause(),
   prepare: () => prepareGarage(),
@@ -1174,6 +1174,28 @@ function captureSelectionImage(frame, car) {
     w: car.w / frame.scale, h: car.h / frame.scale,
   };
   return { sprite, mask };
+}
+
+// The colors of the chosen car, for the 3D car that is shown before a video is made. At first they are those of the frame it
+// was chosen on. Once the drive was read for this model they are the ones the video will have, which `read` tells.
+const carGlimpses = new WeakMap();
+function glimpseFilmedCar(model) {
+  const car = selectedCar;
+  if (!car?.sprite) return null;
+  if (!carGlimpses.has(car)) carGlimpses.set(car, { paint: replayPaintPalette(car.sprite.canvas), pictures: new Map() });
+  const { paint, pictures } = carGlimpses.get(car);
+  if (!pictures.has(model)) pictures.set(model, { paint, picture: replayCutoutLivery(car, model), read: null });
+  const glimpse = pictures.get(model);
+  const reading = cachedDriveAnalysis?.car === car ? replayLiveries.get(driveTrack?.replayCourse)?.get(model) : null;
+  if (reading && glimpse.read !== reading && glimpse.awaited !== reading) {
+    glimpse.awaited = reading;
+    reading.then(image => {
+      if (glimpse.awaited !== reading || !image) return;
+      Object.assign(glimpse, { picture: image, read: reading });
+      if (selectedCar === car) garage.syncCarTabs();
+    }, () => {});
+  }
+  return glimpse;
 }
 
 function confirmCar(box, heading, length, shape, sprite, cropOrigin, mask, frame) {

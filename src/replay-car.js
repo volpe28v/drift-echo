@@ -193,7 +193,7 @@ const replayCarFragmentShader = `
     if (body) {
       if (pictured) base = liveryColor() * 1.12;
       // Metal in the paint: brighter where it faces the eye, deeper where the panel turns away.
-      base *= mix(.62, 1.16, straight * straight);
+      base *= mix(.80, 1.12, straight * straight);
       base += .05 * base * straight;
       if (detailed > .5 && is(STUFF_PAINT)) {
         vec3 drawn = detail();
@@ -252,11 +252,12 @@ const replayCarFragmentShader = `
 
     float direct = max(0., dot(n, sun));
     // The ground throws its light up under the body, and close to it the body shuts out the sky.
-    vec3 ambient = mix(vec3(.18, .155, .135), vec3(.50, .54, .60), n.y * .5 + .5);
+    // A painted panel in the shade still tells its color: a picture taken of the car is worn as it is.
+    vec3 ambient = mix(vec3(.18, .155, .135), vec3(.50, .54, .60), n.y * .5 + .5) + (body ? vec3(.15, .15, .15) : vec3(0.));
     float low = mix(.35, 1., smoothstep(.015, .15, at.y));
     vec3 color = base * (ambient * low * open + direct * vec3(1.05, .98, .88));
     float highlight = shine * pow(max(0., dot(n, normalize(sun + view))), gloss) * step(.0001, direct) * open;
-    vec3 shade = pow(light, vec3(2.2));
+    vec3 shade = pow(body ? mix(light, max(light, vec3(1.)), .3) : light, vec3(2.2));
     color = (color + highlight * airRows.z * .6) * shade;
     float fresnel = pow(1. - straight, 4.);
     // A glossy car mirrors the lamps of a dim room nearly as brightly as those of a bright one.
@@ -289,7 +290,7 @@ const replayCarFragmentShader = `
       // A white car is near the top already: its shade is what gives it a shape. In a dim place it is still white.
       float white = body ? smoothstep(.35, .65, min(base.r, min(base.g, base.b))) : 0.;
       tone /= mix(1., clamp(dot(light, vec3(.30, .59, .11)), .35, 1.), white);
-      color *= pow(mix(1., mix(.66, mix(1.10, 1., white), smoothstep(mix(.12, .50, white), mix(.72, .97, white), tone)), depth), 2.2);
+      color *= pow(mix(1., mix(body ? .86 : .66, mix(1.10, 1., white), smoothstep(mix(.12, .50, white), mix(.72, .97, white), tone)), depth), 2.2);
     }
     color += glow;
     gl_FragColor = vec4(pow(min(color, vec3(1.)), vec3(1. / 2.2)), 1.);
@@ -571,7 +572,7 @@ function createReplayCar(model, antialias = true) {
   const lamps = replayLamps(decode(model.body.vertices), model.positionScale);
   const smokeVertices = gl.createBuffer();
   const livery = gl.createTexture();
-  let filmed = null, liveried = false, cabin;
+  let filmed = null, liveried = false, pictured = null, dressed = null, cabin;
   // The racing liveries this car has worn, each drawn once when it is first asked for. Null for one that cannot be.
   const raced = {};
   // A car somebody made of their own is one of them, once its pictures are read. Only the last of those is held on to.
@@ -717,10 +718,14 @@ function createReplayCar(model, antialias = true) {
     // Pass null to return to the plain paint.
     // How bright and how vivid the car was filmed, next to its paint here.
     get filmed() { return liveried ? filmed : null; },
+    get livery() { return dressed; },
     setLivery(image) {
       liveried = Boolean(image);
       filmed = image?.filmed ?? null;
-      if (!image || gl.isContextLost()) return;
+      dressed = image ?? null;
+      // The last picture stays in the graphics memory, so that it can be taken off and put on again for every drawing.
+      if (!image || image === pictured || gl.isContextLost()) return;
+      pictured = image;
       gl.bindTexture(gl.TEXTURE_2D, livery);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, image.width, image.height, 0, gl.RGBA, gl.UNSIGNED_BYTE, image.pixels);
       for (const side of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, side, gl.CLAMP_TO_EDGE);

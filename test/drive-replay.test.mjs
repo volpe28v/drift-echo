@@ -1273,11 +1273,11 @@ test('the 3D car is as dark as it was filmed where it meets the footage, and onl
   const { start, end, pace } = runInNewContext(source + "\nreplayShiftClock", {})(course), options = { cameras: ['orbit'], smoke: false };
   const draw = (time, more = {}) => { viewer.drawShiftTo(blank, time, {}, { ...options, ...more }); return seen.at(-1); };
   // The 3D car's own shade does the rest of the darkening.
-  const met = .5 ** .6;
+  const met = .5 ** .3;
   for (const time of [start + pace * .12, end - pace * .12]) assert.deepEqual({ ...draw(time) }, { light: met, vivid: .8 });
   // Away from the footage it comes a little toward its paint, still among a floor as dark as it was filmed, and never jumps.
   const middle = draw((start + end) / 2).light;
-  assert.ok(middle > met + .02 && middle < .8, `${middle}`);
+  assert.ok(middle > met + .02 && middle < .9, `${middle}`);
   let last = met;
   for (let share = .1; share <= .5; share += .01) {
     const { light } = draw(start + pace * share);

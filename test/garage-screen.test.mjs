@@ -498,3 +498,53 @@ test('a garage with nowhere to keep drives has no wall of photos to go to', () =
   assert.equal(named('album').hidden, true);
   assert.equal(named('map').hidden, false);
 });
+
+test('the 3D effect shows its car on the mat as it is chosen, in gray until the colors of the video are read', () => {
+  const drawn = [], { garage, find, viewer } = openGarage();
+  viewer.previewCar = (canvas, palette, _turn, size, plain) => { drawn.push({ canvas, palette, size, plain }); return true; };
+  find('visualMode').value = 'auto';
+  find('shiftSize').value = '100';
+  garage.setShiftPaint('red');
+  assert.equal(drawn.length, 0);
+  find('visualMode').value = 'shift';
+  garage.syncCarTabs();
+  assert.equal(drawn.at(-1).canvas, find('shiftPreviewCar'));
+  assert.equal(drawn.at(-1).palette[1], 'rgb(213, 36, 41)');
+  assert.equal(drawn.at(-1).plain, true);
+  assert.deepEqual([find('shiftPreview').hidden, find('shiftPreviewNote').hidden], [false, true]);
+  for (const id of ['original', 'auto']) {
+    garage.setShiftPaint(id);
+    assert.equal(drawn.at(-1).palette, undefined);
+    assert.equal(find('shiftPreviewNote').hidden, false);
+  }
+  find('shiftSize').value = '120';
+  find('shiftSize').listeners.input();
+  assert.equal(drawn.at(-1).size, 1.2);
+  // Without anything to draw it with, there is no empty stand.
+  viewer.previewCar = () => false;
+  garage.syncCarTabs();
+  assert.equal(find('shiftPreview').hidden, true);
+});
+
+test('the 3D effect shows the filmed colors before a movie is made, first of the chosen frame and then of the drive', () => {
+  const drawn = [], paint = ['a', 'b', 'c', 'd', 'e'], glimpse = { paint, picture: { from: 'frame' }, read: null };
+  const { garage, find, viewer } = openGarage({ filmedCar: model => { assert.equal(model, 'the model'); return glimpse; } });
+  viewer.shownModel = 'the model';
+  viewer.previewCar = (_canvas, palette, _turn, _size, _plain, picture) => { drawn.push({ palette, picture }); return true; };
+  find('visualMode').value = 'shift';
+  find('shiftSize').value = '100';
+  garage.setShiftPaint('original');
+  assert.deepEqual(drawn.at(-1), { palette: paint, picture: { from: 'frame' } });
+  assert.equal(find('shiftPreviewNote').hidden, false);
+  // Its main color alone is the very one of the movie, so nothing is to be told about it.
+  garage.setShiftPaint('auto');
+  assert.deepEqual(drawn.at(-1), { palette: paint, picture: null });
+  assert.equal(find('shiftPreviewNote').hidden, true);
+  Object.assign(glimpse, { picture: { from: 'drive' }, read: true });
+  garage.setShiftPaint('original');
+  assert.deepEqual(drawn.at(-1).picture, { from: 'drive' });
+  assert.equal(find('shiftPreviewNote').hidden, true);
+  // A color of the garage is no business of the filmed car.
+  garage.setShiftPaint('red');
+  assert.equal(drawn.at(-1).picture, null);
+});

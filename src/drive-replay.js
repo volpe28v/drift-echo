@@ -1,3 +1,6 @@
+// A car whose color is not read from the video yet: a gray that no one takes for the color of theirs.
+const replayUnreadPaint = [.84, .96, .70, .90, 1.08].map(shade => `rgb(${[158, 164, 171].map(value => Math.round(value * shade)).join(', ')})`);
+
 // The places that are laid along the drive itself, with no garage and no mat: how each is made, and whether the car
 // raises dust on it and not smoke. The other places are the garages and the colors of the video.
 const replayLaidPlaces = {
@@ -1447,7 +1450,11 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
         distance: 0, open: false, hidden: false, roll: 0, pitch: 0, smoke: [], light: [1, 1, 1], lit: false, plain: true,
       }));
     },
-    previewCar(surface, palette, turn = 0, size = 1) {
+    // Without a palette it has the color read from the drive, or a plain gray before a drive is read. `plain` leaves the
+    // filmed car's picture off. Answers whether there was anything to draw it with.
+    previewCar(surface, palette, turn = 0, size = 1, plain = false, picture = null) {
+      if (!car) car = createReplayCar(carModel());
+      if (!car && !course) return false;
       const ctx = surface.getContext('2d');
       ctx.clearRect(0,0,surface.width,surface.height);
       const yaw = 2.19, pitch = .3, focal = surface.width * 1.38;
@@ -1475,18 +1482,26 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
         }
         ctx.setTransform(1, 0, 0, 1, 0, 0);
       }
-      const color = palette ?? course.paint;
+      const color = palette ?? course?.paint ?? replayUnreadPaint;
       const cos = Math.cos(turn) * size, sin = Math.sin(turn) * size;
-      if (!car?.paint(ctx, ([x, y, z]) => camera.camera(x * cos - z * sin, y * size, x * sin + z * cos), {
+      // The picture of a filmed car is put on for this drawing alone. The garage's car goes on as it was.
+      const worn = car?.livery;
+      if (picture) car?.setLivery(picture);
+      const shown = car?.paint(ctx, ([x, y, z]) => camera.camera(x * cos - z * sin, y * size, x * sin + z * cos), {
         focal, near:.03, reach:10, heading:turn, paint:color[4], steer:-.18, distance:0,
-        open:false, hidden:false, roll:0, pitch:0, smoke:[], light:[1,1,1], lit:carLights.checked, racing:color.racing,
-      })) {
+        open:false, hidden:false, roll:0, pitch:0, smoke:[], light:[1,1,1], lit:carLights.checked, racing:color.racing, plain:plain && !picture,
+      });
+      if (picture) car?.setLivery(worn);
+      if (!shown) {
         drawDriveReplay(ctx,{ ...course,points:[{t:0,x:0,z:0,heading:turn}],paint:color },0,'placed',{
           orbit:{eye:[camera.eyeX,camera.eyeHeight,camera.eyeZ],yaw,pitch,tilt:0,lens:1.38},
           floor:{paint:()=>true}
         });
       }
+      return true;
     },
+    // The model of the car as it is chosen now, with its kit and wing.
+    get shownModel() { return carModel(); },
     setCarType,
     setCarKit,
     setCarWing,
