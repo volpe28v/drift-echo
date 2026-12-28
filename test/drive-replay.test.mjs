@@ -1044,12 +1044,12 @@ test('tire smoke follows the drift setting, stays put for a seek, and leaves the
 });
 
 test('every car type stands on the ground with unit length and valid mesh data', () => {
-  const cars = ['sedan', 'corvette', 'supra', 'silvia', 'yaris', '180sx', 'sileighty', 'r34', 'gr86'];
+  const cars = ['sedan', 'corvette', 'supra', 'silvia', 'yaris', '180sx', 'sileighty', 'r34', 'gr86', 'f430'];
   assert.deepEqual(Object.keys(replayCarTypes), [...cars, ...cars.map(name => `${name}Stock`)]);
-  // Without its kit a car is slimmer, and stands on the same wheels.
+  // Without its kit a car is slimmer, and stands on wheels of the same size, if not the same ones.
   for (const name of cars) {
     const [kitted, stock] = [replayCarTypes[name], replayCarTypes[`${name}Stock`]];
-    assert.ok(stock.wheel === kitted.wheel && stock.track < kitted.track, name);
+    assert.ok(stock.wheelRadius === kitted.wheelRadius && stock.track < kitted.track, name);
     assert.notEqual(stock.body.vertices, kitted.body.vertices);
   }
   for (const model of Object.values(replayCarTypes)) {
@@ -1068,7 +1068,10 @@ test('every car type stands on the ground with unit length and valid mesh data',
     assert.ok(back > -.52 && back < -.49 && front > .49 && front < .52);
     assert.ok(body.range(1)[0] > 0 && body.range(1)[1] < .37);
     assert.ok(Math.abs(wheel.range(1)[1] - model.wheelRadius) < .001);
-    assert.deepEqual([...new Set(body.points.map(p => p.material))].sort(), [0, 1, 2, 3, 4, 5]);
+    // Indicators, reflectors and bare paint are on some cars only.
+    const own = new Set(body.points.map(p => p.material));
+    assert.ok([0, 1, 2, 3, 4, 5].every(kind => own.has(kind)));
+    assert.ok([...own].every(kind => kind < 6 || (kind > 7 && kind < 11)));
     assert.deepEqual([...new Set(wheel.points.map(p => p.material))].sort(), [6, 7]);
   }
 });
@@ -2816,4 +2819,60 @@ test('the numbers of a drive are told for every moment of it, and grow to those 
   assert.ok(flashed.stats.peakAt > 7);
   assert.ok(flashed.sofar[Math.round(6 * 30)].peak < 40);
   assert.equal(data.stats.switches, data.switches.length);
+});
+
+test('the cabin and the lamps on the bonnet stand still in the picture from the driver\'s seat, however the body leans', () => {
+  const { replayCameraAt, replayLeaned, replayPoseAt, replaySeatRoll } =
+    runInNewContext(source + '\n({ replayCameraAt, replayLeaned, replayPoseAt, replaySeatRoll })');
+  // Standing, so that nothing trembles with the road: only the lean of the body changes from moment to moment.
+  const course = { duration: 4, carScale: 1, lengthMm: 155, points: Array.from({ length: 41 }, (_, i) => ({ t: i / 10, x: 1, z: 2,
+    heading: .7, travel: .7, distance: 0, roll: .2 * Math.sin(i), pitch: .05 * Math.cos(i * 1.7) })) };
+  for (const look of [{ yaw: 0, pitch: 0 }, { yaw: 1.2, pitch: .1 }]) {
+    const seen = course.points.map(({ t }) => {
+      const pose = replayPoseAt(course, t), { camera } = replayCameraAt(course, t, 'cockpit', null, 1, look, 640, 360);
+      return [[.45, .20, .12], [.12, .19, 0], [.13, .205, -.16]].map(place => {
+        const [along, up, across] = replayLeaned(place, pose.roll * replaySeatRoll, pose.pitch);
+        return [...camera(pose.x + Math.cos(.7) * along - Math.sin(.7) * across, up, pose.z + Math.sin(.7) * along + Math.cos(.7) * across)];
+      });
+    });
+    seen.forEach(places => places.forEach((place, i) => place.forEach((value, k) => assert.ok(Math.abs(value - seen[0][i][k]) < 1e-9))));
+  }
+});
+
+test('the race over the bare road tells the lap, its time and the best one that is done, and only the time without laps', () => {
+  const { analyzeDrive, findDriveLaps, replayRaceAt, replayRaceClock, paintReplayRaceView } =
+    runInNewContext(source + '\n({ analyzeDrive, findDriveLaps, replayRaceAt, replayRaceClock, paintReplayRaceView })');
+  assert.deepEqual([46.012, 0, 61.5, 12.887, 599.999, null].map(replayRaceClock), [`0'46"01`, `0'00"00`, `1'01"50`, `0'12"89`, `10'00"00`, `-'--"--`]);
+  const race = { gate: {}, passes: [1, 6, 10, 15], laps: [[1, 6], [6, 10], [10, 15]].map(([from, to]) => ({ from, to, seconds: to - from })), fastest: 1 };
+  const at = time => ({ ...replayRaceAt({ duration: 17 }, race, time) });
+  // Before the line, in the first lap, just over the line, in the last and after it.
+  assert.deepEqual([.5, 3, 6, 12, 16].map(t => [at(t).lap, at(t).seconds, at(t).done.length, at(t).best, at(t).from]),
+    [[0, null, 0, -1, 0], [1, 2, 0, -1, 1], [2, 0, 1, 0, 6], [3, 2, 2, 1, 10], [0, null, 3, 1, 15]]);
+  assert.equal(at(99).total, 17);
+  const round = { points: Array.from({ length: 391 }, (_, i) => { const t = i / 30, turn = t * Math.PI / 2;
+    return { t, x: Math.cos(turn) * 3, z: Math.sin(turn) * 3, travel: turn + Math.PI / 2, heading: turn + 2, distance: t, roll: 0, pitch: 0 }; }),
+    duration: 13, carScale: 1, lengthMm: 155 };
+  const data = analyzeDrive(round), laps = findDriveLaps(data);
+  // On a phone upright, on one across and on a desk: every word and dot stays inside the picture.
+  for (const [width, height, points] of [[640, 360, 1.86], [1280, 720, 1.5], [960, 540, 1]]) for (const known of [laps, null]) {
+    const words = [], dots = [];
+    const pen = new Proxy({ canvas: { width, height }, fillText: (text, x, y) => words.push([text, x, y]), arc: (x, y, r) => dots.push([x, y, r]),
+      measureText: text => ({ width: 9 * text.length }) },
+      { get: (own, key) => own[key] ?? (() => {}), set: () => true });
+    paintReplayRaceView(pen, { data, laps: known }, 7, { ride: { x: 3, z: 0 }, other: { x: -40, z: 0 }, points });
+    assert.equal(dots.length, 2);
+    for (const [x, y] of [...dots, ...words.map(([, x, y]) => [x, y])]) assert.ok(x >= 0 && x <= width && y >= 0 && y <= height * .8, `${x} ${y} in ${width}x${height}`);
+    assert.equal(words.some(([text]) => text === 'BEST LAP'), Boolean(known));
+    assert.ok(words.map(([text]) => text).join('').includes(`0'07"00`));
+  }
+  // From one moment to the next no digit moves aside, however narrow the ones in it are.
+  const placesAt = time => {
+    const places = [];
+    const pen = new Proxy({ canvas: { width: 1280, height: 720 }, fillText: (text, x, y) => { if (/^[\d'"-]$/.test(text)) places.push([x, y]); },
+      measureText: text => ({ width: Array.from(text, sign => sign === '1' ? 4 : sign === '"' ? 5 : 9).reduce((sum, wide) => sum + wide, 0) }) },
+      { get: (own, key) => own[key] ?? (() => {}), set: () => true });
+    paintReplayRaceView(pen, { data, laps }, time, { ride: { x: 3, z: 0 } });
+    return places;
+  };
+  assert.deepEqual(placesAt(laps.laps[1].from + 1.11), placesAt(laps.laps[1].from + 2.48));
 });

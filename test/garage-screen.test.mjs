@@ -140,6 +140,9 @@ test('the first visit chooses a car before the drive starts, and later visits st
   assert.deepEqual(calls.at(-1), ['readings', true]);
   viewer.garage.viewChanged('watch', 'walk');
   assert.equal(readings.hidden, true);
+  // Over the bare road the readings are always there, and no button stands in the way of the view.
+  viewer.garage.viewChanged('onboard', 'walk', false, true);
+  assert.equal(readings.hidden, true);
 
   // The button to look at the car again shows only once the walker looked away from it.
   const focusCar = named('gFocusCar');

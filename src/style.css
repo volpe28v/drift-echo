@@ -655,6 +655,9 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 .gReadings{top:calc(max(12px,env(safe-area-inset-top)) + 60px)}
 /* In the page the picture is low, and the distance would lie under it there. The corner of the time is free. */
 .replayStage:not(.replayFull) .gReadings{top:auto;bottom:14px}
+/* Over the bare road the dials lie in the lower corners, so the two buttons there move in beside the one to get out. */
+#replayStage.replayFull[data-bare=true] .gTime{right:auto;left:calc(50% + 52px)}
+#replayStage.replayFull[data-bare=true] .gFull{left:auto;right:calc(50% + 52px)}
 #replayStage .gTip{top:14px;left:50%;transform:translateX(-50%);padding:10px 15px;font-size:13px;pointer-events:none;text-align:center}
 #replayStage .garageTray{right:max(12px,env(safe-area-inset-right));top:12px;max-height:calc(100% - 24px);overflow:auto;width:min(390px,80%);padding:18px;z-index:4;--ink:white;--muted:#ddd;--sheet:#303639}
 #replayStage .garageTray:has(.time:not([hidden])){top:auto;bottom:12px}

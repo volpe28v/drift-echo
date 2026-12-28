@@ -5,12 +5,12 @@ import { pageScripts, readPageScripts } from '../test-support/page-scripts.mjs';
 
 const leans = [];
 const source = readPageScripts(...pageScripts.filter(name => !['i18n.js', 'drift-dna.js'].includes(name)));
-const { replayLeaned, replayLeanMatrix, replayLeanPivot, replaySeatRoll, replayLoadAt, replayPoseAt, createReplayCourse, drawDriveReplay } =
+const { replayLeaned, replayLeanMatrix, replayLeanPivot, replaySeatRoll, replayLoadAt, replayPoseAt, replayCameraAt, createReplayCourse, drawDriveReplay } =
   runInNewContext(source + `
     // Every lean that is asked for while a picture is drawn is noted, to tell what was leaned and by how much.
     const leanedAsBuilt = replayLeaned;
     replayLeaned = (at, roll, pitch) => { leans.push(roll); return leanedAsBuilt(at, roll, pitch); };
-    ({ replayLeaned, replayLeanMatrix, replayLeanPivot, replaySeatRoll, replayLoadAt, replayPoseAt, createReplayCourse, drawDriveReplay })`, { leans });
+    ({ replayLeaned, replayLeanMatrix, replayLeanPivot, replaySeatRoll, replayLoadAt, replayPoseAt, replayCameraAt, createReplayCourse, drawDriveReplay })`, { leans });
 
 const car = { box: { x: 0, y: 0, w: 20, h: 10 }, shape: { length: 20, breadth: 10 }, heading: 0 };
 function circleDrive(side = 1) {
@@ -65,8 +65,10 @@ test('from the seat the body, the cabin and the eyes roll together, and by less 
   assert.ok(Math.abs(seat.roll) < Math.abs(outside.roll));
   assert.ok(leans.length > 20, `${leans.length} places leaned`);
   assert.ok(leans.every(roll => roll === seat.roll));
-  // The head stays partly level in a cabin that rolls: the picture tips the same way, by less than the body does.
-  assert.ok(Math.abs(seat.tilt) > Math.abs(pose.roll) * .1 && Math.abs(seat.tilt) < Math.abs(seat.roll), `tilt ${seat.tilt} of ${seat.roll}`);
+  // The eyes go with the cabin: what stands upright beside the road tips in the picture as it does through a lens that is
+  // fixed in the body and looks down on the dash, which is a little more than the body rolls. The road shakes it besides.
+  const { pitch } = replayCameraAt(course, 1.5, 'cockpit', null, 1, null, 800, 450), fixed = Math.atan(Math.tan(Math.abs(seat.roll)) / Math.cos(pitch));
+  assert.ok(Math.abs(Math.abs(seat.tilt) - fixed) < .004, `tilt ${seat.tilt} of ${fixed}`);
 });
 
 test('how hard the car is pushed is told in g at the size of the model, and is nothing where it was not followed', () => {
@@ -83,4 +85,17 @@ test('how hard the car is pushed is told in g at the size of the model, and is n
   assert.ok(Math.sign(mirrored.aside) === -Math.sign(load.aside));
   // Past the end of what was followed there is no push to tell.
   assert.deepEqual({ ...replayLoadAt(course, 99) }, { aside: 0, ahead: 0 });
+});
+
+test('from the seat the body is cut along a line on itself, and the lamps that stand up on the bonnet are left whole', () => {
+  const { replayCarFragmentShader, models } = runInNewContext(source + `
+    ({ replayCarFragmentShader, models: { sedan: replayCarModel, ...replayCarTypes } })`);
+  const cut = replayCarFragmentShader.match(/if \(([^)]*ceiling[^)]*)\) discard;/)?.[1];
+  // Not by where the leaning body has carried a place: the cut would run up and down the lamps with every roll.
+  assert.match(cut, /^panel\.y > ceiling && panel\.x < (\.\d+)$/);
+  const from = Number(cut.match(/x < (\.\d+)/)[1]);
+  for (const [name, model] of Object.entries(models)) {
+    // The windscreen and the roof lie behind it, and the front wheels' arches are lower than the belt.
+    assert.ok(from > model.axles.front && from < .39, name);
+  }
 });

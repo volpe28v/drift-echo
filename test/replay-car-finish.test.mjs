@@ -171,3 +171,13 @@ test('a shadow is told from paint, and the dark windows between the painted pane
   assert.equal(whole[30 * size + 5], 0);
   assert.equal(whole[45 * size + 31], 0);
 });
+
+test('the cars on the page are those that their files describe, down to the wheels', async () => {
+  const { shapeCoupe, stockCoupe } = await import('../scripts/car-coupes.mjs');
+  for (const [name, model] of Object.entries(page.replayCarTypes).filter(([name]) => !name.endsWith('Stock'))) {
+    const { default: spec } = await import(`../scripts/cars/${name}.mjs`);
+    assert.ok(JSON.stringify(model) === JSON.stringify(shapeCoupe(spec)), `${name}: run node scripts/build-car-types.mjs`);
+    const { wheel, ...stock } = shapeCoupe(stockCoupe(spec)), { wheel: shown, ...own } = page.replayCarTypes[`${name}Stock`];
+    assert.ok(JSON.stringify(shown) === JSON.stringify(wheel) && JSON.stringify(own) === JSON.stringify(stock), `${name} without its kit: run node scripts/build-car-types.mjs`);
+  }
+});

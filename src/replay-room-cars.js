@@ -1,5 +1,9 @@
 // The cars that stand about in a garage. They are never driven, so each is as fine as the eye comes near to it.
 
+// How they look in each of their materials (`replayCarStuff`): the color, null for that of the paint, and how much it shines.
+const replayParkedCoats = [null, '#1b1c1e', '#0e1216', '#c9c9c2', '#e9e4d4', '#8e1714', '#1a1a1a', '#a9a9a4', '#b8631a', '#6e1210', null];
+const replayParkedShines = [.55, .1, .9, .2, .7, .6, .03, .6, .6, .6, .55];
+
 // The corners of a packed mesh in the order they are drawn: [x, y, z, nx, ny, nz, kind].
 function readReplayMesh(mesh, scale) {
   const bytes = text => Uint8Array.from(atob(text), letter => letter.charCodeAt(0));
@@ -24,15 +28,17 @@ function carveReplayToy(model) {
       if (u < -.001 || v < -.001 || w < -.001) continue;
       const y = u * a[1] + v * b[1] + w * c[1];
       // The wing stands clear of the body and is put on after.
-      if (own !== 1 && y > top) { top = y; kind = own; }
+      if (own !== 1 && own !== 10 && y > top) { top = y; kind = own; }
     }
     return { top, kind };
   };
   const painted = faces.filter(({ kind }) => kind === 0).flatMap(({ corners }) => corners);
   const tail = Math.min(...painted.map(corner => corner[0])) + .012, nose = Math.max(...painted.map(corner => corner[0])) - .012, sill = .045;
+  // The arches may stand out far.
+  const widest = Math.max(...painted.map(corner => Math.abs(corner[2])));
   const steps = [0, .05, .19, .3, .42, .6, .72, .93, 1].map(share => tail + (nose - tail) * share);
   const stations = steps.map(x => {
-    let half = .2;
+    let half = Math.max(.2, widest - .045);
     while (half > .08 && across(x, half).top < sill) half -= .006;
     const heights = [half, half * .76, half * .3].map(z => Math.max(sill + .02, across(x, z).top));
     return { x, half, heights };

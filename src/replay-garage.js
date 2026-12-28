@@ -761,8 +761,8 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
   // What books and boxes are bound in, and what the small cars are painted.
   const cloths = ['#2f3336', '#6f726f', '#b9ae9b', '#7a4f33', '#22303a', '#8d8474'], coats = ['#1f3a2e', '#a9adb0', '#d9d0bb', '#5a1a1c', '#1f2f45', '#17191b', '#8a6a3f'];
   const any = list => list[Math.floor(r() * list.length)];
-  const paints = color => [hex(color), hex('#1b1c1e'), hex('#0e1216'), hex('#c9c9c2'), hex('#e9e4d4'), hex('#8e1714'), hex('#1a1a1a'), hex('#a9a9a4')];
-  const shines = [.55, .1, .9, .2, .7, .6, .03, .6], carved = new Map();
+  const paints = color => replayParkedCoats.map(coat => hex(coat ?? color));
+  const shines = replayParkedShines, carved = new Map();
   // `size` is the length of the car, and its nose points along `angle`.
   const standing = (x, y, z, size, angle) => {
     const ca = Math.cos(angle), sa = Math.sin(angle);

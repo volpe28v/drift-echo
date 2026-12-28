@@ -507,6 +507,12 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       paintReplayDroneView(context, visibleCourse, trackTime,
         replayCameraAt(visibleCourse, trackTime, 'placed', standing, scale, null, canvas.width, canvas.height), scale, Math.max(0, Math.min(1, ((drone.rise ?? 1) - .1) * 5)));
     }
+    if (onBareRoad() && !glide && context.measureText) {
+      const scale = carScaleFor(course), own = replayPoseAt(visibleCourse, trackTime);
+      const chaser = isChased() || inChaser() ? replayChaserAt(visibleCourse, trackTime, scale) : null;
+      paintReplayRaceView(context, raceNow(), trackTime, { ride: inChaser() ? chaser : own, other: inChaser() ? own : chaser,
+        points: canvas.width / (canvas.clientWidth || canvas.getBoundingClientRect().width || canvas.width) });
+    }
     if (usesStick() && stick) paintStick();
     paintPrompts();
     const inDrive = time >= driveStart() && time <= driveStart() + course.duration;
@@ -594,14 +600,20 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   // graph. That is a small flat picture, painted a few times a second.
   let lapFeed, lapData, lapFedAt = 0, lapFedTime, filmData;
   const lapKept = {};
+  const drivenNow = () => lapData?.course === course ? lapData : lapData = { course, data: analyzeDrive(course) };
+  // The same with its laps, which only the ride over the bare road asks for.
+  function raceNow() {
+    const driven = drivenNow();
+    if (driven.laps === undefined) driven.laps = findDriveLaps(driven.data);
+    return driven;
+  }
   function feedLaptop(trackTime) {
     if (typeof analyzeDrive !== 'function') return;
     lapFedAt = performance.now();
     lapFedTime = trackTime;
-    if (lapData?.course !== course) lapData = { course, data: analyzeDrive(course) };
     const make = (width, height) => Object.assign(document.createElement('canvas'), { width, height });
     lapFeed ??= make(240, 150);
-    paintAnalysisGlance(lapFeed.getContext('2d'), lapData.data, Math.max(0, Math.min(course.duration, trackTime)), lapKept, make);
+    paintAnalysisGlance(lapFeed.getContext('2d'), drivenNow().data, Math.max(0, Math.min(course.duration, trackTime)), lapKept, make);
     backdrop.showOnScreen(lapFeed, 'laptop');
   }
   // Up close in front of the monitor, where its screen fills the picture.
@@ -717,7 +729,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   }
 
   function setView(next) {
-    destination=null; host?.viewChanged(next, spot, inChaser());
+    destination=null; host?.viewChanged(next, spot, inChaser(), onBareRoad(next));
     if (next === 'orbit' && !orbit && course) {
       const pose = replayPoseAt(course, driveTime());
       orbit = { yaw: pose.heading - .7, pitch: .47 };
@@ -747,10 +759,13 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     sync();
   }
 
+  // The seats from which nothing of the car is seen, of either car.
+  const onBareRoad = (from = view) => from === 'onboard' && (seat === 'road' || seat === 'tandemRoad');
+
   function selectSeat(next) {
     seat = next;
     // Which of the two cars is ridden in is part of where the person is.
-    if (view === 'onboard') host?.viewChanged(view, spot, inChaser());
+    if (view === 'onboard') host?.viewChanged(view, spot, inChaser(), onBareRoad());
     faceForward();
     for (const [name, button] of Object.entries(seatButtons)) button.setAttribute('aria-pressed', String(name === seat));
     paint(true);

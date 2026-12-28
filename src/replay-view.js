@@ -98,6 +98,20 @@ const replaySeatRoll = .5;
 
 const replayMountPitch = ({ pitch, low = 0 }, width, height) => pitch + low * Math.max(0, Math.min(1, (1.7 - width / height) / .7));
 
+// Where a camera that is fixed in a car looks, once the body has leaned. The body rolls about its own length, and a lens
+// that looks down on the dash does not lie along it: turned about its line of sight instead, it would let the cabin and
+// the lamps on the bonnet swim across the picture with every roll. `yaw`, `pitch` and `tilt` are told in the car.
+function replaySeatedAim(heading, yaw, pitch, tilt, roll, dive) {
+  const m = replayLeanMatrix(roll, dive), turn = ([x, y, z]) => [0, 1, 2].map(k => m[k] * x + m[k + 3] * y + m[k + 6] * z);
+  const lensAt = (yaw, pitch) => ({ ahead: [Math.cos(pitch) * Math.cos(yaw), -Math.sin(pitch), Math.cos(pitch) * Math.sin(yaw)],
+    up: [Math.sin(pitch) * Math.cos(yaw), Math.cos(pitch), Math.sin(pitch) * Math.sin(yaw)], right: [-Math.sin(yaw), 0, Math.cos(yaw)] });
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const still = lensAt(yaw, pitch), ahead = turn(still.ahead);
+  const right = turn(still.right.map((value, k) => value * Math.cos(tilt) + still.up[k] * Math.sin(tilt)));
+  const leaned = { yaw: Math.atan2(ahead[2], ahead[0]), pitch: -Math.asin(Math.max(-1, Math.min(1, ahead[1]))) }, level = lensAt(leaned.yaw, leaned.pitch);
+  return { yaw: heading + leaned.yaw, pitch: leaned.pitch, tilt: Math.atan2(dot(right, level.up), dot(right, level.right)) };
+}
+
 function replayCameraAt(course, time, view, orbit, carScale, look, width, height) {
   const pose = replayPoseAt(course, time);
   if (view === 'tandem') {
@@ -125,11 +139,11 @@ function replayCameraAt(course, time, view, orbit, carScale, look, width, height
     const eyeX = rider.x + Math.cos(heading) * along - Math.sin(heading) * aside;
     const eyeZ = rider.z + Math.sin(heading) * along + Math.cos(heading) * aside;
     const glance = look ? look.yaw : 0, reachable = mount.reach ?? Infinity;
-    const yaw = heading + (mount.back ? Math.PI : mount.turn ?? 0) + Math.max(-reachable, Math.min(reachable, glance));
-    const frameWidth = seated ? Math.min(width, height * 1.95) : width;
-    return { ...aimedReplayCamera(pose, eyeX, seatUp * carScale, eyeZ, yaw,
-      replayMountPitch(mount, width, height) + (look ? look.pitch : 0) + (head ? head.nod - (rider.pitch ?? 0) : 0),
-      -(rider.roll ?? 0) * (head ? replaySeatRoll : replayViewLean[riderMount] ?? 0) + (head?.tip ?? 0),
+    const turned = (mount.back ? Math.PI : mount.turn ?? 0) + Math.max(-reachable, Math.min(reachable, glance));
+    const frameWidth = seated ? Math.min(width, height * 1.95) : width, down = replayMountPitch(mount, width, height) + (look ? look.pitch : 0);
+    const aim = head ? replaySeatedAim(heading, turned, down + head.nod, head.tip, (rider.roll ?? 0) * replaySeatRoll, rider.pitch ?? 0)
+      : { yaw: heading + turned, pitch: down, tilt: -(rider.roll ?? 0) * (replayViewLean[riderMount] ?? 0) };
+    return { ...aimedReplayCamera(pose, eyeX, seatUp * carScale, eyeZ, aim.yaw, aim.pitch, aim.tilt,
       mount.lens * Math.max(frameWidth, height * 1.1)), rider, riderMount };
   }
   if (view === 'placed') {
@@ -154,13 +168,14 @@ function replayCameraAt(course, time, view, orbit, carScale, look, width, height
     : mount && mount.turn === undefined ? pose.gaze ?? follow : follow + (mount?.turn ?? 0);
   const glance = (mixReplayAngle(follow, ahead, 1) - follow) + (mount && look ? look.yaw : 0);
   const reachable = mount?.reach ?? Infinity;
-  const yaw = free ? orbit.yaw : follow + Math.max(-reachable, Math.min(reachable, glance));
+  let yaw = free ? orbit.yaw : follow + Math.max(-reachable, Math.min(reachable, glance));
   // Preserve the bonnet framing on wide phones without affecting the chase or cutaway cameras.
   const driver = view === 'onboard' && look;
   const eyeHeight = free ? .17 + 3.35 * Math.sin(orbit.pitch)
     : seat ? seat[1] * carScale : mount ? (driver ? .325 : mount.up) * carScale : 1.16;
-  const tilt = -(pose.roll ?? 0) * (head ? replaySeatRoll : replayViewLean[view] ?? 0) + (head?.tip ?? 0);
-  const pitch = free ? orbit.pitch : mount ? replayMountPitch(mount, width, height) + (look ? look.pitch : 0) + (head ? head.nod - (pose.pitch ?? 0) : 0) : .33;
+  let tilt = -(pose.roll ?? 0) * (replayViewLean[view] ?? 0);
+  let pitch = free ? orbit.pitch : mount ? replayMountPitch(mount, width, height) + (look ? look.pitch : 0) : .33;
+  if (head) ({ yaw, pitch, tilt } = replaySeatedAim(follow, yaw - follow, pitch + head.nod, head.tip, (pose.roll ?? 0) * replaySeatRoll, pose.pitch ?? 0));
   // A portrait video keeps a similar lens instead of shrinking the road into a strip.
   const frameWidth = driver || view === 'cockpit' ? Math.min(width, height * 1.95) : width;
   const focal = mount ? mount.lens * Math.max(frameWidth, height * 1.1) : width * .77;
@@ -288,15 +303,17 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
   const hidden = view === 'road' || view === 'rear' || view === 'mirror';
   // The dial is for the road ahead. Looking back, the picture is left clear.
   const dial = () => {
-    if (view !== 'road') return;
+    if (view !== 'road' && riderMount !== 'road') return;
+    // On the car that chases they read its own run.
+    const at = rider ? chaser.at : time;
     const inset = meter === true || !meter ? 0 : meter, r = Math.min(width, height) * .2;
-    if (meter) paintReplayMeter(ctx, replayDialAt(course, time, carScale), inset);
+    if (meter) paintReplayMeter(ctx, rider ? replayDialAt(course, time, carScale, moment => replayChaserAt(course, moment, carScale)) : replayDialAt(course, time, carScale), inset);
     // Where the weight of the car is: in the left corner, clear of the buttons in the middle and of the dial.
     if (loadMeter) {
-      const trail = [.24, .18, .12, .06].map(ago => replayLoadAt(course, time - ago));
-      if (meter) paintReplayLoad(ctx, replayLoadAt(course, time), trail, r * 1.05 + inset, height - r * 1.12 - inset, r * .64);
+      const trail = [.24, .18, .12, .06].map(ago => replayLoadAt(course, at - ago));
+      if (meter) paintReplayLoad(ctx, replayLoadAt(course, at), trail, r * 1.05 + inset, height - r * 1.12 - inset, r * .64);
       // Alone, it stands in the middle of the lower edge: a small picture may be cut at its sides to fit its frame.
-      else paintReplayLoad(ctx, replayLoadAt(course, time), trail, width / 2, height - r * 1.3, r * .8);
+      else paintReplayLoad(ctx, replayLoadAt(course, at), trail, width / 2, height - r * 1.3, r * .8);
     }
   };
   // Some places light themselves with the lamps of the cars, and by day no such light could be seen.

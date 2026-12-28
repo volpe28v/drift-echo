@@ -36,17 +36,19 @@ function drawCarIcons(row, typeOf, kit) {
   for (const car of row.children) drawCarTab(car.querySelector('canvas'), replayCarOf(typeOf(car), kit));
 }
 
+// By material, as in `replayCarStuff`.
+const carTabColors = ['#dddfe3', '#252a32', '#374655', '#98a5aa', '#fff6be', '#f14536', '#171a20', '#a2a8ae', '#f0a030', '#b8322a', '#dddfe3'];
+
 // Small side profiles from the actual models, drawn without a WebGL context.
 function drawCarTab(canvas, model) {
   canvas.width = 200;
   canvas.height = 88;
   const ctx = canvas.getContext('2d');
-  const colors = ['#dddfe3', '#252a32', '#374655', '#98a5aa', '#fff6be', '#f14536', '#171a20', '#a2a8ae'];
   const faces = readLiveryMesh(model);
   const depth = face => face.corners.reduce((z, point) => z + point[2], 0);
   faces.sort((a, b) => depth(a) - depth(b));
   for (const { corners, kind } of faces) {
-    ctx.fillStyle = ctx.strokeStyle = colors[kind] ?? colors[0];
+    ctx.fillStyle = ctx.strokeStyle = carTabColors[kind];
     ctx.beginPath();
     for (const [x, y, z] of corners) ctx.lineTo(100 - 186 * x, 73 - 186 * y + 20 * z);
     ctx.closePath();
@@ -656,7 +658,7 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     choosing: () => choosing,
     leave,
     openBench: () => openPit(),
-    viewChanged(view, spot, chasing = false) {
+    viewChanged(view, spot, chasing = false, bare = false) {
       markPlace(view, spot, chasing);
       seat.hidden = view !== 'onboard';
       droneReadings.hidden = view !== 'drone';
@@ -668,6 +670,7 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
       }
       setUiText(back, view === 'onboard' ? 'replayGetOut' : view === 'watch' && spot === 'walk' ? 'garageExit' : 'replayStepBack');
       stage.dataset.mode = view === 'watch' ? spot : view;
+      stage.dataset.bare = String(bare);
     },
     trackingChanged(lost) {
       focusCar.hidden = !lost;

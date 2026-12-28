@@ -1,6 +1,8 @@
 const replayCarBeltline = .205;
 // The kinds of stuff on a car, as scripts/car-mesh.mjs packs them into the meshes.
-const replayCarStuff = { paint: 0, trim: 1, glass: 2, plate: 3, headlight: 4, taillight: 5, tire: 6, rim: 7 };
+// `amber` is an indicator, `reflector` red that never shines by itself, and `bare` paint without the drawing of the panels
+// on it: a wing or a raised lid would show the lines of what lies under it.
+const replayCarStuff = { paint: 0, trim: 1, glass: 2, plate: 3, headlight: 4, taillight: 5, tire: 6, rim: 7, amber: 8, reflector: 9, bare: 10 };
 // The sun stays fixed in the course so highlights travel across the body as the car turns.
 const replaySun = [.42, .80, .43];
 
@@ -137,7 +139,9 @@ const replayCarFragmentShader = `
     return seen + airLamps * lamps(ray, blur);
   }
   void main() {
-    if (at.y > ceiling) discard;
+    // Seen from inside, the body is open above its belt. That is a line on the body, which leans with it: told by the
+    // height over the road it would run up and down whatever stands about as high. Lamps up on the bonnet are left whole.
+    if (panel.y > ceiling && panel.x < .34) discard;
     vec3 view = normalize(eye - at);
     vec3 n = normalize(facing);
     if (dot(n, view) < 0.) n = -n;
@@ -145,13 +149,13 @@ const replayCarFragmentShader = `
     vec3 base = paint, glow = vec3(0.);
     // How much a surface mirrors seen straight on and at a grazing angle, and how blurred.
     float mirror = .085, graze = .66, blur = .02, gloss = 90., shine = .5, open = 1.;
-    bool body = is(STUFF_PAINT), pictured = body && liveried > .5;
+    bool body = is(STUFF_PAINT) || is(STUFF_BARE), pictured = body && liveried > .5;
     if (body) {
       if (pictured) base = liveryColor() * 1.12;
       // Metal in the paint: brighter where it faces the eye, deeper where the panel turns away.
       base *= mix(.62, 1.16, straight * straight);
       base += .05 * base * straight;
-      if (detailed > .5) {
+      if (detailed > .5 && is(STUFF_PAINT)) {
         vec3 drawn = detail();
         base *= 1. - drawn.r;
         base += drawn.b * (.12 + base * .7);
@@ -179,7 +183,8 @@ const replayCarFragmentShader = `
       vec2 off = vec2(abs(panel.z) - lamp.z, panel.y - lamp.y);
       vec2 round = head ? vec2(.017, .0095) : bulbs;
       vec2 bulb = vec2(abs(off.x) - round.x, off.y);
-      float r = length(bulb), ring = smoothstep(.0045, .0, abs(r - round.y)), core = 1. - smoothstep(.004, .0085, r);
+      // Bulbs of no size are lines of light: every face of the lamp shines as a whole.
+      float whole = step(round.y, 0.), r = length(bulb), ring = (1. - whole) * smoothstep(.0045, .0, abs(r - round.y)), core = (1. - whole) * (1. - smoothstep(.004, .0085, r));
       if (head && lensed > .5) {
         // Every face is a lens or a line of light of its own, in a housing that stays dark.
         base = vec3(.20, .21, .23);
@@ -189,10 +194,12 @@ const replayCarFragmentShader = `
         if (panel.x > 0.) glow = lit > .5 ? vec3(1., .97, .90) * (.55 + 2.2 * core + ring) : vec3(.10) * core;
       } else {
         base = vec3(.34, .008, .008) * (.6 + .8 * ring);
-        glow = vec3(1., .05, .035) * (lit > .5 ? .55 + 1.5 * ring + .9 * core : .10 + .10 * ring);
+        glow = vec3(1., .05, .035) * (lit > .5 ? .55 + .75 * whole + 1.5 * ring + .9 * core : .10 + .10 * ring);
       }
       mirror = .09; graze = .7; blur = .0;
     }
+    else if (is(STUFF_AMBER)) { base = vec3(.62, .17, .012); gloss = 120.; mirror = .07; graze = .6; }
+    else if (is(STUFF_REFLECTOR)) { base = vec3(.30, .008, .008); gloss = 120.; mirror = .08; graze = .6; }
     else if (is(STUFF_PLATE)) { base = vec3(.42); shine = .1; mirror = .0; graze = .1; }
     else if (is(STUFF_GLASS)) {
       // Smoked glass, a little lighter low down where the cabin shows.

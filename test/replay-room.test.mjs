@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { runInNewContext } from 'node:vm';
 import { readPageScripts } from '../test-support/page-scripts.mjs';
 
-const { createReplayRoomLight, replayRoomBlocked, packReplayRoomLight, carveReplayToy, smoothReplayBody, replayCarTypes, liveryReach, replayWorkshopOpenings, replaySofaPlace } = runInNewContext(
+const { createReplayRoomLight, replayRoomBlocked, packReplayRoomLight, carveReplayToy, smoothReplayBody, replayCarTypes, replayParkedCoats, replayParkedShines, liveryReach, replayWorkshopOpenings, replaySofaPlace } = runInNewContext(
   readPageScripts('replay-car-model.js', 'replay-car-types.js', 'replay-livery.js', 'replay-car-finish.js', 'replay-room-light.js', 'replay-room-cars.js', 'replay-room-workshop.js', 'replay-garage.js') +
-  '\n({ createReplayRoomLight, replayRoomBlocked, packReplayRoomLight, carveReplayToy, smoothReplayBody, replayCarTypes, liveryReach, replayWorkshopOpenings, replaySofaPlace })', { atob });
+  '\n({ createReplayRoomLight, replayRoomBlocked, packReplayRoomLight, carveReplayToy, smoothReplayBody, replayCarTypes, replayParkedCoats, replayParkedShines, liveryReach, replayWorkshopOpenings, replaySofaPlace })', { atob });
 
 const dark = [0, 0, 0], up = [0, 1, 0];
 const lamp = { at: [0, 10, 0], aim: [0, -1, 0], power: 100, cone: -1, color: [1, .5, .25], size: .2 };
@@ -53,6 +53,8 @@ test('the cars of a garage keep the outline of their type, and those on the shel
     for (const axis of [0, 2]) reach(toy, axis).forEach((value, end) => assert.ok(Math.abs(value - reach(full, axis)[end]) < .05, `${name} ${axis} ${value} ${reach(full, axis)[end]}`));
     for (const corner of [...toy, ...full]) {
       assert.ok(corner.every(Number.isFinite), name);
+      // Every material has its color and its shine in the garage.
+      assert.ok(replayParkedCoats[corner[6]] !== undefined && replayParkedShines[corner[6]] !== undefined, `${name}: material ${corner[6]}`);
       assert.ok(Math.abs(Math.hypot(...corner.slice(3, 6)) - 1) < .02, name);
     }
     // A cabin with windows stands on it.
