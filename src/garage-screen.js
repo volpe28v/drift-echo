@@ -19,14 +19,19 @@ const garageSwatch = name => garageSwatches[name] ?? `rgb(${garagePaints[name].j
 
 // The five shades a body is painted in, from one color. They tell the racing livery that goes over them, if there is one.
 function garagePalette(id) {
-  const rgb = garagePaints[id];
+  const own = isOwnBody(id), rgb = own ? ownBodies.card(id)?.color : garagePaints[id];
   if (!Array.isArray(rgb)) return null;
+  return garageShades(rgb, own || id.startsWith('mrd') ? id : null);
+}
+function garageShades(rgb, livery = null) {
   const shades = [.84, .96, .70, .90, 1.08].map(shade => `rgb(${rgb.map(value => Math.min(255, Math.round(value * shade))).join(', ')})`);
-  return id.startsWith('mrd') ? Object.assign(shades, { racing: id }) : shades;
+  return livery ? Object.assign(shades, { racing: livery }) : shades;
 }
 
-// A paint that an edit stored, or null for one that is not known here.
+// A paint that an edit stored, or null for one that is not known here. A car of one's own is not known for sure before the
+// kept ones are read, and may be gone by then.
 function knownGaragePaint(id) {
+  if (isOwnBody(id)) return !ownBodies.loaded || ownBodies.card(id) ? id : null;
   return Object.hasOwn(garagePaints, id) || id === 'original' ? id : null;
 }
 
@@ -226,8 +231,40 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   }
   function choosePaint(id) {
     paintId = id;
-    viewer.setPaint(garagePalette(id));
+    wear();
     viewer.setRealColor(id === 'original');
+  }
+  // The car takes its paint, and the pictures that go over it as soon as they are read.
+  function wear() {
+    const id = paintId;
+    viewer.setPaint(garagePalette(id));
+    if (!isOwnBody(id) || ownBodies.worn(id)) return;
+    ownBodies.ready(id).then(ready => { if (ready && id === paintId) viewer.setPaint(garagePalette(id)); });
+  }
+  function namePaint(element, id) {
+    if (!isOwnBody(id)) return setUiText(element, `paint_${id}`);
+    bindUiText(element, () => { element.textContent = ownBodies.card(id)?.name || uiText('ownBody'); });
+  }
+  // The cars somebody made of their own, by their pictures. They are laid again whenever one is kept or let go of.
+  function ownRow(parent, select) {
+    const row = node('div', parent, 'ownBodies');
+    const lay = () => {
+      row.hidden = !ownBodies.cards.length;
+      if (row.childElementCount) row.replaceChildren();
+      for (const card of ownBodies.cards) {
+        const body = button(row, '', null, () => select(card));
+        body.dataset.paint = card.id;
+        if (card.photo) {
+          const photo = node('img', body, '');
+          photo.alt = '';
+          photo.src = card.photo;
+        }
+        const name = node('span', body, '');
+        bindUiText(name, () => { name.textContent = card.name || uiText('ownBody'); });
+      }
+    };
+    lay();
+    return { row, lay };
   }
   function swatches(parent, select) {
     const row = node('div', parent, 'garageSwatches');
@@ -342,6 +379,58 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     draft = id;
     refreshCar();
   });
+  // A car of one's own brings the shape it was made for.
+  const own = ownRow(form, card => {
+    draft = card.id;
+    if (!model.disabled && [...model.options].some(option => option.value === card.carType)) {
+      model.value = card.carType;
+      draftKit = card.carKit;
+    }
+    refreshCar();
+    ownBodies.ready(card.id).then(ready => { if (ready && draft === card.id && !setup.hidden) drawCar(); });
+  });
+  const ownTools = node('div', form, 'ownTools');
+  const makeOwn = button(ownTools, 'makeOwn', 'captureStart', () => captureCar());
+  const mendOwn = button(ownTools, '', 'captureMend', () => captureCar(draft));
+  const dropOwn = button(ownTools, '', 'garageDrop', async () => {
+    if (!dropOwn.dataset.sure) {
+      dropOwn.dataset.sure = 'true';
+      return setUiText(dropOwn, 'garageDropSure');
+    }
+    try {
+      await ownBodies.remove(draft);
+    } catch (error) {
+      console.warn('Could not let go of a car:', error);
+    }
+  });
+  function showOwnTools() {
+    mendOwn.hidden = dropOwn.hidden = !isOwnBody(draft);
+    delete dropOwn.dataset.sure;
+    setUiText(dropOwn, 'garageDrop');
+    mark(own.row, draft);
+  }
+  // The photos are taken on a screen of its own over the page, held as the phone is held.
+  async function captureCar(id = null) {
+    if (capture.open) return;
+    if (fullscreen.open) fullscreen.leave();
+    const card = id && ownBodies.card(id);
+    if (id && !await ownBodies.ready(id)) return;
+    if (turning !== null) globalThis.cancelAnimationFrame?.(turning);
+    turning = null;
+    const made = await capture.start({ carType: card?.carType ?? model.value, carKit: card?.carKit ?? draftKit, card, views: id ? ownBodies.worn(id)?.views : null, light: id ? ownBodies.worn(id)?.light : 1 });
+    if (setup.hidden) return;
+    if (made) {
+      draft = made;
+      const card = ownBodies.card(made);
+      if (!model.disabled && card) {
+        model.value = card.carType;
+        draftKit = card.carKit;
+      }
+    }
+    startTurning();
+    refreshCar();
+  }
+  const capture = createCaptureScreen({ viewer, sheet });
   const cutout = button(form, 'useCutout', 'replayRealColor', () => {
     draft = draft === 'original' ? 'auto' : 'original';
     refreshCar();
@@ -383,7 +472,8 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     viewer.setCarType(model.value);
     viewer.setCarKit(draftKit);
     mark(colors, draft);
-    setUiText(colorName, `paint_${draft}`);
+    namePaint(colorName, draft);
+    showOwnTools();
     if (original) viewer.setRealColor(true);
     else drawCar();
   }
@@ -517,9 +607,17 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   // The effect's own paint: the car as it was filmed unless another is chosen, whatever the garage's car wears.
   const shiftPaints = find('shiftPaints');
   let shiftPaint = 'original';
+  const shiftOwn = ownRow(find('shiftOwn'), card => {
+    if (isExporting()) return;
+    setShiftPaint(card.id);
+    viewer.setCarType(card.carType);
+    viewer.setCarKit(card.carKit);
+    syncCarTabs();
+  });
   function showShiftPaint() {
     mark(shiftPaints, shiftPaint);
-    setUiText(find('shiftPaintName'), `paint_${shiftPaint}`);
+    mark(shiftOwn.row, shiftPaint);
+    namePaint(find('shiftPaintName'), shiftPaint);
   }
   function setShiftPaint(id) {
     shiftPaint = knownGaragePaint(id) ?? 'original';
@@ -538,6 +636,20 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     }
   }
   showShiftPaint();
+  // A car that is gone leaves the paint that was there before it.
+  ownBodies.watch(() => {
+    own.lay();
+    shiftOwn.lay();
+    if (isOwnBody(shiftPaint)) setShiftPaint(shiftPaint);
+    else showShiftPaint();
+    if (isOwnBody(paintId)) {
+      paintId = knownGaragePaint(paintId) ?? 'auto';
+      wear();
+    }
+    if (setup.hidden || capture.open) return;
+    draft = knownGaragePaint(draft) ?? 'auto';
+    refreshCar();
+  });
 
   // Time: where the drive is, and how fast it runs.
   node('strong', pages.time, '', 'garageTime');
@@ -737,8 +849,10 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     // The paint an edit was saved with, or none for an edit that never chose one.
     restorePaint(id) {
       paintId = knownGaragePaint(id);
-      viewer.setPaint(garagePalette(paintId));
+      wear();
     },
+    // A movie is drawn frame by frame, and does not wait for the pictures of a car.
+    readyPaints: () => Promise.all([paintId, shiftPaint].filter(isOwnBody).map(id => ownBodies.ready(id))),
     // The checkbox for the video's own picture, which is one of the paints here.
     changeOriginal(enabled) {
       choosePaint(enabled ? 'original' : 'auto');

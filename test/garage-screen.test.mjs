@@ -25,6 +25,7 @@ function createNode(made = []) {
 function openGarage(options = {}) {
   const made = [], found = {}, acts = [], saved = [], paints = [], calls = [];
   let studio, reader;
+  const capture = { open: false, asked: [], start(asked) { this.asked.push(asked); return Promise.resolve(this.made ?? null); } };
   const find = id => found[id] ??= createNode(made);
   const viewer = {
     act: name => acts.push(name), attach(garage) { this.garage = garage; },
@@ -38,10 +39,10 @@ function openGarage(options = {}) {
     setUiText(element, key) { element.textContent = key; }, bindUiText(_element, render) { render(); }, uiText: key => key,
     createAnalysisScreen: given => reader = { open: false, show() { this.open = true; calls.push(['analysis']); }, close() { if (this.open) given.closed(); this.open = false; } },
     createShiftEditor: given => studio = { ...given, done: createNode(made), open() { calls.push(['studio']); }, dismiss() { calls.push(['dismiss']); } },
-    getComputedStyle: () => ({ transform: 'none' }), setTimeout: () => 1, clearTimeout() {}, replayCarTypes: {}, replayCarOf() {}, uiLanguage: 'en', console,
+    createCaptureScreen: () => capture, getComputedStyle: () => ({ transform: 'none' }), setTimeout: () => 1, clearTimeout() {}, replayCarTypes: {}, replayCarOf() {}, uiLanguage: 'en', console,
   };
-  const api = runInNewContext(readPageScripts('drive-collection.js', 'garage-screen.js') +
-    '\n({ createGarageScreen, garagePalette, knownGaragePaint, garageSwipe })', context);
+  const api = runInNewContext(readPageScripts('drive-collection.js', 'car-capture.js', 'garage-screen.js') +
+    '\n({ createGarageScreen, garagePalette, knownGaragePaint, garageSwipe, ownBodies })', context);
   Object.assign(find('replayCarType'), { value: 'supra' });
   Object.assign(find('replayCarKit'), { value: 'aero' });
   Object.assign(find('replayRealColor'), { checked: false });
@@ -52,7 +53,7 @@ function openGarage(options = {}) {
     sheet: { createElement: () => createNode(made) }, ...options,
   });
   const named = name => made.find(node => node.className.split(' ').includes(name));
-  return { api, garage, find, viewer, clock, fullscreen, acts, saved, paints, calls, named, made, studio, reader };
+  return { capture, api, garage, find, viewer, clock, fullscreen, acts, saved, paints, calls, named, made, studio, reader };
 }
 
 test('a paint is five shades of one color, and only known paints are restored', () => {
@@ -275,6 +276,30 @@ test('a racing livery is a paint that names what goes over it, in the garage and
     assert.equal(garage.shiftPaintSettings().plain, true);
   }
   assert.equal(api.garagePalette('red').racing, undefined);
+});
+
+test('a car of one\'s own is chosen like a paint, brings its shape, and leaves the automatic paint when it is taken down', async () => {
+  const { api, garage, find, viewer, named, calls, paints, saved } = openGarage();
+  viewer.garage.liveryChanged?.('failed');
+  const id = await api.ownBodies.save({ name: 'ミツバ号', carType: 'silvia', carKit: 'stock', color: [180, 30, 40], photo: '', views: {} });
+  assert.equal(api.knownGaragePaint(id), id);
+  assert.equal(api.garagePalette(id).racing, id);
+  // In the 3D effect it is one of the paints, and the car takes the shape it was made for.
+  find('shiftOwn').children[0].children.find(child => child.dataset.paint === id).onclick();
+  assert.equal(garage.shiftPaintSettings().paint.racing, id);
+  assert.equal(find('shiftPaintName').textContent, 'ミツバ号');
+  assert.deepEqual(calls.filter(([what]) => what === 'type' || what === 'kit').slice(-2), [['type', 'silvia'], ['kit', 'stock']]);
+  // An edit remembers it, also before the kept cars are read.
+  garage.restorePaint(id);
+  assert.equal(garage.paintId, id);
+  assert.equal(paints.at(-1).racing, id);
+  await garage.readyPaints();
+  await api.ownBodies.load();
+  await api.ownBodies.remove(id);
+  assert.deepEqual([garage.paintId, garage.shiftPaint, paints.at(-1)], ['auto', 'original', null]);
+  assert.equal(api.knownGaragePaint(id), null);
+  assert.ok(named('makeOwn'));
+  assert.equal(saved.length, 0);
 });
 
 test('the 3D effect paints its car as filmed until a paint is chosen, apart from the paint of the garage', () => {

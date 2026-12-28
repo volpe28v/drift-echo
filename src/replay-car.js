@@ -530,22 +530,30 @@ function createReplayCar(model, antialias = true) {
   let filmed = null, liveried = false, cabin;
   // The racing liveries this car has worn, each drawn once when it is first asked for. Null for one that cannot be.
   const raced = {};
+  // A car somebody made of their own is one of them, once its pictures are read. Only the last of those is held on to.
   function racingLivery(id) {
-    if (!id || !Object.hasOwn(replayRacingDesigns, id)) return null;
-    if (raced[id] !== undefined) return raced[id];
-    const picture = paintRacingLivery(id, model);
-    if (!picture) return raced[id] = null;
+    const own = isOwnBody(id) ? ownBodies.worn(id) : null;
+    if (!own && (!id || !Object.hasOwn(replayRacingDesigns, id))) return null;
+    const name = own?.mark ?? id;
+    if (raced[name] !== undefined) return raced[name];
+    if (own) for (const old of Object.keys(raced)) if (isOwnBody(old.split('#')[0])) {
+      gl.deleteTexture(raced[old]);
+      delete raced[old];
+    }
+    const picture = own ? paintOwnBody(own, model) : paintRacingLivery(id, model);
+    if (!picture) return raced[name] = null;
     const texture = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, texture);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, picture);
     texture.plates = picture.plates;
+    texture.rim = own ? picture.rim : replayRacingDesigns[id].rim;
     gl.generateMipmap(gl.TEXTURE_2D);
     for (const side of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, side, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     const slant = gl.getExtension('EXT_texture_filter_anisotropic');
     if (slant) gl.texParameterf(gl.TEXTURE_2D, slant.TEXTURE_MAX_ANISOTROPY_EXT, 4);
     picture.width = picture.height = 0;
-    return raced[id] = texture;
+    return raced[name] = texture;
   }
   const liverySplit = [liveryTop.height, liveryTop.height + liverySide.height];
   const details = gl.createTexture(), drawing = paintReplayCarDetails(model);
@@ -745,7 +753,7 @@ function createReplayCar(model, antialias = true) {
       gl.uniform1f(car.at('lit'), lit ? 1 : 0);
       gl.uniform1f(car.at('liveried'), worn || (liveried && !plain) ? 1 : 0);
       gl.uniform1f(car.at('racing'), worn ? 1 : 0);
-      gl.uniform3fv(car.at('wheels'), worn ? replayRacingDesigns[racing].rim : [1, 1, 1]);
+      gl.uniform3fv(car.at('wheels'), worn?.rim ?? [1, 1, 1]);
       gl.uniform4fv(car.at('plates'), worn?.plates ?? [0, 0, 0, 2]);
       gl.uniform3f(car.at('liveryReach'), liveryReach.along, liveryReach.across, liveryReach.up);
       gl.uniform2f(car.at('liverySplit'), ...liverySplit);

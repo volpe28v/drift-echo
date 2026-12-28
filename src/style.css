@@ -1047,3 +1047,56 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
 #shiftPaints button:focus-visible { outline:2px solid white; outline-offset:1px; }
 #shiftPaints:disabled button { opacity:.5; cursor:default; }
 #shiftCars canvas { display:block; width:100%; max-width:90px; margin:auto; }
+
+/* Somebody's own cars, among the paints. */
+.ownBodies { display:flex; gap:6px; overflow-x:auto; padding:3px; margin:0 0 10px; }
+.ownBodies[hidden], .ownTools [hidden] { display:none; }
+:is(#replayStage,#shiftSettings) .ownBodies button { display:block; flex:none; width:92px; height:auto; min-height:0; padding:4px 4px 5px; border:0; border-radius:7px; background:#343e49; color:white; font:600 12px/1.4 system-ui,sans-serif; touch-action:manipulation; cursor:pointer; }
+:is(#replayStage,#shiftSettings) .ownBodies button[aria-pressed=true] { background:#ffcf82; color:#1a1f24; }
+.ownBodies img { display:block; width:100%; aspect-ratio:19/10.5; object-fit:cover; border-radius:4px; background:#1b2127; }
+.ownBodies span { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ownTools { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 12px; }
+#replayStage .ownTools button { flex:1 1 auto; min-height:44px; padding:0 12px; border-radius:10px; border:1px solid #ffffff45; background:#ffffff09; color:white; font-weight:600; }
+#replayStage .ownTools .makeOwn { flex-basis:100%; }
+
+/* Taking the photos of one's own car. */
+.captureScreen { width:100%; height:100dvh; max-width:none; max-height:none; margin:0; padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); box-sizing:border-box; border:0; background:#11161a; color:#f1f3f4; font:15px/1.5 system-ui,sans-serif; }
+.captureScreen[open] { display:grid; grid-template:auto minmax(0,1fr) auto / minmax(0,1fr); }
+.captureScreen [hidden] { display:none !important; }
+.captureHead { display:flex; align-items:center; gap:10px; padding:10px 14px; }
+.captureHead h2 { flex:1; margin:0; font-size:17px; line-height:1.35; }
+.captureStep { color:#ffcf82; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.captureScreen :is(button,.captureChoose) { display:grid; place-items:center; min-height:44px; padding:0 14px; box-sizing:border-box; border:1px solid #ffffff45; border-radius:10px; background:#ffffff0d; color:white; font:600 14px/1.3 system-ui,sans-serif; white-space:nowrap; cursor:pointer; touch-action:manipulation; }
+.captureScreen button:disabled { opacity:.4; cursor:default; }
+.captureScreen :is(button:focus-visible,.captureChoose:focus-within) { outline:2px solid white; outline-offset:2px; }
+.capturePlace { position:relative; min-height:0; overflow:hidden; background:#0b0e11; }
+.captureCanvas { display:block; width:100%; height:100%; touch-action:none; }
+.captureScreen[data-mode=fit] .captureCanvas { cursor:grab; }
+.captureVideo { position:absolute; width:1px; height:1px; opacity:0; pointer-events:none; }
+.captureCar { display:block; width:100%; height:100%; object-fit:contain; touch-action:none; cursor:grab; }
+.captureNote { position:absolute; left:50%; top:12px; transform:translateX(-50%); width:max-content; max-width:88%; margin:0; padding:7px 13px; border-radius:9px; background:#0d1115ed; color:white; font-size:14px; }
+.capturePanel { padding:10px 14px 14px; max-height:56dvh; overflow:auto; }
+.captureHint { margin:0 0 8px; color:#d5dade; font-size:14px; }
+.captureSlider { display:grid; grid-template-columns:5em minmax(0,1fr); align-items:center; min-height:36px; }
+.captureSlider input { width:100%; margin:0; accent-color:#ffca76; }
+.captureButtons { display:grid; grid-template-columns:1fr auto 1fr; gap:8px; align-items:center; margin-top:8px; }
+.captureFitting .captureButtons { grid-template-columns:auto auto 1fr; }
+.captureChoose { position:relative; }
+.captureChoose input { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; }
+.captureScreen .captureShutter { width:66px; height:66px; padding:0; border:4px solid white; border-radius:50%; background:radial-gradient(#fff 62%,#0000 64%); }
+.captureScreen :is(.captureGo,.captureGo:hover) { border:0; background:#ffbf68; color:#161919; font-size:16px; }
+.captureFinishing > .captureGo { width:100%; margin-top:8px; }
+.captureShots { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:5px; margin-bottom:6px; }
+.captureScreen .captureShots button { min-width:0; padding:4px 2px; font-size:11px; }
+.captureShots canvas { width:100%; border-radius:4px; background:#0b0e11; }
+.captureName { display:grid; grid-template-columns:5em minmax(0,1fr); align-items:center; }
+.captureName input { min-width:0; height:42px; padding:0 10px; box-sizing:border-box; border:1px solid #ffffff45; border-radius:8px; background:#20272d; color:white; font:16px system-ui,sans-serif; }
+@media (orientation:landscape) and (max-height:560px) {
+  .captureScreen[open] { grid-template:auto minmax(0,1fr) / minmax(0,1fr) minmax(250px,36%); }
+  .captureHead { grid-column:1/3; padding:6px 14px; }
+  .capturePanel { max-height:none; }
+  .captureScreen .captureButtons { grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); }
+  .captureScreen .captureFitting .captureButtons { grid-template-columns:1fr 1fr; }
+  .captureFitting .captureGo { grid-column:1/-1; }
+  .captureTaking :is(button,.captureChoose) { padding:0 6px; }
+}

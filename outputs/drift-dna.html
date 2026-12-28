@@ -1066,6 +1066,59 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
 #shiftPaints button:focus-visible { outline:2px solid white; outline-offset:1px; }
 #shiftPaints:disabled button { opacity:.5; cursor:default; }
 #shiftCars canvas { display:block; width:100%; max-width:90px; margin:auto; }
+
+/* Somebody's own cars, among the paints. */
+.ownBodies { display:flex; gap:6px; overflow-x:auto; padding:3px; margin:0 0 10px; }
+.ownBodies[hidden], .ownTools [hidden] { display:none; }
+:is(#replayStage,#shiftSettings) .ownBodies button { display:block; flex:none; width:92px; height:auto; min-height:0; padding:4px 4px 5px; border:0; border-radius:7px; background:#343e49; color:white; font:600 12px/1.4 system-ui,sans-serif; touch-action:manipulation; cursor:pointer; }
+:is(#replayStage,#shiftSettings) .ownBodies button[aria-pressed=true] { background:#ffcf82; color:#1a1f24; }
+.ownBodies img { display:block; width:100%; aspect-ratio:19/10.5; object-fit:cover; border-radius:4px; background:#1b2127; }
+.ownBodies span { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ownTools { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 12px; }
+#replayStage .ownTools button { flex:1 1 auto; min-height:44px; padding:0 12px; border-radius:10px; border:1px solid #ffffff45; background:#ffffff09; color:white; font-weight:600; }
+#replayStage .ownTools .makeOwn { flex-basis:100%; }
+
+/* Taking the photos of one's own car. */
+.captureScreen { width:100%; height:100dvh; max-width:none; max-height:none; margin:0; padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); box-sizing:border-box; border:0; background:#11161a; color:#f1f3f4; font:15px/1.5 system-ui,sans-serif; }
+.captureScreen[open] { display:grid; grid-template:auto minmax(0,1fr) auto / minmax(0,1fr); }
+.captureScreen [hidden] { display:none !important; }
+.captureHead { display:flex; align-items:center; gap:10px; padding:10px 14px; }
+.captureHead h2 { flex:1; margin:0; font-size:17px; line-height:1.35; }
+.captureStep { color:#ffcf82; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.captureScreen :is(button,.captureChoose) { display:grid; place-items:center; min-height:44px; padding:0 14px; box-sizing:border-box; border:1px solid #ffffff45; border-radius:10px; background:#ffffff0d; color:white; font:600 14px/1.3 system-ui,sans-serif; white-space:nowrap; cursor:pointer; touch-action:manipulation; }
+.captureScreen button:disabled { opacity:.4; cursor:default; }
+.captureScreen :is(button:focus-visible,.captureChoose:focus-within) { outline:2px solid white; outline-offset:2px; }
+.capturePlace { position:relative; min-height:0; overflow:hidden; background:#0b0e11; }
+.captureCanvas { display:block; width:100%; height:100%; touch-action:none; }
+.captureScreen[data-mode=fit] .captureCanvas { cursor:grab; }
+.captureVideo { position:absolute; width:1px; height:1px; opacity:0; pointer-events:none; }
+.captureCar { display:block; width:100%; height:100%; object-fit:contain; touch-action:none; cursor:grab; }
+.captureNote { position:absolute; left:50%; top:12px; transform:translateX(-50%); width:max-content; max-width:88%; margin:0; padding:7px 13px; border-radius:9px; background:#0d1115ed; color:white; font-size:14px; }
+.capturePanel { padding:10px 14px 14px; max-height:56dvh; overflow:auto; }
+.captureHint { margin:0 0 8px; color:#d5dade; font-size:14px; }
+.captureSlider { display:grid; grid-template-columns:5em minmax(0,1fr); align-items:center; min-height:36px; }
+.captureSlider input { width:100%; margin:0; accent-color:#ffca76; }
+.captureButtons { display:grid; grid-template-columns:1fr auto 1fr; gap:8px; align-items:center; margin-top:8px; }
+.captureFitting .captureButtons { grid-template-columns:auto auto 1fr; }
+.captureChoose { position:relative; }
+.captureChoose input { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; }
+.captureScreen .captureShutter { width:66px; height:66px; padding:0; border:4px solid white; border-radius:50%; background:radial-gradient(#fff 62%,#0000 64%); }
+.captureScreen :is(.captureGo,.captureGo:hover) { border:0; background:#ffbf68; color:#161919; font-size:16px; }
+.captureFinishing > .captureGo { width:100%; margin-top:8px; }
+.captureShots { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:5px; margin-bottom:6px; }
+.captureScreen .captureShots button { min-width:0; padding:4px 2px; font-size:11px; }
+.captureShots canvas { width:100%; border-radius:4px; background:#0b0e11; }
+.captureName { display:grid; grid-template-columns:5em minmax(0,1fr); align-items:center; }
+.captureName input { min-width:0; height:42px; padding:0 10px; box-sizing:border-box; border:1px solid #ffffff45; border-radius:8px; background:#20272d; color:white; font:16px system-ui,sans-serif; }
+@media (orientation:landscape) and (max-height:560px) {
+  .captureScreen[open] { grid-template:auto minmax(0,1fr) / minmax(0,1fr) minmax(250px,36%); }
+  .captureHead { grid-column:1/3; padding:6px 14px; }
+  .capturePanel { max-height:none; }
+  .captureScreen .captureButtons { grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); }
+  .captureScreen .captureFitting .captureButtons { grid-template-columns:1fr 1fr; }
+  .captureFitting .captureGo { grid-column:1/-1; }
+  .captureTaking :is(button,.captureChoose) { padding:0 6px; }
+}
 </style>
 </head>
 <body>
@@ -1177,6 +1230,7 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
   <fieldset id="shiftKits" class="carKits"></fieldset>
   <strong id="shiftPaintLabel"><span data-i18n="shiftPaint">ボディカラー</span> <span id="shiftPaintName" class="effectValue"></span></strong>
   <fieldset id="shiftPaints" aria-labelledby="shiftPaintLabel"></fieldset>
+  <div id="shiftOwn"></div>
   <div class="setting"><label for="shiftSize" data-i18n="replayCarSize">車体サイズ</label><input id="shiftSize" type="range" min="60" max="140" value="100" step="5"><span id="shiftSizeVal" class="value" data-i18n="shiftSizeAuto">自動</span></div>
   <div class="setting"><label for="shiftCamera" data-i18n="shiftCamera">カメラワーク</label><select id="shiftCamera"><option value="tour" selected data-i18n="shiftCameraTour">1カットで回り込む</option><option value="cuts" data-i18n="shiftCameraCuts">中継のカット割り</option></select></div>
   <p data-i18n="shiftHint">車の色とサイズは動画から自動調整します。</p>
@@ -1724,6 +1778,51 @@ const uiStrings = {
   paint_purple: ["ディープパープル", "Deep purple"],
   paint_mrdBlade: ["MRD レーシング · 黒と金", "MRD racing · Black and gold"],
   paint_mrdStripe: ["MRD レーシング · 白と金", "MRD racing · White and gold"],
+  ownBody: ["自分の車", "My car"],
+  captureStart: ["自分の車を撮って作る", "Make it from my car"],
+  captureMend: ["写真を直す", "Edit photos"],
+  capture_side: ["右側：前を右に向けて、真横から", "Right side: nose to the right"],
+  capture_other: ["左側：前を左に向けて、真横から", "Left side: nose to the left"],
+  capture_nose: ["正面から", "The front"],
+  capture_tail: ["真後ろから", "The back"],
+  capture_top: ["真上から：前を右に向けて", "From above: nose to the right"],
+  captureShort_side: ["右", "Right"],
+  captureShort_other: ["左", "Left"],
+  captureShort_nose: ["前", "Front"],
+  captureShort_tail: ["後ろ", "Back"],
+  captureShort_top: ["上", "Top"],
+  captureNone_side: ["右 · なし", "Right · none"],
+  captureNone_other: ["左 · なし", "Left · none"],
+  captureNone_nose: ["前 · なし", "Front · none"],
+  captureNone_tail: ["後ろ · なし", "Back · none"],
+  captureNone_top: ["上 · なし", "Top · none"],
+  captureHint: ["30cm ほど離れ、カメラを車と同じ高さに。黄色い線に車が重なったら撮ります。明るい日陰だときれいに写ります。", "Hold the camera about 30 cm away, level with the car. Shoot when the car fits the yellow outline. Bright shade works best."],
+  captureHintTop: ["車の真上から、カメラを下に向けて。黄色い線に車が重なったら撮ります。", "Point the camera straight down over the car. Shoot when it fits the yellow outline."],
+  captureFitHint: ["タイヤと屋根が線に合うように、指で動かします。2 本の指で大きさと傾きも変えられます。", "Drag until the wheels and roof meet the outline. Use two fingers to resize and turn."],
+  captureDoneHint: ["写真を押すと撮り直せます。車は指で回せます。", "Tap a photo to take it again. Drag the car to turn it."],
+  captureNothing: ["写真がまだありません。下の面を押して撮ってください。", "There are no photos yet. Tap a side below to take one."],
+  captureFailed: ["車を描けませんでした。", "The car could not be drawn."],
+  captureUnsaved: ["保存できませんでした。端末の空き容量を確かめてください。", "It could not be saved. Check the free space on this device."],
+  captureUnread: ["この写真は読めませんでした。", "This photo could not be read."],
+  captureWaiting: ["カメラを準備しています…", "Starting the camera…"],
+  captureNoCamera: ["カメラを使えません。「写真を選ぶ」から進められます。", "No camera is available. You can choose photos instead."],
+  captureZoom: ["ズーム", "Zoom"],
+  captureChoose: ["写真を選ぶ", "Choose photo"],
+  captureTake: ["撮る", "Take photo"],
+  captureSkip: ["飛ばす", "Skip"],
+  captureBack: ["戻る", "Back"],
+  captureSize: ["大きさ", "Size"],
+  captureLean: ["傾き", "Turn"],
+  captureStretch: ["縦の長さ", "Height"],
+  captureAgain: ["撮り直す", "Retake"],
+  captureQuarter: ["90°回す", "Turn 90°"],
+  captureFits: ["これで決まり", "It fits"],
+  captureDone: ["できあがり", "Your car"],
+  captureLight: ["明るさ", "Brightness"],
+  captureName: ["名前", "Name"],
+  captureSave: ["保存する", "Save"],
+  captureClose: ["やめる", "Cancel"],
+  captureCloseSure: ["写真を捨てる？", "Discard photos?"],
   garageBench: ["ピットマット", "Pit mat"],
   garageRide: ["自分の車", "Your car"],
   garageFocusCar: ["車を見る", "Follow car"],
@@ -7658,6 +7757,14 @@ function createRacingSpace(faces, from, stuff, facing, drawn = () => 0) {
 
 const replayRacingTall = (name, wide) => wide * replayCabinLogoShapes[name].tall / replayCabinLogoShapes[name].wide;
 
+// The wing a car has over its tail: its faces, and from what height it is up.
+function findReplayWing(faces) {
+  const stuff = replayCarStuff;
+  const highest = Math.max(...faces.filter(({ corners, kind }) => kind === stuff.gear || kind === stuff.bare ? corners.every(([x]) => x < -.36) : false).flatMap(({ corners }) => corners.map(corner => corner[1])), 0);
+  const wing = faces.filter(({ corners }) => corners.every(([x, y]) => x < -.34 && y > highest - .09));
+  return { wing: highest ? wing : [], highest };
+}
+
 // The logos of a car, each at a place where it is whole. `drawn` is as for the space, told apart by where it is seen from.
 // A row stays together: [name, how far from its middle, wide].
 const replayRacingRow = [['zero', -.0985, .038], ['smileWhite', -.0285, .086], ['laboWord', .0505, .056], ['hrd', .098, .030]];
@@ -7694,15 +7801,14 @@ function planRacingLogos(model, drawn, above = {}) {
   put(createRacingSpace(faces, 'tail', painted, .60, seen('tail')), 'tail', 'tail', 'mrd', [0, .168], .130, [0, .024], { least: .5, room: .006 });
 
   // The wing, where the car has one: its blade from above, and the plates at its ends.
-  const highest = Math.max(...faces.filter(({ corners, kind }) => kind === stuff.gear || kind === stuff.bare ? corners.every(([x]) => x < -.36) : false).flatMap(({ corners }) => corners.map(corner => corner[1])), 0);
-  const wing = faces.filter(({ corners }) => corners.every(([x, y]) => x < -.34 && y > highest - .09));
-  const blade = createRacingSpace(highest ? wing : [], 'top', parts.slice(0, 2), .70), over = blade.box(-.52, -.34);
+  const { wing, highest } = findReplayWing(faces);
+  const blade = createRacingSpace(wing, 'top', parts.slice(0, 2), .70), over = blade.box(-.52, -.34);
   if (over) {
     const middle = (over[0] + over[1]) / 2, reach = [(over[1] - over[0]) / 2, 0], behind = { turn: -replayRacingAhead };
     put(blade, 'over', 'wing', 'mrd', [middle, 0], .118, reach, behind);
     for (const way of [1, -1]) put(blade, 'over', 'wing', way > 0 ? 'laboWord' : 'smileWord', [middle, way * .135], .072, [reach[0], .03], behind);
   }
-  const plates = createRacingSpace(highest ? wing : [], 'side', parts.slice(0, 2), .80), plate = plates.box(-.52, -.34);
+  const plates = createRacingSpace(wing, 'side', parts.slice(0, 2), .80), plate = plates.box(-.52, -.34);
   const end = plate && put(plates, 'side', 'wing', 'mrd', [(plate[0] + plate[1]) / 2, (plate[2] + plate[3]) / 2], .048, [.04, .03], { least: .7 });
   return { logos, blade: over, plate: end ? plate : null,
     // How far out the plates begin, with room for how thick they are, and how low the wing reaches.
@@ -7843,6 +7949,541 @@ function readRacingLines(model) {
     return most / 255;
   };
 }
+
+// A person's own car: photos of it from five sides, laid over the body of a 3D car, and kept on this device.
+// Every photo is kept as it would be seen square from its side, measured in car lengths as the body is. The picture the
+// car wears is made of them for the shape that wears it, so that nothing of the floor or the tires lands on its panels.
+const ownBodyVersion = 1;
+// Tells a paint that is somebody's own car from the ones that come with the page.
+const ownBodyPrefix = 'own-';
+const isOwnBody = id => typeof id === 'string' && /^own-[\w-]+$/.test(id);
+
+// The sides in the order they are asked for. Seen square on, what runs to the right of the picture, what runs up in it,
+// and what is nearer to the camera: the axis of the body, and which way along it.
+const carCaptureViews = {
+  side: { right: [0, 1], up: [1, 1], near: [2, 1], width: 1024, height: 256 },
+  other: { right: [0, -1], up: [1, 1], near: [2, -1], width: 1024, height: 256 },
+  nose: { right: [2, -1], up: [1, 1], near: [0, 1], width: 512, height: 256 },
+  tail: { right: [2, 1], up: [1, 1], near: [0, -1], width: 512, height: 256 },
+  top: { right: [0, 1], up: [2, -1], near: [1, 1], width: 1024, height: 512 },
+};
+const carCaptureNames = Object.keys(carCaptureViews);
+
+// How wide and tall a side is in car lengths, and the height in the middle of it.
+function carCaptureReach(name) {
+  const view = carCaptureViews[name];
+  return { wide: view.right[0] === 0 ? liveryReach.along : liveryReach.across, tall: view.up[0] === 1 ? liveryReach.up : liveryReach.across,
+    middle: view.up[0] === 1 ? liveryReach.up / 2 : 0 };
+}
+
+// Where a point of the body is in the picture of a side, in its pixels, and how near it is.
+function carCapturePlace(name) {
+  const { right, up, near, width, height } = carCaptureViews[name], { wide, tall, middle } = carCaptureReach(name);
+  return point => [(right[1] * point[right[0]] / wide + .5) * width, (.5 - (up[1] * point[up[0]] - middle) / tall) * height, near[1] * point[near[0]]];
+}
+
+// What is seen of a body from a side: the material in each pixel, 255 for nothing. `parts` tells the faces of the wing
+// from the others, which are marked in `wing`.
+function readCarCaptureSide(faces, name, parts = new Set()) {
+  const { width, height } = carCaptureViews[name], place = carCapturePlace(name);
+  const kinds = new Uint8Array(width * height).fill(255), wing = new Uint8Array(width * height), depth = new Float32Array(width * height).fill(-Infinity);
+  for (const face of faces) {
+    const [a, b, c] = face.corners.map(place), area = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+    if (Math.abs(area) < 1e-6) continue;
+    const winged = parts.has(face) ? 1 : 0;
+    const x0 = Math.max(0, Math.ceil(Math.min(a[0], b[0], c[0]) - .5)), x1 = Math.min(width - 1, Math.floor(Math.max(a[0], b[0], c[0]) - .5));
+    const y0 = Math.max(0, Math.ceil(Math.min(a[1], b[1], c[1]) - .5)), y1 = Math.min(height - 1, Math.floor(Math.max(a[1], b[1], c[1]) - .5));
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+      const px = x + .5 - a[0], py = y + .5 - a[1];
+      const s = (px * (c[1] - a[1]) - (c[0] - a[0]) * py) / area, t = ((b[0] - a[0]) * py - px * (b[1] - a[1])) / area;
+      if (s < -.001 || t < -.001 || s + t > 1.001) continue;
+      const at = a[2] + s * (b[2] - a[2]) + t * (c[2] - a[2]), i = y * width + x;
+      if (at <= depth[i]) continue;
+      depth[i] = at;
+      kinds[i] = face.kind;
+      wing[i] = winged;
+    }
+  }
+  return { width, height, kinds, wing };
+}
+
+// The outline a photo is taken to: the edge of the car and of its windows, lamps and wheels, as seen from a side.
+function drawCarCaptureGuide(model, name, color = '#ffd23f') {
+  const { width, height, kinds } = readCarCaptureSide(readLiveryMesh(model), name);
+  const canvas = Object.assign(document.createElement('canvas'), { width, height }), c = canvas.getContext('2d');
+  const stuff = replayCarStuff, wheel = kind => kind === stuff.tire || kind === stuff.rim;
+  // Panels of one color with the body are no line to look for on a real car.
+  const group = kind => [stuff.dark, stuff.gear, stuff.bare, stuff.trim].includes(kind) ? stuff.paint : wheel(kind) ? stuff.tire : kind;
+  c.fillStyle = color;
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const own = group(kinds[y * width + x]);
+    const beside = x + 1 < width ? group(kinds[y * width + x + 1]) : 255, below = y + 1 < height ? group(kinds[(y + 1) * width + x]) : 255;
+    if (own === beside && own === below) continue;
+    const rim = [own, beside, below].includes(255);
+    c.globalAlpha = rim ? 1 : .6;
+    c.fillRect(x - .5, y - .5, rim ? 3 : 2, rim ? 3 : 2);
+  }
+  return canvas;
+}
+
+// Where a photo lies under the outline: the middle of it, its width in widths of the side, how far it is turned, and how
+// far it is stretched upright.
+const carCaptureLaid = { x: 0, y: 0, size: 1, turn: 0, stretch: 1 };
+
+// Draws a photo as it lies, with the middle of the side at [x, y] and the side `wide` pixels wide.
+function drawCarCapturePhoto(c, photo, laid, x, y, wide) {
+  const width = photo.videoWidth || photo.width, height = photo.videoHeight || photo.height;
+  if (!width || !height) return;
+  const scale = laid.size * wide / width;
+  c.save();
+  c.translate(x + laid.x * wide, y + laid.y * wide);
+  c.scale(1, laid.stretch);
+  c.rotate(laid.turn);
+  c.scale(scale, scale);
+  c.drawImage(photo, -width / 2, -height / 2);
+  c.restore();
+}
+
+// Two fingers, or one, on a photo: what lay under them stays under them.
+function moveCarCapturePhoto(laid, from, to, wide) {
+  const middle = points => [0, 1].map(k => points.reduce((sum, point) => sum + point[k], 0) / points.length / wide);
+  const [fx, fy] = middle(from), [tx, ty] = middle(to);
+  let grown = 1, turned = 0;
+  if (from.length > 1 && to.length > 1) {
+    const before = [from[1][0] - from[0][0], from[1][1] - from[0][1]], after = [to[1][0] - to[0][0], to[1][1] - to[0][1]];
+    if (Math.hypot(...before) > 1 && Math.hypot(...after) > 1) {
+      grown = Math.hypot(...after) / Math.hypot(...before);
+      turned = Math.atan2(before[0] * after[1] - before[1] * after[0], before[0] * after[0] + before[1] * after[1]);
+    }
+  }
+  const size = Math.max(.2, Math.min(12, laid.size * grown));
+  grown = size / laid.size;
+  const dx = (laid.x - fx) * grown, dy = (laid.y - fy) * grown, cos = Math.cos(turned), sin = Math.sin(turned);
+  return { ...laid, size, turn: laid.turn + turned, x: tx + dx * cos - dy * sin, y: ty + dx * sin + dy * cos };
+}
+
+// The photo as it is kept: the side it was taken of, square on, and the four corners of the photo in that picture, as
+// nothing is known of the car beyond them.
+function squareCarCapture(name, photo, laid) {
+  const { width, height } = carCaptureViews[name], { wide, tall } = carCaptureReach(name), squash = height / (width * tall / wide);
+  const image = Object.assign(document.createElement('canvas'), { width, height }), c = image.getContext('2d');
+  c.scale(1, squash);
+  drawCarCapturePhoto(c, photo, laid, width / 2, height / squash / 2, width);
+  const across = laid.size * width / 2, down = across * photo.height / photo.width, cos = Math.cos(laid.turn), sin = Math.sin(laid.turn);
+  const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => [
+    width / 2 + laid.x * width + x * across * cos - y * down * sin,
+    (height / squash / 2 + laid.y * width + laid.stretch * (x * across * sin + y * down * cos)) * squash]);
+  return { image, corners };
+}
+
+function insideCarCapture(corners, x, y) {
+  let sign = 0;
+  for (let k = 0; k < corners.length; k++) {
+    const [ax, ay] = corners[k], [bx, by] = corners[(k + 1) % corners.length], side = (bx - ax) * (y - ay) - (by - ay) * (x - ax);
+    if (sign * side < 0) return false;
+    if (side) sign = Math.sign(side);
+  }
+  return true;
+}
+
+// Takes the pixels near the edge of what is kept away from it: a photo never fits its outline to the pixel.
+function shrinkCarCapture(keep, width, height, by) {
+  const run = (from, count, step, lines, across) => {
+    const next = new Uint8Array(from.length);
+    for (let line = 0; line < lines; line++) {
+      let since = 0;
+      for (let i = 0; i < count + by; i++) {
+        since = i < count && from[line * across + i * step] ? since + 1 : 0;
+        if (i >= by && since > 2 * by) next[line * across + (i - by) * step] = 1;
+      }
+    }
+    return next;
+  };
+  return run(run(keep, width, 1, height, width), height, width, width, 1);
+}
+
+// Fills what is not kept of a picture with the colors around it, near ones first. `spare` is for where nothing is kept.
+function fillCarCapture(pixels, keep, width, height, spare = [128, 128, 128]) {
+  const levels = [{ width, height, color: new Float32Array(width * height * 3), known: new Uint8Array(width * height) }];
+  const first = levels[0];
+  for (let i = 0; i < keep.length; i++) if (keep[i]) {
+    first.known[i] = 1;
+    for (let k = 0; k < 3; k++) first.color[i * 3 + k] = pixels[i * 4 + k];
+  }
+  for (let from = first; from.width > 1 || from.height > 1; from = levels.at(-1)) {
+    const w = Math.ceil(from.width / 2), h = Math.ceil(from.height / 2), color = new Float32Array(w * h * 3), count = new Float32Array(w * h);
+    for (let y = 0; y < from.height; y++) for (let x = 0; x < from.width; x++) {
+      const i = y * from.width + x, to = (y >> 1) * w + (x >> 1);
+      if (!from.known[i]) continue;
+      count[to]++;
+      for (let k = 0; k < 3; k++) color[to * 3 + k] += from.color[i * 3 + k];
+    }
+    const known = new Uint8Array(w * h);
+    for (let i = 0; i < count.length; i++) if (count[i]) {
+      known[i] = 1;
+      for (let k = 0; k < 3; k++) color[i * 3 + k] /= count[i];
+    }
+    levels.push({ width: w, height: h, color, known });
+  }
+  const last = levels.at(-1);
+  if (!last.known[0]) last.color.set(spare);
+  for (let level = levels.length - 2; level >= 0; level--) {
+    const to = levels[level], from = levels[level + 1];
+    for (let y = 0; y < to.height; y++) for (let x = 0; x < to.width; x++) {
+      const i = y * to.width + x;
+      if (to.known[i]) continue;
+      const u = Math.max(0, Math.min(from.width - 1, (x - .5) / 2)), v = Math.max(0, Math.min(from.height - 1, (y - .5) / 2));
+      const x0 = Math.floor(u), y0 = Math.floor(v), x1 = Math.min(from.width - 1, x0 + 1), y1 = Math.min(from.height - 1, y0 + 1), s = u - x0, t = v - y0;
+      for (let k = 0; k < 3; k++) {
+        const at = (x, y) => from.color[(y * from.width + x) * 3 + k];
+        to.color[i * 3 + k] = (at(x0, y0) * (1 - s) + at(x1, y0) * s) * (1 - t) + (at(x0, y1) * (1 - s) + at(x1, y1) * s) * t;
+      }
+    }
+  }
+  for (let i = 0; i < keep.length; i++) if (!keep[i]) {
+    for (let k = 0; k < 3; k++) pixels[i * 4 + k] = first.color[i * 3 + k];
+    pixels[i * 4 + 3] = 255;
+  }
+}
+
+const middleOf = values => values.length ? values.sort((a, b) => a - b)[values.length >> 1] : null;
+
+// The color most of the kept pixels have, or null for none.
+function mainCarCaptureColor(pictures) {
+  const bins = new Map();
+  for (const { pixels, keep } of pictures) for (let i = 0; i < keep.length; i += 3) {
+    if (!keep[i]) continue;
+    const color = [pixels[i * 4], pixels[i * 4 + 1], pixels[i * 4 + 2]], key = color.map(value => value >> 5).join();
+    const bin = bins.get(key) ?? bins.set(key, [0, 0, 0, 0]).get(key);
+    bin[3]++;
+    for (let k = 0; k < 3; k++) bin[k] += color[k];
+  }
+  const most = [...bins.values()].sort((a, b) => b[3] - a[3])[0];
+  return most ? most.slice(0, 3).map(sum => Math.round(sum / most[3])) : null;
+}
+
+// How much brighter each photo has to be, as a logarithm, for neighbours to agree where they meet: a room lights the roof of
+// a car and its flanks differently, and the 3D car is lit again by its own.
+function matchCarCaptures(faces, pictures) {
+  const seams = new Map(), logs = Array.from({ length: 256 }, (_, value) => Math.log(Math.max(4, value)));
+  const spot = Object.fromEntries(Object.keys(pictures).map(name => [name, carCapturePlace(name)]));
+  // Near the edge of a drawing two photos may be on either side of it, so a place counts only where its color goes on.
+  const colorAt = (name, at) => {
+    const { width, height, pixels, keep } = pictures[name], [x, y] = spot[name](at).map(Math.floor), index = y * width + x;
+    if (x < 5 || y < 5 || x >= width - 5 || y >= height - 5 || !keep[index]) return null;
+    const color = [0, 1, 2].map(k => pixels[index * 4 + k]);
+    return [-5, 5, -5 * width, 5 * width].every(step => keep[index + step] && color.every((value, k) => Math.abs(value - pixels[(index + step) * 4 + k]) <= 26)) ? color : null;
+  };
+  // Only the same paint tells of the light on it.
+  const compare = (one, two, first, second) => {
+    if (!first || !second) return;
+    const [a, b] = [first, second].map(color => color.map(value => value / (color[0] + color[1] + color[2] + 1)));
+    if (Math.hypot(...a.map((value, k) => value - b[k])) > .10) return;
+    const key = `${one} ${two}`;
+    (seams.get(key) ?? seams.set(key, []).get(key)).push(first.reduce((sum, value, k) => sum + (logs[second[k]] - logs[value]) / 3, 0));
+  };
+  for (const { corners: [a, b, c], kind } of faces) {
+    if (kind !== replayCarStuff.paint && kind !== replayCarStuff.dark) continue;
+    const p = b.map((value, k) => value - a[k]), q = c.map((value, k) => value - a[k]);
+    const normal = [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]], size = Math.hypot(...normal);
+    if (!(size > 0)) continue;
+    const facing = normal.map(value => Math.abs(value) / size), steps = Math.max(1, Math.min(12, Math.round(Math.sqrt(size) / .02)));
+    // Places all over the face: a door is one face, and a lamp's surround is many.
+    for (let i = 0; i < steps; i++) for (let k = 0; k < steps - i; k++) {
+      const s = (i + 1 / 3) / steps, t = (k + 1 / 3) / steps, at = a.map((value, axis) => value + s * p[axis] + t * q[axis]);
+      // Which way the winding goes is not told, so a face looks away from the middle of the car.
+      const seen = [facing[0] > .3 && (at[0] > 0 ? 'nose' : 'tail'), facing[1] > .3 && at[1] > .08 && 'top', facing[2] > .3 && (at[2] > 0 ? 'side' : 'other')]
+        .filter(name => name && pictures[name]);
+      const colors = seen.map(name => colorAt(name, at));
+      for (let one = 0; one < seen.length; one++) for (let two = one + 1; two < seen.length; two++) compare(seen[one], seen[two], colors[one], colors[two]);
+      // The flanks do not meet, but most cars have the same paint on both.
+      if (facing[2] > .6 && at[2] > 0 && pictures.side && pictures.other) compare('side', 'other', colorAt('side', at), colorAt('other', [at[0], at[1], -at[2]]));
+    }
+  }
+  const gains = Object.fromEntries(Object.keys(pictures).map(name => [name, 0]));
+  const pairs = [...seams].filter(([, steps]) => steps.length >= 12).map(([key, steps]) => [...key.split(' '), middleOf(steps), Math.min(4, steps.length / 20)]);
+  for (let round = 0; round < 40; round++) for (const name in gains) {
+    let sum = 0, weight = .15;
+    for (const [one, two, step, trust] of pairs) {
+      if (one === name) sum += trust * (gains[two] + step);
+      else if (two === name) sum += trust * (gains[one] - step);
+      else continue;
+      weight += trust;
+    }
+    gains[name] = Math.max(-.8, Math.min(.8, sum / weight));
+  }
+  // The photo in the best light stays as it is, and the others are brought up to it.
+  const least = Math.min(...Object.values(gains));
+  for (const name in gains) gains[name] -= least;
+  return gains;
+}
+
+// What the wheels are multiplied by to have the color of the ones in the photos, or null where none is seen.
+function readCarCaptureRims(model, shots) {
+  const seen = [[], [], []];
+  for (const name of ['side', 'other']) {
+    const shot = shots[name];
+    if (!shot) continue;
+    const place = carCapturePlace(name), { width } = carCaptureViews[name], pixels = shot.pixels;
+    for (const along of [model.axles.front, model.axles.rear]) for (let step = 0; step < 48; step++) for (const share of [.22, .34, .46]) {
+      const turn = step * Math.PI / 24, reach = model.wheelRadius * share;
+      const [x, y] = place([along + Math.cos(turn) * reach, model.wheelRadius + Math.sin(turn) * reach, 0]).map(Math.floor);
+      if (insideCarCapture(shot.corners, x, y)) for (let k = 0; k < 3; k++) seen[k].push(pixels[(y * width + x) * 4 + k]);
+    }
+  }
+  if (seen[0].length < 40) return null;
+  // The spokes, rather than the dark between them.
+  return seen.map(values => Math.max(.12, Math.min(1.7, Math.pow(values.sort((a, b) => a - b)[Math.floor(values.length * .7)] / 255, 2.2) / .42)));
+}
+
+// The picture of somebody's own car for the shape that wears it, laid out as `replayRacingSheet` is.
+// `design.views` has a square picture for each side that was taken. Null where nothing can be drawn.
+function paintOwnBody(design, model) {
+  // A car that was just put together was drawn to see what color it is.
+  if (design.drawn?.model === model) {
+    const { picture } = design.drawn;
+    design.drawn = null;
+    return picture;
+  }
+  const canvas = globalThis.document?.createElement?.('canvas'), c = canvas?.getContext?.('2d');
+  if (!c?.getImageData) return null;
+  const faces = readLiveryMesh(model), { wing, highest } = findReplayWing(faces), stuff = replayCarStuff;
+  const parts = new Set(wing.filter(({ kind }) => kind === stuff.gear || kind === stuff.bare));
+  const painted = new Set([stuff.paint, stuff.dark, stuff.gear, stuff.bare]);
+  const shots = {}, pictures = {}, surfaces = {};
+  for (const name of carCaptureNames) {
+    const taken = design.views[name];
+    if (!taken) continue;
+    const { width, height } = carCaptureViews[name];
+    const surface = surfaces[name] = readCarCaptureSide(faces, name, parts);
+    const { data: pixels } = taken.image.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, width, height);
+    const keep = new Uint8Array(width * height), blade = new Uint8Array(width * height);
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+      const i = y * width + x;
+      if (!painted.has(surface.kinds[i]) || !insideCarCapture(taken.corners, x + .5, y + .5)) continue;
+      (surface.wing[i] ? blade : keep)[i] = 1;
+    }
+    shots[name] = { pixels: pixels.slice(), corners: taken.corners };
+    pictures[name] = { width, height, pixels, keep: shrinkCarCapture(keep, width, height, 5), blade: shrinkCarCapture(blade, width, height, 2) };
+  }
+  if (!Object.keys(pictures).length) return null;
+  const color = mainCarCaptureColor(Object.values(pictures)) ?? [128, 128, 128];
+  const gains = matchCarCaptures(faces, pictures), light = design.light ?? 1;
+  const lit = (name, value) => value * Math.exp(gains[name]) * light;
+  // The wing has one color but for its upper face: whatever is behind its plates in a photo is not on them.
+  const fromTop = pictures.top, wingColor = [0, 1, 2].map(k => {
+    const values = [];
+    if (fromTop) for (let i = 0; i < fromTop.blade.length; i += 2) if (fromTop.blade[i]) values.push(fromTop.pixels[i * 4 + k]);
+    return values.length > 30 ? lit('top', middleOf(values)) : color[k] * light;
+  });
+  // Skirts and lips take one color as well.
+  const skirt = [0, 1, 2].map(k => {
+    const values = [];
+    for (const name of ['side', 'other']) {
+      const picture = pictures[name];
+      if (!picture) continue;
+      const { width, height } = picture, from = Math.floor((1 - .07 / liveryReach.up) * height);
+      for (let i = from * width; i < width * height; i++) if (surfaces[name].kinds[i] === stuff.gear && !surfaces[name].wing[i] && insideCarCapture(shots[name].corners, i % width, i / width)) values.push(lit(name, shots[name].pixels[i * 4 + k]));
+    }
+    return values.length > 60 ? middleOf(values) : null;
+  });
+
+  const sheet = replayRacingSheet;
+  Object.assign(canvas, { width: sheet.width, height: sheet.height });
+  const ink = rgb => `rgb(${rgb.map(value => Math.max(0, Math.min(255, Math.round(value)))).join(',')})`;
+  c.fillStyle = ink(color.map(value => value * light));
+  c.fillRect(0, 0, sheet.width, sheet.over[0]);
+  c.fillRect(0, sheet.ends[0], sheet.width, sheet.ends[1]);
+  const place = Object.assign(document.createElement('canvas'), { width: 1024, height: 512 }), pen = place.getContext('2d');
+  // One picture onto the sheet, in the light of its neighbours, mirrored where the sheet runs the other way.
+  function lay(name, keep, x, y, wide, tall, mirrored = false, box = null) {
+    const { width, height, pixels } = pictures[name], data = new ImageData(width, height);
+    data.data.set(pixels);
+    fillCarCapture(data.data, keep, width, height, color);
+    const share = Uint8ClampedArray.from({ length: 256 }, (_, value) => lit(name, value));
+    for (let i = 0; i < data.data.length; i += 4) for (let k = 0; k < 3; k++) data.data[i + k] = share[data.data[i + k]];
+    pen.clearRect(0, 0, place.width, place.height);
+    pen.putImageData(data, 0, 0);
+    c.save();
+    if (box) {
+      c.beginPath();
+      c.rect(...box);
+      c.clip();
+    }
+    c.translate(mirrored ? x + wide : x, y);
+    c.scale(mirrored ? -1 : 1, 1);
+    c.drawImage(place, 0, 0, width, height, 0, 0, wide, tall);
+    c.restore();
+  }
+  if (pictures.top) lay('top', pictures.top.keep, 0, sheet.top[0], sheet.width, sheet.top[1]);
+  // A side that was not taken is the other one, seen in a mirror.
+  for (const [part, own, spare] of [['side', 'side', 'other'], ['other', 'other', 'side']]) {
+    const name = pictures[own] ? own : pictures[spare] ? spare : null;
+    if (name) lay(name, pictures[name].keep, 0, sheet[part][0], sheet.width, sheet[part][1], name === 'other');
+    if (skirt.every(value => value !== null)) {
+      c.fillStyle = ink(skirt);
+      c.fillRect(0, sheet[part][0] + sheet[part][1] * .945, sheet.width, sheet[part][1] * .055);
+    }
+    c.fillStyle = ink(wingColor);
+    const corner = [(-.52 / liveryReach.along + .5) * sheet.width, sheet[part][0], .04 / liveryReach.along * sheet.width, .02 / liveryReach.up * sheet[part][1]];
+    if (parts.size) c.fillRect(...corner);
+  }
+  if (pictures.nose) lay('nose', pictures.nose.keep, 0, sheet.ends[0], 512, sheet.ends[1]);
+  if (pictures.tail) lay('tail', pictures.tail.keep, 512, sheet.ends[0], 512, sheet.ends[1]);
+  if (parts.size) {
+    const ends = [...parts].flatMap(({ corners }) => corners.map(([x]) => x)), at = x => (x / liveryReach.along + .5) * sheet.width;
+    const box = [at(Math.min(...ends)) - 12, sheet.over[0], at(Math.max(...ends)) - at(Math.min(...ends)) + 24, sheet.over[1]];
+    c.fillStyle = ink(wingColor);
+    c.fillRect(...box);
+    if (pictures.top && pictures.top.blade.some(Boolean)) lay('top', pictures.top.blade, 0, sheet.over[0], sheet.width, sheet.over[1], false, box);
+  }
+  canvas.plates = parts.size ? [-.5, .31, 1, highest - .07] : null;
+  canvas.rim = readCarCaptureRims(model, shots);
+  canvas.color = color;
+  return canvas;
+}
+
+// The cars somebody made of their own, kept on this device: a small card of each to choose it by, and its pictures
+// beside it, which are read when the car is first worn.
+function createOwnBodies(platform) {
+  let storage;
+  try {
+    storage = platform.indexedDB;
+  } catch {
+    // An origin without storage keeps nothing. A car can be made there, for as long as the page is open.
+  }
+  let database, cards = [], loaded = false, marks = 0;
+  const worn = new Map(), waiting = new Map(), listeners = new Set();
+  const changed = () => listeners.forEach(listener => listener());
+  function open() {
+    database ??= new Promise((resolve, reject) => {
+      const request = storage.open('drift-echo-bodies', 1);
+      request.onupgradeneeded = () => {
+        request.result.createObjectStore('bodies', { keyPath: 'id' });
+        request.result.createObjectStore('pictures', { keyPath: 'id' });
+      };
+      request.onsuccess = () => {
+        const db = request.result;
+        db.onversionchange = () => { db.close(); database = undefined; };
+        resolve(db);
+      };
+      request.onerror = () => reject(request.error);
+      request.onblocked = () => reject(new Error('Saved cars are unavailable'));
+    }).catch(error => { database = undefined; throw error; });
+    return database;
+  }
+  async function run(mode, work) {
+    const db = await open();
+    return new Promise((resolve, reject) => {
+      const transaction = db.transaction(['bodies', 'pictures'], mode);
+      const result = work(transaction.objectStore('bodies'), transaction.objectStore('pictures'));
+      transaction.oncomplete = () => resolve(result?.result);
+      transaction.onabort = transaction.onerror = () => reject(transaction.error);
+    });
+  }
+  // The pictures of a few cars are held at a time: each takes some megabytes.
+  function hold(id, design) {
+    worn.delete(id);
+    worn.set(id, { ...design, mark: `${id}#${++marks}` });
+    for (const old of worn.keys()) {
+      if (worn.size <= 3) break;
+      worn.delete(old);
+    }
+  }
+  async function picture({ bytes, type, corners }, name) {
+    const { width, height } = carCaptureViews[name], url = URL.createObjectURL(new Blob([bytes], { type }));
+    try {
+      const photo = new Image();
+      photo.src = url;
+      await photo.decode();
+      const image = Object.assign(document.createElement('canvas'), { width, height });
+      image.getContext('2d').drawImage(photo, 0, 0, width, height);
+      return { image, corners };
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+  const api = {
+    get cards() { return cards; },
+    // Whether the kept cars are known yet: until then one that is asked for may still turn up.
+    get loaded() { return loaded; },
+    card: id => cards.find(card => card.id === id) ?? null,
+    watch(listener) { listeners.add(listener); },
+    async load() {
+      if (storage) {
+        try {
+          const all = await run('readonly', bodies => bodies.getAll());
+          cards = all.filter(card => card.version === ownBodyVersion).sort((a, b) => b.saved - a.saved);
+        } catch (error) {
+          console.warn('Could not read the kept cars:', error);
+        }
+      }
+      loaded = true;
+      changed();
+    },
+    // The pictures of a car as they are now, or null while they are not read yet.
+    worn: id => worn.get(id) ?? null,
+    // Reads the pictures of a kept car, and tells whether it can be worn.
+    async ready(id) {
+      if (!isOwnBody(id)) return false;
+      if (worn.has(id)) {
+        hold(id, worn.get(id));
+        return true;
+      }
+      if (!storage) return false;
+      if (!waiting.has(id)) waiting.set(id, (async () => {
+        const kept = await run('readonly', (_bodies, pictures) => pictures.get(id));
+        if (!kept || kept.version !== ownBodyVersion) return false;
+        const views = {};
+        for (const name of carCaptureNames) if (kept.views[name]) views[name] = await picture(kept.views[name], name);
+        hold(id, { views, light: kept.light });
+        return true;
+      })().catch(error => {
+        console.warn('Could not read the pictures of a car:', error);
+        return false;
+      }).finally(() => waiting.delete(id)));
+      return waiting.get(id);
+    },
+    // A car that is still being made, worn before it is kept.
+    tryOn(design) { hold('own-draft', design); },
+    dropDraft() { worn.delete('own-draft'); },
+    // Keeps a car and gives its id. An older car it was made from is replaced.
+    async save({ views, light = 1, ...card }, older = null) {
+      const id = `${ownBodyPrefix}${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+      const kept = {};
+      for (const name of carCaptureNames) if (views[name]) {
+        const image = await new Promise((resolve, reject) => views[name].image.toBlob(blob => blob ? resolve(blob) : reject(new Error('The photo could not be packed')), 'image/jpeg', .9));
+        kept[name] = { bytes: await image.arrayBuffer(), type: image.type, corners: views[name].corners };
+      }
+      const record = { ...card, id, version: ownBodyVersion, saved: Date.now() };
+      if (storage) await run('readwrite', (bodies, pictures) => {
+        bodies.put(record);
+        pictures.put({ id, version: ownBodyVersion, light, views: kept });
+        if (older) {
+          bodies.delete(older);
+          pictures.delete(older);
+        }
+      });
+      cards = [record, ...cards.filter(card => card.id !== older)];
+      worn.delete(older);
+      hold(id, { views, light });
+      changed();
+      return id;
+    },
+    async remove(id) {
+      if (storage) await run('readwrite', (bodies, pictures) => {
+        bodies.delete(id);
+        pictures.delete(id);
+      });
+      cards = cards.filter(card => card.id !== id);
+      worn.delete(id);
+      changed();
+    },
+  };
+  return api;
+}
+
+const ownBodies = createOwnBodies(globalThis);
 
 // The inside of a drift car, as a camera bolted to its cage films it: the stripped shell, the cage, the dash, the
 // driver at the wheel. Places are told in car lengths: along the car, up, and to its right, where the driver sits.
@@ -10044,22 +10685,30 @@ function createReplayCar(model, antialias = true) {
   let filmed = null, liveried = false, cabin;
   // The racing liveries this car has worn, each drawn once when it is first asked for. Null for one that cannot be.
   const raced = {};
+  // A car somebody made of their own is one of them, once its pictures are read. Only the last of those is held on to.
   function racingLivery(id) {
-    if (!id || !Object.hasOwn(replayRacingDesigns, id)) return null;
-    if (raced[id] !== undefined) return raced[id];
-    const picture = paintRacingLivery(id, model);
-    if (!picture) return raced[id] = null;
+    const own = isOwnBody(id) ? ownBodies.worn(id) : null;
+    if (!own && (!id || !Object.hasOwn(replayRacingDesigns, id))) return null;
+    const name = own?.mark ?? id;
+    if (raced[name] !== undefined) return raced[name];
+    if (own) for (const old of Object.keys(raced)) if (isOwnBody(old.split('#')[0])) {
+      gl.deleteTexture(raced[old]);
+      delete raced[old];
+    }
+    const picture = own ? paintOwnBody(own, model) : paintRacingLivery(id, model);
+    if (!picture) return raced[name] = null;
     const texture = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, texture);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, picture);
     texture.plates = picture.plates;
+    texture.rim = own ? picture.rim : replayRacingDesigns[id].rim;
     gl.generateMipmap(gl.TEXTURE_2D);
     for (const side of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, side, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     const slant = gl.getExtension('EXT_texture_filter_anisotropic');
     if (slant) gl.texParameterf(gl.TEXTURE_2D, slant.TEXTURE_MAX_ANISOTROPY_EXT, 4);
     picture.width = picture.height = 0;
-    return raced[id] = texture;
+    return raced[name] = texture;
   }
   const liverySplit = [liveryTop.height, liveryTop.height + liverySide.height];
   const details = gl.createTexture(), drawing = paintReplayCarDetails(model);
@@ -10259,7 +10908,7 @@ function createReplayCar(model, antialias = true) {
       gl.uniform1f(car.at('lit'), lit ? 1 : 0);
       gl.uniform1f(car.at('liveried'), worn || (liveried && !plain) ? 1 : 0);
       gl.uniform1f(car.at('racing'), worn ? 1 : 0);
-      gl.uniform3fv(car.at('wheels'), worn ? replayRacingDesigns[racing].rim : [1, 1, 1]);
+      gl.uniform3fv(car.at('wheels'), worn?.rim ?? [1, 1, 1]);
       gl.uniform4fv(car.at('plates'), worn?.plates ?? [0, 0, 0, 2]);
       gl.uniform3f(car.at('liveryReach'), liveryReach.along, liveryReach.across, liveryReach.up);
       gl.uniform2f(car.at('liverySplit'), ...liverySplit);
@@ -21720,6 +22369,446 @@ function createDriveCollection(platform) {
   };
 }
 
+// Making a 3D car wear somebody's own: five photos are asked for one by one, each taken to the outline of the car and
+// laid under it by hand, and the finished car is looked at from all around before it is kept.
+// Where the page gets no camera the photos are chosen instead, which is offered next to it anyway.
+
+// How the photo of a side is first laid: a live picture fills the screen, and a chosen photo has its car about as wide as the outline.
+function layCarCapture(photo, screen, zoom = null) {
+  const width = photo.videoWidth || photo.width, height = photo.videoHeight || photo.height;
+  if (zoom === null) return { ...carCaptureLaid, size: 1.15 };
+  return { ...carCaptureLaid, size: Math.max(screen.width, screen.height * width / height) * zoom / screen.wide };
+}
+
+// The part of the live picture around what is on the screen, and how it lies: taking a photo moves nothing under the outline.
+function cutCarCapture(video, screen, laid) {
+  const share = laid.size * screen.wide / video.videoWidth, most = 2048;
+  const width = Math.min(video.videoWidth, screen.width * 1.4 / share), height = Math.min(video.videoHeight, screen.height * 1.4 / share);
+  const fit = Math.min(1, most / Math.max(width, height));
+  return { from: [(video.videoWidth - width) / 2, (video.videoHeight - height) / 2, width, height],
+    width: Math.round(width * fit), height: Math.round(height * fit), laid: { ...laid, size: laid.size * width / video.videoWidth } };
+}
+
+function createCaptureScreen({ viewer, sheet = document }) {
+  let dialog, ui, resolveStart = null, model, setting, views, light, at, mode, photo, laid, stream = null, asking = 0, frame = null, dressing = null, returning = false;
+  let zoom = 2, turn = 0, turnedAt, dirty = false, busy = false, base = null;
+  const guides = new Map();
+
+  function node(tag, parent, name, key) {
+    const element = sheet.createElement(tag);
+    element.className = name;
+    if (key) setUiText(element, key);
+    parent.append(element);
+    return element;
+  }
+  function button(parent, name, key, run) {
+    const made = node('button', parent, name, key);
+    made.type = 'button';
+    made.onclick = run;
+    return made;
+  }
+  function slider(parent, key, least, most, step, run) {
+    const label = node('label', parent, 'captureSlider');
+    node('span', label, '', key);
+    const input = node('input', label, '');
+    Object.assign(input, { type: 'range', min: least, max: most, step });
+    input.oninput = () => run(Number(input.value));
+    return Object.assign(input, { label });
+  }
+
+  function build() {
+    dialog = node('dialog', sheet.body, 'captureScreen');
+    dialog.setAttribute('aria-labelledby', 'captureTitle');
+    dialog.addEventListener('cancel', event => { event.preventDefault(); leave(); });
+    const head = node('header', dialog, 'captureHead');
+    const title = node('h2', head, '');
+    title.id = 'captureTitle';
+    const step = node('span', head, 'captureStep');
+    const close = button(head, 'captureClose', 'captureClose', leave);
+    const place = node('div', dialog, 'capturePlace');
+    const canvas = node('canvas', place, 'captureCanvas'), note = node('p', place, 'captureNote');
+    note.setAttribute('role', 'status');
+    const video = node('video', place, 'captureVideo');
+    Object.assign(video, { muted: true, playsInline: true, autoplay: true });
+    video.setAttribute('playsinline', '');
+    const car = node('canvas', place, 'captureCar');
+    Object.assign(car, { width: 760, height: 420 });
+    const panel = node('div', dialog, 'capturePanel'), hint = node('p', panel, 'captureHint');
+
+    const taking = node('div', panel, 'captureTaking');
+    const zoomed = slider(taking, 'captureZoom', 1, 6, .05, value => { zoom = value; });
+    const shoot = node('div', taking, 'captureButtons');
+    const choose = node('label', shoot, 'captureChoose');
+    node('span', choose, '', 'captureChoose');
+    const file = node('input', choose, '');
+    Object.assign(file, { type: 'file', accept: 'image/*' });
+    file.onchange = () => {
+      const [picked] = file.files;
+      file.value = '';
+      if (picked) usePhoto(picked);
+    };
+    const shutter = button(shoot, 'captureShutter', null, take);
+    bindUiText(shutter, () => shutter.setAttribute('aria-label', uiText('captureTake')));
+    const skip = button(shoot, '', 'captureSkip', () => next());
+
+    const fitting = node('div', panel, 'captureFitting');
+    const size = slider(fitting, 'captureSize', -1.6, 2.5, .01, value => { laid = { ...laid, size: Math.exp(value) }; paint(); });
+    const lean = slider(fitting, 'captureLean', -20, 20, .2, value => { laid = { ...laid, turn: laid.quarter * Math.PI / 2 + value * Math.PI / 180 }; paint(); });
+    const stretch = slider(fitting, 'captureStretch', .6, 1.6, .01, value => { laid = { ...laid, stretch: value }; paint(); });
+    const fit = node('div', fitting, 'captureButtons');
+    button(fit, '', 'captureAgain', () => show('guide'));
+    button(fit, '', 'captureQuarter', () => {
+      laid = { ...laid, turn: laid.turn + Math.PI / 2 };
+      paint();
+      showFit();
+    });
+    button(fit, 'captureGo', 'captureFits', keepPhoto);
+
+    const finishing = node('div', panel, 'captureFinishing');
+    const shots = node('div', finishing, 'captureShots');
+    const bright = slider(finishing, 'captureLight', .6, 1.8, .05, value => { light = value; });
+    bright.onchange = () => dress();
+    const named = node('label', finishing, 'captureName');
+    node('span', named, '', 'captureName');
+    const name = node('input', named, '');
+    Object.assign(name, { type: 'text', maxLength: 20, autocomplete: 'off' });
+    const save = button(finishing, 'captureGo', 'captureSave', keepCar);
+    ui = { title, step, close, place, canvas, note, video, car, hint, taking, zoomed, shutter, skip, fitting, size, lean, stretch, finishing, shots, bright, name, save };
+
+    // One finger moves the photo, two also turn it and change its size.
+    const fingers = new Map();
+    const points = () => {
+      const box = canvas.getBoundingClientRect();
+      return [...fingers.values()].slice(0, 2).map(([x, y]) => [x - box.left - box.width / 2, y - box.top - box.height / 2]);
+    };
+    canvas.onpointerdown = event => {
+      if (mode !== 'fit') return;
+      canvas.setPointerCapture(event.pointerId);
+      fingers.set(event.pointerId, [event.clientX, event.clientY]);
+    };
+    canvas.onpointermove = event => {
+      if (mode !== 'fit' || !fingers.has(event.pointerId)) return;
+      const before = points();
+      fingers.set(event.pointerId, [event.clientX, event.clientY]);
+      laid = moveCarCapturePhoto(laid, before, points(), screenOf().wide);
+      paint();
+      showFit();
+    };
+    canvas.onpointerup = canvas.onpointercancel = canvas.onlostpointercapture = event => fingers.delete(event.pointerId);
+    canvas.addEventListener('wheel', event => {
+      if (mode === 'finish') return;
+      event.preventDefault();
+      const by = Math.exp(-event.deltaY * .0015);
+      if (mode === 'guide') {
+        zoom = Math.max(1, Math.min(6, zoom * by));
+        zoomed.value = zoom;
+      } else {
+        laid = { ...laid, size: Math.max(.2, Math.min(12, laid.size * by)) };
+        paint();
+        showFit();
+      }
+    }, { passive: false });
+    // The finished car turns by itself until it is turned by hand.
+    let held = null;
+    car.onpointerdown = event => {
+      held = event.clientX;
+      car.setPointerCapture(event.pointerId);
+    };
+    car.onpointermove = event => {
+      if (held === null) return;
+      turn += (event.clientX - held) * .012;
+      held = event.clientX;
+      turnedAt = null;
+    };
+    car.onpointerup = car.onpointercancel = () => { held = null; };
+    // Hidden, the page has no use for the camera, and a phone may take it away.
+    sheet.addEventListener('visibilitychange', () => {
+      if (!dialog.open || mode !== 'guide') return;
+      if (sheet.hidden) dropCamera();
+      else openCamera();
+    });
+  }
+
+  // The canvas in the pixels of the page, and how wide the outline is on it.
+  function screenOf() {
+    const width = ui.canvas.clientWidth || 1, height = ui.canvas.clientHeight || 1, { wide, tall } = carCaptureReach(carCaptureNames[at]);
+    return { width, height, wide: Math.min(width * .9, height * .82 * wide / tall), ratio: tall / wide };
+  }
+
+  function guide() {
+    const name = carCaptureNames[at];
+    if (!guides.has(name)) guides.set(name, drawCarCaptureGuide(model, name));
+    return guides.get(name);
+  }
+
+  function paint() {
+    const { canvas, video } = ui, screen = screenOf(), dense = Math.min(2, globalThis.devicePixelRatio || 1);
+    const width = Math.round(screen.width * dense), height = Math.round(screen.height * dense);
+    if (canvas.width !== width || canvas.height !== height) Object.assign(canvas, { width, height });
+    const c = canvas.getContext('2d');
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.fillStyle = '#0b0e11';
+    c.fillRect(0, 0, width, height);
+    c.setTransform(dense, 0, 0, dense, 0, 0);
+    if (mode === 'guide') {
+      if (stream && video.videoWidth) drawCarCapturePhoto(c, video, layCarCapture(video, screen, zoom), screen.width / 2, screen.height / 2, screen.wide);
+    } else if (photo) drawCarCapturePhoto(c, photo, laid, screen.width / 2, screen.height / 2, screen.wide);
+    const tall = screen.wide * screen.ratio;
+    c.shadowColor = '#000c';
+    c.shadowBlur = 3;
+    c.drawImage(guide(), (screen.width - screen.wide) / 2, (screen.height - tall) / 2, screen.wide, tall);
+    c.shadowBlur = 0;
+  }
+
+  function run(now) {
+    frame = null;
+    if (!dialog.open) return;
+    if (mode === 'guide') paint();
+    else if (mode === 'finish' && dressing) {
+      if (turnedAt !== null) {
+        turn += turnedAt === undefined ? 0 : Math.min(.1, (now - turnedAt) / 1000) * .6;
+        turnedAt = now;
+      }
+      viewer.previewCar(ui.car, dressing, turn, 1);
+    }
+    frame = requestAnimationFrame(run);
+  }
+
+  function dropCamera() {
+    asking++;
+    for (const track of stream?.getTracks() ?? []) track.stop();
+    stream = null;
+    if (ui) ui.video.srcObject = null;
+  }
+
+  async function openCamera() {
+    if (stream) return showShutter();
+    const mine = ++asking;
+    ui.shutter.disabled = true;
+    const devices = globalThis.navigator?.mediaDevices;
+    if (!devices?.getUserMedia) return note('captureNoCamera');
+    note('captureWaiting');
+    try {
+      const given = await devices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } } });
+      // The step may be over by the time the camera is allowed.
+      if (mine !== asking) return given.getTracks().forEach(track => track.stop());
+      stream = given;
+      given.getVideoTracks()[0]?.addEventListener('ended', () => {
+        if (stream !== given) return;
+        dropCamera();
+        if (mode === 'guide') note('captureNoCamera');
+        ui.shutter.disabled = true;
+      });
+      ui.video.srcObject = given;
+      await ui.video.play().catch(() => {});
+      if (mine === asking) showShutter();
+    } catch (error) {
+      if (mine !== asking) return;
+      console.warn('No camera for the photos:', error);
+      note('captureNoCamera');
+    }
+  }
+  function showShutter() {
+    note(null);
+    ui.shutter.disabled = false;
+  }
+  function note(key) {
+    ui.note.hidden = !key;
+    if (key) setUiText(ui.note, key);
+  }
+
+  function take() {
+    const { video } = ui;
+    if (mode !== 'guide' || !stream || !video.videoWidth) return;
+    const screen = screenOf(), cut = cutCarCapture(video, screen, layCarCapture(video, screen, zoom));
+    photo = Object.assign(sheet.createElement('canvas'), { width: cut.width, height: cut.height });
+    photo.getContext('2d').drawImage(video, ...cut.from, 0, 0, cut.width, cut.height);
+    laid = { ...cut.laid, quarter: 0 };
+    show('fit');
+  }
+
+  async function usePhoto(file) {
+    const url = URL.createObjectURL(file), step = at;
+    try {
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      if (!dialog.open || mode !== 'guide' || at !== step) return;
+      const fit = Math.min(1, 2048 / Math.max(image.naturalWidth, image.naturalHeight));
+      photo = Object.assign(sheet.createElement('canvas'), { width: Math.round(image.naturalWidth * fit), height: Math.round(image.naturalHeight * fit) });
+      photo.getContext('2d').drawImage(image, 0, 0, photo.width, photo.height);
+      laid = { ...layCarCapture(photo, screenOf()), quarter: 0 };
+      show('fit');
+    } catch (error) {
+      console.warn('The photo could not be read:', error);
+      if (dialog.open && mode === 'guide') note('captureUnread');
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  // The sliders follow what the fingers did.
+  function showFit() {
+    laid.quarter = Math.round(laid.turn / (Math.PI / 2));
+    ui.size.value = Math.log(laid.size);
+    ui.lean.value = (laid.turn - laid.quarter * Math.PI / 2) * 180 / Math.PI;
+    ui.stretch.value = laid.stretch;
+  }
+
+  function keepPhoto() {
+    if (mode !== 'fit' || !photo) return;
+    views = { ...views, [carCaptureNames[at]]: squareCarCapture(carCaptureNames[at], photo, laid) };
+    dirty = true;
+    next();
+  }
+
+  function dropPhoto() {
+    if (photo) photo.width = photo.height = 0;
+    photo = null;
+  }
+
+  function next() {
+    if (returning || at + 1 >= carCaptureNames.length) return show('finish');
+    at++;
+    show('guide');
+  }
+
+  function show(to) {
+    mode = to;
+    dialog.dataset.mode = to;
+    delete ui.close.dataset.sure;
+    setUiText(ui.close, 'captureClose');
+    ui.taking.hidden = to !== 'guide';
+    ui.fitting.hidden = to !== 'fit';
+    ui.finishing.hidden = ui.car.hidden = to !== 'finish';
+    ui.canvas.hidden = to === 'finish';
+    note(null);
+    if (to !== 'fit') dropPhoto();
+    if (to === 'finish') {
+      dropCamera();
+      setUiText(ui.title, 'captureDone');
+      ui.step.textContent = '';
+      showShots();
+      dress();
+      return;
+    }
+    const name = carCaptureNames[at];
+    setUiText(ui.title, `capture_${name}`);
+    ui.step.textContent = `${at + 1} / ${carCaptureNames.length}`;
+    if (to === 'guide') {
+      setUiText(ui.hint, name === 'top' ? 'captureHintTop' : 'captureHint');
+      setUiText(ui.skip, returning ? 'captureBack' : 'captureSkip');
+      ui.zoomed.value = zoom;
+      openCamera();
+    } else {
+      setUiText(ui.hint, 'captureFitHint');
+      showFit();
+    }
+    paint();
+  }
+
+  // The photos of the finished car, each to be taken again.
+  function showShots() {
+    ui.shots.replaceChildren();
+    carCaptureNames.forEach((name, index) => {
+      const shot = button(ui.shots, '', null, () => {
+        at = index;
+        returning = true;
+        show('guide');
+      });
+      const picture = node('canvas', shot, ''), { wide, tall } = carCaptureReach(name);
+      Object.assign(picture, { width: 160, height: 80 });
+      const across = Math.min(160, 80 * wide / tall), up = across * tall / wide;
+      if (views[name]) picture.getContext('2d').drawImage(views[name].image, 80 - across / 2, 40 - up / 2, across, up);
+      node('span', shot, '', views[name] ? `captureShort_${name}` : `captureNone_${name}`);
+    });
+  }
+
+  function dress() {
+    dressing = null;
+    const any = Object.keys(views).length > 0;
+    ui.save.disabled = !any;
+    setUiText(ui.hint, any ? 'captureDoneHint' : 'captureNothing');
+    if (!any) return ui.car.getContext('2d').clearRect(0, 0, ui.car.width, ui.car.height);
+    const picture = paintOwnBody({ views, light }, model);
+    if (!picture) return setUiText(ui.hint, 'captureFailed');
+    base = picture.color;
+    ownBodies.tryOn({ views, light, drawn: { picture, model } });
+    dressing = garageShades(base, 'own-draft');
+  }
+
+  async function keepCar() {
+    if (busy || mode !== 'finish' || !dressing) return;
+    busy = ui.save.disabled = true;
+    try {
+      // The card of the car shows it as it stands on its mat.
+      viewer.previewCar(ui.car, dressing, .5, 1);
+      const small = Object.assign(sheet.createElement('canvas'), { width: 190, height: 105 });
+      small.getContext('2d').drawImage(ui.car, 0, 0, small.width, small.height);
+      const id = await ownBodies.save({ name: ui.name.value.trim(), carType: setting.carType, carKit: setting.carKit, color: base,
+        photo: small.toDataURL('image/png'), views, light }, setting.card?.id ?? null);
+      finish(id);
+    } catch (error) {
+      console.warn('Could not keep the car:', error);
+      setUiText(ui.hint, 'captureUnsaved');
+    } finally {
+      busy = false;
+      ui.save.disabled = false;
+    }
+  }
+
+  // Photos that are not kept yet are only let go of when asked twice.
+  function leave() {
+    if (busy) return;
+    if (dirty && !ui.close.dataset.sure) {
+      ui.close.dataset.sure = 'true';
+      return setUiText(ui.close, 'captureCloseSure');
+    }
+    finish(null);
+  }
+
+  function finish(id) {
+    dropCamera();
+    dropPhoto();
+    if (frame !== null) cancelAnimationFrame(frame);
+    frame = null;
+    dressing = null;
+    views = {};
+    guides.clear();
+    ownBodies.dropDraft();
+    dialog.close();
+    const resolve = resolveStart;
+    resolveStart = null;
+    resolve?.(id);
+  }
+
+  return {
+    get open() { return resolveStart !== null; },
+    // Asks for the photos of a car of this shape, or shows the ones of a kept `card` to change them. Gives the id of the
+    // car that was kept, or null.
+    start(asked) {
+      if (resolveStart) return Promise.resolve(null);
+      if (!dialog) build();
+      setting = asked;
+      model = replayCarOf(asked.carType, asked.carKit);
+      views = { ...asked.views };
+      light = asked.light ?? 1;
+      at = turn = 0;
+      turnedAt = undefined;
+      dirty = false;
+      returning = Boolean(asked.card);
+      ui.bright.value = light;
+      ui.name.value = asked.card?.name ?? '';
+      bindUiText(ui.name, () => { ui.name.placeholder = uiText('ownBody'); });
+      dialog.showModal();
+      const made = new Promise(resolve => { resolveStart = resolve; });
+      show(asked.card ? 'finish' : 'guide');
+      frame = requestAnimationFrame(run);
+      return made;
+    },
+  };
+}
+
 // The garage: the 3D replay as a screen of its own in the page, with the things to choose laid over the picture.
 // It fills the window only when asked to.
 // The settings keep their original controls and handlers, which are only moved into the garage's trays.
@@ -21741,14 +22830,19 @@ const garageSwatch = name => garageSwatches[name] ?? `rgb(${garagePaints[name].j
 
 // The five shades a body is painted in, from one color. They tell the racing livery that goes over them, if there is one.
 function garagePalette(id) {
-  const rgb = garagePaints[id];
+  const own = isOwnBody(id), rgb = own ? ownBodies.card(id)?.color : garagePaints[id];
   if (!Array.isArray(rgb)) return null;
+  return garageShades(rgb, own || id.startsWith('mrd') ? id : null);
+}
+function garageShades(rgb, livery = null) {
   const shades = [.84, .96, .70, .90, 1.08].map(shade => `rgb(${rgb.map(value => Math.min(255, Math.round(value * shade))).join(', ')})`);
-  return id.startsWith('mrd') ? Object.assign(shades, { racing: id }) : shades;
+  return livery ? Object.assign(shades, { racing: livery }) : shades;
 }
 
-// A paint that an edit stored, or null for one that is not known here.
+// A paint that an edit stored, or null for one that is not known here. A car of one's own is not known for sure before the
+// kept ones are read, and may be gone by then.
 function knownGaragePaint(id) {
+  if (isOwnBody(id)) return !ownBodies.loaded || ownBodies.card(id) ? id : null;
   return Object.hasOwn(garagePaints, id) || id === 'original' ? id : null;
 }
 
@@ -21948,8 +23042,40 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   }
   function choosePaint(id) {
     paintId = id;
-    viewer.setPaint(garagePalette(id));
+    wear();
     viewer.setRealColor(id === 'original');
+  }
+  // The car takes its paint, and the pictures that go over it as soon as they are read.
+  function wear() {
+    const id = paintId;
+    viewer.setPaint(garagePalette(id));
+    if (!isOwnBody(id) || ownBodies.worn(id)) return;
+    ownBodies.ready(id).then(ready => { if (ready && id === paintId) viewer.setPaint(garagePalette(id)); });
+  }
+  function namePaint(element, id) {
+    if (!isOwnBody(id)) return setUiText(element, `paint_${id}`);
+    bindUiText(element, () => { element.textContent = ownBodies.card(id)?.name || uiText('ownBody'); });
+  }
+  // The cars somebody made of their own, by their pictures. They are laid again whenever one is kept or let go of.
+  function ownRow(parent, select) {
+    const row = node('div', parent, 'ownBodies');
+    const lay = () => {
+      row.hidden = !ownBodies.cards.length;
+      if (row.childElementCount) row.replaceChildren();
+      for (const card of ownBodies.cards) {
+        const body = button(row, '', null, () => select(card));
+        body.dataset.paint = card.id;
+        if (card.photo) {
+          const photo = node('img', body, '');
+          photo.alt = '';
+          photo.src = card.photo;
+        }
+        const name = node('span', body, '');
+        bindUiText(name, () => { name.textContent = card.name || uiText('ownBody'); });
+      }
+    };
+    lay();
+    return { row, lay };
   }
   function swatches(parent, select) {
     const row = node('div', parent, 'garageSwatches');
@@ -22064,6 +23190,58 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     draft = id;
     refreshCar();
   });
+  // A car of one's own brings the shape it was made for.
+  const own = ownRow(form, card => {
+    draft = card.id;
+    if (!model.disabled && [...model.options].some(option => option.value === card.carType)) {
+      model.value = card.carType;
+      draftKit = card.carKit;
+    }
+    refreshCar();
+    ownBodies.ready(card.id).then(ready => { if (ready && draft === card.id && !setup.hidden) drawCar(); });
+  });
+  const ownTools = node('div', form, 'ownTools');
+  const makeOwn = button(ownTools, 'makeOwn', 'captureStart', () => captureCar());
+  const mendOwn = button(ownTools, '', 'captureMend', () => captureCar(draft));
+  const dropOwn = button(ownTools, '', 'garageDrop', async () => {
+    if (!dropOwn.dataset.sure) {
+      dropOwn.dataset.sure = 'true';
+      return setUiText(dropOwn, 'garageDropSure');
+    }
+    try {
+      await ownBodies.remove(draft);
+    } catch (error) {
+      console.warn('Could not let go of a car:', error);
+    }
+  });
+  function showOwnTools() {
+    mendOwn.hidden = dropOwn.hidden = !isOwnBody(draft);
+    delete dropOwn.dataset.sure;
+    setUiText(dropOwn, 'garageDrop');
+    mark(own.row, draft);
+  }
+  // The photos are taken on a screen of its own over the page, held as the phone is held.
+  async function captureCar(id = null) {
+    if (capture.open) return;
+    if (fullscreen.open) fullscreen.leave();
+    const card = id && ownBodies.card(id);
+    if (id && !await ownBodies.ready(id)) return;
+    if (turning !== null) globalThis.cancelAnimationFrame?.(turning);
+    turning = null;
+    const made = await capture.start({ carType: card?.carType ?? model.value, carKit: card?.carKit ?? draftKit, card, views: id ? ownBodies.worn(id)?.views : null, light: id ? ownBodies.worn(id)?.light : 1 });
+    if (setup.hidden) return;
+    if (made) {
+      draft = made;
+      const card = ownBodies.card(made);
+      if (!model.disabled && card) {
+        model.value = card.carType;
+        draftKit = card.carKit;
+      }
+    }
+    startTurning();
+    refreshCar();
+  }
+  const capture = createCaptureScreen({ viewer, sheet });
   const cutout = button(form, 'useCutout', 'replayRealColor', () => {
     draft = draft === 'original' ? 'auto' : 'original';
     refreshCar();
@@ -22105,7 +23283,8 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     viewer.setCarType(model.value);
     viewer.setCarKit(draftKit);
     mark(colors, draft);
-    setUiText(colorName, `paint_${draft}`);
+    namePaint(colorName, draft);
+    showOwnTools();
     if (original) viewer.setRealColor(true);
     else drawCar();
   }
@@ -22239,9 +23418,17 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   // The effect's own paint: the car as it was filmed unless another is chosen, whatever the garage's car wears.
   const shiftPaints = find('shiftPaints');
   let shiftPaint = 'original';
+  const shiftOwn = ownRow(find('shiftOwn'), card => {
+    if (isExporting()) return;
+    setShiftPaint(card.id);
+    viewer.setCarType(card.carType);
+    viewer.setCarKit(card.carKit);
+    syncCarTabs();
+  });
   function showShiftPaint() {
     mark(shiftPaints, shiftPaint);
-    setUiText(find('shiftPaintName'), `paint_${shiftPaint}`);
+    mark(shiftOwn.row, shiftPaint);
+    namePaint(find('shiftPaintName'), shiftPaint);
   }
   function setShiftPaint(id) {
     shiftPaint = knownGaragePaint(id) ?? 'original';
@@ -22260,6 +23447,20 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     }
   }
   showShiftPaint();
+  // A car that is gone leaves the paint that was there before it.
+  ownBodies.watch(() => {
+    own.lay();
+    shiftOwn.lay();
+    if (isOwnBody(shiftPaint)) setShiftPaint(shiftPaint);
+    else showShiftPaint();
+    if (isOwnBody(paintId)) {
+      paintId = knownGaragePaint(paintId) ?? 'auto';
+      wear();
+    }
+    if (setup.hidden || capture.open) return;
+    draft = knownGaragePaint(draft) ?? 'auto';
+    refreshCar();
+  });
 
   // Time: where the drive is, and how fast it runs.
   node('strong', pages.time, '', 'garageTime');
@@ -22459,8 +23660,10 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     // The paint an edit was saved with, or none for an edit that never chose one.
     restorePaint(id) {
       paintId = knownGaragePaint(id);
-      viewer.setPaint(garagePalette(paintId));
+      wear();
     },
+    // A movie is drawn frame by frame, and does not wait for the pictures of a car.
+    readyPaints: () => Promise.all([paintId, shiftPaint].filter(isOwnBody).map(id => ownBodies.ready(id))),
     // The checkbox for the video's own picture, which is one of the paints here.
     changeOriginal(enabled) {
       choosePaint(enabled ? 'original' : 'auto');
@@ -22661,6 +23864,7 @@ async function makeReplayVideo(shift, previewCanvas = null, progress = null) {
   let session, iterator, source, intro, step = 'encoder';
   try {
     await loadCardWordmark();
+    await garage.readyPaints();
     session = filmed ? await DriftAudio.openFrameExport(original, canvas, rate, 8000000)
       : await DriftAudio.openCanvasExport(canvas, rate);
     if (!session) throw new Error(`No encoder or unreadable source: ${await DriftAudio.describeEncoders({ width: canvas.width, height: canvas.height, bitrate: 8000000, rate })}`);
@@ -25925,6 +27129,7 @@ async function removeKeptDrive(id) {
 
 $('keptGarage').onclick = () => showKeptChoice($('keptDrives').hidden);
 readKeptCards();
+if (replayUnlocked) ownBodies.load();
 
 // Tells whether there is a drive to show.
 // How long the walk through the door takes, which the page's style animates.

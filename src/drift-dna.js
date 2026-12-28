@@ -190,6 +190,7 @@ async function makeReplayVideo(shift, previewCanvas = null, progress = null) {
   let session, iterator, source, intro, step = 'encoder';
   try {
     await loadCardWordmark();
+    await garage.readyPaints();
     session = filmed ? await DriftAudio.openFrameExport(original, canvas, rate, 8000000)
       : await DriftAudio.openCanvasExport(canvas, rate);
     if (!session) throw new Error(`No encoder or unreadable source: ${await DriftAudio.describeEncoders({ width: canvas.width, height: canvas.height, bitrate: 8000000, rate })}`);
@@ -3454,6 +3455,7 @@ async function removeKeptDrive(id) {
 
 $('keptGarage').onclick = () => showKeptChoice($('keptDrives').hidden);
 readKeptCards();
+if (replayUnlocked) ownBodies.load();
 
 // Tells whether there is a drive to show.
 // How long the walk through the door takes, which the page's style animates.

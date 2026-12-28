@@ -190,6 +190,14 @@ function createRacingSpace(faces, from, stuff, facing, drawn = () => 0) {
 
 const replayRacingTall = (name, wide) => wide * replayCabinLogoShapes[name].tall / replayCabinLogoShapes[name].wide;
 
+// The wing a car has over its tail: its faces, and from what height it is up.
+function findReplayWing(faces) {
+  const stuff = replayCarStuff;
+  const highest = Math.max(...faces.filter(({ corners, kind }) => kind === stuff.gear || kind === stuff.bare ? corners.every(([x]) => x < -.36) : false).flatMap(({ corners }) => corners.map(corner => corner[1])), 0);
+  const wing = faces.filter(({ corners }) => corners.every(([x, y]) => x < -.34 && y > highest - .09));
+  return { wing: highest ? wing : [], highest };
+}
+
 // The logos of a car, each at a place where it is whole. `drawn` is as for the space, told apart by where it is seen from.
 // A row stays together: [name, how far from its middle, wide].
 const replayRacingRow = [['zero', -.0985, .038], ['smileWhite', -.0285, .086], ['laboWord', .0505, .056], ['hrd', .098, .030]];
@@ -226,15 +234,14 @@ function planRacingLogos(model, drawn, above = {}) {
   put(createRacingSpace(faces, 'tail', painted, .60, seen('tail')), 'tail', 'tail', 'mrd', [0, .168], .130, [0, .024], { least: .5, room: .006 });
 
   // The wing, where the car has one: its blade from above, and the plates at its ends.
-  const highest = Math.max(...faces.filter(({ corners, kind }) => kind === stuff.gear || kind === stuff.bare ? corners.every(([x]) => x < -.36) : false).flatMap(({ corners }) => corners.map(corner => corner[1])), 0);
-  const wing = faces.filter(({ corners }) => corners.every(([x, y]) => x < -.34 && y > highest - .09));
-  const blade = createRacingSpace(highest ? wing : [], 'top', parts.slice(0, 2), .70), over = blade.box(-.52, -.34);
+  const { wing, highest } = findReplayWing(faces);
+  const blade = createRacingSpace(wing, 'top', parts.slice(0, 2), .70), over = blade.box(-.52, -.34);
   if (over) {
     const middle = (over[0] + over[1]) / 2, reach = [(over[1] - over[0]) / 2, 0], behind = { turn: -replayRacingAhead };
     put(blade, 'over', 'wing', 'mrd', [middle, 0], .118, reach, behind);
     for (const way of [1, -1]) put(blade, 'over', 'wing', way > 0 ? 'laboWord' : 'smileWord', [middle, way * .135], .072, [reach[0], .03], behind);
   }
-  const plates = createRacingSpace(highest ? wing : [], 'side', parts.slice(0, 2), .80), plate = plates.box(-.52, -.34);
+  const plates = createRacingSpace(wing, 'side', parts.slice(0, 2), .80), plate = plates.box(-.52, -.34);
   const end = plate && put(plates, 'side', 'wing', 'mrd', [(plate[0] + plate[1]) / 2, (plate[2] + plate[3]) / 2], .048, [.04, .03], { least: .7 });
   return { logos, blade: over, plate: end ? plate : null,
     // How far out the plates begin, with room for how thick they are, and how low the wing reaches.
