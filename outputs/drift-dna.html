@@ -8945,10 +8945,10 @@ function createReplayCabin(gl) {
     return { ...buffers, count: order.length };
   };
   const rest = { left: { angle: -75 * Math.PI / 180, off: 0 }, right: { angle: 75 * Math.PI / 180, off: 0 } };
-  const parts = { cabin: put(buildReplayCabin()), wheel: put(buildReplayCabinWheel(), wheelPart(0)), hand: put(buildReplayCabinHand(), replayCabinHandPart(1, rest.right)), glass: put(buildReplayCabinGlass()), brake: put(buildReplayCabinBrake()), shift: put(buildReplayCabinShift()), head: put(buildReplayCabinHead()) };
+  const parts = { cabin: put(buildReplayCabin()), wheel: put(buildReplayCabinWheel(), wheelPart(0)), hand: put(buildReplayCabinHand(), replayCabinHandPart(1, rest.right)), glass: put(buildReplayCabinGlass()), handbrake: put(buildReplayCabinBrake()), shift: put(buildReplayCabinShift()), head: put(buildReplayCabinHead()) };
   // The legs move too little for the light on them to change: it is told once, for a driver who sits still.
   const standing = replayCabinFeet({ ready: 1 }), legs = buildReplayCabinLegs(standing);
-  Object.assign(parts, { legs: put(legs), shoe: put(buildReplayCabinShoe(), standing.right), ...Object.fromEntries(Object.keys(replayCabinPedals).map(name => [name, put(buildReplayCabinPedal(name), replayCabinPedalPart(name, 0))])) });
+  Object.assign(parts, { legs: put(legs), shoe: put(buildReplayCabinShoe(), standing.right), pedals: Object.fromEntries(Object.keys(replayCabinPedals).map(name => [name, put(buildReplayCabinPedal(name), replayCabinPedalPart(name, 0))])) });
   const legLight = legs.values.filter((_, i) => i % legs.stride === 9);
   const torso = buildReplayCabinTorso(), bent = new Float32Array(torso.values.length);
   parts.torso = put(torso);
@@ -9019,7 +9019,7 @@ function createReplayCabin(gl) {
   return {
     // The pen for the picture that the mirror shows.
     mirror,
-    triangles: (parts.cabin.count + parts.wheel.count + parts.brake.count + parts.shift.count + parts.head.count + parts.legs.count + parts.torso.count + parts.clutch.count * 3 + (parts.hand.count + parts.shoe.count) * 2) / 3,
+    triangles: (parts.cabin.count + parts.wheel.count + parts.handbrake.count + parts.shift.count + parts.head.count + parts.legs.count + parts.torso.count + parts.pedals.clutch.count * 3 + (parts.hand.count + parts.shoe.count) * 2) / 3,
     draw({ projection, origin, axes, eye, turn, hands, feet, head, dial, paint, light, air, place, heading, sun }) {
       const left = replayCabinHandPart(-1, hands.left), right = replayCabinHandPart(1, hands.right), shoes = replayCabinFeet(feet);
       const cloth = buildReplayCabinLegs(shoes).values;
@@ -9071,8 +9071,8 @@ function createReplayCabin(gl) {
       draw(parts.wheel, wheelPart(turn));
       draw(parts.shoe, shoes.left);
       draw(parts.shoe, shoes.right);
-      for (const [name, press] of [['clutch', feet?.clutch], ['brake', feet?.brake], ['gas', feet?.gas]]) draw(parts[name], replayCabinPedalPart(name, press ?? 0));
-      draw(parts.brake, replayCabinBrakePart(hands.left.pull ?? 0));
+      for (const name in parts.pedals) draw(parts.pedals[name], replayCabinPedalPart(name, feet?.[name] ?? 0));
+      draw(parts.handbrake, replayCabinBrakePart(hands.left.pull ?? 0));
       draw(parts.shift, replayCabinShiftPart(hands.left.gear ?? -1));
       draw(parts.cabin, still);
       // The panes come last, over what is seen through them.

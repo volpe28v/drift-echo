@@ -127,10 +127,11 @@ test('the arms pass clear of the levers wherever the hands are', () => {
   }
 });
 
-test('the dial in the cabin never takes the place of the pictures on the car', () => {
-  const bound = {};
-  let unit = 'TEXTURE0', made = 0;
+test('all that is built for the cabin is drawn, and its dial never takes the place of the pictures on the car', () => {
+  const bound = {}, buffers = new Set(), drawn = new Set();
+  let unit = 'TEXTURE0', made = 0, order = null;
   const gl = new Proxy({ createTexture: () => `picture ${made++}`, activeTexture(name) { unit = name; }, bindTexture(_, picture) { bound[unit] = picture; },
+    createBuffer: () => ({}), bindBuffer(kind, buffer) { if (kind === 'ELEMENT_ARRAY_BUFFER') buffers.add(order = buffer); }, drawElements() { drawn.add(order); },
     getUniformLocation: (_, name) => name }, { get: (own, name) => own[name] ?? (/^[A-Z0-9_]+$/.test(name) ? name : () => 1) });
   const pen = new Proxy({ createLinearGradient: () => ({ addColorStop() {} }), measureText: () => ({ width: 1 }) }, { get: (own, name) => own[name] ?? (() => {}), set: () => true });
   const { createReplayCabin, driver, air } = vm.runInNewContext(`${readPageScripts('replay-cabin-logos.js', 'replay-logos.js', 'replay-cabin.js')}
@@ -145,6 +146,8 @@ test('the dial in the cabin never takes the place of the pictures on the car', (
       paint: [1, 1, 1], light: [1, 1, 1], air, place: [0, 0], heading: 0 });
     assert.deepEqual([bound.TEXTURE0, bound.TEXTURE1, unit], ['livery', 'details', 'TEXTURE0']);
   }
+  // Two parts that go by one name would leave one of them out: the handbrake was once lost to the pedal of the brake.
+  assert.equal([...buffers].filter(buffer => !drawn.has(buffer)).length, 0);
 });
 
 test('the elbows stay bent wherever the hands reach, even over the top of the wheel', () => {
