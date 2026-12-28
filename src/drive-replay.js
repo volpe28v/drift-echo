@@ -19,7 +19,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     starting = undefined;
     previous?.cancel();
   }
-  let bodyPaint, shiftBackdrop, pitMat;
+  let bodyPaint, shiftBackdrop, pitMat, matName = 'echo';
   // The garage screen, once it has attached itself: the replay tells it what changed and asks it for the way out.
   let host = null;
   const views = { drone: droneButton, onboard, orbit: orbitButton, watch: watchButton };
@@ -808,7 +808,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     // A road at night or a track of earth is laid along the drive itself. Where it cannot be laid, the garage is kept.
     const laid = replayLaidPlaces[backdropChoice.value];
     const place = floor && laid ? laid.lay(course) : null;
-    backdrop = place ?? (floor && (createReplayGarage(course, laid ? 'loft' : backdropChoice.value, true, floor.covers) ?? createReplayBackdrop(background)));
+    backdrop = place ?? (floor && (createReplayGarage(course, laid ? 'loft' : backdropChoice.value, true, floor.covers, matName) ?? createReplayBackdrop(background)));
     if (photoSheet) backdrop?.showOnScreen?.(photoSheet, 'photos');
   }
   function showBackdrop() {
@@ -1403,8 +1403,10 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       if (globalThis.document?.createElement && ctx.setTransform) {
         if (!pitMat) {
           pitMat = document.createElement('canvas');
-          Object.assign(pitMat, { width: 528, height: 350 });
-          paintReplayPitMat(pitMat.getContext('2d'), 528, 350);
+          Object.assign(pitMat, { width: 1056, height: 700 });
+          const pen = pitMat.getContext('2d');
+          pen.scale(2, 2);
+          paintReplayPitMat(pen, 528, 350, matName);
         }
         const wide = .72, deep = .48, strips = 40, sh = pitMat.height / strips;
         const at = (u, v) => {
@@ -1436,6 +1438,16 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     showCarType,
     setRealColor,
     setBackdrop,
+    // The mat on the garage's floor and under the car in the pit. The places outdoors have none.
+    setPitMat(name) {
+      const known = Object.hasOwn(replayPitMats, name) ? name : 'echo';
+      if (matName === known) return;
+      matName = known;
+      pitMat = null;
+      if (!floor || !backdrop?.showMat) return;
+      backdrop.showMat(known);
+      paint(true);
+    },
     showBackdrop,
     setLights(chosen) {
       carLights.checked = chosen;

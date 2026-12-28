@@ -309,6 +309,10 @@ function paintReplayNightSheet() {
       speckle(w, h, 90, ['rgba(20,18,18,.2)']);
     });
   });
+  replayLogoBoards.forEach((board, i) => part(`logos${i}`, 0, 448 + i * 96, 1024, 96, (w, h) => {
+    paintReplayLogoBoard(pen, w, h, board, .94);
+    speckle(w, h, 120, ['rgba(20,18,18,.12)']);
+  }));
   // The people of the stands: rows of heads and shoulders, some with an arm up or a light in the hand.
   for (let row = 0; row < 3; row++) {
     part(`people${row}`, 0, 256 + row * 64, 512, 64, (w, h) => {
@@ -370,6 +374,28 @@ function paintReplayTowers() {
     }
   }
   return canvas;
+}
+
+// Where boards of `size` go along a wall: for each stretch which board it is, and from where to where on it. A board is hung only
+// where the wall runs on for the whole of it, measured along the wall, so that none is cut off. The rest is left bare.
+function replayWallBoards(wall, last, next, bare, step, size = 2) {
+  const hung = [];
+  for (let i = 0, n = 0; i < last;) {
+    const marks = [0];
+    let j = i;
+    while (j < last && marks.at(-1) < size - step / 2 && wall[j] && wall[next(j)] && !bare(j)) {
+      const [a, b] = [wall[j], wall[next(j)]];
+      marks.push(marks.at(-1) + Math.hypot(b[0] - a[0], b[1] - a[1]));
+      j++;
+    }
+    const whole = marks.at(-1);
+    if (whole >= size - step / 2) {
+      for (let k = i; k < j; k++) hung[k] = { n, ends: [marks[k - i] / whole, marks[k - i + 1] / whole] };
+      n++;
+    }
+    i = Math.max(j, i + 1);
+  }
+  return hung;
 }
 
 function createReplayRoad(course) {
@@ -447,10 +473,21 @@ function createReplayRoad(course) {
   // One stretch of an upright strip along the road, seen from the road.
   const strip = (sheetName, a, b, low, high, [u0, v0, u1, v1], from, to, light, kind) => mesh.quad(sheetName,
     [[a[0], low, a[1]], [b[0], low, b[1]], [b[0], high, b[1]], [a[0], high, a[1]]], [u0 + (u1 - u0) * from, v0, u0 + (u1 - u0) * to, v1], light, kind);
+  // A board that stands free is read from both sides.
+  const board = (name, a, b, low, high, away, light) => {
+    strip('sheet', a, b, low, high, parts[name], 0, 1, light);
+    const [p, q] = [b, a].map(([x, z]) => [x + away[0] * .02, z + away[1] * .02]);
+    strip('sheet', p, q, low, high, parts[name], 0, 1, light);
+  };
+  // Two stretches of a wall are dressed and one is bare. The logos have three out of five of the boards.
+  const dress = ['logos0', 'banner0', 'logos1', 'logos2', 'banner1', 'logos3', 'banner5', 'logos4', 'banner4', 'logos2', 'logos0', 'banner2', 'logos1', 'banner3'];
   const tall = .2, long = Math.round(2 / step);
   [-1, 1].forEach((side, which) => {
     const wall = walls[which];
     const back = (i, by) => [wall[i][0] + sides[i][0] * side * by, wall[i][1] + sides[i][1] * side * by];
+    // Outside a sharp bend arrows on the wall point the way round, lit from within.
+    const sharp = i => outer(i, side) && Math.abs(bends[i]) > .3;
+    const hung = replayWallBoards(wall, last, next, sharp, step);
     for (let i = 0; i < last; i++) {
       const j = next(i);
       if (inner(i, side) || inner(j, side)) {
@@ -463,13 +500,12 @@ function createReplayRoad(course) {
         mesh.quad('sheet', [flat(top[0], .035), flat(top[1], .035), flat(far[1], .003), flat(far[0], .003)], area, lit([.6, .6, .6]));
       }
       if (!wall[i] || !wall[j]) continue;
-      const place = Math.floor(i / long), share = i % long / long, ends = side > 0 ? [1 - share, 1 - share - 1 / long] : [share, share + 1 / long];
+      const share = i % long / long, ends = side > 0 ? [1 - share, 1 - share - 1 / long] : [share, share + 1 / long];
       const facing = [-sides[i][0] * side, 0, -sides[i][1] * side], face = (tint, more) => { const light = lit(tint, more); return (x, y, z) => light(x, y, z, ...facing); };
-      // Outside a sharp bend arrows on the wall point the way round, lit from within.
-      const sharp = outer(i, side) && Math.abs(bends[i]) > .3;
-      const dressed = (place + (which ? 1 : 0)) % 2 === 0, area = dressed ? parts[`banner${(place + which * 2) % 6}`] : parts.concrete;
-      if (sharp) strip('sheet', wall[i], wall[j], 0, tall, parts.arrow, i % 8 / 8, i % 8 / 8 + .125, own(.8));
-      else strip('sheet', wall[i], wall[j], 0, tall, area, ...ends, face([1, 1, 1], dressed ? 1.15 : 1));
+      // Two boards are hung and one is left out, in turn.
+      const board = hung[i], dressed = board && (board.n + which) % 3 < 2 ? parts[dress[(board.n + which * 6) % dress.length]] : null;
+      if (sharp(i)) strip('sheet', wall[i], wall[j], 0, tall, parts.arrow, i % 8 / 8, i % 8 / 8 + .125, own(.8));
+      else strip('sheet', wall[i], wall[j], 0, tall, dressed ?? parts.concrete, ...(dressed ? board.ends.map(share => side > 0 ? 1 - share : share) : ends), face([1, 1, 1], dressed ? 1.15 : 1));
       // Where the wall begins and ends, its end is closed.
       for (const [k, beside] of [[i, closed ? (i + count - 1) % count : i - 1], [j, next(j)]]) {
         if (!wall[beside] || (!closed && (k === 0 || k === count - 1))) strip('sheet', wall[k], back(k, .1), 0, tall, parts.marker, 0, 1, lit([1, 1, 1], 1.2));
@@ -520,6 +556,12 @@ function createReplayRoad(course) {
     // The sign reads from the road, whichever way round the stand was put up.
     const area = parts.gantry, [u0, v0, u1, v1] = area;
     mesh.quad('sheet', [[sign[0][0], 1.98, sign[0][1]], [sign[1][0], 1.98, sign[1][1]], [sign[1][0], 2.36, sign[1][1]], [sign[0][0], 2.36, sign[0][1]]], [u0, v0, u1, v1], own(1.5));
+    // Over it stands a longer one of the logos, lit from within, and two more hang on the fence.
+    board('logos0', spot(-1.8, -.76), spot(1.8, -.76), 2.39, 2.75, away, own(1.05));
+    for (const [k, name] of [[-1, 'logos4'], [1, 'logos2']]) {
+      const ends = [spot(k * .95 - .9, -1.04), spot(k * .95 + .9, -1.04)];
+      if (ends.every(end => map.inside(...end) < -.3)) board(name, ...ends, .3, .48, away, (px, py, pz) => lit([1, 1, 1], 1.25)(px, py, pz, ...front));
+    }
     for (let k = 0; k <= 12; k++) { const [px, pz] = spot(-wide / 2 + wide * k / 12, -.77); mesh.glow(px, 2.0, pz, .09, k % 2 ? [.3, 1.5, 1.8] : [1.8, .4, .9]); }
     for (const a of [-wide / 2 - .5, wide / 2 + .5]) {
       const [px, pz] = spot(a, .1);
@@ -553,6 +595,8 @@ function createReplayRoad(course) {
     for (const by of [-.09, .09]) {
       const ends = by < 0 ? [b, a] : [a, b], place = ends.map(([x, z]) => [x + out[0] * by, z + out[1] * by]);
       mesh.quad('sheet', [[place[0][0], 1.18, place[0][1]], [place[1][0], 1.18, place[1][1]], [place[1][0], 1.56, place[1][1]], [place[0][0], 1.56, place[0][1]]], parts.gantry, own(1.45));
+      // The logos stand on top of the gate, as high as their length asks for.
+      strip('sheet', ...place, 1.58, 1.58 + wide / 10, parts[by < 0 ? 'logos0' : 'logos2'], 0, 1, own(1.05));
     }
     for (let k = 1; k < 8; k++) for (const by of [-.12, .12]) {
       mesh.glow(a[0] + (b[0] - a[0]) * k / 8 + out[0] * by, 1.14, a[1] + (b[1] - a[1]) * k / 8 + out[1] * by, .12, k < 4 ? [2.2, .5, 1] : [.4, 1.7, 2.3]);

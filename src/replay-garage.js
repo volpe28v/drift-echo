@@ -130,9 +130,67 @@ function replaySofaPlace(long, car, side, more = 0) {
   return { x, beside, whole: Boolean(whole), table: room - (beside ? taken + side.off : 0) >= table, middle: long / 2 - side.off - taken / 2 };
 }
 
-// The pit mat a car is set up on: a dark work mat with a bay for the car, ruled edges and hazard ends.
-// It is drawn the same on the garage's floor and under the car in the pit.
-function paintReplayPitMat(c, w, h) {
+// The pit mats a car can be set up on. Two are after those that enjoy smile Co. sells, ESGRC-AC021 and ESGRC-AC022, and are
+// drawn from the logos it gave. The logo of MZ FORMULA on the first was not among them, and is left out.
+const replayPitMats = { echo: paintReplayEchoMat, smile: paintReplaySmileMat, mrd: paintReplayMrdMat };
+// Where the mat is on the sheet of the garage's pictures.
+const replayPitMatPlace = [1500, 1520, 528, 350];
+
+// A mat is drawn the same on the garage's floor and under the car in the pit.
+function paintReplayPitMat(c, w, h, name = 'echo') {
+  (Object.hasOwn(replayPitMats, name) ? replayPitMats[name] : paintReplayEchoMat)(c, w, h);
+}
+
+// Suede: a nap brushed this way and that, and a hem sewn over the edge.
+function paintReplaySuede(c, w, h, fill, hem) {
+  c.fillStyle = fill;
+  c.fillRect(0, 0, w, h);
+  const random = garageRandom(41);
+  for (let i = 0; i < 60; i++) {
+    const x = random() * w, y = random() * h, r = h * (.06 + random() * .16), cloud = c.createRadialGradient(x, y, 0, x, y, r), tone = i % 2 ? '255,255,255' : '0,0,0';
+    cloud.addColorStop(0, `rgba(${tone},.05)`);
+    cloud.addColorStop(1, `rgba(${tone},0)`);
+    c.fillStyle = cloud;
+    c.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  c.strokeStyle = hem;
+  c.lineWidth = 6;
+  c.strokeRect(3, 3, w - 6, h - 6);
+  c.strokeStyle = 'rgba(0,0,0,.28)';
+  c.lineWidth = 5;
+  c.setLineDash([1, 2]);
+  c.strokeRect(3, 3, w - 6, h - 6);
+  c.setLineDash([]);
+}
+
+function paintReplaySmileMat(c, w, h) {
+  const fade = c.createLinearGradient(0, 0, 0, h);
+  for (const [at, color] of [[0, '#1b78e2'], [.3, '#2b8fd6'], [.58, '#2f9fa6'], [.78, '#43ac54'], [1, '#62bb1f']]) fade.addColorStop(at, color);
+  c.save();
+  paintReplaySuede(c, w, h, fade, fade);
+  paintReplayLogo(c, 'ballWhite', w * .5, h * .375, h * .45);
+  paintReplayLogo(c, 'smileWord', w * .5, h * .69, w * .62);
+  paintReplayLogo(c, 'mrd', w * .385, h * .87, w * .155, '#ffffff');
+  paintReplayLogo(c, 'laboBar', w * .615, h * .87, w * .175, '#ffffff');
+  c.restore();
+}
+
+function paintReplayMrdMat(c, w, h) {
+  c.save();
+  paintReplaySuede(c, w, h, '#26282c', '#24333d');
+  paintReplayLogo(c, 'mrdOrange', w * .5, h * .87, w * .3);
+  for (const [name, x, turn, wide] of [['smileWhite', .085, 1, .36], ['laboWord', .92, -1, .27]]) {
+    c.save();
+    c.translate(w * x, h * .47);
+    c.rotate(turn * Math.PI / 2);
+    paintReplayLogo(c, name, 0, 0, h * wide, '#ffffff');
+    c.restore();
+  }
+  c.restore();
+}
+
+// A dark work mat with a bay for the car, ruled edges and hazard ends.
+function paintReplayEchoMat(c, w, h) {
   const ink = '#ebe7dc', warm = '#ff9d2e';
   c.save();
   c.textAlign = 'center';
@@ -203,12 +261,16 @@ function paintReplayPitMat(c, w, h) {
   c.fillText('PIT  /  1:28 SETUP', edge + band + 14, edge + 16);
   c.textAlign = 'right';
   c.fillText('GARAGE', w - edge - band - 14, edge + 16);
+  paintReplayLogo(c, 'mrdOrange', edge + band + 56, edge + 40, 84);
+  paintReplayLogo(c, 'smileWhite', w / 2, edge + 27, 140);
+  paintReplayLogo(c, 'zero', w - edge - band - 44, edge + 40, 58);
+  for (const x of [edge + band + 40, w - edge - band - 40]) paintReplayLogo(c, 'ballWhite', x, h - edge - 48, 50);
   c.restore();
 }
 
 // A home garage seen from a palm-sized car: the mat lies on its floor and everything around it is life size.
 // `covered` tells where the filmed floor lies, so that the pit can be set down beside it.
-function createReplayGarage(course, kind, antialias = true, covered = null) {
+function createReplayGarage(course, kind, antialias = true, covered = null, mat = 'echo') {
   if (!Object.hasOwn(replayGarageStyles, kind)) return null;
   const canvas = document.createElement('canvas'),
     gl = canvas.getContext('webgl', { alpha: true, antialias });
@@ -461,6 +523,15 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
       quad('art', [X(i), Y(j), z], [X(i + 1), Y(j), z], [X(i + 1), Y(j + 1), z], [X(i), Y(j + 1), z], [0, 0, 1], [U(i), V(j), U(i + 1), V(j + 1)], [1, 1, 1], gloss);
     }
   };
+  // A logo keeps its own shape: only how wide it is has to be told.
+  const sticker = (name, x, y, z, w, gloss = 0, parts = 1) => decal(name, x, y, z, w, w * (art[name][3] - art[name][1]) / (art[name][2] - art[name][0]), gloss, parts);
+  // A cloth on a rail, clear of the wall.
+  const flag = (x, top, w) => {
+    const tall = w * 1.6;
+    tube([x - w / 2 - .12, top, .16], [x + w / 2 + .12, top, .16], .05, '#a07a48', { group: 'steel', gloss: .8 });
+    box(x, top - tall / 2, .1, w, tall, .04, '#141d4a', { back: false });
+    sticker('flag', x, top - tall / 2, .14, w, 0, 3);
+  };
   // A picture that lies on the floor, its lower edge toward the room.
   const spread = (name, x0, x1, y, z0, z1, parts = 4) => {
     const [u0, v0, u1, v1] = art[name], mix = (a, b, share) => a + (b - a) * share;
@@ -574,7 +645,7 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
           }
         }
       });
-      put('setupMat', 1500, 1520, 528, 350, (w, h) => paintReplayPitMat(c, w, h));
+      put('setupMat', ...replayPitMatPlace, (w, h) => paintReplayPitMat(c, w, h, mat));
       put('pit', 1120, 660, 900, 200, (w, h) => {
         c.fillStyle = '#2a2e33';
         c.fillRect(0, 0, w, h);
@@ -607,6 +678,7 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
         c.lineWidth = 12;
         c.strokeRect(6, 6, w - 12, h - 12);
       });
+      paintReplayGarageLogos(c, put);
       if (style.sun) {
         put('fire', 1120, 0, 420, 300, paintReplayFire.bind(null, c));
         put('rings', 1560, 0, 256, 256, paintReplayRings.bind(null, c));
@@ -830,7 +902,7 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
   // Only the workshop needs these: things that throw a shadow in the sun and none under a lamp, timbers along a wall, and
   // a bulb on its cord, with or without a shade of enamel.
   const shades = [], kit = {
-    face, box, soft, tube, torus, loft, tri, solid, shadow, halo, decal, art, hex, r, h, K, style, lamps, lampAt, addToy, collection, books, cruiser,
+    face, box, soft, tube, torus, loft, tri, solid, shadow, halo, decal, sticker, art, hex, r, h, K, style, lamps, lampAt, addToy, collection, books, cruiser,
     shade(...block) { solid(...block); shades.push(blocks.pop()); },
     leaning(way, build) { lean = way; build(); lean = null; },
     wallBeams(L, posts) {
@@ -874,6 +946,10 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
       box(side * (wide / 2 + .06), .6 + tall / 2, .14, .06, tall, .06, [1, .82, .58], { gloss: -1 });
       lines.push({ from: roomAt(side * (wide / 2 + .5), .7, .5), to: roomAt(side * (wide / 2 + .5), .5 + tall, .5), power: 1.5, color: [1, .68, .38] });
     }
+    // The sign of the shop is fixed to the slats, above the car and toward its bonnet, so that neither its roof nor the beams of the ceiling hide it.
+    const sign = Math.min(6.6, wide * .5), signTall = sign * 217 / 940, signX = -Math.max(0, Math.min(2.5, (wide - sign) / 2 - .4));
+    box(signX, 7.9, .44, sign + .16, signTall + .16, .14, '#17181a', { gloss: .3 });
+    sticker('signBand', signX, 7.9, .52, sign, 0, 3);
     lines.push({ from: roomAt(-wide * .46, h - 1, 1.3), to: roomAt(wide * .46, h - 1, 1.3), power: 2, color: [1, .74, .46] });
     box(0, h - .95, 1.3, wide * .94, .08, .14, [1, .86, .66], { gloss: -1 });
   }
@@ -1060,6 +1136,11 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
       place = sofa;
     }
     const s = stand.middle;
+    // Between the photos and what stands along the wall hangs a cloth with the logos, where there is room.
+    {
+      const from = x + 6.4, to = !stand.beside ? L / 2 - .4 : s - (style.sun ? 2.8 : stand.whole ? 5.2 : 3.7), w = Math.min(2.1, to - from - .4);
+      if (w > 1.2) flag((from + to) / 2, 8.6, w);
+    }
     if (style.sun) furnishReplayWorkshopStove(kit, s, L, x, stand);
     else if (stand.beside) {
       // A cabinet of thin black steel and walnut: the small cars on show below, music and books above.
@@ -1111,6 +1192,12 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
       const w = wide / count, X = left + w * (i + .5);
       box(X, 2.24, 2.49, w - .07, 2.5, .08, style.drawer, { gloss: .3, split: 1.3, back: false });
       box(X, 3.55, 2.47, w - .07, .05, .1, '#8d6b43', { group: 'steel', gloss: .8, back: false });
+    }
+    // Every door has collected a sticker or two.
+    for (let i = 0; i < count; i++) {
+      const X = left + wide / count * (i + .5), [name, w] = [['stickMrd', 1.7], ['stickZero', 1.5], ['stickBar', 1.7], ['stickBall', 1], ['stickHrd', 1.5], ['stickMrdOrange', 1.7], ['stickLabo', 1.1]][i % 7];
+      sticker(name, X, 2.5, 2.545, w);
+      if (i % 2) sticker('doorSmile', X, 1.45, 2.545, 1.8);
     }
     box(0, 3.76, 1.35, wide + .1, .2, 2.7, '#ffffff', { ...wood, split: 1.6 });
     box(0, .92, 2.2, wide * .97, .04, .07, style.strip?.map(v => v * .55 + .45) ?? [1, .84, .6], { gloss: -1 });
@@ -1230,6 +1317,9 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
     tube([x + 2.62, 3.5, z], [x + 2.68, 3.49, z], .43, [.8, .8, .74], { gloss: 1, seg: 18 });
     for (const s of [-.2, .2]) tube([x + 2.05, 4, z + s], [x + 1.98, 4.18, z + s], .15, '#17181a', { gloss: .7, seg: 12 });
     decal('neon', x, 7.2, .14, 7.4, 1.6, -1);
+    // To either side of the name hang round and square plates.
+    if (L / 2 > x + 7.7) sticker('stickBall', x + 6.3, 8.2, .14, 2.1);
+    if (L / 2 > 13.4 - x) sticker('stickZero', x - 11.8, 7.6, .14, 2.8);
     lines.push({ from: roomAt(x - 2.6, 7.2, .8), to: roomAt(x + 2.6, 7.2, .8), power: 1.1, color: style.glow });
     // A large sheet of ink leans against the wall.
     const inkX = x - 7.3, inkW = 4.4, inkH = inkW * 1160 / 820;
@@ -1619,7 +1709,12 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
       #ifdef SUN
       color += dust(at);
       #endif
+      #ifdef SOLID
       gl_FragColor = vec4(pow(film(color * 1.25), vec3(1. / 2.2)), 1.);
+      #else
+      // A logo that is cut out along its edge lets through what is behind it.
+      gl_FragColor = vec4(pow(film(color * 1.25), vec3(1. / 2.2)) * picture.a, picture.a);
+      #endif
     }
   `));
   const release = () => gl.getExtension('WEBGL_lose_context')?.loseContext();
@@ -1945,6 +2040,14 @@ function createReplayGarage(course, kind, antialias = true, covered = null) {
       if (!parts[name] || gl.isContextLost()) return;
       gl.bindTexture(gl.TEXTURE_2D, parts[name].texture);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, picture);
+    },
+    // Lays another pit mat, without building the room again.
+    showMat(name) {
+      if (gl.isContextLost()) return;
+      const [x, y, w, h] = replayPitMatPlace;
+      gl.bindTexture(gl.TEXTURE_2D, parts.art.texture);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, x, y, gl.RGBA, gl.UNSIGNED_BYTE, garagePicture(w, h, c => paintReplayPitMat(c, w, h, name)));
+      gl.generateMipmap(gl.TEXTURE_2D);
     },
     dispose: release,
   };

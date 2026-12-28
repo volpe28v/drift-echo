@@ -819,6 +819,7 @@ $('file').onchange = async event => {
   driveReplayViewer.setCarType('sedan');
   driveReplayViewer.setRealColor(false);
   driveReplayViewer.setBackdrop('loft');
+  showPitMat('echo');
   ready();
   setUiText($('saveStatus'), '');
   setUiText($('progress'), '');
@@ -1696,6 +1697,7 @@ function readEditEffects() {
     replayRealColor: $('replayRealColor').checked,
     replayCarLights: $('replayCarLights').checked,
     replayBackdrop: $('replayBackdrop').value,
+    replayPitMat: $('replayPitMat').value,
     shiftCamera: $('shiftCamera').value,
     shiftPaintId: garage.shiftPaint,
     sliders: Object.fromEntries(editEffectSliders.map(id => [id, $(id).value])),
@@ -1736,6 +1738,7 @@ function applyGarageChoices(effects) {
   driveReplayViewer.setRealColor(effects.replayRealColor ?? false);
   driveReplayViewer.setLights(effects.replayCarLights ?? true);
   driveReplayViewer.setBackdrop(effects.replayBackdrop);
+  showPitMat(effects.replayPitMat);
 }
 $('png').onclick=()=>{let c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;let z=c.getContext('2d');z.drawImage(v,0,0);paintAfterimages(z,v.currentTime);download(new Promise(r=>c.toBlob(r,'image/png')),'drift-afterimage.png')};
 function resetOutput() {
@@ -2315,6 +2318,15 @@ $('replayCarType').onchange = event => {
 $('replayBackdrop').onchange = event => {
   driveReplayViewer.showBackdrop();
   return saveReplayChoice({ replayBackdrop: event.target.value });
+};
+// A mat that is not known here, or none in an older edit, is the first one.
+function showPitMat(name) {
+  $('replayPitMat').value = Object.hasOwn(replayPitMats, name) ? name : 'echo';
+  driveReplayViewer.setPitMat($('replayPitMat').value);
+}
+$('replayPitMat').onchange = event => {
+  showPitMat(event.target.value);
+  return saveReplayChoice({ replayPitMat: event.target.value });
 };
 $('replayCarLights').onchange = event => {
   driveReplayViewer.showLights();

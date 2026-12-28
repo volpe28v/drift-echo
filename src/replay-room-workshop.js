@@ -13,10 +13,15 @@ function replayWorkshopOpenings(long) {
 }
 
 function furnishReplayWorkshopDoor(kit) {
-  const { face, box, tube, torus, loft, shadow, solid, shade, collection, h, style, wallBeams } = kit, L = face('bike'), openings = replayWorkshopOpenings(L);
+  const { face, box, tube, torus, loft, shadow, solid, shade, sticker, collection, h, style, wallBeams } = kit, L = face('bike'), openings = replayWorkshopOpenings(L);
   const oak = { group: 'oak', k: 5 }, iron = { gloss: .4 }, steel = { group: 'steel', gloss: .85 };
   // Slats of the rolled door over the opening, its rails, and the drum it winds on.
   for (let y = 5.14, i = 0; y < h - 1.5; y += .46, i++) box(0, y, .24 + (i % 2) * .02, 10.1, .43, .1, '#34423a', { gloss: .25, split: 2.6, back: false });
+  // The name is painted across them, and two more under it.
+  sticker('doorSmile', 0, 7.5, .33, 6.4, 0, 3);
+  // They keep clear of the bicycle that stands before the door.
+  sticker('stickMrdOrange', -3.4, 6, .33, 2.2);
+  sticker('stickZero', -1, 6, .33, 1.8);
   box(0, 4.88, .24, 10.1, .14, .2, '#1d211f', iron);
   box(0, 4.98, .36, 1, .1, .16, '#8d6b43', steel);
   for (const k of [-5.12, 5.12]) box(k, h / 2, .22, .3, h, .44, '#2a2620', { split: 2.6 });
@@ -76,7 +81,7 @@ function furnishReplayWorkshopDoor(kit) {
 
 // A bench of thick timber on legs, and over it the tools of a joiner, each in its place.
 function furnishReplayWorkshopBench(kit) {
-  const { face, box, tube, tri, soft, torus, solid, shadow, collection, books, addToy, cruiser, bulb, h, K, r, style, wallBeams } = kit, L = face('front');
+  const { face, box, tube, tri, soft, torus, solid, shadow, collection, books, addToy, cruiser, bulb, sticker, h, K, r, style, wallBeams } = kit, L = face('front');
   const oak = { group: 'oak', k: 5 }, pine = { group: 'pine', k: 5 }, steel = { group: 'steel', gloss: .8 }, wide = Math.min(13, L * .58), mid = -L * .07, left = mid - wide / 2, top = 3.95;
   solid(mid, top - .25, 1.6, wide, .5, 2.9);
   solid(mid, .95, 1.5, wide - 1, .2, 2.2);
@@ -92,6 +97,10 @@ function furnishReplayWorkshopBench(kit) {
     box(chest, 1.45 + i * .66, 2.53, 3.2, .58, .08, '#ffffff', { ...pine, along: true, back: false, split: 1.6 });
     for (const k of [-.9, .9]) tube([chest + k, 1.45 + i * .66, 2.56], [chest + k, 1.45 + i * .66, 2.72], .09, '#a07a48', { ...steel, seg: 8 });
   }
+  ['stickMrdOrange', 'stickMrd'].forEach((name, i) => sticker(name, chest, 1.45 + i * .66, 2.58, 1.45));
+  // A plate of enamel hangs in the shade under the bench, between the offcuts and the drawers.
+  const from = left + 3.9, to = chest - 1.8;
+  if (to - from > 1.7) sticker('stickBall', (from + to) / 2, 2.3, .12, 1.4);
   for (let i = 0; i < 5; i++) box(left + 2.3 + (i % 3) * .1, 1.14 + i * .17, 1.5, 2.6 - i * .2, .15, .6 + (i % 2) * .4, '#ffffff', { ...(i % 2 ? oak : pine), along: true });
   // The vise at the end: a jaw of beech on a screw of steel.
   const vise = left + 1.5;
@@ -151,7 +160,7 @@ function furnishReplayWorkshopBench(kit) {
 
 // Behind the car hangs a canoe, with its paddles by it.
 function furnishReplayWorkshopCar(kit) {
-  const { face, loft, tube, box, solid, h, wallBeams } = kit, L = face('car'), oak = { group: 'oak', k: 5 }, long = Math.min(18, L * .8), y = 7.7, z = 1.65;
+  const { face, loft, tube, box, solid, sticker, h, wallBeams } = kit, L = face('car'), oak = { group: 'oak', k: 5 }, long = Math.min(18, L * .8), y = 7.7, z = 1.65;
   const hull = [[-1, .62, .03, .02], [-.97, .56, .3, .07], [-.85, .3, .52, .32], [-.6, .08, .66, .72], [-.3, 0, .7, .98], [0, 0, .7, 1.04]];
   const rings = [...hull, ...hull.slice(0, -1).reverse().map(([a, ...rest]) => [-a, ...rest])].map(([a, up, tall, deep]) => [a * long / 2, y + up, tall, deep]);
   loft(z, rings, '#5a2a20', { gloss: .6, seg: 14 });
@@ -167,6 +176,9 @@ function furnishReplayWorkshopCar(kit) {
     tube([x, y - 2.1, .3], [x, y - .95, 1.9], .12, '#5a3a22', { group: 'oak', seg: 4, cap: false });
   }
   solid(0, y, z, long * .8, 1.2, 1.7);
+  // Two plates of enamel on the boards under it, over the bonnet of the car.
+  sticker('stickHrd', -3.3, 5.5, .12, 2.2);
+  if (L / 2 > 10.5) sticker('stickMrd', -7.2, 5.6, .12, 2.8);
   for (const k of [-1, 1]) {
     const x = k * (L / 2 - 1.7);
     tube([x, 1.9, .5], [x + k * .1, 6.4, .3], .09, '#c08d52', { gloss: .5, seg: 7 });

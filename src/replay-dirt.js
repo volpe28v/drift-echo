@@ -203,6 +203,7 @@ function paintReplayDirtSheet() {
     pen.fillRect(0, 0, w, h);
     word(text, w, h, 46, ink);
   }));
+  replayLogoBoards.forEach((board, i) => part(`logos${i}`, i % 2 * 512, 800 + Math.floor(i / 2) * 64, 512, 64, (w, h) => paintReplayLogoBoard(pen, w, h, board)));
   part('arrow', 512, 320, 96, 96, (w, h) => {
     pen.fillStyle = '#f2c316';
     pen.fillRect(0, 0, w, h);
@@ -298,6 +299,11 @@ function createReplayDirt(course) {
     const [u0, v0, u1, v1] = parts[name];
     mesh.quad('sheet', [[a[0], low, a[1]], [b[0], low, b[1]], [b[0], high, b[1]], [a[0], high, a[1]]], [u0 + (u1 - u0) * from, v0, u0 + (u1 - u0) * to, v1], light);
   };
+  // A cloth that is read from both sides.
+  const cloth = (name, a, b, low, high, away, light) => {
+    strip(name, a, b, low, high, 0, 1, light);
+    strip(name, ...[b, a].map(([x, z]) => [x + away[0] * .02, z + away[1] * .02]), low, high, 0, 1, light);
+  };
   const stake = (x, z, high, thick = .03, tint = [.42, .30, .19]) => mesh.block('sheet', x, z, .3, thick, thick, 0, high, parts.plain, null, sunOn(tint));
 
   // Banks outside the bends, where the wheels have thrown the earth up: a ridge along the edge of the road, that
@@ -328,7 +334,7 @@ function createReplayDirt(course) {
   });
 
   // People stand where the car slid deepest, behind tape, with banners before them.
-  const crowds = [];
+  const crowds = [], hung = [];
   for (const i of show) {
     if (crowds.length === 4) break;
     const side = bends[i] > 0 ? -1 : 1, away = [sides[i][0] * side, sides[i][1] * side], along = [-away[1], away[0]], [x, z] = edge(i, side, halfAt(i, side) + 1.5);
@@ -344,9 +350,15 @@ function createReplayDirt(course) {
     }
     for (let n = 0; n < 2; n++) {
       const a = spot(-1.75 + n * 1.8, -.36), b = spot(-.05 + n * 1.8, -.36), dark = Math.max(0, -(away[0] * sunX + away[1] * sunZ));
-      strip(`banner${(crowds.length + n) % 3}`, a, b, .03, .24, 0, 1, even(.62 + dark * .75));
-      stake(...a, .27);
-      stake(...b, .27);
+      cloth(n ? `banner${crowds.length % 3}` : `logos${(crowds.length * 2) % 5}`, a, b, .03, .24, away, even(.62 + dark * .75));
+      // A second row of cloths hangs behind the people.
+      const behind = [-1.75, -.05].map(k => spot(k + n * 1.8, .62));
+      cloth(`logos${(crowds.length * 2 + 1 + n * 2) % 5}`, ...behind, .50, .7125, away, even(.62 + dark * .75));
+    }
+    // The stakes stand beside the cloths, not before them.
+    for (const a of [-1.79, 0, 1.79]) {
+      stake(...spot(a, .62), .74);
+      stake(...spot(a, -.36), .27);
     }
     for (const a of [-1.2, 0, 1.2]) blockers.push({ x: spot(a, 0)[0], z: spot(a, 0)[1], reach: .8 });
   }
@@ -360,7 +372,16 @@ function createReplayDirt(course) {
       const stands = bend > -.12 && bend < .2 && clear.inside(x, z) < -.68 && free(x, z, .1, 0) && !crowded(x, z, 2.6) && Math.sin(i * .021 + side) > -.35;
       if (stands) {
         stake(x, z, .26);
-        if (before) {
+        // On every third stretch a cloth with logos hangs in place of the tape.
+        if (before && i / 8 % 3 === 1) {
+          const away = [sides[i][0] * side, sides[i][1] * side], ends = (x - before[0]) * -away[1] + (z - before[1]) * away[0] > 0 ? [before, [x, z]] : [[x, z], before];
+          // It is as long as its height asks for, and tape holds it to the stakes.
+          const reach = Math.hypot(x - before[0], z - before[1]), high = Math.min(.2, (reach - .12) / 8), rest = (1 - high * 8 / reach) / 2;
+          const [a, b] = [rest, 1 - rest].map(k => [0, 1].map(n => ends[0][n] + (ends[1][n] - ends[0][n]) * k));
+          cloth(`logos${(i / 8 + (side > 0 ? 2 : 0)) % 5}`, a, b, .235 - high, .235, away, even(.95));
+          if (rest > .01) for (const [p, q] of [[ends[0], a], [b, ends[1]]]) strip('tape', p, q, .213, .235, 0, rest, even(1));
+          hung.push([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]);
+        } else if (before) {
           const middle = [(x + before[0]) / 2, (z + before[1]) / 2];
           for (const [a, b, p, q] of [[before, middle, .235, .205], [middle, [x, z], .205, .235]]) {
             const [u0, v0, u1, v1] = parts.tape;
@@ -405,6 +426,7 @@ function createReplayDirt(course) {
     for (const by of [-.12, .12]) {
       const [p, q] = (by < 0 ? [b, a] : [a, b]).map(([x, z]) => [x + out[0] * by, z + out[1] * by]), face = Math.sign(by) * (out[0] * sunX + out[1] * sunZ);
       strip('arch', p, q, 1.02, 1.44, 0, 1, even(.6 + Math.max(0, face) * .8));
+      strip(by < 0 ? 'logos4' : 'logos0', p, q, 1.45, 1.45 + Math.hypot(b[0] - a[0], b[1] - a[1]) / 8, 0, 1, even(.6 + Math.max(0, face) * .8));
     }
     const wide = Math.hypot(b[0] - a[0], b[1] - a[1]);
     mesh.block('sheet', (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, yaw, wide + .24, .238, 1.02, 1.439, parts.plain, parts.plain, sunOn([.85, .22, .10]));
@@ -436,17 +458,18 @@ function createReplayDirt(course) {
     if (inRoom || Math.hypot(x - midX, z - midZ) < span + 8) shadows.push({ x, z, from: high * .22, high: high * .96, wide: wide * .72, dark: .62, trunk: .07 });
     if (inRoom) blockers.push({ x, z, reach: wide * .5 });
   }
-  // Grass and bushes along the road and over the fields, and rocks at its edge.
+  // Grass and bushes along the road and over the fields, and rocks at its edge. None grows up before a cloth with a name on it.
+  const hides = (x, z) => crowded(x, z, 2.3) || hung.some(([a, b]) => Math.hypot(x - a, z - b) < 1.6);
   for (let n = 0, tries = 0; n < 1100 && tries < 9000; tries++) {
     const i = Math.floor(random() * count), side = random() < .5 ? -1 : 1, out = .12 + random() ** 2.2 * 5.5, [x, z] = edge(i, side, halfAt(i, side) + out);
-    if (clear.inside(x, z) > -.09 - random() * .12 || (out < .8 && rise[side < 0 ? 0 : 1][i] > .02)) continue;
+    if (clear.inside(x, z) > -.09 - random() * .12 || (out < .8 && rise[side < 0 ? 0 : 1][i] > .02) || hides(x, z)) continue;
     const size = .07 + random() * .12;
     card('grass', x, z, random() * Math.PI, size * 1.9, size, (px, py) => even(py > .01 ? 1.15 : .5)());
     n++;
   }
   for (let n = 0; n < 190; n++) {
     const i = Math.floor(random() * count), side = random() < .5 ? -1 : 1, rock = n % 3 === 0, out = rock ? .3 + random() * 1.4 : .8 + random() * 6, [x, z] = edge(i, side, halfAt(i, side) + out);
-    if (clear.inside(x, z) > -.26 || !free(x, z, .1, .3) || crowded(x, z, 2)) continue;
+    if (clear.inside(x, z) > -.26 || !free(x, z, .1, .3) || hides(x, z)) continue;
     const size = rock ? .08 + random() * .13 : .22 + random() * .3, yaw = random() * Math.PI;
     for (const more of [0, Math.PI / 2]) card(rock ? 'rock' : 'bush', x, z, yaw + more, size * 1.4, size, (px, py) => even(py > .02 ? 1.1 : .55)());
     shadows.push({ x, z, high: size, wide: size, dark: .5 });

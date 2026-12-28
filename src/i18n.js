@@ -238,6 +238,7 @@ const uiStrings = {
   replaySilvia: ["シルビア風", "Silvia style"],
   replayYaris: ["ヤリス風", "Yaris style"],
   replayBackdrop: ["背景", "Background"],
+  replayPitMat: ["ピットマット", "Pit mat"],
   replayGarageLoft: ["コンクリートのガレージ", "Concrete garage"],
   replayGarageWood: ["木造のガレージ", "Timber garage"],
   replayBackdropVideo: ["動画の色", "Colors from the video"],

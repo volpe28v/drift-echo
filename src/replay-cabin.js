@@ -543,74 +543,75 @@ function buildReplayCabin() {
 }
 
 const replayCabinHelmet = { at: [-.084, .257, .086], size: [.0335, .0325, .029] };
-// The logos that the driver wears, on one picture: where each is, as left, top, width and height.
-const replayCabinLogos = { wide: 1024, tall: 512, echo: [0, 0, 500, 172], sideways: [0, 190, 500, 104], garage: [0, 312, 480, 184], works: [520, 190, 480, 314] };
-function paintReplayCabinLogos(ctx) {
-  const heavy = 'ui-sans-serif, system-ui, "Helvetica Neue", sans-serif';
-  const patch = (x, y, width, height, r, color) => {
-    ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.moveTo(x + r, y);
-    for (const [a, b, c, d] of [[x + width, y, x + width, y + height], [x + width, y + height, x, y + height], [x, y + height, x, y], [x, y, x + width, y]]) ctx.arcTo(a, b, c, d, r);
-    ctx.fill();
-  };
-  const into = ([x, y, width, height], [wide, tall], draw) => { ctx.save(); ctx.translate(x, y); ctx.scale(width / wide, height / tall); draw(); ctx.restore(); };
-  const word = (text, x, y, size, width, style = '900', lean = 0) => {
-    ctx.font = `${style} ${size}px ${heavy}`;
-    ctx.save(); ctx.translate(x, y); ctx.transform(width / ctx.measureText(text).width, 0, -lean, 1, 0, 0); ctx.fillText(text, 0, 0); ctx.restore();
-  };
-  const { echo, sideways, garage, works } = replayCabinLogos;
-  ctx.clearRect(0, 0, replayCabinLogos.wide, replayCabinLogos.tall);
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'alphabetic';
-  // ECHO: the word leans into its speed, and its echo runs ahead of it as three bars.
-  into(echo, [500, 172], () => {
-    for (const [i, color] of ['#ffc08a', '#ff9447', '#f2641d'].entries()) {
-      const x = 14 + i * 34, w = 13 + i * 5;
-      ctx.fillStyle = color;
-      ctx.beginPath(); ctx.moveTo(x + 40, 26); ctx.lineTo(x + 40 + w, 26); ctx.lineTo(x + w, 146); ctx.lineTo(x, 146); ctx.fill();
+// What is printed on the driver, laid flat on one picture: the two sleeves, the two legs, the body and the helmet. `at` is where
+// each lies, as left, top, width and height. Cloth is `long` along its limb and `round` about it, in the measures of the
+// cabin, and is laid with the limb to the right and the way about it downward. The helmet is laid as a map, seen from outside, from the front
+// over its left side, the back and the right side to the front again; `high` is its upper edge in radians. A logo is told by its
+// name, where its middle is, along and as a share of the way around, or for the helmet around and in radians up, how wide
+// it is, and how far it is turned.
+// Each lies where nothing of the car, the belts or the driver covers it, and where the cloth does not bend under it.
+// On the left side of a leg, which is seen with the foot to the left, a logo is turned over to be read.
+const replayCabinWraps = {
+  wide: 2048, tall: 1024,
+  left: { at: [8, 504, 560, 248], long: .14, round: .072, logos: [['smileBand', .119, .125, .040, 0], ['laboBar', .1185, .337, .036, 0], ['mrd', .111, .971, .036, 0], ['hrd', .037, .097, .026, -90],
+    ['zero', .051, .097, .024, -90], ['mrdOrange', .063, .097, .026, -90], ['ball', .073, .097, .0084, -90], ['labo', .071, .375, .0084, -90]] },
+  right: { at: [8, 768, 560, 248], long: .14, round: .072, logos: [['mrd', .119, .125, .036, 180], ['smileBand', .113, .819, .0309, 180], ['smileWhite', .117, .431, .0334, 180], ['labo', .035, .208, .0162, -90], ['hrd', .061, .183, .024, -90],
+    ['mrdOrange', .071, .141, .0131, -90], ['smile', .049, .597, .042, 180], ['laboBar', .049, .736, .036, 180], ['smileWhite', .049, .431, .0325, 180]] },
+  leftLeg: { at: [584, 504, 420, 512], long: .16, round: .104, logos: [['hrd', .069, .010, .0164, 90], ['laboBar', .069, .298, .034, 0], ['smileWhite', .065, .163, .036, 0], ['smileWhite', .131, .163, .046, 0],
+    ['smileBand', .133, .971, .046, 0], ['mrdOrange', .131, .837, .040, 180], ['laboBar', .131, .298, .038, 0], ['smile', .137, .567, .044, 180], ['mrd', .1395, .413, .0326, 0]] },
+  rightLeg: { at: [1020, 504, 420, 512], long: .16, round: .104, logos: [['hrd', .069, .047, .0182, 90], ['mrd', .057, .106, .028, 90], ['smileBand', .047, .087, .0266, 90], ['smile', .065, .317, .040, 0], ['laboBar', .067, .702, .034, 180], ['smileWhite', .065, .894, .036, 0],
+    ['smileWhite', .131, .894, .046, 0], ['smileBand', .131, .067, .046, 0], ['mrdOrange', .131, .202, .040, 0], ['laboBar', .131, .740, .040, 180], ['smile', .131, .394, .044, 0], ['mrd', .141, .606, .0361, 180]] },
+  body: { at: [1456, 504, 440, 512], long: .137, round: .225, logos: [['smileBand', .117, .5, .0361, 90], ['ball', .097, .004, .015, 90], ['mrd', .085, .004, .016, 90], ['laboBar', .077, .004, .016, 90], ['hrd', .067, .004, .015, 90], ['zero', .057, .004, .015, 90],
+    ['smileWhite', .099, .270, .022, 90], ['mrdOrange', .1055, .299, .0209, 90], ['smileBand', .101, .730, .024, 90], ['mrd', .087, .748, .0195, 90], ['laboBar', .080, .753, .0186, 90], ['hrd', .063, .801, .018, 90]] },
+  rightGlove: { at: [1912, 504, 128, 248], long: .030, round: .063, logos: [['mrdOrange', .010, .25, .0115, -90], ['ballWhite', .019, .25, .0085, -90]] },
+  // The left glove is the right one in a mirror, and so is what is printed on it, or it could not be read.
+  leftGlove: { at: [1912, 768, 128, 248], long: .030, round: .063, mirrored: true, logos: [['mrdOrange', .010, .25, .0115, -90], ['ballWhite', .019, .25, .0081, -90]] },
+  // The places next to the visor come first to the camera over the shoulder.
+  helmet: { at: [8, 8, 2032, 480], high: .90, logos: [
+    ...[[1, 0], [-1, 1]].flatMap(([way, from]) => [
+      ['mrdOrange', .230, .67, .80, 0], ['ball', .340, .66, .25, 0], ['smileBand', .234, .36, 1.05, 0], ['zero', .368, .36, .50, 0],
+      ['laboBar', .198, .09, .62, 0], ['hrd', .300, .075, .46, 0], ['mrd', .385, .07, .48, 0], ['smile', .230, -.165, .94, 0], ['laboBar', .368, -.165, .60, 0],
+      ['smileWhite', .235, -.435, .98, 0], ['mrdOrange', .372, -.435, .44, 0]].map(([name, around, ...rest]) => [name, from + way * around, ...rest])),
+    ['labo', .5, .50, .52, 0], ['zero', .5, .09, .52, 0], ['smile', .5, -.165, .80, 0], ['ballWhite', .5, -.435, .20, 0], ['smile', 0, .62, .90, 0]] },
+};
+// Below this the helmet is navy, with a thin line of orange above.
+const replayCabinHelmetBand = -.30;
+function paintReplayCabinWraps(ctx) {
+  const { wide, tall, ...wraps } = replayCabinWraps;
+  ctx.clearRect(0, 0, wide, tall);
+  const drawings = Object.fromEntries(Object.entries(replayCabinLogoShapes).map(([name, logo]) => {
+    const fade = ctx.createLinearGradient(0, 0, 0, logo.tall);
+    for (const [at, color] of replayCabinLogoFade) fade.addColorStop(at, color);
+    const paint = color => color === 'fade' ? fade : color;
+    return [name, { ...logo, shapes: logo.shapes.map(([fill, path, line, width]) => ({ fill: paint(fill), path: new Path2D(path), line, width })) }];
+  }));
+  for (const { at: [left, top, width, height], long, round, high, mirrored, logos } of Object.values(wraps)) {
+    ctx.save();
+    // A little more than the wrap itself, so that the smaller copies of the picture have something to take at its edges.
+    ctx.beginPath(); ctx.rect(left - 6, top - 6, width + 12, height + 12); ctx.clip();
+    const radian = width / (2 * Math.PI);
+    if (!long) {
+      const edge = top + (high - replayCabinHelmetBand) * radian;
+      ctx.fillStyle = '#f39838'; ctx.fillRect(left - 6, edge - 7, width + 12, 7);
+      ctx.fillStyle = '#1a2456'; ctx.fillRect(left - 6, edge, width + 12, height);
     }
-    ctx.fillStyle = '#f2641d'; word('E', 122, 146, 166, 84, '900', .33);
-    ctx.fillStyle = '#343840'; word('CHO', 212, 146, 166, 244, '900', .33);
-  });
-  // stay sideways: a ring with the two tracks of a slide.
-  into(sideways, [840, 175], () => {
-    const sky = ctx.createLinearGradient(0, 0, 840, 0);
-    for (const [at, color] of [[0, '#1677d2'], [.55, '#19a9b5'], [1, '#6cc644']]) sky.addColorStop(at, color);
-    patch(0, 0, 840, 175, 87, sky);
-    ctx.fillStyle = ctx.strokeStyle = '#ffffff';
-    ctx.beginPath(); ctx.arc(92, 88, 62, 0, 7); ctx.fill();
-    ctx.save(); ctx.beginPath(); ctx.arc(92, 88, 54, 0, 7); ctx.clip();
-    ctx.strokeStyle = '#1677d2'; ctx.lineWidth = 17;
-    for (const shift of [-20, 20]) { ctx.beginPath(); ctx.moveTo(60 + shift, 160); ctx.bezierCurveTo(60 + shift, 90, 124 + shift, 96, 124 + shift, 16); ctx.stroke(); }
+    for (const [name, a, b, size, turn] of logos) {
+      const logo = drawings[name], scale = size / logo.wide;
+      // What goes over the edge where a wrap closes comes in again on the other side.
+      for (const again of [-1, 0, 1]) {
+        ctx.save();
+        if (long) { ctx.translate(left + a / long * width, top + (b + again) * height); ctx.scale(width / long, height / round); }
+        else { ctx.translate(left + (a + again) * width, top + (high - b) * radian); ctx.scale(radian / Math.cos(b), radian); }
+        ctx.scale(1, mirrored ? -1 : 1); ctx.rotate(turn * Math.PI / 180); ctx.scale(scale, scale); ctx.translate(-logo.wide / 2, -logo.tall / 2);
+        for (const { fill, path, line, width } of logo.shapes) {
+          if (fill) { ctx.fillStyle = fill; ctx.fill(path); }
+          if (line) { ctx.strokeStyle = line; ctx.lineWidth = width; ctx.stroke(path); }
+        }
+        ctx.restore();
+      }
+    }
     ctx.restore();
-    ctx.fillStyle = '#ffffff'; word('stay sideways', 176, 116, 92, 610, '800');
-  });
-  // GARAGE 28: the scale of the cars.
-  into(garage, [900, 345], () => {
-    patch(0, 0, 900, 345, 40, '#14308f');
-    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 9; ctx.strokeRect(24, 24, 852, 297);
-    ctx.fillStyle = '#ffffff'; word('GARAGE', 62, 164, 118, 452);
-    ctx.fillStyle = '#ffd21f'; ctx.fillRect(62, 192, 452, 14);
-    ctx.fillStyle = '#ffffff'; word('1/28 DRIFT', 62, 280, 76, 452, '800');
-    ctx.fillStyle = '#ffd21f'; word('28', 546, 284, 306, 296, 'italic 900');
-  });
-  // ECHO WORKS: a round badge, a car seen from ahead, and the waves of its sound.
-  into(works, [690, 451], () => {
-    const round = (r, color) => { ctx.fillStyle = color; ctx.beginPath(); ctx.arc(345, 225, r, 0, 7); ctx.fill(); };
-    const ribbon = (grow, color) => { ctx.fillStyle = color; ctx.beginPath(); for (const [i, [x, y]] of [[22 - grow, 232 - grow], [668 + grow, 232 - grow], [636 + grow, 292], [668 + grow, 352 + grow], [22 - grow, 352 + grow], [54 - grow, 292]].entries()) i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); ctx.fill(); };
-    round(222, '#ffffff'); ribbon(14, '#ffffff'); round(206, '#1b1d22');
-    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 9;
-    for (const r of [112, 144, 176]) for (const from of [Math.PI * 1.04, Math.PI * 1.70]) { ctx.beginPath(); ctx.arc(345, 214, r, from, from + Math.PI * .26); ctx.stroke(); }
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath(); for (const [i, [x, y]] of [[292, 112], [398, 112], [422, 156], [438, 168], [438, 222], [252, 222], [252, 168], [268, 156]].entries()) i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); ctx.fill();
-    ctx.fillStyle = '#1b1d22';
-    ctx.beginPath(); for (const [i, [x, y]] of [[302, 122], [388, 122], [404, 154], [286, 154]].entries()) i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); ctx.fill();
-    ctx.fillRect(264, 174, 36, 13); ctx.fillRect(390, 174, 36, 13); ctx.fillRect(312, 192, 66, 16);
-    ribbon(0, '#e2322b');
-    ctx.fillStyle = '#ffffff'; word('ECHO WORKS', 84, 323, 88, 522, 'italic 900');
-    word('RC DRIFT', 272, 400, 34, 146, '800');
-  });
+  }
 }
 
 // The mirrors on the doors: the middle of the glass, and its size.
@@ -705,7 +706,7 @@ function buildReplayCabinHand() {
   // From there it goes over the back of the hand to the knuckles. The glove fills the sleeve that ends at the wrist.
   mesh.ball(replayCabinGrip.wrist, [.0070, .0070, .0070], glove, 6, 4);
   mesh.tube([replayCabinGrip.wrist, [.0098, .0168, -.0148], [.0115, .0112, -.0074], [.0110, .0042, -.0005], [.0088, -.0022, .0012]],
-    share => [.0070 + .0020 * Math.sin(share * 3) - .0014 * share, .0078 + .0046 * Math.sin(Math.min(1, share * 1.35) * Math.PI / 2)], glove, { sides: 9, steps: 7, flat: [1, .1, 0], capped: true });
+    share => [.0070 + .0020 * Math.sin(share * 3) - .0014 * share, .0078 + .0046 * Math.sin(Math.min(1, share * 1.35) * Math.PI / 2)], glove, { sides: 9, steps: 7, flat: [1, .1, 0], capped: true, from: 2 });
   // Each finger goes around the rim from outside, over the side of the dash, to the inside.
   [[-.0094, .0028, 2.5], [-.0036, .0032, 2.75], [.0024, .0032, 2.75], [.0084, .0031, 2.6]].forEach(([along, thick, far]) => {
     const places = Array.from({ length: 6 }, (_, i) => { const a = .25 - (far + .25) * i / 5, r = replayCabinWheel.thick + thick * (1.05 + .5 * Math.max(0, 1 - i)); return [Math.cos(a) * r, Math.sin(a) * r, along * (1 - .04 * i)]; });
@@ -826,8 +827,8 @@ const replayCabinVertexShader = `
   }
 `;
 
-function replayCabinLogoPlace(name) {
-  const { wide, tall, [name]: [x, y, width, height] } = replayCabinLogos;
+function replayCabinWrapPlace(name) {
+  const { wide, tall, [name]: { at: [x, y, width, height] } } = replayCabinWraps;
   return `vec4(${[x / wide, y / tall, width / wide, height / tall].map(value => value.toFixed(5))})`;
 }
 
@@ -846,7 +847,7 @@ const replayCabinFragmentShader = `
   uniform sampler2D picture;
   uniform sampler2D behind;
   uniform vec3 needles;
-  uniform sampler2D logos;
+  uniform sampler2D prints;
   varying vec3 at;
   varying vec3 facing;
   varying vec2 place;
@@ -878,13 +879,13 @@ const replayCabinFragmentShader = `
   const float BAR_LONG = ${(replayCabinBarLong()).toFixed(3)}, BAR_HOLES = ${replayCabinBar.holes.toFixed(1)};
   // How much of the picture of the dials the display takes, and the shape of the mirror.
   const float SCREEN = ${(118 / 206).toFixed(5)}, MIRROR = ${(replayCabinMirror.wide / replayCabinMirror.tall).toFixed(3)};
+  const vec4 WRAP_LEFT = ${replayCabinWrapPlace('left')}, WRAP_RIGHT = ${replayCabinWrapPlace('right')}, WRAP_LEFT_LEG = ${replayCabinWrapPlace('leftLeg')}, WRAP_RIGHT_LEG = ${replayCabinWrapPlace('rightLeg')}, WRAP_BODY = ${replayCabinWrapPlace('body')}, WRAP_HELMET = ${replayCabinWrapPlace('helmet')}, WRAP_LEFT_GLOVE = ${replayCabinWrapPlace('leftGlove')}, WRAP_RIGHT_GLOVE = ${replayCabinWrapPlace('rightGlove')};
+  const float LONG_ARM = ${replayCabinWraps.left.long.toFixed(4)}, LONG_LEG = ${replayCabinWraps.leftLeg.long.toFixed(4)}, LONG_BODY = ${replayCabinWraps.body.long.toFixed(4)}, LONG_GLOVE = ${replayCabinWraps.leftGlove.long.toFixed(4)};
+  const float HELMET_HIGH = ${replayCabinWraps.helmet.high.toFixed(4)}, HELMET_TALL = ${(replayCabinWraps.helmet.at[3] / replayCabinWraps.helmet.at[2] * 2 * Math.PI).toFixed(5)};
   bool is(float stuff) { return abs(kind - stuff) < .5; }
-  // Lays a logo where the place on it runs from 0 to 1 both ways. A little around it the place on the picture runs on, or
-  // the card would take the jump at the edge for a logo far away, and blur it there.
-  void stick(vec2 on, vec4 where, inout vec3 spot) {
-    float out_ = max(max(-on.x, -on.y), max(on.x, on.y) - 1.);
-    if (out_ < 0. || (out_ < .2 && spot.z < .5)) spot = vec3(where.xy + on * where.zw, step(out_, 0.));
-  }
+  // Where on the picture of the prints a place on a wrap is. The last value tells whether the wrap reaches there. A little over
+  // its edge still counts, and is printed too, or a dotted line would show where a wrap closes.
+  vec3 wrapped(vec2 on, vec4 where) { return vec3(where.xy + on * where.zw, step(max(max(-on.x, -on.y), max(on.x, on.y) - 1.), .01)); }
   void main() {
     if (is(8.)) { gl_FragColor = vec4(texture2D(picture, vec2(place.x, place.y * SCREEN)).rgb, 1.); return; }
     if (is(16.)) {
@@ -974,7 +975,19 @@ const replayCabinFragmentShader = `
     // What each stuff is: its color, how rough and how metallic it is, and how much of a nap catches the light.
     vec3 base = vec3(.02);
     float rough = .5, metal = 0., nap = 0., clear = .04;
+    // Around the arms 0 is their left, and a quarter their top. Around a leg it goes from its top to its right, and around the body from the front to its left.
+    float which = is(19.) || is(11.) ? floor(place.x * .5 + .25) : 0., round_ = place.x - which * 2., turn = 0., high = 0., stripe = 0.;
     vec3 spot = vec3(0.);
+    if (is(19.)) spot = which < 1.5 ? wrapped(vec2(place.y / LONG_ARM, round_), which < .5 ? WRAP_LEFT : WRAP_RIGHT) : wrapped(vec2(place.y / LONG_LEG, round_), which < 2.5 ? WRAP_LEFT_LEG : WRAP_RIGHT_LEG);
+    else if (is(6.)) spot = wrapped(vec2(place.y / LONG_BODY, round_), WRAP_BODY);
+    else if (is(11.) && which > .5) spot = wrapped(vec2(place.y / LONG_GLOVE, round_), dot(cross(part[0].xyz, part[1].xyz), part[2].xyz) < 0. ? WRAP_LEFT_GLOVE : WRAP_RIGHT_GLOVE);
+    else if (is(9.) && at.y > .1) {
+      // Where that is on the helmet, however the head is held. The map of it closes at the front, where the visor is.
+      vec3 own = (vec4(at - part[3].xyz, 0.) * part).xyz, on = normalize((own - vec3(${replayCabinHelmet.at})) / vec3(${replayCabinHelmet.size}));
+      turn = .5 - atan(-on.z, -on.x) / 6.28319; high = asin(clamp(on.y, -1., 1.)); stripe = abs(own.z - .086);
+      spot = wrapped(vec2(turn, (HELMET_HIGH - high) / HELMET_TALL), WRAP_HELMET);
+    }
+    vec4 print = texture2D(prints, spot.xy) * spot.z;
     vec2 flatPlace = abs(n.y) > .6 ? at.xz : abs(n.x) > .6 ? at.zy : at.xy;
     if (is(0.)) {
       // Painted sheet metal, scuffed and dusty low down.
@@ -1001,19 +1014,10 @@ const replayCabinFragmentShader = `
     } else if (is(6.) || is(11.) || is(19.)) {
       // Cloth in folds. The gloves have a palm and seams of another color.
       bool cloth = !is(11.);
-      // Around the arms 0 is their left, and a quarter their top. Around the leg it goes from its top to its right.
-      float which = is(19.) ? floor(place.x * .5) : 0., round_ = place.x - which * 2.;
-      if (is(19.)) {
-        if (which < .5) {
-          stick(vec2((place.y - .087) / .043, (round_ - .09) / .150), ${replayCabinLogoPlace('sideways')}, spot);
-          stick(vec2((.064 - place.y) / .042, (.17 - fract(round_ + .5) + .5) / .31), ${replayCabinLogoPlace('works')}, spot);
-        } else if (which < 1.5) stick(vec2((place.y - .089) / .041, (round_ - .09) / .190), ${replayCabinLogoPlace('echo')}, spot);
-        else if (which < 2.5) stick(vec2((fract(round_ + .5) - .27) / .32, (.101 - place.y) / .0135), ${replayCabinLogoPlace('garage')}, spot);
-      }
       vec2 fold = cloth ? vec2(place.x * 5., place.y * 105.) : vec2(place.x * 7., place.y * 260.);
       float a = noise(fold), dx = noise(fold + vec2(.35, 0.)) - a, dy = noise(fold + vec2(0., .35)) - a;
       vec3 t = normalize(cross(n, vec3(.3, 1., .2))), b = cross(n, t);
-      n = normalize(n + (t * dx + b * dy) * (cloth ? 1.7 : .8) * (1. - .6 * spot.z));
+      n = normalize(n + (t * dx + b * dy) * (cloth ? 1.7 : .8) * (1. - .6 * print.a));
       float knit = .88 + .2 * hash(floor(place * vec2(240., 5200.)));
       if (cloth) {
         // A white suit. A broad navy stripe with a thin one beside it runs down the arms, the legs and the flanks, and
@@ -1023,29 +1027,24 @@ const replayCabinFragmentShader = `
         if (is(6.)) navy += step(.203, at.y);
         else if (which < 1.5) navy += step(.136, place.y) + step(place.y, .010);
         base = mix(vec3(.60, .60, .61), vec3(.010, .019, .072), min(navy, 1.));
-      } else base = mix(vec3(.026, .027, .030), vec3(.055, .055, .058), step(abs(place.x - .27), .05) * step(.004, place.y));
+      } else base = mix(vec3(.026, .027, .030), vec3(.055, .055, .058), step(abs(round_ - .27), .05) * step(.004, place.y));
       base *= knit; rough = .85; nap = .035; clear = .01;
     } else if (is(7.)) { base = vec3(.014); rough = .55; clear = .03; }
     else if (is(9.)) {
       base = vec3(.34, .014, .012); rough = .12; clear = .06;
       if (at.y > .1) {
-        // A white helmet with a stripe of the car's color over its top, and logos on both sides.
-        // Where that is on the helmet, however the head is held.
-        vec3 own = (vec4(at - part[3].xyz, 0.) * part).xyz, on = normalize((own - vec3(${replayCabinHelmet.at})) / vec3(${replayCabinHelmet.size}));
-        float turn = atan(abs(on.z), on.x), high = asin(clamp(on.y, -1., 1.)), stripe = abs(own.z - .086);
+        // A white helmet with a stripe of the car's color over its top, black where it ends at the neck.
         base = mix(vec3(.78, .78, .76), paint, step(stripe, .0085));
-        base = mix(base, vec3(.02), step(abs(stripe - .0098), .0008) + step(high, -.62));
-        float read = on.z < 0. ? 0. : 1.;
-        stick(vec2(mix((turn - .84) / .54, 1. - (turn - .84) / .54, read), (.60 - high) / .24), ${replayCabinLogoPlace('echo')}, spot);
-        stick(vec2(mix((turn - 1.05) / .56, 1. - (turn - 1.05) / .56, read), (-.02 - high) / .15), ${replayCabinLogoPlace('sideways')}, spot);
+        base = mix(base, vec3(.02), step(abs(stripe - .0098), .0008) + step(high, -.57));
       }
     }
     else if (is(10.)) { base = vec3(.26, .015, .02) * (.7 + .4 * step(.5, fract(place.y * 26.)) * step(.08, abs(place.x - .5))); rough = .7; clear = .02; }
     else if (is(12.)) { base = at.x > .05 && at.y > .27 ? vec3(.008, .009, .011) : vec3(.62, .40, .03); rough = .5; clear = at.y > .27 ? .02 : .04; }
     else if (is(13.)) { base = vec3(.004); rough = .03; clear = .09; }
 
-    vec4 logo = texture2D(logos, spot.xy);
-    base = mix(base, logo.rgb * logo.rgb * .82, logo.a * spot.z);
+    // The picture holds its colors as thick as they lie, so that no dark rim comes in around a white letter.
+    vec3 ink = print.rgb / max(print.a, .004);
+    base = mix(base, ink * ink * .82, print.a);
 
     float straight = max(dot(n, view), 0.), low = shade * shade;
     vec3 outside = mix(airHorizon, airSky, .35) * 1.15 + .10;
@@ -1181,15 +1180,17 @@ function createReplayCabin(gl) {
     for (const name of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, name, gl.CLAMP_TO_EDGE);
     for (const name of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, name, gl.LINEAR);
   };
-  const logos = gl.createTexture(), logoPen = Object.assign(document.createElement('canvas'), { width: replayCabinLogos.wide, height: replayCabinLogos.tall }).getContext('2d');
-  if (logoPen) {
-    paintReplayCabinLogos(logoPen);
+  const prints = gl.createTexture(), printPen = Object.assign(document.createElement('canvas'), { width: replayCabinWraps.wide, height: replayCabinWraps.tall }).getContext('2d');
+  if (printPen) {
+    paintReplayCabinWraps(printPen);
     gl.activeTexture(gl.TEXTURE4);
-    gl.bindTexture(gl.TEXTURE_2D, logos);
-    send(logoPen.canvas);
+    gl.bindTexture(gl.TEXTURE_2D, prints);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    send(printPen.canvas);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
     gl.generateMipmap(gl.TEXTURE_2D);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-    logoPen.canvas.width = logoPen.canvas.height = 0;
+    printPen.canvas.width = printPen.canvas.height = 0;
     gl.activeTexture(gl.TEXTURE0);
   }
   const showMirror = () => {
@@ -1244,9 +1245,9 @@ function createReplayCabin(gl) {
       gl.uniform1i(shader.at('picture'), 2);
       gl.uniform1i(shader.at('behind'), 3);
       gl.activeTexture(gl.TEXTURE4);
-      gl.bindTexture(gl.TEXTURE_2D, logos);
+      gl.bindTexture(gl.TEXTURE_2D, prints);
       gl.activeTexture(gl.TEXTURE0);
-      gl.uniform1i(shader.at('logos'), 4);
+      gl.uniform1i(shader.at('prints'), 4);
       gl.uniform3fv(shader.at('needles'), replayCabinNeedles(dial));
       gl.uniform4fv(shader.at('projection'), projection);
       gl.uniform3fv(shader.at('origin'), origin);

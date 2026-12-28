@@ -108,7 +108,7 @@ test('the dial in the cabin never takes the place of the pictures on the car', (
   const gl = new Proxy({ createTexture: () => `picture ${made++}`, activeTexture(name) { unit = name; }, bindTexture(_, picture) { bound[unit] = picture; },
     getUniformLocation: (_, name) => name }, { get: (own, name) => own[name] ?? (/^[A-Z0-9_]+$/.test(name) ? name : () => 1) });
   const pen = new Proxy({ createLinearGradient: () => ({ addColorStop() {} }), measureText: () => ({ width: 1 }) }, { get: (own, name) => own[name] ?? (() => {}), set: () => true });
-  const { createReplayCabin, driver, air } = vm.runInNewContext(`${readPageScripts('replay-cabin.js')}
+  const { createReplayCabin, driver, air } = vm.runInNewContext(`${readPageScripts('replay-cabin-logos.js', 'replay-cabin.js')}
     const createReplayCarProgram = () => ({ program: 1, at: name => name, attributeAt: () => 1 }), replaySun = [.4, .8, .4];
     ({ createReplayCabin, driver: replayDriverAt(planReplayHands(() => 0, 0, 1), 0), air: { sky: [0, 0, 0], horizon: [0, 0, 0], ground: [0, 0, 0], lamps: [1, 1, 1], every: 3, high: 2, sun: 0 } })`,
   { Path2D: class {}, document: { createElement: () => ({ getContext: () => pen }) } });
@@ -272,14 +272,36 @@ test('the upper edge of the doors comes down to the bonnets in one smooth line, 
   assert.ok(Math.max(...sheet.map(([, , z]) => z)) > .2 && Math.min(...sheet.map(([, , z]) => z)) < -.2);
 });
 
-test('the logos on the driver lie inside their picture and clear of each other', () => {
-  const { wide, tall, ...places } = vm.runInNewContext(`${readPageScripts('replay-cabin.js')}({ ...replayCabinLogos })`), all = Object.values(places);
+test('the wraps of the suit and the helmet lie clear of each other on their picture, and every logo has its whole place on one', () => {
+  const { wraps, logos, mesh, arms } = vm.runInNewContext(`${readPageScripts('replay-cabin-logos.js', 'replay-cabin.js')}
+    ({ wraps: replayCabinWraps, logos: replayCabinLogoShapes, mesh: buildReplayCabin(), arms: [-1, 1].map(which => buildReplayCabinArms([replayCabinWrist(which, replayCabinHandPart(which, { angle: which * 1.2, off: 0 }))])) })`, { document: {} });
+  const { wide, tall, ...places } = wraps, all = Object.values(places);
   // The card makes smaller copies of a picture only where both sides are powers of two.
   for (const side of [wide, tall]) assert.equal(Math.log2(side) % 1, 0);
-  for (const [i, [x, y, width, height]] of all.entries()) {
+  for (const [i, { at: [x, y, width, height] }] of all.entries()) {
     assert.ok(x >= 0 && y >= 0 && x + width <= wide && y + height <= tall);
-    for (const [a, b, c, d] of all.slice(i + 1)) assert.ok(x + width + 8 <= a || a + c + 8 <= x || y + height + 8 <= b || b + d + 8 <= y);
+    for (const { at: [a, b, c, d] } of all.slice(i + 1)) assert.ok(x + width + 12 <= a || a + c + 12 <= x || y + height + 12 <= b || b + d + 12 <= y);
   }
+  for (const [name, { at, long, round, high, logos: list }] of Object.entries(places)) {
+    // The corners of each logo, in its own measures along and about, so that none is cut at an end and none covers another.
+    const boxes = list.map(([logo, a, b, size, turn]) => {
+      const { wide: w, tall: h } = logos[logo], across = size * h / w, lies = Math.abs(turn) !== 90;
+      return long ? [a, b * round, lies ? size : across, lies ? across : size] : [a * 2 * Math.PI, b, size / Math.cos(b), across];
+    }), end = long ?? 2 * Math.PI, about = long ? round : 2 * Math.PI;
+    for (const [i, [a, b, w, h]] of boxes.entries()) {
+      if (long) assert.ok(a - w / 2 > 0 && a + w / 2 < end, `${name} ${list[i][0]} goes over an end`);
+      else assert.ok(b + h / 2 < high && b - h / 2 > high - at[3] / at[2] * 2 * Math.PI, `${name} ${list[i][0]} goes over an end`);
+      for (const [k, [c, d, v, g]] of boxes.entries()) {
+        if (k <= i) continue;
+        const near = value => Math.abs(value - Math.round(value / about) * about), apart = long ? [Math.abs(a - c), near(b - d)] : [near(a - c), Math.abs(b - d)];
+        assert.ok(apart[0] > (w + v) / 2 || apart[1] > (h + g) / 2, `${name}: ${list[i][0]} ${i} and ${list[k][0]} ${k} meet`);
+      }
+    }
+  }
+  // Each limb runs around its wrap once, from 0 to 1 past the number that tells which one it is.
+  const cloth = (from, stuff) => { const found = []; for (let i = 0; i < from.values.length; i += from.stride) if (from.values[i + 8] === stuff) found.push(from.values[i + 6]); return found; };
+  const span = list => [Math.min(...list), Math.max(...list)];
+  assert.deepEqual([...arms.map(arm => span(cloth(arm, 19))), span(cloth(mesh, 19).filter(value => value < 5.5)), span(cloth(mesh, 19).filter(value => value > 5.5))], [[0, 1], [2, 3], [4, 5], [6, 7]]);
 });
 
 test('the driver changes up as the car gathers speed and down where it is slow, but never in a deep slide or across a pull', () => {
@@ -399,4 +421,59 @@ test('the driver looks into the corner ahead of the car, leans into it, and the 
   assert.ok(neck[2] > .087 && Math.hypot(neck[0] + .083, neck[1] - .22, neck[2] - .086) < .006);
   const still = replayCabinMoved(replayCabinHeadPart(), [-.083, .22, .086]);
   assert.ok(Math.hypot(still[0] + .083, still[1] - .22, still[2] - .086) < 1e-9);
+});
+
+test('no logo on the suit is cut off, covered or crushed, however the driver holds the wheel', () => {
+  const cabin = vm.runInNewContext(`${readPageScripts('replay-cabin-logos.js', 'replay-cabin.js')}({ wraps: replayCabinWraps, logos: replayCabinLogoShapes, stuff: replayCabinStuff, still: buildReplayCabin(), hand: buildReplayCabinHand(),
+    arms: poses => poses.map(pair => buildReplayCabinArms(pair.map(([which, pose]) => replayCabinWrist(which, replayCabinHandPart(which, pose))))) })`, { document: {} });
+  const minus = (a, b) => a.map((value, k) => value - b[k]), dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const faces = ({ values, order }) => Array.from({ length: order.length / 3 }, (_, i) => {
+    const corners = [0, 1, 2].map(k => Array.from(values.slice(order[i * 3 + k] * 10, order[i * 3 + k] * 10 + 10))), places = corners.map(corner => corner.slice(0, 3));
+    return { places, ups: corners.map(corner => corner.slice(3, 6)), flat: corners.map(corner => corner.slice(6, 8)), stuff: corners[0][8], low: [0, 1, 2].map(k => Math.min(...places.map(p => p[k])) - .031), high: [0, 1, 2].map(k => Math.max(...places.map(p => p[k])) + .031) };
+  });
+  const over = (from, way, list) => list.some(({ places: [a, b, c], low, high }) => {
+    if (from.some((value, k) => value < low[k] || value > high[k])) return false;
+    const e = minus(b, a), f = minus(c, a), h = cross(way, f), k = dot(e, h);
+    if (Math.abs(k) < 1e-14) return false;
+    const s = minus(from, a), u = dot(s, h) / k, q = cross(s, e), v = dot(way, q) / k, far = dot(f, q) / k;
+    return u >= 0 && v >= 0 && u + v <= 1 && far > 0 && far < .03;
+  });
+  const placeOn = (list, u, v) => {
+    for (const { flat: [a, b, c], places, ups } of list) {
+      const whole = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+      if (Math.abs(whole) < 1e-12) continue;
+      const s = ((u - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (v - a[1])) / whole, r = ((b[0] - a[0]) * (v - a[1]) - (u - a[0]) * (b[1] - a[1])) / whole;
+      if (s >= -1e-6 && r >= -1e-6 && s + r <= 1 + 1e-6) return [places, ups].map(set => [0, 1, 2].map(k => set[0][k] * (1 - s - r) + set[1][k] * s + set[2][k] * r));
+    }
+    return null;
+  };
+  const still = faces(cabin.still), sets = cabin.arms([[-94, 94, {}], [-120, 60, {}], [-60, 120, {}], [-94, 75, { lever: 1, pull: 1 }]].map(([left, right, more]) =>
+    [[-1, { angle: left * degrees, off: 0, ...more }], [1, { angle: right * degrees, off: 0 }]])).map(faces);
+  for (const [name, first] of Object.entries({ left: 0, right: 2, leftLeg: 4, rightLeg: 6, body: 0 })) {
+    const arm = name === 'left' || name === 'right', wrap = cabin.wraps[name];
+    for (const set of arm ? sets : sets.slice(0, 1)) {
+      const cloth = (arm ? set : still).filter(face => face.stuff === (name === 'body' ? cabin.stuff.suit : cabin.stuff.jacket) && face.flat.every(([u]) => name === 'body' || (u >= first - .01 && u <= first + 1.01)));
+      for (const [logo, along, round, size, turn] of wrap.logos) {
+        const tall = size * cabin.logos[logo].tall / cabin.logos[logo].wide, c = Math.cos(turn * degrees), s = Math.sin(turn * degrees), what = `${logo} at ${along}, ${round} of ${name}`;
+        for (const y of [-.48, 0, .48]) {
+          let before = null;
+          for (const x of [-.48, -.24, 0, .24, .48]) {
+            const at = placeOn(cloth, first + (((round + (x * size * s + y * tall * c) / wrap.round) % 1) + 1) % 1, along + x * size * c - y * tall * s);
+            assert.ok(at, `${what} is cut off`);
+            const [place, up] = at, long = Math.hypot(...up), way = up.map(value => value / long);
+            assert.ok(!over(place.map((value, k) => value + way[k] * .0009), way, [...still, ...set]), `${what} is covered`);
+            if (before) { const share = Math.hypot(...minus(place, before)) / (size * .24); assert.ok(share > .62 && share < 1.45, `${what} is crushed to ${share}`); }
+            before = place;
+          }
+        }
+      }
+    }
+  }
+  // On a glove they keep to the back of the hand, and do not go around its edges.
+  const hand = faces(cabin.hand).filter(face => face.flat.every(([u]) => u >= 1.99));
+  for (const name of ['leftGlove', 'rightGlove']) for (const [logo, along, round, size, turn] of cabin.wraps[name].logos) {
+    assert.equal(turn, -90);
+    const ways = [-.5, 0, .5].map(x => { const at = placeOn(hand, 2 + round - x * size / cabin.wraps[name].round, along); assert.ok(at, `${logo} is cut off`); return at[1].map(value => value / Math.hypot(...at[1])); });
+    assert.ok(Math.min(dot(ways[0], ways[1]), dot(ways[1], ways[2])) > .72, `${logo} goes around the edge of the ${name}`);
+  }
 });

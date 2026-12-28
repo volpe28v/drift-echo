@@ -352,7 +352,9 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   const extras = node('div', form, 'pitExtras');
   extras.append(...pages.bench.querySelectorAll('.driveReplaySize, .zoomOption:has(#replayCarLights), .zoomOption:has(#replayRallySmoke), .zoomOption:has(#replayChaseCar)'));
   // And the place around the course, which is the garage unless another is chosen.
-  extras.append(...pages.bench.querySelectorAll('.replayCarType:has(#replayBackdrop)'));
+  extras.append(...pages.bench.querySelectorAll('.replayCarType:has(#replayPitMat), .replayCarType:has(#replayBackdrop)'));
+  // The mat changes under the car at once, also where the car does not turn.
+  find('replayPitMat').addEventListener?.('change', () => { if (!setup.hidden && draft !== 'original') drawCar(); });
   const start = button(form, 'startDrive', 'garageStart', () => {
     if (setup.hidden) return;
     choosePaint(draft);
