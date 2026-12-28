@@ -36,6 +36,10 @@ test('all of the car, its cabin, the road and the track of earth is drawn, and e
       app.drawDriveReplay(target, course, time, view, { car, backdrop, smoke, lights: true, meter: true, chased: true, look: { yaw: 0, pitch: 0 }, orbit: { yaw: .5, pitch: .3, distance: 3 } });
     }
   }
+  // The racing liveries bring a picture of their own to the same shader.
+  for (const racing of ['mrdBlade', 'mrdStripe']) {
+    app.drawDriveReplay(target, { ...course, paint: Object.assign([...course.paint], { racing }) }, 2, 'orbit', { car, orbit: { yaw: .5, pitch: .3, distance: 3 } });
+  }
   assert.equal(surfaces.length, 3);
   for (const { faults, shaders } of surfaces) {
     assert.ok(shaders() > 5);

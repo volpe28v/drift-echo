@@ -362,7 +362,7 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
     focal, near, reach, heading: pose.heading, paint: course.paint[4], steer: replaySteerAt(course, time),
     distance: (pose.distance ?? 0) / carScale, open: view === 'onboard' || view === 'cockpit', hidden, roll: (pose.roll ?? 0) * (view === 'cockpit' ? replaySeatRoll : 1), pitch: pose.pitch ?? 0,
     smoke: smoke ? replaySmokeAt(smoke, time, camera, carScale, view === 'mirror' ? [.2, .3] : undefined) : [],
-    light: garage ? garage.lightAt(pose.x, pose.z) : [1, 1, 1], lit: lights, plain, dimmed,
+    light: garage ? garage.lightAt(pose.x, pose.z) : [1, 1, 1], lit: lights, plain, racing: course.paint.racing, dimmed,
     place: [pose.x / carScale, pose.z / carScale], air: air ?? garage?.air, held: joined && !chaserBeyond, onto: joined && chaserBeyond,
   })) {
     if (second && !chaserBeyond) paintChaser();

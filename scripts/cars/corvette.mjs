@@ -1,7 +1,7 @@
 import { every, mix } from './common.mjs';
 import { materials } from '../car-mesh.mjs';
 
-const { paint, trim, glass, plate, headlight, taillight } = materials;
+const { paint, trim, dark, glass, plate, headlight, taillight } = materials;
 
 const hub = { radius: .0732, rim: .765, breadth: .064, camber: { front: .08, rear: .03 }, dish: .013, hub: .25 };
 const pipes = (up, ...outs) => outs.flatMap(z => [-z, z]).map(z => [[-.488, up, z], .0112]);
@@ -46,7 +46,7 @@ export default {
     middles: [[-.470, .050], [-.488, .100], [-.498, .140], [-.500, .160], [-.495, .190], [-.499, .209]],
     openings: [],
     // The black of the lower bumper ends before the corners, which stay painted down to the wheels.
-    cells: (level, k) => level === 0 && k > 0 ? trim : paint },
+    cells: (level, k) => level === 0 && k > 0 ? dark : paint },
   cabin,
   lensed: true, bulbs: [0, -1],
   mirror: { at: [.135, .200, .200], dark: true },
@@ -68,7 +68,7 @@ export default {
     // The plain one has a painted blade across the opening at each corner.
     if (!kit) for (const k of [1, 2]) put(paint, [mouth(k, 0, .60), mouth(k, 1, .60), mouth(k, 1, .76), mouth(k, 0, .76)], [.3, .07, 0], 55);
     // The blade over the intake of the one for the track runs on along the wing to a point.
-    if (kit) addSide(trim, [[[-.066, .151], [-.108, .1535], [-.150, .1545], [-.198, .1555]], [[-.092, .136], [-.120, .1420], [-.156, .1480], [-.200, .1535]]], 1, .0018);
+    if (kit) addSide(dark, [[[-.066, .151], [-.108, .1535], [-.150, .1545], [-.198, .1555]], [[-.092, .136], [-.120, .1420], [-.156, .1480], [-.200, .1535]]], 1, .0018);
     // The lamps are long blades that point forward along the wings, with a line of light round their outside.
     addTop(trim, [[[.350, .1765], [.372, .181], [.398, .177], [.422, .164], [.445, .143], [.466, .113]], [[.347, .165], [.372, .156], [.398, .142], [.422, .129], [.445, .117], [.467, .107]]], 3, .0022);
     addTop(headlight, [[[.356, .1745], [.374, .1775], [.398, .1735], [.421, .1605], [.442, .1415], [.458, .121]], [[.357, .1685], [.374, .1715], [.396, .168], [.418, .156], [.438, .1375], [.456, .118]]], 1, .0032);
@@ -97,9 +97,9 @@ export default {
     if (kit) {
       const { belt, rail } = cabin, pillar = (i, t) => [belt.at[i] + (rail.at[i] - belt.at[i]) * t, belt.up[i] - .016 + (rail.up[i] - belt.up[i] + .016) * t];
       const roof = [-.120, -.075, -.03, .015, .055];
-      addTop(trim, [[...roof, .103].map(x => [x, 0]), [...roof, .0765].map((x, i) => [x, [.112, .114, .116, .1165, .115, .109][i]])], 3, .0016);
+      addTop(dark, [[...roof, .103].map(x => [x, 0]), [...roof, .0765].map((x, i) => [x, [.112, .114, .116, .1165, .115, .109][i]])], 3, .0016);
       const heights = [.28, .55, .75, .95];
-      addSide(trim, [heights.map(t => mix(pillar(8, t), pillar(7, t), .06)), heights.map(t => mix(pillar(8, t), pillar(7, t), .92))], 1, .0016);
+      addSide(dark, [heights.map(t => mix(pillar(8, t), pillar(7, t), .06)), heights.map(t => mix(pillar(8, t), pillar(7, t), .92))], 1, .0016);
     }
     // Slats beside the glass over the engine let its heat out.
     const pane = (t, share, off) => { const bow = 1 - share * share; return [-.385 + .185 * t - bow * (.018 - .010 * t), .189 + .056 * t + bow * .006 * t + off, share * (.108 - .010 * t)]; };

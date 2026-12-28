@@ -6,13 +6,23 @@
 const garagePaints = {
   auto: null, white: [237, 237, 230], black: [45, 49, 56], red: [222, 38, 43],
   orange: [255, 123, 25], blue: [36, 104, 225], purple: [138, 65, 199],
+  // The racing liveries of replay-racing.js, by the color of the paint under them.
+  mrdBlade: [140, 10, 20], mrdStripe: [168, 13, 24],
 };
+// What a swatch shows where that is not the color itself.
+const garageSwatches = {
+  auto: 'conic-gradient(#ffb542,#e54652,#8567df,#4cbada,#49ca96,#ffb542)',
+  mrdBlade: 'linear-gradient(135deg,#b80f1a 46%,#e0a63a 46% 56%,#0b0b0d 56%)',
+  mrdStripe: 'linear-gradient(135deg,#a80d18 30%,#e0a63a 30% 37%,#f4f2ee 37% 63%,#e0a63a 63% 70%,#a80d18 70%)',
+};
+const garageSwatch = name => garageSwatches[name] ?? `rgb(${garagePaints[name].join(',')})`;
 
-// The five shades a body is painted in, from one color.
+// The five shades a body is painted in, from one color. They tell the racing livery that goes over them, if there is one.
 function garagePalette(id) {
   const rgb = garagePaints[id];
   if (!Array.isArray(rgb)) return null;
-  return [.84, .96, .70, .90, 1.08].map(shade => `rgb(${rgb.map(value => Math.min(255, Math.round(value * shade))).join(', ')})`);
+  const shades = [.84, .96, .70, .90, 1.08].map(shade => `rgb(${rgb.map(value => Math.min(255, Math.round(value * shade))).join(', ')})`);
+  return id.startsWith('mrd') ? Object.assign(shades, { racing: id }) : shades;
 }
 
 // A paint that an edit stored, or null for one that is not known here.
@@ -37,7 +47,7 @@ function drawCarIcons(row, typeOf, kit) {
 }
 
 // By material, as in `replayCarStuff`.
-const carTabColors = ['#dddfe3', '#252a32', '#374655', '#98a5aa', '#fff6be', '#f14536', '#171a20', '#a2a8ae', '#f0a030', '#b8322a', '#dddfe3'];
+const carTabColors = ['#dddfe3', '#252a32', '#374655', '#98a5aa', '#fff6be', '#f14536', '#171a20', '#a2a8ae', '#f0a030', '#b8322a', '#dddfe3', '#252a32', '#252a32'];
 
 // Small side profiles from the actual models, drawn without a WebGL context.
 function drawCarTab(canvas, model) {
@@ -221,10 +231,10 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   }
   function swatches(parent, select) {
     const row = node('div', parent, 'garageSwatches');
-    for (const [name, rgb] of Object.entries(garagePaints)) {
+    for (const name of Object.keys(garagePaints)) {
       const swatch = button(row, '', null, () => select(name));
       swatch.dataset.paint = name;
-      swatch.style.setProperty('--body-color', rgb ? `rgb(${rgb.join(',')})` : 'conic-gradient(#ffb542,#e54652,#8567df,#4cbada,#49ca96,#ffb542)');
+      swatch.style.setProperty('--body-color', garageSwatch(name));
       bindUiText(swatch, () => {
         swatch.title = uiText(`paint_${name}`);
         swatch.setAttribute('aria-label', swatch.title);
@@ -519,9 +529,8 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     const swatch = name === 'original' ? button(shiftPaints, '', 'shiftPaintOriginal', () => setShiftPaint(name))
       : button(shiftPaints, '', null, () => setShiftPaint(name));
     swatch.dataset.paint = name;
-    const rgb = garagePaints[name];
     if (name !== 'original') {
-      swatch.style.setProperty('--body-color', rgb ? `rgb(${rgb.join(',')})` : 'conic-gradient(#ffb542,#e54652,#8567df,#4cbada,#49ca96,#ffb542)');
+      swatch.style.setProperty('--body-color', garageSwatch(name));
       bindUiText(swatch, () => {
         swatch.title = uiText(`paint_${name}`);
         swatch.setAttribute('aria-label', swatch.title);

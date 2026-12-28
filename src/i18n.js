@@ -93,6 +93,8 @@ const uiStrings = {
   paint_orange: ["サンセットオレンジ", "Sunset orange"],
   paint_blue: ["コバルトブルー", "Cobalt blue"],
   paint_purple: ["ディープパープル", "Deep purple"],
+  paint_mrdBlade: ["MRD レーシング · 黒と金", "MRD racing · Black and gold"],
+  paint_mrdStripe: ["MRD レーシング · 白と金", "MRD racing · White and gold"],
   garageBench: ["ピットマット", "Pit mat"],
   garageRide: ["自分の車", "Your car"],
   garageFocusCar: ["車を見る", "Follow car"],

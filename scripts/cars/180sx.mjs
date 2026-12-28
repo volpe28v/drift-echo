@@ -2,7 +2,7 @@ import { every } from './common.mjs';
 import { materials } from '../car-mesh.mjs';
 import { hatch, hatchLamps, hatchRear, moulding, pillars, skirts, spoiler, towEye } from './hatch.mjs';
 
-const { paint, trim, plate, headlight, amber, bare } = materials;
+const { paint, trim, gear, plate, headlight, amber, bare } = materials;
 
 export default {
   stock: { arches: { front: .211, rear: .213 }, slim: .95 },
@@ -45,8 +45,8 @@ export default {
     const lid = (x, up) => [[x, up, .0825], [x, up, .1535]], [hinge, edge, lip] = [lid(.374, .1665), lid(.434, .1895), lid(.4345, .1850)], heart = [.40, .16, .118];
     put(bare, [...hinge, edge[1], edge[0]], heart, 41);
     put(bare, [...edge, lip[1], lip[0]], heart, 42);
-    for (const i of [0, 1]) put(trim, [hinge[i], edge[i], [.431, .140, edge[i][2]], [.374, .140, edge[i][2]]], heart);
-    put(trim, [...lid(.431, .187), ...lid(.431, .140).reverse()], heart);
+    for (const i of [0, 1]) put(gear, [hinge[i], edge[i], [.431, .140, edge[i][2]], [.374, .140, edge[i][2]]], heart);
+    put(gear, [...lid(.431, .187), ...lid(.431, .140).reverse()], heart);
     put(headlight, [[.4325, .1820, .0885], [.4325, .1820, .1475], [.4325, .1570, .1475], [.4325, .1570, .0885]], heart);
     if (!kit) return spoiler(put);
     towEye(addRod, [.508, .042, .062], trim);

@@ -6,7 +6,7 @@ import vm from 'node:vm';
 import { mix, radians } from './cars/common.mjs';
 import { createCarBody, curve, materials, pack, positionScale } from './car-mesh.mjs';
 
-const { paint, trim, glass, plate, headlight, taillight, tire, rim } = materials;
+const { paint, trim, gear, glass, plate, headlight, taillight, tire, rim } = materials;
 // The page swells the panels as it loads them. What lies on them is laid on the swollen ones, or they would cut through it.
 const { roundReplayBody } = vm.runInNewContext(['replay-livery', 'replay-car-finish']
   .map(name => readFileSync(new URL(`../src/${name}.js`, import.meta.url), 'utf8')).join('\n') + ';({ roundReplayBody })', {});
@@ -243,41 +243,41 @@ export function shapeCoupe({ axles, track, beltline, door, wheel, arches, curves
     // The mirror tapers toward its nose, and hangs on a thin arm.
     const [x, up, out] = mirror.at, shell = [[.017, .55], [.004, .95], [-.013, 1]].map(([along, size]) =>
       [[.010, -.016], [.010, .013], [.003, .019], [-.009, .015], [-.010, -.014]].map(([y, z]) => [x + along, up + y * size, s * (out + z * size)]));
-    const heart = [x, up, s * out], id = mirror.dark ? trim : paint;
+    const heart = [x, up, s * out], id = mirror.dark ? gear : paint;
     for (let i = 1; i < shell.length; i++) for (let k = 0; k < 5; k++) face(id, [shell[i - 1][k], shell[i][k], shell[i][(k + 1) % 5], shell[i - 1][(k + 1) % 5]], heart);
     face(id, shell[0], heart);
     face(trim, shell.at(-1), heart);
     addBox(trim, [x + .004, up - .012, s * (out - .024)], [.010, .005, .034]);
     // Side skirts between the arches.
     const from = axles.rear + opening + .012, to = axles.front - opening - .012, wide = half((from + to) / 2);
-    addBox(trim, [(from + to) / 2, .030, s * (wide - .003 + skirt)], [to - from, .010 + skirt * .6, .028]);
+    addBox(gear, [(from + to) / 2, .030, s * (wide - .003 + skirt)], [to - from, .010 + skirt * .6, .028]);
   }
 
   // A splitter that keeps to the outline of the bumper, and small wings on its corners.
   const { reach = .010, fins = 0 } = nose.lip ?? {};
   const outline = front[0].slice(0, -1).map(([x, , z], k) => [x + reach * Math.sin(nose.turns[k] * Math.PI / 2), z + reach * .4]), tip = front[0].at(-1)[0] + reach + .001;
-  addSlab(trim, [...outline, [tip, 0], ...outline.map(([x, z]) => [x, -z]).reverse()], .024, .031);
+  addSlab(gear, [...outline, [tip, 0], ...outline.map(([x, z]) => [x, -z]).reverse()], .024, .031);
   // Its ends stand up beside the bumper, higher toward the wheel.
   if (fins) for (const thick of [0, .004]) {
     const [[a, , c], [b, , d]] = [[outline[0][0] - .004, 0, outline[0][1]], [outline[1][0], 0, outline[1][1]]];
-    put(trim, [[a, .024, c + thick], [b, .024, d + thick], [b, .031 + fins * .35, d + thick], [a, .031 + fins, c + thick]], [(a + b) / 2, .03, thick ? 0 : 1], 14);
+    put(gear, [[a, .024, c + thick], [b, .024, d + thick], [b, .031 + fins * .35, d + thick], [a, .031 + fins, c + thick]], [(a + b) / 2, .03, thick ? 0 : 1], 14);
   }
   for (const s of [-1, 1]) for (const up of nose.canards ?? []) {
     const [a, b] = [front[1][0], front[1][2]], at = mix(a, b, .45), turn = Math.atan2(b[2] - a[2], b[0] - a[0]), out = [-Math.sin(turn) * -1, 0, Math.cos(turn)];
     const place = (along, off, y) => [at[0] + Math.cos(turn) * along + out[0] * off, y, s * (at[2] + Math.sin(turn) * along + out[2] * off)];
     const blade = [place(.030, -.004, up - .004), place(-.034, -.004, up + .012), place(-.034, .015, up + .013), place(.012, .013, up)];
-    face(trim, blade, [blade[0][0], up - 1, blade[0][2]]);
-    face(trim, blade.map(([x, y, z]) => [x, y - .003, z]), [blade[0][0], up + 1, blade[0][2]]);
-    face(trim, [blade[2], blade[3], [blade[3][0], blade[3][1] - .003, blade[3][2]], [blade[2][0], blade[2][1] - .003, blade[2][2]]], [blade[0][0], up, 0]);
+    face(gear, blade, [blade[0][0], up - 1, blade[0][2]]);
+    face(gear, blade.map(([x, y, z]) => [x, y - .003, z]), [blade[0][0], up + 1, blade[0][2]]);
+    face(gear, [blade[2], blade[3], [blade[3][0], blade[3][1] - .003, blade[3][2]], [blade[2][0], blade[2][1] - .003, blade[2][2]]], [blade[0][0], up, 0]);
   }
   // The diffuser under the tail.
   const base = back[0].at(-1);
   if (!plain) addBox(trim, [base[0] + .040, .046, 0], [.085, .007, .27], { pitch: -.28 });
   for (const z of plain ? [] : [-.115, -.058, 0, .058, .115]) addBox(trim, [base[0] + .036, .046, z], [.070, .028, .004]);
   if (wing) {
-    const { along, up, breadth, chord = .064, plates = 1, kind = trim, post = .005 } = wing, strut = up - deck(along) + .012;
+    const { along, up, breadth, chord = .064, plates = 1, kind = gear, post = .005 } = wing, strut = up - deck(along) + .012;
     addBox(kind, [along, up, 0], [chord, .008, breadth], { pitch: -.15, taper: .3 });
-    addBox(trim, [along - chord * .5, up + .008, 0], [.012, .006, breadth], { pitch: -.6, taper: .5 });
+    addBox(gear, [along - chord * .5, up + .008, 0], [.012, .006, breadth], { pitch: -.6, taper: .5 });
     for (const s of [-1, 1]) {
       // Endplates cut away toward the front.
       const z = s * (breadth / 2 + .001), corners = [[-.60, -.024], [.34, -.018], [.58, .004], [.30, .014], [-.66, .022]].map(([x, y]) => [along + x * chord, up + y * (y < 0 ? plates : 1), z]);
@@ -292,8 +292,8 @@ export function shapeCoupe({ axles, track, beltline, door, wheel, arches, curves
       const outer = neck.map(([x, , y], i) => [along + x, y + (i === 2 ? .010 : i === 3 ? .006 : 0)]), inner = neck.map(([, x, y], i) => [along + x, i < 3 ? y - (i === 2 ? .010 : 0) : y - [.012, .013, .001][i - 3]]);
       for (let i = 1; i < neck.length; i++) {
         const at = ([x, y], out) => [x, y, s * (wing.stand + out)], middle = [(outer[i][0] + inner[i][0]) / 2, (outer[i][1] + inner[i][1]) / 2, s * wing.stand];
-        for (const out of [-.003, .003]) face(trim, [at(outer[i - 1], out), at(outer[i], out), at(inner[i], out), at(inner[i - 1], out)], middle);
-        for (const line of [outer, inner]) face(trim, [at(line[i - 1], -.003), at(line[i], -.003), at(line[i], .003), at(line[i - 1], .003)], middle);
+        for (const out of [-.003, .003]) face(gear, [at(outer[i - 1], out), at(outer[i], out), at(inner[i], out), at(inner[i - 1], out)], middle);
+        for (const line of [outer, inner]) face(gear, [at(line[i - 1], -.003), at(line[i], -.003), at(line[i], .003), at(line[i - 1], .003)], middle);
       }
     }
   }

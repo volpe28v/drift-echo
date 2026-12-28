@@ -219,7 +219,7 @@ test('the needles of the gauges stay on their faces, and the boost rises as the 
 });
 
 test('a car takes its color however it is written', () => {
-  const { replayPaintColor } = vm.runInNewContext(`${readPageScripts('replay-livery.js')}${readPageScripts('replay-car-finish.js', 'replay-cabin.js', 'replay-car.js')}
+  const { replayPaintColor } = vm.runInNewContext(`${readPageScripts('replay-livery.js')}${readPageScripts('replay-car-finish.js', 'replay-racing.js', 'replay-cabin.js', 'replay-car.js')}
     ({ replayPaintColor })`, { document: {} });
   assert.deepEqual([...replayPaintColor('#3d4a57')], [...replayPaintColor('rgb(61, 74, 87)')]);
 });

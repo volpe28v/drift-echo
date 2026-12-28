@@ -1,7 +1,7 @@
 import { mix, every } from './common.mjs';
 import { materials } from '../car-mesh.mjs';
 
-const { paint, trim, plate, headlight, taillight, amber, reflector, bare } = materials;
+const { paint, trim, dark, gear, plate, headlight, taillight, amber, reflector, bare } = materials;
 
 const wheel = { radius: .0725, rim: .715, breadth: .056, camber: { front: .08, rear: .03 }, dish: .013, hub: .34,
   spokes: every(8, at => ({ at, wide: [.25, .17, .25] })) };
@@ -11,14 +11,14 @@ const wheel = { radius: .0725, rim: .715, breadth: .056, camber: { front: .08, r
 // lamps that stand up out of the bonnet, and a long window down to a short flat lid. This is the later one, whose red
 // lamps are joined by a strip across the tail. Its name is that of the first car, by which edits remember it.
 export default {
-  stock: { arches: { front: .1965, rear: .197, reach: .012, soft: false }, tone: level => level < 3 ? trim : paint,
+  stock: { arches: { front: .1965, rear: .197, reach: .012, soft: false }, tone: level => level < 3 ? dark : paint,
     // The wheels of the works are discs with eight narrow windows.
     wheel: { ...wheel, rim: .70, camber: { front: .02, rear: .015 }, dish: .007, hub: .42, spokes: every(8, at => ({ at, wide: [.33, .36, .52] })) } },
   axles: { front: .298, rear: -.276 }, track: .172, beltline: .212, door: -.128, plain: true, skirt: .006,
   wheel,
-  arches: { front: .211, rear: .216, reach: .028, kind: trim },
+  arches: { front: .211, rear: .216, reach: .028, kind: dark },
   // With the kit the bonnet is of black carbon, down to its edge over the grille.
-  tone: (level, x) => level < 3 || (level > 5 && x > .165) ? trim : paint,
+  tone: (level, x) => level < 3 || (level > 5 && x > .165) ? dark : paint,
   curves: {
     half: [[-.44, .184], [-.34, .190], [-.2, .192], [0, .193], [.2, .192], [.34, .190], [.43, .184]],
     crest: [[-.44, .200], [-.3, .198], [0, .197], [.17, .198], [.3, .185], [.43, .168]],
@@ -34,12 +34,12 @@ export default {
       { levels: [1, 2], columns: [4, 5], deep: .014, kind: trim },
       { levels: [4, 5], columns: [4, 5], deep: .012, kind: trim },
     ],
-    cells: (level, k) => level < 3 || (level === 4 && k > 0) ? trim : paint },
+    cells: (level, k) => level < 3 || (level === 4 && k > 0) ? dark : paint },
   // The tail leans in over the bumper, and all of it between the lamps is black.
   tail: { from: -.44, round: .42, turns: [0, .30, .62, .89, .95, 1],
     middles: [[-.486, .044], [-.494, .066], [-.495, .102], [-.486, .124], [-.477, .172], [-.466, .206]],
     openings: [],
-    cells: (level, k) => level < 3 || (level === 3 && k > 0) ? trim : paint },
+    cells: (level, k) => level < 3 || (level === 3 && k > 0) ? dark : paint },
   cabin: {
     belt: { at: [-.440, -.374, -.152, -.130, .02, .156, .182], up: [.222, .200, .199, .199, .200, .204, .205], out: [.150, .166, .170, .170, .170, .166, .158] },
     rail: { at: [-.232, -.220, -.146, -.128, -.050, .006, .022], up: [.298, .302, .307, .308, .309, .305, .299], out: [.121, .126, .129, .130, .130, .128, .124] },
@@ -91,14 +91,14 @@ export default {
       put(trim, [[x, up - .0022, 0], [x - .006, up + .0018, 0], [x - .006, up + .0018, .079], [x, up - .0022, .079]], [x - .02, up - .01, 0], 48);
     }
     // The chin steps out under the bumper, further with the kit.
-    wrap(trim, front, 1, [0, 1, 2, 5], kit ? [[.062, .0005], [.056, .006], [.036, .013], [.031, .013]] : [[.056, .0005], [.052, .005], [.034, .006]], 44);
+    wrap(gear, front, 1, [0, 1, 2, 5], kit ? [[.062, .0005], [.056, .006], [.036, .013], [.031, .013]] : [[.056, .0005], [.052, .005], [.034, .006]], 44);
     if (!kit) addBox(plate, [.4985, .068, 0], [.003, .038, .078]);
 
     // The lamps are up: a square lens deep in a black housing, whose lid was the corner of the bonnet.
     const [inner, outer] = [.090, .152], heart = [.43, .175, .121];
     const side = z => [[.472, .150, z], [.468, .206, z], [.396, .185, z], [.396, .165, z]];
-    put(trim, side(inner), heart); put(trim, side(outer), heart);
-    put(trim, [side(inner)[2], side(outer)[2], side(outer)[3], side(inner)[3]], heart);
+    put(gear, side(inner), heart); put(gear, side(outer), heart);
+    put(gear, [side(inner)[2], side(outer)[2], side(outer)[3], side(inner)[3]], heart);
     const pane = (wide, low, high, cut, off) => [[-wide, low + cut], [cut - wide, low], [wide - cut, low], [wide, low + cut], [wide, high - cut], [wide - cut, high], [cut - wide, high], [-wide, high - cut]]
       .map(([z, up]) => [.472 - (up - .150) * .07 + off, up, .121 + z]);
     put(trim, pane(.031, .150, .206, .002, 0), heart);

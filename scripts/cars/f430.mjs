@@ -1,7 +1,7 @@
 import { every, mix, disc } from './common.mjs';
 import { materials } from '../car-mesh.mjs';
 
-const { paint, trim, glass, plate, headlight, taillight, amber, reflector, bare } = materials;
+const { paint, trim, dark, glass, plate, headlight, taillight, amber, reflector, bare } = materials;
 
 const hub = { radius: .0745, rim: .765, breadth: .064, camber: { front: .08, rear: .03 }, dish: .012, hub: .25 };
 
@@ -39,7 +39,7 @@ export default {
     middles: [[-.470, .046], [-.487, .080], [-.497, .118], [-.499, .142], [-.494, .182], [-.501, .208]],
     openings: [],
     // The black diffuser lies between two painted corners, which come down to the wheels.
-    cells: (level, k) => level === 0 && k > 3 ? trim : paint },
+    cells: (level, k) => level === 0 && k > 3 ? dark : paint },
   cabin: {
     belt: { at: [-.375, -.285, -.190, -.145, -.06, .02, .11, .182, .224], up: [.205, .207, .206, .203, .196, .191, .187, .182, .178], out: [.100, .128, .149, .157, .164, .166, .164, .155, .140] },
     rail: { at: [-.190, -.155, -.118, -.092, -.05, -.01, .030, .058, .076], up: [.2430, .2520, .2585, .2615, .2640, .2640, .2615, .2565, .2510], out: [.094, .104, .112, .115, .118, .120, .119, .115, .110] },

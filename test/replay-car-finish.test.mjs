@@ -181,3 +181,30 @@ test('the cars on the page are those that their files describe, down to the whee
     assert.ok(JSON.stringify(shown) === JSON.stringify(wheel) && JSON.stringify(own) === JSON.stringify(stock), `${name} without its kit: run node scripts/build-car-types.mjs`);
   }
 });
+
+test('the filmed colors reach whatever a car is black by its own paint, and its openings stay dark', async () => {
+  const { materials } = await import('../scripts/car-mesh.mjs');
+  const shader = await readFile(new URL('../src/replay-car.js', import.meta.url), 'utf8');
+  // The cars are built with the same materials as they are drawn with.
+  assert.deepEqual({ ...runInNewContext(`(${shader.match(/const replayCarStuff = (\{[^}]*\})/)[1]})`) }, { ...materials });
+  assert.match(shader, /black = is\(STUFF_DARK\) \|\| is\(STUFF_GEAR\), pictured = liveried > \.5 && \([^;]*black\)/);
+  const { trim, dark, gear } = materials;
+  for (const [name, model] of Object.entries(page.replayCarTypes)) {
+    const faces = page.readLiveryMesh(model), seen = (x, z) => {
+      let top = { y: -1 };
+      for (const { corners: [a, b, c], kind } of faces) {
+        const area = (b[0] - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (b[2] - a[2]);
+        if (Math.abs(area) < 1e-9) continue;
+        const u = ((b[0] - x) * (c[2] - z) - (c[0] - x) * (b[2] - z)) / area, v = ((c[0] - x) * (a[2] - z) - (a[0] - x) * (c[2] - z)) / area, y = u * a[1] + v * b[1] + (1 - u - v) * c[1];
+        if (Math.min(u, v, 1 - u - v) >= 0 && y > top.y) top = { y, kind };
+      }
+      return top.kind;
+    };
+    // The roof, and the wing where there is one.
+    for (let x = -.10; x < .03; x += .02) for (const z of [.01, .05, .09]) assert.notEqual(seen(x, z), trim, `${name} at ${[x, z]}`);
+    assert.ok(faces.some(({ kind }) => kind === gear), name);
+    assert.ok(faces.some(({ kind }) => kind === trim), name);
+  }
+  const roof = page.readLiveryMesh(page.replayCarTypes.corvette).filter(({ corners, kind }) => kind === dark && corners.every(([x, y]) => y > .24 && x < .06));
+  assert.ok(roof.length > 10);
+});

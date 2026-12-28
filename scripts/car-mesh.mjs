@@ -1,5 +1,7 @@
 // Shared by the scripts that make the car models of the 3D replay.
-export const materials = { paint: 0, trim: 1, glass: 2, plate: 3, headlight: 4, taillight: 5, tire: 6, rim: 7, amber: 8, reflector: 9, bare: 10 };
+export const materials = { paint: 0, trim: 1, glass: 2, plate: 3, headlight: 4, taillight: 5, tire: 6, rim: 7, amber: 8, reflector: 9, bare: 10,
+  // Black by its own paint, not by shade: panels of the body, and what is bolted on to them.
+  dark: 11, gear: 12 };
 const crease = Math.cos(38 * Math.PI / 180);
 export const positionScale = 40000;
 // Faces of two groups do not share their light, so that a crease shows between them however gentle the bend.

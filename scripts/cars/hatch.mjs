@@ -1,7 +1,7 @@
 import { mix } from './common.mjs';
 import { materials } from '../car-mesh.mjs';
 
-const { paint, trim, plate, taillight } = materials;
+const { paint, trim, dark, plate, taillight } = materials;
 
 // The 180SX: 4540, 1690, 1290 and 2475 mm. A long hatch, whose glass meets that of the sides at thin pillars. The
 // Sileighty is the same car with the face of the Silvia S13 on it, so what lies behind the front wheels is said once.
@@ -21,7 +21,7 @@ export const hatch = {
   tail: { from: -.42, round: .62, turns: [0, .16, .34, .52, .72, .93, 1],
     middles: [[-.488, .046], [-.500, .060], [-.504, .108], [-.497, .134], [-.491, .186], [-.482, .208]],
     openings: [{ levels: [1, 2], columns: [5, 6], deep: .008, kind: trim }],
-    cells: (level, k) => level === 0 && k > 3 ? trim : paint },
+    cells: (level, k) => level === 0 && k > 3 ? dark : paint },
   cabin: {
     belt: { at: [-.392, -.362, -.128, -.112, .03, .160, .203], up: [.210, .206, .203, .203, .201, .199, .199], out: [.135, .157, .171, .172, .172, .168, .157] },
     rail: { at: [-.200, -.178, -.122, -.104, -.040, .018, .036], up: [.253, .260, .272, .273, .274, .268, .262], out: [.112, .119, .127, .128, .129, .127, .123] },
@@ -69,7 +69,7 @@ export function pillars(put) {
       const low = at(belt, .016), high = at(rail, 0);
       return low.map((value, k) => value + (high[k] - value) * t + (k === 2 ? .006 * Math.sin(t * Math.PI) + .0016 : k === 0 && !i ? -.0012 : 0));
     }));
-    for (let k = 1; k < rows.length; k++) put(trim, [rows[k - 1][0], rows[k - 1][1], rows[k][1], rows[k][0]], [rows[k][0][0], .15, 0], 60);
+    for (let k = 1; k < rows.length; k++) put(dark, [rows[k - 1][0], rows[k - 1][1], rows[k][1], rows[k][0]], [rows[k][0][0], .15, 0], 60);
   }
 }
 
@@ -83,7 +83,7 @@ export function hatchRear({ addBox, addTail, addRod }) {
 export const towEye = (addRod, [x, up, out], id = plate) => addRod(id, Array.from({ length: 7 }, (_, i) => [x, up + Math.cos(i * Math.PI / 3) * .0085, out + Math.sin(i * Math.PI / 3) * .0075]), .0018);
 
 // The groove along the doors, or the black rubber that lay in it on the first cars.
-export const moulding = (addSide, tall) => addSide(trim, [.088 + tall / 2, .088 - tall / 2].map(up => [[.208, up], [.12, up], [.02, up], [-.07, up], [-.148, up]]), 1, .0016);
+export const moulding = (addSide, tall) => addSide(dark, [.088 + tall / 2, .088 - tall / 2].map(up => [[.208, up], [.12, up], [.02, up], [-.07, up], [-.148, up]]), 1, .0016);
 
 // Skirts in the color of the car, that come out of the doors in a hollow and reach further toward the rear wheel.
 export function skirts(put, skin) {

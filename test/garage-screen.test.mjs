@@ -264,6 +264,19 @@ test('how to walk is told to someone on foot, and the time bar lies under the pi
   assert.equal(find('replayFull').clicks, 1);
 });
 
+test('a racing livery is a paint that names what goes over it, in the garage and in the 3D effect alike', () => {
+  const { api, garage, find } = openGarage();
+  for (const id of ['mrdBlade', 'mrdStripe']) {
+    assert.equal(api.knownGaragePaint(id), id);
+    assert.equal(api.garagePalette(id).length, 5);
+    assert.equal(api.garagePalette(id).racing, id);
+    find('shiftPaints').children.find(child => child.dataset.paint === id).onclick();
+    assert.equal(garage.shiftPaintSettings().paint.racing, id);
+    assert.equal(garage.shiftPaintSettings().plain, true);
+  }
+  assert.equal(api.garagePalette('red').racing, undefined);
+});
+
 test('the 3D effect paints its car as filmed until a paint is chosen, apart from the paint of the garage', () => {
   const { garage, find, paints } = openGarage();
   const row = find('shiftPaints'), swatch = name => row.children.find(child => child.dataset.paint === name);

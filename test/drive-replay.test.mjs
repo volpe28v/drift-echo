@@ -1068,10 +1068,10 @@ test('every car type stands on the ground with unit length and valid mesh data',
     assert.ok(back > -.52 && back < -.49 && front > .49 && front < .52);
     assert.ok(body.range(1)[0] > 0 && body.range(1)[1] < .37);
     assert.ok(Math.abs(wheel.range(1)[1] - model.wheelRadius) < .001);
-    // Indicators, reflectors and bare paint are on some cars only.
+    // Indicators, reflectors, bare paint and black paint are on some cars only.
     const own = new Set(body.points.map(p => p.material));
     assert.ok([0, 1, 2, 3, 4, 5].every(kind => own.has(kind)));
-    assert.ok([...own].every(kind => kind < 6 || (kind > 7 && kind < 11)));
+    assert.ok([...own].every(kind => kind < 6 || (kind > 7 && kind < 13)));
     assert.deepEqual([...new Set(wheel.points.map(p => p.material))].sort(), [6, 7]);
   }
 });

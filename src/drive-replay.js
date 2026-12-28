@@ -1450,7 +1450,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       const cos = Math.cos(turn) * size, sin = Math.sin(turn) * size;
       if (!car?.paint(ctx, ([x, y, z]) => camera.camera(x * cos - z * sin, y * size, x * sin + z * cos), {
         focal, near:.03, reach:10, heading:turn, paint:color[4], steer:-.18, distance:0,
-        open:false, hidden:false, roll:0, pitch:0, smoke:[], light:[1,1,1], lit:true,
+        open:false, hidden:false, roll:0, pitch:0, smoke:[], light:[1,1,1], lit:true, racing:color.racing,
       })) {
         drawDriveReplay(ctx,{ ...course,points:[{t:0,x:0,z:0,heading:turn}],paint:color },0,'placed',{
           orbit:{eye:[camera.eyeX,camera.eyeHeight,camera.eyeZ],yaw,pitch,tilt:0,lens:1.38},

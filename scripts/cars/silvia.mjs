@@ -1,7 +1,7 @@
 import { mix, radians, every } from './common.mjs';
 import { materials } from '../car-mesh.mjs';
 
-const { paint, trim, plate, headlight, taillight, amber } = materials;
+const { paint, trim, dark, gear, plate, headlight, taillight, amber } = materials;
 
 // A round lens in the picture of a lamp, as the two lines of a band with eight corners between them.
 const lens = (x, y, r) => [-1, 1].map(s => [[-1, .4], [-.4, 1], [.4, 1], [1, .4]].map(([a, b]) => [x + a * r, y + s * b * r]));
@@ -16,7 +16,7 @@ const eyes = seam => [{ pitch: radians(14), scale: .001, at: { picture: [0, -140
   ...seam ? [[trim, [-117.6, -116.2].map(y => [-90, -60, -30, 0].map(x => [x, y - (90 + x) * .012])), 1, .0014]] : [],
 ] }];
 
-const axles = { front: .288, rear: -.280 }, arches = { front: .223, rear: .229, reach: .014, kind: trim, own: true }, radius = .0726;
+const axles = { front: .288, rear: -.280 }, arches = { front: .223, rear: .229, reach: .014, kind: dark, own: true }, radius = .0726;
 const wing = { along: -.462, up: .312, breadth: .400, stand: .072, chord: .074, plates: 2.6 };
 export default {
   stock: { arches: { front: .198, rear: .200, kind: paint, own: false },
@@ -60,7 +60,7 @@ export default {
     openings: [
       { levels: [1, 2], columns: [4, 5], deep: .006, kind: trim },
     ],
-    cells: level => level === 0 ? trim : paint },
+    cells: level => level === 0 ? dark : paint },
   cabin: {
     belt: { at: [-.345, -.235, -.138, -.122, .02, .150, .188], up: [.206, .204, .200, .199, .194, .190, .189], out: [.146, .164, .170, .170, .171, .168, .158] },
     rail: { at: [-.190, -.158, -.122, -.108, -.045, .012, .030], up: [.263, .270, .275, .276, .277, .270, .264], out: [.122, .127, .130, .131, .131, .129, .125] },
@@ -122,7 +122,7 @@ export default {
     const { along, up, stand } = wing;
     for (const s of [-1, 1]) {
       const z = s * stand, plateOf = [[along + .046, deck(along + .046) - .002], [along - .012, deck(along) - .002], [along - .010, up - .004], [along + .016, up - .002]];
-      for (const side of [-1, 1]) face(trim, plateOf.map(([x, y]) => [x, y, z + side * .003]), [along, up - .04, z]);
+      for (const side of [-1, 1]) face(gear, plateOf.map(([x, y]) => [x, y, z + side * .003]), [along, up - .04, z]);
       addBox(plate, [along + .018, deck(along + .018) - .001, z], [.054, .005, .016], { pitch: .05 });
     }
     // A ring to pull the car out of the gravel by.

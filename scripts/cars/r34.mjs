@@ -1,7 +1,7 @@
 import { every, mix } from './common.mjs';
 import { materials } from '../car-mesh.mjs';
 
-const { paint, trim, plate, headlight, taillight, amber } = materials;
+const { paint, trim, dark, gear, plate, headlight, taillight, amber } = materials;
 
 // A round lamp as the two lines of a band. The tail lamps are what the car is known by, so they have more corners than others.
 const round = (z, up, r, sides = 8) => [1, -1].map(s => Array.from({ length: sides + 1 }, (_, i) => [z + Math.cos(i * Math.PI / sides) * r, up + s * Math.sin(i * Math.PI / sides) * r]));
@@ -86,7 +86,7 @@ export default {
     addTail(trim, [[[.074, .116], [.044, .116]], [[.074, .099], [.044, .099]]], 1, .0016);
     addTail(plate, [[[.072, .114], [.046, .114]], [[.072, .101], [.046, .101]]], 1, .0028);
     // The pillar between the windows is black.
-    addSide(trim, [[[-.1253, .2790], [-.1466, .2150]], [[-.1087, .2790], [-.1292, .2150]]], 1, .0016);
+    addSide(dark, [[[-.1253, .2790], [-.1466, .2150]], [[-.1087, .2790], [-.1292, .2150]]], 1, .0016);
     // The repeater in the wing.
     addSide(amber, [[[.176, .170], [.166, .170]], [[.176, .164], [.166, .164]]], 1, .0018);
     // The lid of the tank behind the wing, on the right only.
@@ -101,12 +101,12 @@ export default {
         const t = nose.turns[k] * Math.PI / 2, top = front[1][k], at = (up, more) => { const [x, , z] = mix(foot, top, Math.min(1, (up - foot[1]) / (top[1] - foot[1]))); return [x + more * Math.sin(t), up, z && z + more * [2.2, 1.8, .8, .5, .3, .2, 0][k]]; };
         return [at(.050, 0), at(.047, .005), at(.030, .006)];
       });
-      for (let k = 1; k < lip.length; k++) for (let i = 0; i < 2; i++) put(trim, [lip[k - 1][i], lip[k][i], lip[k][i + 1], lip[k - 1][i + 1]], [.4, .05, 0], 52 + i);
+      for (let k = 1; k < lip.length; k++) for (let i = 0; i < 2; i++) put(gear, [lip[k - 1][i], lip[k][i], lip[k][i + 1], lip[k - 1][i + 1]], [.4, .05, 0], 52 + i);
       addBox(trim, [-.452, .043, 0], [.066, .006, .25], { pitch: -.18 });
       // The wing of the works: a blade with a black edge, that ends in broad drooping tips and stands on two feet.
       const blade = [[0, 0, 0], [.160, 0, 0], [.170, .011, -.007], [.193, .006, -.006]].map(([z, more, drop]) =>
         [[-.030, .006], [.004, .0065], [.030 + more, -.003 + drop], [.022, -.006 + drop], [-.030, .000 + drop * 1.4]].map(([x, up]) => [-.452 + x, .270 + up, z]));
-      for (let i = 1; i < blade.length; i++) for (let k = 0; k < 5; k++) put(i === 1 && k === 4 ? trim : paint, [blade[i - 1][k], blade[i][k], blade[i][(k + 1) % 5], blade[i - 1][(k + 1) % 5]], [-.452, .270, (blade[i][0][2] + blade[i - 1][0][2]) / 2], 54 + (k === 4 ? 1 : 0) + (i > 1 ? 2 : 0));
+      for (let i = 1; i < blade.length; i++) for (let k = 0; k < 5; k++) put(i === 1 && k === 4 ? gear : paint, [blade[i - 1][k], blade[i][k], blade[i][(k + 1) % 5], blade[i - 1][(k + 1) % 5]], [-.452, .270, (blade[i][0][2] + blade[i - 1][0][2]) / 2], 54 + (k === 4 ? 1 : 0) + (i > 1 ? 2 : 0));
       put(paint, blade.at(-1), [-.452, .270, 0], 58);
       const foot = [[-.004, .030, .0125], [.052, .016, .0065]].map(([up, long, wide]) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, c]) => [-.446 - up * .15 + a * long, deck(-.446) + up, .108 + c * wide]));
       for (let i = 1; i < foot.length; i++) for (let k = 0; k < 4; k++) put(paint, [foot[i - 1][k], foot[i][k], foot[i][(k + 1) % 4], foot[i - 1][(k + 1) % 4]], [-.446, foot[i][0][1] - .01, .108], 60 + i);
@@ -126,6 +126,6 @@ export default {
     for (const [x, half] of [[.336, .078], [.314, .074], [.292, .070], [.270, .066], [.248, .062]]) addTop(trim, [[[x, 0], [x, half * .5], [x - .002, half]], [[x - .011, 0], [x - .011, half * .5], [x - .009, half - .004]]], 1, .0020);
     // Feet that reach out under the corners of the rear bumper, with a black edge.
     const feet = back[0].slice(0, 5).map(([x, , z], k) => { const t = [0, .14, .30, .48, .68][k] * Math.PI / 2; return [[x, .062, z - .001], [x - .010 * Math.sin(t), .044, z + .010 * Math.cos(t)], [x - .009 * Math.sin(t), .036, z + .009 * Math.cos(t)]]; });
-    for (let k = 1; k < feet.length; k++) for (let i = 0; i < 2; i++) put(i ? trim : paint, [feet[k - 1][i], feet[k][i], feet[k][i + 1], feet[k - 1][i + 1]], [-.4, .05, 0], 66 + i);
+    for (let k = 1; k < feet.length; k++) for (let i = 0; i < 2; i++) put(i ? gear : paint, [feet[k - 1][i], feet[k][i], feet[k][i + 1], feet[k - 1][i + 1]], [-.4, .05, 0], 66 + i);
   },
 };

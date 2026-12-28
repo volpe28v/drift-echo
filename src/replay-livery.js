@@ -290,7 +290,7 @@ function fitLiveryPose(mesh, start, crop, camera, outline) {
 
 // Height of the painted body seen from above, and its half-width seen from the side.
 function measureLiverySurfaces(mesh) {
-  const shell = mesh.filter(face => face.kind === 0 || face.kind === 2);
+  const shell = mesh.filter(face => face.kind === 0 || face.kind === 2 || face.kind === 11);
   const flatten = (map, project) => rasterLiveryFaces(shell.map(face => face.corners.map(project)), map.width, map.height);
   const column = (along, map) => (along / liveryReach.along + .5) * map.width;
   const up = flatten(liveryTop, ([along, height, across]) =>

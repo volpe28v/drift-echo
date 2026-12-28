@@ -1,7 +1,7 @@
 import { mix, radians, every } from './common.mjs';
 import { materials } from '../car-mesh.mjs';
 
-const { paint, trim, plate, headlight, taillight, reflector } = materials;
+const { paint, trim, dark, plate, headlight, taillight, reflector } = materials;
 
 // Length, breadth, height and wheelbase are close to 4380, 1865, 1290 and 2470 mm, on 19 inch wheels. Hardly a line
 // of it is straight: the waist draws in at the doors, the wings swell over the wheels, and both ends are round.
@@ -27,7 +27,7 @@ export default {
   nose: { from: .385, round: .84, lip: { reach: .012, fins: .034 }, turns: [0, .20, .40, .60, .78, .86, 1],
     middles: [[.486, .034], [.497, .044], [.503, .092], [.504, .112], [.494, .134], [.470, .153]],
     openings: [{ levels: [1, 2], columns: [2, 6], deep: .030, kind: trim }],
-    cells: (level, k) => level === 0 && k > 3 ? trim : paint,
+    cells: (level, k) => level === 0 && k > 3 ? dark : paint,
     lift: (level, k) => level === 2 ? [0, .004, .010, .010, .004, .001, -.002][k] : level === 1 ? [0, .004, .018, .014, .003, 0, 0][k] : 0,
     canards: [.066] },
   // The lid bows up in the middle to the edge that the air leaves from. The foot of the bumper is black, high in the
@@ -35,7 +35,7 @@ export default {
   tail: { from: -.40, round: .80, turns: [0, .20, .40, .58, .74, .87, 1],
     middles: [[-.476, .044], [-.492, .106], [-.500, .150], [-.496, .172], [-.486, .196], [-.492, .236]],
     openings: [],
-    cells: level => level === 0 ? trim : paint,
+    cells: level => level === 0 ? dark : paint,
     lift: (level, k) => level === 1 ? [0, -.004, .006, .004, 0, 0, 0][k] : 0 },
   cabin: {
     belt: { at: [-.400, -.290, -.215, -.160, -.10, .0, .092, .132], up: [.216, .216, .214, .209, .206, .204, .202, .201], out: [.098, .134, .154, .164, .169, .170, .166, .152] },
@@ -98,8 +98,8 @@ export default {
     addTop(trim, [[[.198, .146], [.186, .164], [.168, .184]], [[.192, .143], [.177, .162], [.163, .183]]], 1, .0024);
     // Black corners at the feet of the bumpers, that rise toward the wheels.
     if (!kit) {
-      addSide(trim, [[[.372, .076], [.392, .064], [.420, .046]], [[.372, .042], [.392, .042], [.420, .042]]]);
-      addSide(trim, [[[-.378, .086], [-.399, .076]], [[-.378, .056], [-.399, .058]]], 2, .0040);
+      addSide(dark, [[[.372, .076], [.392, .064], [.420, .046]], [[.372, .042], [.392, .042], [.420, .042]]]);
+      addSide(dark, [[[-.378, .086], [-.399, .076]], [[-.378, .056], [-.399, .058]]], 2, .0040);
       return;
     }
     // The wings of the kit are cut open behind the wheels, and two dark grilles let the heat out of the bonnet.

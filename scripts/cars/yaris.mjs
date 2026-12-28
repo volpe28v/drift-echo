@@ -1,7 +1,7 @@
 import { radians, every } from './common.mjs';
 import { materials } from '../car-mesh.mjs';
 
-const { paint, trim, plate, headlight, taillight, reflector, bare } = materials;
+const { paint, trim, dark, gear, plate, headlight, taillight, reflector, bare } = materials;
 
 // Length, breadth, height and wheelbase of the GR Yaris are 3995, 1805, 1455 and 2560 mm, on 18 inch wheels. A short
 // hatchback of three doors: its narrow cabin stands between wings that swell far out, and its roof falls toward the tail.
@@ -33,11 +33,11 @@ export default {
       { levels: [4, 5], columns: [4, 6], deep: .006, kind: trim },
     ],
     lift: (level, k) => level === 2 ? [0, .010, .014, .010, 0, 0, 0][k] : 0,
-    cells: (level, k) => (level === 0 && k > 3) || (level === 1 && k > 1) ? trim : paint },
+    cells: (level, k) => (level === 0 && k > 3) || (level === 1 && k > 1) ? dark : paint },
   tail: { from: -.44, round: .62, turns: [0, .18, .36, .52, .68, .84, 1],
     middles: [[-.482, .056], [-.492, .078], [-.500, .150], [-.498, .178], [-.490, .205], [-.474, .236]],
     openings: [],
-    cells: level => level === 0 ? trim : paint },
+    cells: level => level === 0 ? dark : paint },
   cabin: {
     belt: { at: [-.428, -.330, -.222, -.200, -.160, -.069, .04, .194, .234], up: [.236, .238, .236, .234, .232, .232, .232, .238, .243], out: [.150, .168, .176, .178, .180, .182, .181, .170, .160] },
     rail: { at: [-.372, -.300, -.212, -.192, -.152, -.0765, -.012, .024, .042], up: [.314, .330, .341, .343, .346, .351, .352, .3465, .339], out: [.124, .131, .136, .137, .139, .141, .140, .136, .131] },
@@ -75,11 +75,11 @@ export default {
     for (let i = 1; i < sill.length; i++) put(paint, [[sill[i - 1][0], .052, sill[i - 1][1] - .012], [sill[i][0], .052, sill[i][1] - .012], [sill[i][0], .038, sill[i][1]], [sill[i - 1][0], .038, sill[i - 1][1]]], [0, 0, 0], 51);
     // The door and the window behind it meet at a black pillar.
     const post = [[.241, .1797], [.295, .1658], [.343, .1466]].map(([up, out]) => [-.069 - (up - .216) * .056, up, out]);
-    for (let i = 1; i < post.length; i++) put(trim, [[-1, i - 1], [1, i - 1], [1, i], [-1, i]].map(([s, k]) => [post[k][0] + s * .007, post[k][1], post[k][2]]), [-.07, .2, 0]);
+    for (let i = 1; i < post.length; i++) put(dark, [[-1, i - 1], [1, i - 1], [1, i], [-1, i]].map(([s, k]) => [post[k][0] + s * .007, post[k][1], post[k][2]]), [-.07, .2, 0]);
     // The roof is of bare carbon between two painted rails, with an aerial like a fin at its end.
     const along = [kit ? -.366 : -.334, -.30, -.24, -.17, -.10, -.04, .005, .029, .045];
-    addTop(trim, [along.map((x, i) => [x + (i > 5 ? [.006, .014, .0185][i - 6] : 0), 0]), along.map(x => [x, .112 + .012 * Math.min(1, (x + .352) / .2) - Math.max(0, x) * .1])], 2, .0026);
-    put(trim, [[-.272, .343, .004], [-.318, .333, .005], [-.316, .354, .001], [-.306, .353, .001]], [-.30, .33, 0]);
+    addTop(dark, [along.map((x, i) => [x + (i > 5 ? [.006, .014, .0185][i - 6] : 0), 0]), along.map(x => [x, .112 + .012 * Math.min(1, (x + .352) / .2) - Math.max(0, x) * .1])], 2, .0026);
+    put(gear, [[-.272, .343, .004], [-.318, .333, .005], [-.316, .354, .001], [-.306, .353, .001]], [-.30, .33, 0]);
     // The ducts of the kit: one in the bonnet, and a ladder behind the front wheel that follows the arch.
     if (kit) {
       addTop(trim, [[[.342, 0], [.341, .028], [.337, .054]], [[.318, 0], [.317, .027], [.315, .048]]], 2, .0024);
@@ -89,12 +89,12 @@ export default {
     for (const [top, low, x] of [[.116, .102, .434], [.098, .085, .432], [.081, .072, .430]]) addMark([[[x, top], [x - .015, top + .001]], [[x, low], [x - .014, low]]]);
     // The black of the window runs on down between the lamps, and out in a point along the shoulder.
     const rim = [[-.4735, 0], [-.4725, .070], [-.4705, .120], [-.4675, .152], [-.4620, .174]];
-    addTop(trim, [rim.map(([, z]) => [-.426, z]), rim], 1, .0026);
-    addTop(trim, [rim, rim.map(([x, z]) => [x - .006, z])], 1, .0026);
-    addTop(trim, [[[-.470, .172], [-.450, .178], [-.430, .181], [-.400, .181], [-.350, .178]], [[-.470, .140], [-.450, .142], [-.430, .146], [-.400, .160], [-.350, .177]]], 3, .0030);
+    addTop(dark, [rim.map(([, z]) => [-.426, z]), rim], 1, .0026);
+    addTop(dark, [rim, rim.map(([x, z]) => [x - .006, z])], 1, .0026);
+    addTop(dark, [[[-.470, .172], [-.450, .178], [-.430, .181], [-.400, .181], [-.350, .178]], [[-.470, .140], [-.450, .142], [-.430, .146], [-.400, .160], [-.350, .177]]], 3, .0030);
     // Each lamp is a bracket that is open toward the middle, and a line of light leads along the foot of the band from one
     // to the other.
-    addTail(trim, [[[.191, .217], [.186, .2215], [.180, .2255], [.170, .2285], [.135, .231], [.100, .232], [.085, .233], [0, .2345]], [[.191, .194], [.187, .187], [.182, .181], [.174, .176], [.135, .175], [.108, .178], [.085, .198], [0, .201]]], 3, .0034);
+    addTail(dark, [[[.191, .217], [.186, .2215], [.180, .2255], [.170, .2285], [.135, .231], [.100, .232], [.085, .233], [0, .2345]], [[.191, .194], [.187, .187], [.182, .181], [.174, .176], [.135, .175], [.108, .178], [.085, .198], [0, .201]]], 3, .0034);
     addTail(taillight, [[[.187, .2165], [.182, .2205], [.172, .2245], [.136, .2265], [.104, .2255]], [[.185, .2100], [.180, .2130], [.170, .2155], [.136, .2180], [.106, .2230]]], 1, .0052);
     addTail(taillight, [[[.187, .2050], [.182, .1980], [.172, .1935], [.136, .1925], [.110, .1950], [.088, .2085], [0, .2110]], [[.185, .1945], [.180, .1865], [.172, .1810], [.136, .1795], [.110, .1825], [.086, .2015], [0, .2040]]], 1, .0052);
     addTail(taillight, [[[.187, .2165], [.182, .2205], [.176, .2230]], [[.187, .1960], [.182, .1890], [.175, .1850]]], 2, .0054);
@@ -111,17 +111,17 @@ export default {
     const root = [[-.362, .3320, 0], [-.360, .3300, .060], [-.355, .3225, .108], [-.360, .3155, .1285]], lip = [[-.436, .3170, 0], [-.433, .3155, .060], [-.424, .3095, .106], [-.404, .2930, .129]];
     for (let i = 1; i < root.length; i++) {
       const low = ([x, up, z]) => [x + .004, up - .007, z], back = ([x, up, z]) => [x + .032, up - .018, z];
-      put(kit ? trim : bare, [root[i - 1], root[i], lip[i], lip[i - 1]], [-.40, .2, 0], 52);
-      put(kit ? trim : bare, [lip[i - 1], lip[i], low(lip[i]), low(lip[i - 1])], [-.3, .3, 0], 53);
-      put(trim, [low(lip[i - 1]), low(lip[i]), back(lip[i]), back(lip[i - 1])], [-.42, .4, 0], 54);
+      put(kit ? gear : bare, [root[i - 1], root[i], lip[i], lip[i - 1]], [-.40, .2, 0], 52);
+      put(kit ? gear : bare, [lip[i - 1], lip[i], low(lip[i]), low(lip[i - 1])], [-.3, .3, 0], 53);
+      put(gear, [low(lip[i - 1]), low(lip[i]), back(lip[i]), back(lip[i - 1])], [-.42, .4, 0], 54);
     }
     if (!kit) return;
-    addBox(trim, [-.452, .352, 0], [.052, .007, .242], { pitch: -.14, taper: .3 });
+    addBox(gear, [-.452, .352, 0], [.052, .007, .242], { pitch: -.14, taper: .3 });
     // Each plate grows out of the side of the window and leans in as it climbs.
     const plateAt = [[-.362, .3130], [-.392, .2760], [-.420, .2850], [-.474, .3330], [-.486, .3630], [-.436, .3560], [-.402, .3280]];
     const leaf = thick => plateAt.map(([x, up]) => [x, up, .138 - (up - .276) * .24 + thick]);
-    for (const thick of [0, .005]) put(trim, leaf(thick), [-.42, .32, thick ? 0 : 1]);
+    for (const thick of [0, .005]) put(gear, leaf(thick), [-.42, .32, thick ? 0 : 1]);
     const [a, b] = [leaf(0), leaf(.005)];
-    for (let i = 0; i < a.length; i++) { const n = (i + 1) % a.length; put(trim, [a[i], a[n], b[n], b[i]], [-.425, .318, .13]); }
+    for (let i = 0; i < a.length; i++) { const n = (i + 1) % a.length; put(gear, [a[i], a[n], b[n], b[i]], [-.425, .318, .13]); }
   },
 };

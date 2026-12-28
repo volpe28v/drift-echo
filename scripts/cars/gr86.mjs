@@ -1,7 +1,7 @@
 import { mix, radians, every, disc } from './common.mjs';
 import { materials } from '../car-mesh.mjs';
 
-const { paint, trim, plate, headlight, taillight, reflector, bare } = materials;
+const { paint, trim, dark, gear, plate, headlight, taillight, reflector, bare } = materials;
 
 // One trapeze of a mouth over a painted chin. The kit cuts a square duct into each corner as well.
 const nose = { from: .40, round: .76, turns: [0, .16, .38, .54, .68, .82, 1],
@@ -11,7 +11,7 @@ const nose = { from: .40, round: .76, turns: [0, .16, .38, .54, .68, .82, 1],
 const tail = { from: -.42, round: .62, turns: [0, .16, .34, .52, .68, .84, 1],
   middles: [[-.478, .046], [-.490, .078], [-.502, .140], [-.498, .160], [-.486, .211], [-.497, .239]],
   lift: (level, k) => level === 1 ? [0, .006, .016, .024, .021, .002, -.004][k] : 0,
-  openings: [], cells: level => level === 0 ? trim : paint };
+  openings: [], cells: level => level === 0 ? dark : paint };
 const wheel = { radius: .0765, rim: .75, breadth: .068, camber: { front: .10, rear: .035 }, dish: .018, hub: .29,
   spokes: every(5, at => ({ at, wide: [.38, .24, .31] })) };
 
@@ -87,8 +87,8 @@ export default {
     put(paint, [[-.196, .290, 0], [-.196, .290, .0050], [-.194, .314, 0]], [-.17, .29, 0], 28);
     if (!kit) {
       // A black hook rises along the outer corner of the bumper and turns in over the cheek.
-      addSide(trim, [[[.432, .124], [.447, .122], [.461, .118], [.477, .111]], [[.434, .107], [.450, .108], [.462, .1085], [.477, .1075]]], 1, .0026);
-      addSide(trim, [[[.434, .108], [.434, .085], [.438, .062], [.443, .042]], [[.453, .108], [.448, .085], [.448, .062], [.449, .042]]], 1, .0026);
+      addSide(dark, [[[.432, .124], [.447, .122], [.461, .118], [.477, .111]], [[.434, .107], [.450, .108], [.462, .1085], [.477, .1075]]], 1, .0026);
+      addSide(dark, [[[.434, .108], [.434, .085], [.438, .062], [.443, .042]], [[.453, .108], [.448, .085], [.448, .062], [.449, .042]]], 1, .0026);
       // The lamps for going back in the black foot.
       for (const s of [-1, 1]) addBox(plate, [-.4855, .060, s * .034], [.006, .010, .036]);
       put(reflector, [[-.4895, .053, 0], [-.4895, .053, .010], [-.4895, .066, .013], [-.4895, .066, 0]], [0, .06, 0], 29);
@@ -108,9 +108,9 @@ export default {
       const row = (k, lift, share) => [-.440 - .5 * chord[k] + share * chord[k] - (k > 3 ? 0 : .004), up[k] + lift - share * .014 + .010, across[k]];
       put(bare, [row(i - 1, 0, 0), row(i, 0, 0), row(i, 0, 1), row(i - 1, 0, 1)], [-.44, 0, 0], 20);
       put(bare, [row(i - 1, -.007, 0), row(i, -.007, 0), row(i, -.003, 1), row(i - 1, -.003, 1)], [-.44, .6, .05], 21);
-      put(trim, [row(i - 1, 0, 0), row(i, 0, 0), row(i, -.007, 0), row(i - 1, -.007, 0)], [0, .26, 0], 22);
+      put(gear, [row(i - 1, 0, 0), row(i, 0, 0), row(i, -.007, 0), row(i - 1, -.007, 0)], [0, .26, 0], 22);
       put(bare, [row(i - 1, 0, 1), row(i, 0, 1), row(i, -.003, 1), row(i - 1, -.003, 1)], [-1, .26, 0], 23);
     }
-    for (const s of [-1, 1]) addBox(trim, [-.438, .252, s * .090], [.034, .040, .005], { pitch: .1 });
+    for (const s of [-1, 1]) addBox(gear, [-.438, .252, s * .090], [.034, .040, .005], { pitch: .1 });
   },
 };
