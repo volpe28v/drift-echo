@@ -7676,8 +7676,20 @@ function planReplayHead(course) {
 
 // What the driver's feet do, worked out from the drive as well. Nothing tells the pedals of a model car: this is what a
 // driver would do to have it go so. The times are those of a drifter filmed at the pedals. `press` is how long a foot takes
-// down or up, and `cross` how long the right one takes from one pedal to the other.
-const replayPedals = { press: .13, cross: .14, kick: .31, apart: 1.6, slow: -1.7, slide: 24 };
+// down or up, `release` how long the clutch takes to come up after it was held, and `cross` how long the right foot takes from one
+// pedal to the other. Between two uses of the clutch less than `hold` apart it stays down, and with less than `wait` between them
+// the foot stays over it.
+const replayPedals = { press: .13, release: .22, cross: .14, kick: .31, hold: .35, wait: 3, apart: 1.6, slow: -1.7, slide: 24 };
+// Spans of time in their order, with those less than `apart` from each other made one.
+function joinReplaySpans(spans, apart) {
+  const joined = [];
+  for (const { from, to } of [...spans].sort((a, b) => a.from - b.from)) {
+    const last = joined[joined.length - 1];
+    if (last && from - last.to < apart) last.to = Math.max(last.to, to);
+    else joined.push({ from, to });
+  }
+  return joined;
+}
 // The spans of time in which the clutch is down, and those in which the right foot is on the brake.
 //  - A pull of the handbrake: the clutch goes down with it and comes up last. Where the car is to lose speed too, the right
 //    foot goes over for a tap of the brake.
@@ -7686,7 +7698,7 @@ const replayPedals = { press: .13, cross: .14, kick: .31, apart: 1.6, slow: -1.7
 //  - A car that loses speed while it is not sliding: the brake.
 function planReplayPedals(course, pulls, shifts) {
   const { points } = course, step = .02, from = points[0].t, count = Math.max(2, Math.ceil((points[points.length - 1].t - from) / step) + 1), size = course.carScale || 1;
-  const { press, kick, apart, slow, slide } = replayPedals, degree = Math.PI / 180, within = i => Math.min(count - 1, Math.max(0, i));
+  const { press, release, kick, hold, wait, apart, slow, slide } = replayPedals, degree = Math.PI / 180, within = i => Math.min(count - 1, Math.max(0, i));
   const raw = Array.from({ length: count }, (_, i) => {
     const time = from + i * step, now = replayPoseAt(course, time), a = replayPoseAt(course, time - .08), b = replayPoseAt(course, time + .08);
     if (now.gap || now.stopped || a.gap || b.gap) return { speed: 0, slip: 0 };
@@ -7696,7 +7708,7 @@ function planReplayPedals(course, pulls, shifts) {
   const even = (name, reach) => raw.map((_, i) => { let sum = 0; for (let k = -reach; k <= reach; k++) sum += raw[within(i + k)][name] * (reach + 1 - Math.abs(k)); return sum / (reach + 1) ** 2; });
   const speeds = even('speed', 9), slips = even('slip', 5), gains = speeds.map((_, i) => (speeds[within(i + 6)] - speeds[within(i - 6)]) / (12 * step));
   const spin = slips.map((_, i) => (slips[within(i + 4)] - slips[within(i - 4)]) / (8 * step)), at = time => within(Math.round((time - from) / step));
-  const clutch = [...pulls.map(span => ({ from: span.from - .06, to: span.to + .28 })), ...shifts.map(span => ({ from: span.from - .16, to: span.to + .16 }))];
+  const clutch = joinReplaySpans([...pulls.map(span => ({ from: span.from - .06, to: span.to + .28 })), ...shifts.map(span => ({ from: span.from - .16, to: span.to + .22 }))], hold).map(span => ({ ...span, up: release }));
   const brake = pulls.filter(span => speeds[at(span.from - .1)] - speeds[at(span.to + .2)] > .5).map(span => ({ from: span.from - .02, to: Math.min(span.to, span.from + .4) }));
   for (let i = 0; i < count; i++) {
     if (gains[i] > slow || slips[i] > 14 || speeds[i] < 1) continue;
@@ -7715,29 +7727,30 @@ function planReplayPedals(course, pulls, shifts) {
   }
   // Every value goes to and from the pedal in an even swing, so a span is as long as the foot is away from its rest.
   const ease = value => { const share = Math.min(1, Math.max(0, value)); return share * share * (3 - 2 * share); };
-  const pressed = (spans, time, takes) => spans.reduce((most, span) => Math.max(most, Math.min(ease((time - span.from) / takes), ease((span.to - time) / takes))), 0);
+  const pressed = (spans, time, takes) => spans.reduce((most, span) => Math.max(most, Math.min(ease((time - span.from) / takes), ease((span.to - time) / (span.up ?? takes)))), 0);
   const near = (spans, time, margin, takes) => pressed(spans.map(span => ({ from: span.from - margin - takes, to: span.to + margin + takes })), time, takes);
   const wanted = raw.map((_, i) => {
     if (speeds[i] < .4) return 0;
     // On the way the throttle follows how the car gathers speed. In a slide it is held well open, more where the slide dies down,
     // and less where it grows too fast.
-    const out = ease((slips[i] - 8) / 16), straight = Math.min(1, Math.max(.12, .34 + gains[i] * .16)), held = Math.min(1, Math.max(.3, .74 - spin[i] / 260));
+    const out = ease((slips[i] - 8) / 16), straight = Math.min(1, Math.max(.12, .45 + gains[i] * .08)), held = Math.min(1, Math.max(.3, .74 - spin[i] / 400));
     return straight + (held - straight) * out;
   });
-  const gas = wanted.map((_, i) => { let sum = 0; for (let k = -5; k <= 5; k++) sum += wanted[within(i + k)] * (6 - Math.abs(k)); return sum / 36; });
+  // The foot does not follow every tremble of the car: it stays where it is until that is well off.
+  let stays = wanted[0];
+  const steady = wanted.map(value => stays = Math.min(value + .1, Math.max(value - .1, stays)));
+  const gas = steady.map((_, i) => { let sum = 0; for (let k = -8; k <= 8; k++) sum += steady[within(i + k)] * (9 - Math.abs(k)); return sum / 81; });
   const { cross } = replayPedals, plan = { from, step, count, spans: { clutch, brake }, clutch: [], brake: [], gas: [], over: [], ready: [] };
-  const lifts = shifts.map(span => ({ from: span.from - .18, to: span.to + .16 }));
+  const waits = joinReplaySpans(clutch, wait), lifts = shifts.map(span => ({ from: span.from - .18, to: span.to + .16 }));
   for (let i = 0; i < count; i++) {
     const time = from + i * step, over = near(brake, time, 0, cross);
     plan.clutch.push(pressed(clutch, time, press));
     plan.over.push(over);
     plan.brake.push(pressed(brake, time, press) * ease((over - .7) / .3));
     plan.gas.push(gas[i] * (1 - ease(over * 1.8)) * (1 - .8 * pressed(lifts, time, .12)));
-    // The left foot waits over the clutch while the car slides and around each use of it, and otherwise stands on its rest.
-    plan.ready.push(Math.max(near(clutch, time, .12, .22), 0));
+    // The left foot waits over the clutch where it is soon used again, and otherwise stands on its rest.
+    plan.ready.push(near(waits, time, .12, .22));
   }
-  const sliding = slips.map(slip => slip > 15 ? 1 : 0), reach = 18;
-  plan.ready = plan.ready.map((value, i) => { let sum = 0; for (let k = -reach; k <= reach; k++) sum += sliding[within(i + k)] * (reach + 1 - Math.abs(k)); return Math.max(value, ease(sum / (reach + 1) ** 2 * 1.4 - .2)); });
   return plan;
 }
 function replayFeetAt({ from, step, count, ...plan }, time) {
@@ -8427,8 +8440,8 @@ function replayCabinShoePart(heel, toward) {
   const { add, cross, unit } = replayVector, along = unit(add(toward, heel, -1)), side = unit(cross(along, [0, 1, 0])), up = cross(side, along);
   return [...along, 0, ...up, 0, ...side, 0, ...heel, 1];
 }
-// Where both feet are. The right heel stands on the floor before the throttle, and the sole turns about it. To the brake the whole
-// foot goes over, a little back from the pads on its way. The left foot stands on its rest, waits over the clutch, or goes down
+// Where both feet are. The right heel stands on the floor between the brake and the throttle, so that the toes point out on the
+// throttle and straight ahead on the brake: from one to the other the foot turns about its heel, a little back from the pads. The left foot stands on its rest, waits over the clutch, or goes down
 // with it: then the heel comes along, and the knee with it.
 function replayCabinFeet({ clutch = 0, brake = 0, gas = 0, over = 0, ready = 0 } = {}) {
   const { add } = replayVector, mix = (a, b, share) => a.map((value, i) => value + (b[i] - value) * share);
@@ -8439,7 +8452,7 @@ function replayCabinFeet({ clutch = 0, brake = 0, gas = 0, over = 0, ready = 0 }
     add(mix([.1530, .0725, .0385], mix(waits, pressed, touch), ready), [-.005, .007, 0], lift)];
   const back = 4 * over * (1 - over);
   const right = [
-    add(mix([.1065, .0400, .1055], [.1050, .0440, .0880], over), [-.002, .003, 0], back),
+    add(mix([.1065, .0400, .0945], [.1050, .0440, .0880], over), [-.002, .003, 0], back),
     add(mix(add(replayCabinPadAt('gas', gas), [-.0016, .0010, 0]), add(replayCabinPadAt('brake', brake), [-.0016, .0010, 0]), over), [-.007, .004, 0], back)];
   return { left: replayCabinShoePart(...left), right: replayCabinShoePart(...right) };
 }

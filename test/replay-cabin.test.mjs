@@ -529,6 +529,28 @@ test('the clutch is down through every pull of the handbrake, and the right foot
   }
 });
 
+test('the clutch is held through a change of gear beside a pull, comes up slowly after it, and the left foot rests when it is not needed', () => {
+  const plan = (pulls, shifts, angle = () => 45, long = 14) => vm.runInNewContext(`${readPageScripts('replay-course.js')}${readPageScripts('replay-cabin.js')}
+    planReplayPedals(course, pulls, shifts)`, { document: {}, course: slidingCourse(angle, long), pulls, shifts });
+  const made = plan([{ from: 3, to: 3.5 }, { from: 6, to: 6.5 }, { from: 12, to: 12.5 }], [{ from: 4.05, to: 4.27 }]), at = (name, time) => made[name][Math.round((time - made.from) / made.step)];
+  // The pull and the change of gear leave no time to let the clutch up between them.
+  assert.equal(made.spans.clutch.filter(span => !span.kick).length, 3);
+  for (let time = 3.2; time < 4.27; time += .05) assert.ok(at('clutch', time) > .9, `the clutch comes up at ${time}`);
+  const falls = made.clutch.filter((value, i) => i * made.step + made.from > 6.4 && i * made.step + made.from < 7 && value > .02 && value < .98).length * made.step;
+  assert.ok(falls > .15 && falls < .24);
+  // Over the clutch between two uses that are close, and on the rest long before and after.
+  for (const [time, over] of [[1.5, 0], [5.2, 1], [8, 0], [11, 0], [12.2, 1]]) assert.equal(at('ready', time), over);
+  assert.ok(plan([], []).ready.every(value => value === 0), 'the foot hangs over the clutch through a steady slide');
+});
+
+test('the right foot does not tremble on the throttle, and still answers a slide that dies down', () => {
+  const swing = (list, i, j) => Math.max(...list.slice(i, j)) - Math.min(...list.slice(i, j));
+  const shaky = drivenFeet(slidingCourse(time => 45 * smooth((time - .5) / .6) + 3 * Math.sin(time * 9), 8)).plan;
+  assert.ok(swing(shaky.gas, Math.round(2.5 / shaky.step), Math.round(6 / shaky.step)) < .06);
+  const dying = drivenFeet(slidingCourse(time => 45 * smooth((time - .5) / .6) - 25 * smooth((time - 4) / .7), 8)).plan;
+  assert.ok(swing(dying.gas, Math.round(3 / dying.step), Math.round(5 / dying.step)) > .03);
+});
+
 test('a slide that dies down and grows again gets a short kick of the clutch with the throttle open, and one that is held gets none', () => {
   const kicks = angle => drivenFeet(slidingCourse(angle));
   const { plan, at } = kicks(time => 45 * smooth((time - .8) / .6) - 9 * smooth((time - 2.6) / .4) + 9 * smooth((time - 3.05) / .4)), found = plan.spans.clutch.filter(span => span.kick);
@@ -557,5 +579,9 @@ test('the feet stay over the floor and clear of each other, reach their pedals, 
     if (clutch >= .25) assert.ok(under(left, 'clutch', clutch) < .004, 'the clutch goes down by itself');
     if (!over) assert.ok(under(right, 'gas', press) < .004);
     if (over === 1) assert.ok(under(right, 'brake', press) < .004);
+    // The toes point out on the throttle, and ahead on the brake.
+    const [heel, toe] = [0, .06].map(x => moved(right, [x, 0, 0])), out = Math.atan2(toe[2] - heel[2], toe[0] - heel[0]) / degrees;
+    if (!over) assert.ok(out > 12.5 && out < 20);
+    if (over === 1) assert.ok(Math.abs(out) < 6);
   }
 });
