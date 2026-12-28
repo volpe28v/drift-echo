@@ -520,6 +520,14 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   });
   focusCar.hidden = true;
   const seat = button(stage, 'gFloat gSeat', 'garageSeat', () => viewer.act('next'));
+  // What the pilot of the drone reads over the picture can be put away, to see the drive alone.
+  let readings = true;
+  const droneReadings = button(stage, 'gFloat gReadings', 'garageReadingsOn', () => {
+    readings = !readings;
+    setUiText(droneReadings, readings ? 'garageReadingsOn' : 'garageReadingsOff');
+    viewer.setDroneReadings(readings);
+  });
+  droneReadings.hidden = true;
   // The button that fills the window is above the picture in the page, and over it once the window is filled.
   const full = find('replayFull');
   full.className = 'gFloat gFull';
@@ -609,6 +617,7 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     viewChanged(view, spot, chasing = false) {
       markPlace(view, spot, chasing);
       seat.hidden = view !== 'onboard';
+      droneReadings.hidden = view !== 'drone';
       // How to walk is told only to someone on foot: the first time they are, in a visit.
       if (view !== 'watch' || spot !== 'walk') tip.hidden = true;
       else if (tipOwed) {

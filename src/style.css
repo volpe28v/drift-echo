@@ -648,9 +648,13 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 .gFull { left: max(14px,env(safe-area-inset-left)); bottom: max(14px,env(safe-area-inset-bottom)); }
 /* Above the word on the picture that says what a tap would do. */
 .gFocusCar { left: 50%; transform: translateX(-50%); bottom: calc(max(14px,env(safe-area-inset-bottom)) + 52px); }
-.gMap,.gTime{right:max(14px,env(safe-area-inset-right))}
+.gMap,.gTime,.gReadings{right:max(14px,env(safe-area-inset-right))}
 .gTime{bottom:max(14px,env(safe-area-inset-bottom))}
 .gSeat{left:50%;transform:translateX(-50%)}
+/* Under the map: the compass of the drone runs along the top. */
+.gReadings{top:calc(max(12px,env(safe-area-inset-top)) + 60px)}
+/* In the page the picture is low, and the distance would lie under it there. The corner of the time is free. */
+.replayStage:not(.replayFull) .gReadings{top:auto;bottom:14px}
 #replayStage .gTip{top:14px;left:50%;transform:translateX(-50%);padding:10px 15px;font-size:13px;pointer-events:none;text-align:center}
 #replayStage .garageTray{right:max(12px,env(safe-area-inset-right));top:12px;max-height:calc(100% - 24px);overflow:auto;width:min(390px,80%);padding:18px;z-index:4;--ink:white;--muted:#ddd;--sheet:#303639}
 #replayStage .garageTray:has(.time:not([hidden])){top:auto;bottom:12px}

@@ -38,6 +38,8 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   let spot = 'sofa', shots, tours, walk, stick, steppedAt;
   // The drone's place around the car. `chase` runs from 0 to 1 as it comes down behind the car, on its way `toward` either.
   let drone;
+  // Whether the pilot sees the readings over the picture.
+  let droneReadings = true;
   // The camera that stands in the room, and the button drawn over the picture for what can be done from here.
   let standing, prompt, destination, targets = [], glide, shownPlace, shownEye, feed, fedAt = 0, fedTime;
   function goTo(x,z,place) {
@@ -500,7 +502,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       }
     } else ghostFresh = false;
     // Not on the way to the drone, where the eye is not its own yet, nor while it stands on the floor.
-    if (isFlying() && standing && !glide && context.measureText) {
+    if (droneReadings && isFlying() && standing && !glide && context.measureText) {
       const scale = carScaleFor(course);
       paintReplayDroneView(context, visibleCourse, trackTime,
         replayCameraAt(visibleCourse, trackTime, 'placed', standing, scale, null, canvas.width, canvas.height), scale, Math.max(0, Math.min(1, ((drone.rise ?? 1) - .1) * 5)));
@@ -1449,6 +1451,10 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       paint(true);
     },
     showBackdrop,
+    setDroneReadings(shown) {
+      droneReadings = shown;
+      paint(true);
+    },
     setLights(chosen) {
       carLights.checked = chosen;
       paint(true);

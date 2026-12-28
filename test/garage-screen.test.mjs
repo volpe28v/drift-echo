@@ -29,7 +29,7 @@ function openGarage(options = {}) {
   const viewer = {
     act: name => acts.push(name), attach(garage) { this.garage = garage; },
     setPaint: palette => paints.push(palette), setRealColor: on => calls.push(['real', on]),
-    setCarType: type => calls.push(['type', type]), previewCar() {}, sync: () => calls.push(['sync']),
+    setDroneReadings: on => calls.push(['readings', on]), setCarType: type => calls.push(['type', type]), previewCar() {}, sync: () => calls.push(['sync']),
   };
   const clock = { paused: true, playbackRate: 1, pause() { this.paused = true; calls.push(['pause']); }, play: async () => {} };
   const fullscreen = { open: false, staying: false, enter() { this.open = true; }, leave() { this.open = false; },
@@ -125,6 +125,20 @@ test('the first visit chooses a car before the drive starts, and later visits st
   assert.equal(seat.hidden, true);
   back.onclick();
   assert.equal(acts.at(-1), 'back');
+
+  // The readings of the drone are shown at first, and only in the air is there a button to put them away.
+  const readings = named('gReadings');
+  assert.equal(readings.hidden, true);
+  viewer.garage.viewChanged('drone', 'walk');
+  assert.equal(readings.hidden, false);
+  assert.equal(readings.textContent, 'garageReadingsOn');
+  readings.onclick();
+  assert.deepEqual(calls.at(-1), ['readings', false]);
+  assert.equal(readings.textContent, 'garageReadingsOff');
+  readings.onclick();
+  assert.deepEqual(calls.at(-1), ['readings', true]);
+  viewer.garage.viewChanged('watch', 'walk');
+  assert.equal(readings.hidden, true);
 
   // The button to look at the car again shows only once the walker looked away from it.
   const focusCar = named('gFocusCar');

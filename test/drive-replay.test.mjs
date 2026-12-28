@@ -2018,6 +2018,33 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
   assert.equal(controls.trackCar.hidden, true);
 });
 
+test('the pilot of the drone reads the numbers over the picture until they are put away', () => {
+  const painted = [];
+  const viewerFactory = runInNewContext(source + `
+    createReplayFloor = createReplayCar = () => null;
+    drawDriveReplay = () => {};
+    paintReplayDroneView = (_ctx, _course, time) => painted.push(time);
+    createDriveReplayViewer`, { painted, performance: { now: () => 0 }, setUiText() {}, bindUiText() {}, formatTimelineTime: String,
+    matchMedia: () => ({ matches: true }), requestAnimationFrame: () => 1, cancelAnimationFrame() {} });
+  const control = () => ({ dataset: {}, classList: { toggle() {} }, setAttribute() {}, removeAttribute() {}, getBoundingClientRect: () => ({ left: 0, top: 0, right: 400, width: 400, height: 225 }) });
+  const panel = control(), drone = control();
+  const viewer = viewerFactory(replayViewerParts(control, { panel, drone,
+    canvas: { ...control(), width: 800, height: 450, getContext: () => blankSurface() },
+    video: { currentTime: 1, duration: 3, paused: true, ended: false, pause() {} }, driveStart: () => 0 }));
+  viewer.setCourse(() => createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3));
+  panel.open = true;
+  panel.ontoggle();
+  assert.equal(painted.length, 0);
+  drone.onclick();
+  assert.ok(painted.length > 0);
+  painted.length = 0;
+  viewer.setDroneReadings(false);
+  viewer.setLights(true);
+  assert.equal(painted.length, 0);
+  viewer.setDroneReadings(true);
+  assert.equal(painted.length, 1);
+});
+
 test('the replay draws each shown picture of the video once and stays with it when the video falls behind its clock', () => {
   let pendingFrame, pendingPicture, now = 0;
   const drawn = [];

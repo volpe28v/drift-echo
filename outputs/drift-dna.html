@@ -667,9 +667,13 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 .gFull { left: max(14px,env(safe-area-inset-left)); bottom: max(14px,env(safe-area-inset-bottom)); }
 /* Above the word on the picture that says what a tap would do. */
 .gFocusCar { left: 50%; transform: translateX(-50%); bottom: calc(max(14px,env(safe-area-inset-bottom)) + 52px); }
-.gMap,.gTime{right:max(14px,env(safe-area-inset-right))}
+.gMap,.gTime,.gReadings{right:max(14px,env(safe-area-inset-right))}
 .gTime{bottom:max(14px,env(safe-area-inset-bottom))}
 .gSeat{left:50%;transform:translateX(-50%)}
+/* Under the map: the compass of the drone runs along the top. */
+.gReadings{top:calc(max(12px,env(safe-area-inset-top)) + 60px)}
+/* In the page the picture is low, and the distance would lie under it there. The corner of the time is free. */
+.replayStage:not(.replayFull) .gReadings{top:auto;bottom:14px}
 #replayStage .gTip{top:14px;left:50%;transform:translateX(-50%);padding:10px 15px;font-size:13px;pointer-events:none;text-align:center}
 #replayStage .garageTray{right:max(12px,env(safe-area-inset-right));top:12px;max-height:calc(100% - 24px);overflow:auto;width:min(390px,80%);padding:18px;z-index:4;--ink:white;--muted:#ddd;--sheet:#303639}
 #replayStage .garageTray:has(.time:not([hidden])){top:auto;bottom:12px}
@@ -1750,6 +1754,8 @@ const uiStrings = {
   garageClose: ["閉じる", "Close"],
   garageExit: ["退出", "Exit"],
   garageSeat: ["視点変更", "Camera"],
+  garageReadingsOn: ["表示 ON", "Display ON"],
+  garageReadingsOff: ["表示 OFF", "Display OFF"],
   garageGuide: ["ガレージの使い方 ↗", "How to use the garage ↗"],
   garageHelp: ["左で歩く　右で見回す　床や物をタップ", "Left to walk · Right to look · Tap the floor or objects"],
   replayViews: ["カメラ視点", "Camera views"],
@@ -17665,6 +17671,8 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   let spot = 'sofa', shots, tours, walk, stick, steppedAt;
   // The drone's place around the car. `chase` runs from 0 to 1 as it comes down behind the car, on its way `toward` either.
   let drone;
+  // Whether the pilot sees the readings over the picture.
+  let droneReadings = true;
   // The camera that stands in the room, and the button drawn over the picture for what can be done from here.
   let standing, prompt, destination, targets = [], glide, shownPlace, shownEye, feed, fedAt = 0, fedTime;
   function goTo(x,z,place) {
@@ -18127,7 +18135,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       }
     } else ghostFresh = false;
     // Not on the way to the drone, where the eye is not its own yet, nor while it stands on the floor.
-    if (isFlying() && standing && !glide && context.measureText) {
+    if (droneReadings && isFlying() && standing && !glide && context.measureText) {
       const scale = carScaleFor(course);
       paintReplayDroneView(context, visibleCourse, trackTime,
         replayCameraAt(visibleCourse, trackTime, 'placed', standing, scale, null, canvas.width, canvas.height), scale, Math.max(0, Math.min(1, ((drone.rise ?? 1) - .1) * 5)));
@@ -19076,6 +19084,10 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       paint(true);
     },
     showBackdrop,
+    setDroneReadings(shown) {
+      droneReadings = shown;
+      paint(true);
+    },
     setLights(chosen) {
       carLights.checked = chosen;
       paint(true);
@@ -21537,6 +21549,14 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   });
   focusCar.hidden = true;
   const seat = button(stage, 'gFloat gSeat', 'garageSeat', () => viewer.act('next'));
+  // What the pilot of the drone reads over the picture can be put away, to see the drive alone.
+  let readings = true;
+  const droneReadings = button(stage, 'gFloat gReadings', 'garageReadingsOn', () => {
+    readings = !readings;
+    setUiText(droneReadings, readings ? 'garageReadingsOn' : 'garageReadingsOff');
+    viewer.setDroneReadings(readings);
+  });
+  droneReadings.hidden = true;
   // The button that fills the window is above the picture in the page, and over it once the window is filled.
   const full = find('replayFull');
   full.className = 'gFloat gFull';
@@ -21626,6 +21646,7 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     viewChanged(view, spot, chasing = false) {
       markPlace(view, spot, chasing);
       seat.hidden = view !== 'onboard';
+      droneReadings.hidden = view !== 'drone';
       // How to walk is told only to someone on foot: the first time they are, in a visit.
       if (view !== 'watch' || spot !== 'walk') tip.hidden = true;
       else if (tipOwed) {
