@@ -7432,7 +7432,7 @@ const replayCabinWheel = (() => {
 })();
 
 // The kinds of stuff in the cabin, as the shader tells them apart.
-const replayCabinStuff = { shell: 0, cage: 1, flock: 2, suede: 3, metal: 4, carbon: 5, suit: 6, rubber: 7, screen: 8, helmet: 9, belt: 10, glove: 11, mark: 12, visor: 13, glass: 14, bar: 15, gauge: 16, mirror: 17, wing: 18, jacket: 19 };
+const replayCabinStuff = { shell: 0, cage: 1, flock: 2, suede: 3, metal: 4, carbon: 5, suit: 6, rubber: 7, screen: 8, helmet: 9, belt: 10, glove: 11, mark: 12, visor: 13, glass: 14, bar: 15, gauge: 16, mirror: 17, wing: 18, jacket: 19, vinyl: 20, cluster: 21, fitting: 22, anodized: 23 };
 
 // The levers on the tunnel, from their feet to their tops: the handbrake is the one next to the wheel, and the shift lever is beyond it. They stand clear of the arm that goes by above them.
 const replayCabinLevers = {
@@ -7723,9 +7723,11 @@ function createReplayCabinMesh() {
       const [a, b, c, d] = corners;
       mesh.sheet((u, v) => add(add(a.map((value, i) => value * (1 - u) + b[i] * u).map(value => value * (1 - v)), d, (1 - u) * v), c, u * v), 1, 1, stuff, toward, size);
     },
-    box([x0, y0, z0], [x1, y1, z1], stuff) {
+    // `back` tells that its far side along the car is seen too.
+    box([x0, y0, z0], [x1, y1, z1], stuff, back = true) {
       const far = 9, mid = [(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2];
       for (const [axis, low, high] of [[0, x0, x1], [1, y0, y1], [2, z0, z1]]) for (const value of [low, high]) {
+        if (!back && axis === 0 && value === high) continue;
         const p = (u, v) => axis === 0 ? [value, y0 + (y1 - y0) * u, z0 + (z1 - z0) * v] : axis === 1 ? [x0 + (x1 - x0) * u, value, z0 + (z1 - z0) * v] : [x0 + (x1 - x0) * u, y0 + (y1 - y0) * v, value];
         const toward = [...mid];
         toward[axis] = value === low ? -far : far;
@@ -7798,7 +7800,7 @@ function replayCabinOpen([x, y, z], [a, b, c], soft = .012) {
 
 // What stands in the way of the light inside: the dash, the seat, the driver, the tunnel and the doors, as blocks.
 const replayCabinBlocks = [
-  [.095, .10, -.2, .235, .2, .2], [-.128, .06, .045, -.103, .245, .127], [-.103, .09, .05, -.038, .214, .122],
+  [.112, .124, -.2, .235, .2, .2], [.1, .204, .036, .16, .216, .136], [.09, .088, -.07, .12, .166, -.004], [-.128, .06, .045, -.103, .245, .127], [-.103, .09, .05, -.038, .214, .122],
   [-.113, .226, .056, -.048, .29, .116], [-.098, .06, .05, .042, .1, .122], [-.2, 0, -.04, .1, .095, .012], [-.34, 0, -.215, .2, .2, -.197], [-.34, 0, .197, .2, .2, .215],
 ];
 function replayCabinShade(at, normal) {
@@ -7832,13 +7834,51 @@ function replayCabinBelt(x) {
   return .216 - .027 * t * t * (3 - 2 * t);
 }
 
+// The display under the cowl: how high its lower and its upper edge are, half its width, where it stands and how far it leans.
+const replayCabinCluster = { low: .1705, high: .2, half: .0265, near: .117, lean: .006 };
+
+// What is printed on the plates of the dash: the picture of all of them, and the place of each on it, as left, top, width
+// and height. The logos on the lid keep to its right, where no bar of the cage lies between them and the camera.
+const replayCabinFittings = { wide: 1024, tall: 256, places: { lid: [4, 4, 1016, 139], keys: [4, 148, 170, 104], battery: [182, 148, 88, 104], switches: [278, 148, 222, 104], shifter: [508, 148, 76, 104] }, logos: [['smileWhite', 440, 330], ['mrdOrange', 790, 230]] };
+// The lid of the glove box, from its upper left corner around.
+const replayCabinLid = [[.1156, .159, -.1855], [.1156, .159, -.0835], [.1156, .145, -.0835], [.1156, .145, -.1855]];
+function paintReplayCabinFittings(ctx) {
+  const { wide, tall, places, logos } = replayCabinFittings;
+  ctx.clearRect(0, 0, wide, tall);
+  const plate = (name, draw) => { const [x, y, w, h] = places[name]; ctx.save(); ctx.translate(x, y); draw(w, h); ctx.restore(); };
+  const disc = (x, y, r, color) => { ctx.fillStyle = color; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill(); };
+  const bolts = (w, h, r = 4.5, off = 9) => { for (const x of [off, w - off]) for (const y of [off, h - off]) { disc(x, y, r, '#a9adb2'); disc(x, y, r * .5, '#2b2e31'); } };
+  const write = (said, x, y, size, color = '#d9dee2') => { ctx.fillStyle = color; ctx.font = `700 ${size}px ui-sans-serif, system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.fillText(said, x, y); };
+  plate('lid', (w, h) => {
+    bolts(w, h, 7, 15);
+    for (const [name, x, size] of logos) paintReplayLogo(ctx, name, x, h / 2, size);
+  });
+  plate('switches', (w, h) => { for (const x of [9, w - 9]) { disc(x, h - 9, 4.5, '#a9adb2'); disc(x, h - 9, 2.2, '#2b2e31'); } ['IGN', 'FUEL', 'FAN', 'PUMP', 'AUX'].forEach((name, i) => write(name, w * (.102 + i * .2), 24, 14)); });
+  plate('keys', (w, h) => {
+    ctx.fillStyle = '#0d0f11'; ctx.fillRect(0, 0, w, h);
+    const colors = ['#ff4d3a', '#38d6a4', '#38d6a4', '#ffc25d', '#dfe8ec', '#5cb8ff', '#dfe8ec', '#ffc25d', '#dfe8ec', '#38d6a4', '#dfe8ec', '#5cb8ff'];
+    ['START', 'FAN 1', 'FAN 2', 'LIGHT', 'MAP', 'RAIN', 'RADIO', 'HORN', 'WIPER', 'COOL', 'LOG', 'PIT'].forEach((name, i) => {
+      const x = 6 + i % 4 * (w - 8) / 4, y = 6 + Math.floor(i / 4) * (h - 8) / 3;
+      ctx.fillStyle = '#24282c'; ctx.fillRect(x, y, (w - 8) / 4 - 4, (h - 8) / 3 - 4);
+      ctx.fillStyle = colors[i]; ctx.fillRect(x + 5, y + 4, (w - 8) / 4 - 14, 3);
+      write(name, x + (w - 8) / 8 - 2, y + 21, 10);
+    });
+  });
+  plate('battery', (w, h) => {
+    ctx.fillStyle = '#c9a92b'; ctx.fillRect(0, 0, w, h);
+    disc(w / 2, h * .62, 31, '#15171a');
+    write('BATTERY', w / 2, 15, 15, '#15171a'); write('ON', 13, h * .64, 12, '#15171a'); write('OFF', w - 13, h * .64, 12, '#15171a');
+  });
+  plate('shifter', (w, h) => bolts(w, h, 3.4, 7));
+}
+
 // Everything that keeps its place in the cabin.
 function buildReplayCabin() {
-  const mesh = createReplayCabinMesh(), { shell, cage, flock, suede, metal, carbon, suit, rubber, screen, helmet, belt, mark, visor, gauge, mirror, wing } = replayCabinStuff;
+  const mesh = createReplayCabinMesh(), { shell, cage, flock, suede, metal, carbon, suit, rubber, screen, helmet, belt, mark, visor, gauge, mirror, wing, vinyl, cluster, fitting, anodized } = replayCabinStuff;
   const { add } = replayVector, mix = (a, b, t) => a + (b - a) * t;
   // The bare shell in the color of the car: floor, tunnel, doors, sills, pillars, the roof and the wall behind.
-  mesh.sheet((u, v) => [mix(-.36, .2, u), .034 + .004 * Math.max(0, Math.cos(v * 40)) * (u < .9), mix(-.2, .2, v)], 6, 26, shell);
-  mesh.sheet((u, v) => { const t = v * Math.PI; return [mix(-.36, .16, u), .036 + .052 * Math.min(1, Math.sin(t) * 1.7), -.014 - Math.cos(t) * .034]; }, 5, 9, shell);
+  mesh.sheet((u, v) => [mix(-.36, .2, u), .034 + .004 * Math.max(0, Math.cos(v * 40)) * (u < .9), mix(-.2, .2, v)], 5, 26, shell);
+  mesh.sheet((u, v) => { const t = v * Math.PI; return [mix(-.36, .16, u), .036 + .052 * Math.min(1, Math.sin(t) * 1.7), -.014 - Math.cos(t) * .034]; }, 3, 9, shell);
   for (const side of [-1, 1]) {
     // The inner skin of the door is cut out, and what is left bends in toward the sill.
     mesh.sheet((u, v) => { const x = mix(-.36, .24, u ** .6); return [x, mix(.03, replayCabinBelt(x), v), side * (.198 + .008 * Math.sin(v * Math.PI))]; }, 8, 5, shell);
@@ -7875,37 +7915,95 @@ function buildReplayCabin() {
   // The sheet between the windscreen and the bonnet, from one side of the car to the other. The bonnets of the cars lie at
   // different heights: it reaches under the high ones, and leads over to the low ones.
   mesh.sheet((u, v) => { const z = mix(-.212, .212, u); return [mix(.236, .35, v), .1875 - .014 * v - .03 * Math.max(0, v - .8) * 5 * v - .012 * Math.abs(z / .212) ** 8, z]; }, 10, 5, shell);
-  // The dash: a flocked bar from door to door, higher before the driver, over a hollow where the rest was taken out.
-  const crown = z => .013 * Math.exp(-(((z - .086) / .058) ** 4));
-  mesh.sheet((u, v) => {
-    const z = mix(-.198, .198, u), t = v * 5, lift = crown(z);
-    const line = [[.252, .179], [.17, .195 + lift * .5], [.118, .2 + lift], [.103, .19 + lift * .8], [.106, .152], [.128, .138]];
-    const i = Math.min(4, Math.floor(t)), k = t - i, p = n => line[Math.max(0, Math.min(5, n))];
-    const bend = axis => .5 * (2 * p(i)[axis] + (p(i + 1)[axis] - p(i - 1)[axis]) * k + (2 * p(i - 1)[axis] - 5 * p(i)[axis] + 4 * p(i + 1)[axis] - p(i + 2)[axis]) * k * k + (3 * p(i)[axis] - p(i - 1)[axis] - 3 * p(i + 1)[axis] + p(i + 2)[axis]) * k ** 3);
-    return [bend(0), bend(1), z];
-  }, 24, 13, flock);
+  // The dash keeps the shape it left the factory with. Its top is flocked against the glare. It rolls over into a face of
+  // grained vinyl, which steps back halfway down and goes in under itself at the knees.
+  const curve = line => share => {
+    const s = Math.min(line.length - 1 - 1e-6, share * (line.length - 1)), i = Math.floor(s), k = s - i, p = n => line[Math.max(0, Math.min(line.length - 1, n))];
+    return [0, 1].map(axis => .5 * (2 * p(i)[axis] + (p(i + 1)[axis] - p(i - 1)[axis]) * k + (2 * p(i - 1)[axis] - 5 * p(i)[axis] + 4 * p(i + 1)[axis] - p(i + 2)[axis]) * k * k + (3 * p(i)[axis] - p(i - 1)[axis] - 3 * p(i + 1)[axis] + p(i + 2)[axis]) * k ** 3));
+  };
+  const across = (line, from, to, wide, tall, stuff) => { const at = curve(line); mesh.sheet((u, v) => [...at(v), mix(from, to, u)], wide, tall, stuff); };
+  across([[.252, .179], [.19, .192], [.135, .2015]], -.198, .198, 8, 4, flock);
+  for (const [from, to] of [[-.198, .036], [.136, .198]]) across([[.135, .2015], [.119, .2012], [.1095, .196], [.107, .187], [.1085, .168]], from, to, from < 0 ? 5 : 2, 7, vinyl);
+  across([[.1085, .168], [.1165, .1645], [.1185, .14], [.137, .124]], -.198, .198, 5, 5, vinyl);
   mesh.sheet((u, v) => [mix(.19, .2, v), mix(.034, .15, v), mix(-.2, .2, u)], 6, 4, shell);
-  mesh.tube([[.128, .142, -.186], [.128, .142, .186]], .0066, cage, { sides: 8 });
-  // A carbon plate on the tunnel with a row of plain switches under guards.
-  mesh.flat([[.104, .186, -.092], [.104, .186, -.02], [.108, .146, -.02], [.108, .146, -.092]], carbon, undefined, [6, 3.4]);
+  mesh.tube([[.15, .129, -.186], [.15, .129, .186]], .0066, cage, { sides: 8 });
+  // The cowl before the driver, like an arch that runs out into the top of the dash, and the hollow under it.
+  const arch = (turn, low, high, half) => [low + (high - low) * Math.sin(turn) ** .62, .086 - Math.sign(Math.cos(turn)) * Math.abs(Math.cos(turn)) ** .62 * half];
+  mesh.sheet((u, v) => { const [y, z] = arch(u * Math.PI, .164, mix(.2165, .19, v ** 1.6), .051); return [mix(.0965, .195, v), y, z]; }, 16, 3, vinyl);
+  mesh.sheet((u, v) => { const [y, z] = arch(u * Math.PI, .1655, .214, .0485); return [mix(.0965, .131, v), y, z]; }, 18, 1, flock, [.09, .186, .086]);
+  mesh.flat([[.131, .216, .036], [.131, .216, .136], [.131, .164, .136], [.131, .164, .036]], flock);
+  mesh.flat([[.0965, .1655, .036], [.0965, .1655, .136], [.131, .1655, .136], [.131, .1655, .036]], vinyl, [.1, .3, .086]);
+  mesh.flat([[.0965, .1655, .036], [.0965, .1655, .136], [.117, .163, .136], [.117, .163, .036]], vinyl, [.05, .1, .086]);
+  mesh.tube(Array.from({ length: 19 }, (_, i) => { const [y, z] = arch(i / 18 * Math.PI, .1645, .2153, .0498); return [.0965, y, z]; }), .0017, vinyl, { sides: 4, steps: 18, flat: [1, 0, 0] });
+  // The display under the cowl: half a round, in a case of its own.
+  const { low, high, half, near, lean } = replayCabinCluster, dome = share => .3 + .7 * Math.max(0, 1 - Math.abs(share) ** 2.6) ** (1 / 2.6);
+  const on = (side, up, off = 0) => [near + lean * up - off, mix(low, high, up), .086 + side * half];
+  mesh.sheet((u, v) => { const side = (u - .5) * 2.1; return on(side, mix(-.06, 1.05 * dome(side / 1.05), v), -.0006); }, 12, 1, rubber);
+  mesh.tube([...Array.from({ length: 13 }, (_, i) => { const side = -Math.cos(i / 12 * Math.PI) * 1.04; return on(side, 1.04 * dome(side / 1.04)); }), on(1.04, -.05), on(-1.04, -.05), on(-1.04, .3)], .0016, rubber, { sides: 4, steps: 15, flat: [1, 0, 0] });
+  mesh.flat([on(-1, 1), on(1, 1), on(1, 0), on(-1, 0)], cluster);
+  const { shift } = replayCabinLevers;
+  // The middle: a stack that leads from the face of the dash down to the tunnel and on to the shift lever.
+  const [inner, outer] = [-.004, -.070], stack = curve([[.1045, .172], [.1035, .164], [.0955, .128], [.0885, .098], [.07, .0925], [.0, .0915]]);
+  mesh.sheet((u, v) => [...stack(v), mix(outer, inner, u)], 2, 12, vinyl);
+  for (const z of [outer, inner]) mesh.sheet((u, v) => { const [x, y] = stack(v); return [mix(x, Math.max(x, .12), u), mix(y, x > .085 ? y : .05, u), z]; }, 1, 12, vinyl, [.05, .12, z < -.03 ? -9 : 9]);
+  for (const z of [outer, inner]) mesh.sheet((u, v) => [mix(.12, .0, u), mix(.05, .0915, v), z], 1, 1, vinyl, [.05, .07, z < -.03 ? -9 : 9]);
+  // What lies on the stack: a place on it, how far along it, and how far off it.
+  const lies = (share, z, off) => { const [x, y] = stack(share), [a, b] = stack(share + .01), long = Math.hypot(a - x, b - y); return [x + (b - y) / long * off, y - (a - x) / long * off, z]; };
+  // A plate with its place on the picture of the fittings, told from its upper left corner around.
+  const printed = (name, corners) => {
+    const { wide, tall, places: { [name]: [left, top, width, height] } } = replayCabinFittings, first = mesh.values.length;
+    mesh.flat(corners, fitting);
+    for (let k = first; k < mesh.values.length; k += mesh.stride) {
+      mesh.values[k + 6] = (left + mesh.values[k + 6] * width) / wide;
+      mesh.values[k + 7] = (top + mesh.values[k + 7] * height) / tall;
+    }
+  };
+  // The angle and the speed are let into the dash at the top of the stack, where both the driver and the camera read them.
+  mesh.box([.1, .1698, -.0695], [.111, .2004, -.0065], vinyl, false);
+  mesh.box([.0988, .1716, -.0673], [.101, .1988, -.0087], rubber, false);
+  mesh.flat([[.0985, .1974, -.0645], [.0985, .1974, -.0115], [.0985, .173, -.0115], [.0985, .173, -.0645]], screen);
+  // Below it a carbon plate with a row of plain switches, then a pad of keys, and beside that the main switch of the battery.
+  const onStack = (name, from, to, left, right) => printed(name, [lies(from, left, .0008), lies(from, right, .0008), lies(to, right, .0008), lies(to, left, .0008)]);
+  onStack('switches', .215, .37, -.0665, -.0075);
+  onStack('keys', .41, .56, -.0665, -.0285);
+  onStack('battery', .41, .56, -.0265, -.0065);
+  mesh.tube([lies(.503, -.0165, 0), lies(.503, -.0165, .004)], .0044, rubber, { sides: 10, capped: true });
+  mesh.tube([lies(.478, -.0165, .0062), lies(.528, -.0165, .0062)], share => [.0028, .0016], anodized, { sides: 6, capped: true, flat: [-1, .3, 0] });
   for (let i = 0; i < 5; i++) {
-    const z = -.083 + i * .0135;
-    mesh.tube([[.1055, .168, z], [.1015, .1675, z]], .0036, metal, { sides: 7, capped: true });
-    mesh.tube([[.102, .1675, z], [.092, .1645 + (i % 2) * .007, z]], share => [.0011 + share * .0008, .0011 + share * .0008], metal, { sides: 6, capped: true });
+    const z = -.0605 + i * .0118, tip = lies(.312 + (i % 2 ? -.020 : .026), z, .0105);
+    mesh.tube([lies(.312, z, 0), lies(.312, z, .003)], .0034, metal, { sides: 7, capped: true });
+    mesh.tube([lies(.312, z, .003), tip], share => [.0010 + share * .0008, .0010 + share * .0008], metal, { sides: 6, capped: true });
   }
-  // The small display stands on the dash beside the wheel, where the driver and the camera both read it.
-  mesh.box([.1, .2065, -.081], [.108, .2305, -.033], rubber);
-  mesh.flat([[.0995, .229, -.0795], [.0995, .229, -.0345], [.0995, .2081, -.0345], [.0995, .2081, -.0795]], screen);
-  mesh.sheet((u, v) => { const t = mix(-.2, Math.PI + .2, u); return [mix(.092, .112, v), .2081 + .0245 * Math.min(1, Math.sin(t) * 1.6 + .1), -.057 - Math.cos(t) * .026]; }, 16, 1, rubber);
-  // Three round gauges in a row beside it.
+  // The boot of the shift lever comes out of a plate.
+  onStack('shifter', .80, .995, -.056, -.007);
+  mesh.tube(Array.from({ length: 19 }, (_, i) => { const a = i / 18 * 2 * Math.PI; return [.037 + Math.cos(a) * .0172, .0934, shift[0][2] + Math.sin(a) * .0172]; }), .0011, metal, { sides: 4, steps: 18 });
+  // Three round gauges in a row on top of it, each in a cup, on one foot.
+  mesh.box([.1, .2, -.066], [.112, .2045, -.010], rubber, false);
   for (let i = 0; i < 3; i++) {
-    const z = -.150 + i * .023, y = .2172, r = .0098;
-    mesh.tube([[.116, y, z], [.0945, y, z]], .0107, rubber, { sides: 18 });
-    mesh.tube([[.0955, y, z], [.0935, y, z]], share => [.0109 - share * .0009, .0109 - share * .0009], metal, { sides: 18 });
+    const z = -.061 + i * .023, y = .2128, r = .0098;
+    mesh.tube([[.116, y, z], [.0945, y, z]], .0107, rubber, { sides: 12 });
+    mesh.tube([[.0955, y, z], [.0935, y, z]], share => [.0109 - share * .0009, .0109 - share * .0009], metal, { sides: 12 });
     // Each has a whole number of its own in the first share, and keeps clear of the next one's.
     const first = mesh.values.length;
     mesh.flat([[.098, y + r, z - r], [.098, y + r, z + r], [.098, y - r, z + r], [.098, y - r, z - r]], gauge);
     for (let k = first; k < mesh.values.length; k += mesh.stride) mesh.values[k + 6] = i + .002 + mesh.values[k + 6] * .996;
+  }
+  // The vents: a frame, the dark behind it, and the slats.
+  for (const [from, to] of [[-.186, -.134], [-.128, -.080], [.148, .186]]) {
+    mesh.box([.1048, .1735, from], [.112, .1925, to], vinyl, false);
+    mesh.flat([[.1046, .1908, from + .002], [.1046, .1908, to - .002], [.1046, .1752, to - .002], [.1046, .1752, from + .002]], rubber);
+    for (let i = 0; i < 4; i++) mesh.sheet((u, v) => [mix(.1034, .1046, v), .1772 + i * .0037 + v * .0016, mix(from + .002, to - .002, u)], 1, 1, vinyl);
+  }
+  // The lid of the glove box is a flat plate now.
+  mesh.box([.1158, .1435, -.187], [.12, .1605, -.082], vinyl, false);
+  printed('lid', replayCabinLid);
+  // The control unit on the wall of the footwell, with its fins, its plug and its looms: one up into the dash, one along the tunnel.
+  mesh.box([.158, .046, -.165], [.192, .078, -.098], metal, false);
+  for (let i = 0; i < 4; i++) mesh.box([.1555, .050 + i * .0068, -.161], [.158, .0522 + i * .0068, -.114], metal, false);
+  mesh.box([.152, .051, -.110], [.158, .074, -.101], rubber, false);
+  for (const loom of [[[.153, .070, -.105], [.138, .082, -.098], [.132, .106, -.088], [.134, .130, -.080]], [[.153, .056, -.105], [.132, .050, -.095], [.09, .044, -.083], [.03, .043, -.079], [-.05, .043, -.078]]]) {
+    mesh.tube(loom, .0032, rubber, { sides: 6, steps: 8 });
+    for (const [a, b] of [[loom[1], loom[2]], [loom[2], loom[3]]]) { const at = t => a.map((value, k) => mix(value, b[k], t)); mesh.tube([at(.02), at(.09)], .0037, belt, { sides: 6 }); }
   }
   // The mirror hangs from the bar over the windscreen.
   const { x: glass, y: height, z: middle, tall, wide } = replayCabinMirror;
@@ -7925,12 +8023,14 @@ function buildReplayCabin() {
     }, 16, 2, shell);
     mesh.tube([[x + .006, replayCabinBelt(x + .006) + .001, side * .206], on(-side * across * .2, -high * .34, deep * .5)], share => [.0042 - .001 * share, .007 - .002 * share], rubber, { sides: 7 });
   }
-  // The column, and the round boss that brings the wheel toward the driver.
+  // The bare column, and the coupling in red metal that lets the wheel come off it.
   const { at: hub, out } = replayCabinWheel;
-  mesh.tube([add(hub, out, -.075), add(hub, out, -.03)], .0105, rubber, { sides: 9, capped: true });
+  for (const [from, to, radius, stuff] of [[-.088, -.066, .0095, rubber], [-.066, -.045, .0055, metal], [-.046, -.037, .0122, anodized], [-.037, -.033, .0098, metal], [-.033, -.027, .0122, anodized], [-.027, -.020, .0088, metal]]) {
+    mesh.tube([add(hub, out, from), add(hub, out, to)], radius, stuff, { sides: 14, capped: radius > .009 });
+  }
   // The shift lever, and the long hydraulic handbrake beside it with its cylinder.
-  const { brake, shift } = replayCabinLevers, beside = brake[0][2];
-  mesh.tube([[.04, .07, shift[0][2]], [.036, .098, shift[0][2]]], share => [.014 - .009 * share, .014 - .009 * share], rubber, { sides: 9 });
+  const { brake } = replayCabinLevers, beside = brake[0][2];
+  mesh.tube([[.037, .088, shift[0][2]], [.0365, .097, shift[0][2]], [.0355, .109, shift[0][2]]], share => { const r = .0165 - .0125 * share ** .7 + .0009 * Math.sin(share * 22); return [r, r]; }, suede, { sides: 8, steps: 5 });
   mesh.box([-.03, .084, beside - .009], [.07, .092, beside + .009], metal);
   mesh.tube([[.056, .106, beside], [-.02, .1, beside]], .0055, metal, { sides: 8, capped: true });
   mesh.tube([[-.02, .1, beside], [-.06, .092, beside], [-.13, .06, .0]], .0016, metal, { sides: 5, steps: 5 });
@@ -8049,6 +8149,16 @@ function replayCabinNeedles({ kmh, slip }) {
   const work = Math.min(1, slip / 45), fast = Math.min(1, kmh / 90);
   return [.12 + .66 * work * (.4 + .6 * fast) + .08 * fast, .52, .30 + .30 * fast + .16 * work];
 }
+
+// How fast the engine turns, by the speed and the gear, and more while the wheels spin in a slide. This was not measured
+// either. The display shows it as a row of bars up to the most.
+const replayCabinMostRevs = 9000, replayCabinBars = 24;
+function replayCabinRevs({ kmh, slip, gear }) {
+  return Math.max(1100, Math.min(8400, kmh * (gear > 2 ? 72 : 98) + 2600 * Math.min(1, slip / 45) * Math.min(1, kmh / 20)));
+}
+
+// The picture of all the dials: the display of the angle, the three gauges under it, and the display under the cowl.
+const replayCabinPanel = { wide: 256, screen: 118, gauges: 88, tall: 348 };
 
 // The shift lever, which moves by itself.
 function buildReplayCabinShift() {
@@ -8272,6 +8382,7 @@ const replayCabinFragmentShader = `
   uniform sampler2D behind;
   uniform vec3 needles;
   uniform sampler2D prints;
+  uniform sampler2D fittings;
   varying vec3 at;
   varying vec3 facing;
   varying vec2 place;
@@ -8301,8 +8412,8 @@ const replayCabinFragmentShader = `
   }
   // How long the bar of the handbrake is, in its own widths, and how many holes it has.
   const float BAR_LONG = ${(replayCabinBarLong()).toFixed(3)}, BAR_HOLES = ${replayCabinBar.holes.toFixed(1)};
-  // How much of the picture of the dials the display takes, and the shape of the mirror.
-  const float SCREEN = ${(118 / 206).toFixed(5)}, MIRROR = ${(replayCabinMirror.wide / replayCabinMirror.tall).toFixed(3)};
+  // Down to where the display and the gauges reach on the picture of the dials, and the shape of the mirror.
+  const float SCREEN = ${(replayCabinPanel.screen / replayCabinPanel.tall).toFixed(5)}, GAUGES = ${((replayCabinPanel.screen + replayCabinPanel.gauges) / replayCabinPanel.tall).toFixed(5)}, MIRROR = ${(replayCabinMirror.wide / replayCabinMirror.tall).toFixed(3)};
   const vec4 WRAP_LEFT = ${replayCabinWrapPlace('left')}, WRAP_RIGHT = ${replayCabinWrapPlace('right')}, WRAP_LEFT_LEG = ${replayCabinWrapPlace('leftLeg')}, WRAP_RIGHT_LEG = ${replayCabinWrapPlace('rightLeg')}, WRAP_BODY = ${replayCabinWrapPlace('body')}, WRAP_HELMET = ${replayCabinWrapPlace('helmet')}, WRAP_LEFT_GLOVE = ${replayCabinWrapPlace('leftGlove')}, WRAP_RIGHT_GLOVE = ${replayCabinWrapPlace('rightGlove')};
   const float LONG_ARM = ${replayCabinWraps.left.long.toFixed(4)}, LONG_LEG = ${replayCabinWraps.leftLeg.long.toFixed(4)}, LONG_BODY = ${replayCabinWraps.body.long.toFixed(4)}, LONG_GLOVE = ${replayCabinWraps.leftGlove.long.toFixed(4)};
   const float HELMET_HIGH = ${replayCabinWraps.helmet.high.toFixed(4)}, HELMET_TALL = ${(replayCabinWraps.helmet.at[3] / replayCabinWraps.helmet.at[2] * 2 * Math.PI).toFixed(5)};
@@ -8312,12 +8423,19 @@ const replayCabinFragmentShader = `
   vec3 wrapped(vec2 on, vec4 where) { return vec3(where.xy + on * where.zw, step(max(max(-on.x, -on.y), max(on.x, on.y) - 1.), .01)); }
   void main() {
     if (is(8.)) { gl_FragColor = vec4(texture2D(picture, vec2(place.x, place.y * SCREEN)).rgb, 1.); return; }
+    if (is(21.)) {
+      // The display under the cowl is cut to half a round.
+      vec2 on = vec2(abs(place.x * 2. - 1.), max(.7 - place.y, 0.) / .7);
+      if (pow(on.x, 2.6) + pow(on.y, 2.6) > 1.) discard;
+      gl_FragColor = vec4(texture2D(picture, vec2(place.x, mix(GAUGES, 1., place.y))).rgb, 1.);
+      return;
+    }
     if (is(16.)) {
       // The face of a gauge, and its needle.
       float which = floor(place.x);
       vec2 on = vec2(fract(place.x), place.y) - .5;
       if (length(on) > .5) discard;
-      vec3 face = texture2D(picture, vec2((which + on.x + .5) / 3., SCREEN + (1. - SCREEN) * (on.y + .5))).rgb;
+      vec3 face = texture2D(picture, vec2((which + on.x + .5) / 3., SCREEN + (GAUGES - SCREEN) * (on.y + .5))).rgb;
       float value = which < .5 ? needles.x : which < 1.5 ? needles.y : needles.z, turn = (value * 1.5 - .75) * 3.14159;
       vec2 way = vec2(sin(turn), -cos(turn));
       float along = dot(on, way), off = abs(on.x * way.y - on.y * way.x);
@@ -8411,7 +8529,7 @@ const replayCabinFragmentShader = `
       turn = .5 - atan(-on.z, -on.x) / 6.28319; high = asin(clamp(on.y, -1., 1.)); stripe = abs(own.z - .086);
       spot = wrapped(vec2(turn, (HELMET_HIGH - high) / HELMET_TALL), WRAP_HELMET);
     }
-    vec4 print = texture2D(prints, spot.xy) * spot.z;
+    vec4 print = is(22.) ? texture2D(fittings, place) : texture2D(prints, spot.xy) * spot.z;
     vec2 flatPlace = abs(n.y) > .6 ? at.xz : abs(n.x) > .6 ? at.zy : at.xy;
     if (is(0.)) {
       // Painted sheet metal, scuffed and dusty low down.
@@ -8428,13 +8546,19 @@ const replayCabinFragmentShader = `
       // Flock: black, but every fiber that stands against the light shows.
       float fiber = hash(floor(at.xz * 5200.) + floor(at.y * 5200.));
       base = vec3(.013) * (.7 + .6 * fiber); rough = .95; nap = .06; clear = .0;
+    } else if (is(20.)) {
+      // Vinyl with a fine grain, satin where a window lies in it.
+      float grain = noise(flatPlace * 1500.);
+      n = normalize(n + (vec3(grain, noise(flatPlace * 1500. + 7.), noise(flatPlace * 1500. + 19.)) - .5) * .10);
+      base = vec3(.021, .022, .024) * (.82 + .36 * grain); rough = .46; clear = .05;
     } else if (is(3.)) { base = vec3(.020, .020, .022) * (.75 + .5 * noise(place * vec2(60., 900.))); rough = .9; nap = .09; clear = .0; }
     else if (is(4.)) { base = vec3(.36, .37, .39) * (.86 + .22 * noise(vec2(at.y * 260., (at.x + at.z) * 2600.))); rough = .30; metal = 1.; }
     else if (is(15.)) { base = vec3(.93, .94, .97) * (.92 + .12 * noise(vec2(place.x * 90., place.y * 9.))); rough = .30; metal = .45; }
-    else if (is(5.)) {
-      vec2 cloth = place * 8., cell = floor(cloth);
+    else if (is(23.)) { base = vec3(.62, .018, .022); rough = .28; metal = .7; }
+    else if (is(5.) || is(22.)) {
+      vec2 cloth = is(22.) ? flatPlace * 700. : place * 8., cell = floor(cloth);
       float over = mod(cell.x + cell.y, 2.), thread = over > .5 ? fract(cloth.x) : fract(cloth.y);
-      base = vec3(.014 + .022 * over) * (.7 + .5 * sin(thread * 3.14159)); rough = .16; clear = .06;
+      base = vec3(.014 + .022 * over) * (.7 + .5 * sin(thread * 3.14159)); rough = is(22.) ? .34 : .16; clear = .06;
     } else if (is(6.) || is(11.) || is(19.)) {
       // Cloth in folds. The gloves have a palm and seams of another color.
       bool cloth = !is(11.);
@@ -8493,6 +8617,8 @@ const replayCabinFragmentShader = `
     vec3 color = base * (1. - metal * .82) * diffuse + shine + seen * (tint * (1. - rough * .7) + graze * .7);
     // A nap glows where it is seen from the side.
     color += nap * pow(1. - straight, 2.2) * diffuse * .55;
+    // The keys are lit from behind.
+    if (is(22.) && place.y > .56 && place.x < .172) color += ink * ink * .30;
     // The cabin is dim next to the day or the lamps outside.
     color *= .74;
     color = color * (1. + color * .12) / (1. + color * .55);
@@ -8573,11 +8699,51 @@ function paintReplayCabinGauges(ctx, top, width, height) {
   }
 }
 
+// The display under the cowl: a pale liquid crystal with the revs as a row of bars along its round, the gear and the speed,
+// and over it the lamps that tell when to change gear.
+function paintReplayCabinCluster(ctx, top, width, height, { kmh, gear }, lit) {
+  const x = width / 2, y = top + height * .97, ink = '#1b2118';
+  ctx.fillStyle = '#07090b';
+  ctx.fillRect(0, top, width, height);
+  ctx.fillStyle = '#aab494';
+  ctx.beginPath();
+  ctx.ellipse(x, top + height * .80, width * .435, height * .62, 0, Math.PI, 0);
+  ctx.lineTo(x + width * .435, top + height * .93);
+  ctx.lineTo(x - width * .435, top + height * .93);
+  ctx.fill();
+  for (let i = 0; i < replayCabinBars; i++) {
+    const turn = Math.PI * (1.03 + .94 * i / (replayCabinBars - 1)), c = Math.cos(turn), s = Math.sin(turn);
+    ctx.strokeStyle = i < lit ? ink : 'rgba(27, 33, 24, .13)';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(x + c * width * .41, y - height * .17 + s * height * .56);
+    ctx.lineTo(x + c * width * .335, y - height * .17 + s * height * .43);
+    ctx.stroke();
+  }
+  for (let i = 0; i < 8; i++) {
+    const turn = Math.PI * (1.29 + .42 * i / 7);
+    ctx.fillStyle = lit < 14 + i ? '#2a3034' : i < 4 ? '#3fe08a' : i < 6 ? '#ffc25d' : '#ff4d3a';
+    ctx.beginPath();
+    ctx.arc(x + Math.cos(turn) * width * .455, top + height * .80 + Math.sin(turn) * height * .705, 4.6, 0, 7);
+    ctx.fill();
+  }
+  ctx.fillStyle = ink;
+  ctx.textAlign = 'center';
+  ctx.font = '800 62px ui-sans-serif, system-ui, sans-serif';
+  // From the camera the rim of the wheel lies over the lower left: the gear stands to the right of it.
+  ctx.fillText(gear, x + 42, y - 16);
+  ctx.textAlign = 'right';
+  ctx.font = '700 32px ui-sans-serif, system-ui, sans-serif';
+  ctx.fillText(kmh.toFixed(0), x + 12, y - 32);
+  ctx.font = '700 14px ui-sans-serif, system-ui, sans-serif';
+  ctx.fillText('km/h', x + 12, y - 16);
+}
+
 // Puts the cabin on the graphics card of the car it belongs to. Null where it cannot be drawn.
 function createReplayCabin(gl) {
   const shader = createReplayCarProgram(gl, replayCabinVertexShader, replayCabinFragmentShader);
-  const panel = Object.assign(document.createElement('canvas'), { width: 256, height: 206 }), pen = panel.getContext('2d');
-  const screenHeight = 118, mirror = Object.assign(document.createElement('canvas'), { width: replayCabinMirror.pixels[0], height: replayCabinMirror.pixels[1] }).getContext('2d');
+  const { wide: panelWide, tall: panelTall, screen: screenHeight, gauges: gaugesHeight } = replayCabinPanel, panel = Object.assign(document.createElement('canvas'), { width: panelWide, height: panelTall }), pen = panel.getContext('2d');
+  const mirror = Object.assign(document.createElement('canvas'), { width: replayCabinMirror.pixels[0], height: replayCabinMirror.pixels[1] }).getContext('2d');
   if (!shader || !pen) return null;
   const { add } = replayVector, { at: hub, up, out, side } = replayCabinWheel;
   const still = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
@@ -8617,6 +8783,18 @@ function createReplayCabin(gl) {
     printPen.canvas.width = printPen.canvas.height = 0;
     gl.activeTexture(gl.TEXTURE0);
   }
+  const fittings = gl.createTexture(), fittingPen = Object.assign(document.createElement('canvas'), { width: replayCabinFittings.wide, height: replayCabinFittings.tall }).getContext('2d');
+  if (fittingPen) {
+    paintReplayCabinFittings(fittingPen);
+    gl.activeTexture(gl.TEXTURE5);
+    gl.bindTexture(gl.TEXTURE_2D, fittings);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    send(fittingPen.canvas);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.activeTexture(gl.TEXTURE0);
+  }
   const showMirror = () => {
     gl.activeTexture(gl.TEXTURE3);
     gl.bindTexture(gl.TEXTURE_2D, behind);
@@ -8625,14 +8803,15 @@ function createReplayCabin(gl) {
   };
   let shown;
   const showDial = dial => {
-    const said = `${dial.kmh.toFixed(0)} ${Math.round(dial.slip)}`;
+    const lit = Math.round(replayCabinRevs(dial) / replayCabinMostRevs * replayCabinBars), said = `${dial.kmh.toFixed(0)} ${Math.round(dial.slip)} ${dial.gear} ${lit}`;
     // The car keeps its own pictures in the first two places.
     gl.activeTexture(gl.TEXTURE2);
     gl.bindTexture(gl.TEXTURE_2D, picture);
     if (said === shown) return gl.activeTexture(gl.TEXTURE0);
     shown = said;
     paintReplayCabinScreen(pen, panel.width, screenHeight, dial);
-    paintReplayCabinGauges(pen, screenHeight, panel.width, panel.height - screenHeight);
+    paintReplayCabinGauges(pen, screenHeight, panel.width, gaugesHeight);
+    paintReplayCabinCluster(pen, screenHeight + gaugesHeight, panel.width, panel.height - screenHeight - gaugesHeight, dial, lit);
     send(panel);
     gl.activeTexture(gl.TEXTURE0);
   };
@@ -8664,14 +8843,18 @@ function createReplayCabin(gl) {
         arms.count = order.length;
       }
       gl.useProgram(shader.program);
-      showDial(dial);
+      showDial({ ...dial, gear: (hands.left.gear ?? -1) > 0 ? 3 : 2 });
       showMirror();
       gl.uniform1i(shader.at('picture'), 2);
       gl.uniform1i(shader.at('behind'), 3);
       gl.activeTexture(gl.TEXTURE4);
       gl.bindTexture(gl.TEXTURE_2D, prints);
       gl.activeTexture(gl.TEXTURE0);
+      gl.activeTexture(gl.TEXTURE5);
+      gl.bindTexture(gl.TEXTURE_2D, fittings);
+      gl.activeTexture(gl.TEXTURE0);
       gl.uniform1i(shader.at('prints'), 4);
+      gl.uniform1i(shader.at('fittings'), 5);
       gl.uniform3fv(shader.at('needles'), replayCabinNeedles(dial));
       gl.uniform4fv(shader.at('projection'), projection);
       gl.uniform3fv(shader.at('origin'), origin);

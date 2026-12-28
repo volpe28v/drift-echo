@@ -65,7 +65,7 @@ test('the cabin is light enough for a phone and every corner of it can be drawn'
   const hand = buildReplayCabinHand(), wrists = [[-1, [.02, .2, .02], [0, -1, 0]], [1, [.02, .2, .15], [0, -1, 0]]];
   const parts = [buildReplayCabin(), buildReplayCabinWheel(), hand, hand, buildReplayCabinArms(wrists), buildReplayCabinGlass(), buildReplayCabinBrake(), buildReplayCabinShift(), buildReplayCabinHead()];
   const triangles = parts.reduce((sum, { order }) => sum + order.length / 3, 0);
-  assert.ok(triangles < 10000, `${triangles} triangles`);
+  assert.ok(triangles < 10800, `${triangles} triangles`);
   for (const { values, order, stride } of parts) {
     assert.ok(values.every(Number.isFinite));
     assert.ok(values.length / stride < 65536);
@@ -108,7 +108,7 @@ test('the dial in the cabin never takes the place of the pictures on the car', (
   const gl = new Proxy({ createTexture: () => `picture ${made++}`, activeTexture(name) { unit = name; }, bindTexture(_, picture) { bound[unit] = picture; },
     getUniformLocation: (_, name) => name }, { get: (own, name) => own[name] ?? (/^[A-Z0-9_]+$/.test(name) ? name : () => 1) });
   const pen = new Proxy({ createLinearGradient: () => ({ addColorStop() {} }), measureText: () => ({ width: 1 }) }, { get: (own, name) => own[name] ?? (() => {}), set: () => true });
-  const { createReplayCabin, driver, air } = vm.runInNewContext(`${readPageScripts('replay-cabin-logos.js', 'replay-cabin.js')}
+  const { createReplayCabin, driver, air } = vm.runInNewContext(`${readPageScripts('replay-cabin-logos.js', 'replay-logos.js', 'replay-cabin.js')}
     const createReplayCarProgram = () => ({ program: 1, at: name => name, attributeAt: () => 1 }), replaySun = [.4, .8, .4];
     ({ createReplayCabin, driver: replayDriverAt(planReplayHands(() => 0, 0, 1), 0), air: { sky: [0, 0, 0], horizon: [0, 0, 0], ground: [0, 0, 0], lamps: [1, 1, 1], every: 3, high: 2, sun: 0 } })`,
   { Path2D: class {}, document: { createElement: () => ({ getContext: () => pen }) } });
@@ -475,5 +475,32 @@ test('no logo on the suit is cut off, covered or crushed, however the driver hol
     assert.equal(turn, -90);
     const ways = [-.5, 0, .5].map(x => { const at = placeOn(hand, 2 + round - x * size / cabin.wraps[name].round, along); assert.ok(at, `${logo} is cut off`); return at[1].map(value => value / Math.hypot(...at[1])); });
     assert.ok(Math.min(dot(ways[0], ways[1]), dot(ways[1], ways[2])) > .72, `${logo} goes around the edge of the ${name}`);
+  }
+});
+
+test('the logos on the lid of the glove box are whole, and nothing of the cabin stands between them and the camera', () => {
+  const { fittings, lid, logos, mesh, mount } = vm.runInNewContext(`${readPageScripts('perspective.js', 'replay-course.js', 'replay-view.js', 'replay-cabin-logos.js', 'replay-cabin.js')}
+    ({ fittings: replayCabinFittings, lid: replayCabinLid, logos: replayCabinLogoShapes, mesh: buildReplayCabin(), mount: replayMounts.cockpit })`, { document: {} });
+  const eye = [mount.along, mount.up, mount.across], [, , wide, tall] = fittings.places.lid, { values, order, stride } = mesh;
+  const sub = (a, b) => a.map((value, i) => value - b[i]), dot = (a, b) => a.reduce((sum, value, i) => sum + value * b[i], 0);
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const corner = k => Array.from(values.slice(order[k] * stride, order[k] * stride + 3));
+  // The lid is as long for its height as its place on the picture, or a logo would be stretched.
+  const across = lid[1][2] - lid[0][2], down = lid[0][1] - lid[3][1];
+  assert.ok(Math.abs(across / down / (wide / tall) - 1) < .02);
+  let last = 0;
+  for (const [name, x, size] of fittings.logos) {
+    const high = size * logos[name].tall / logos[name].wide;
+    assert.ok(x - size / 2 > last + 20 && x + size / 2 < wide - 30 && high < tall * .8, `${name} has no room`);
+    last = x + size / 2;
+    for (const u of [-.5, -.25, 0, .25, .5]) for (const v of [-.5, .5]) {
+      const place = [lid[0][0], lid[0][1] - (.5 + v * high / tall) * down, lid[0][2] + (x + u * size) / wide * across], way = sub(place, eye);
+      for (let k = 0; k < order.length; k += 3) {
+        const a = corner(k), e = sub(corner(k + 1), a), f = sub(corner(k + 2), a), p = cross(way, f), det = dot(e, p);
+        if (Math.abs(det) < 1e-12) continue;
+        const from = sub(eye, a), i = dot(from, p) / det, q = cross(from, e), j = dot(way, q) / det, far = dot(f, q) / det;
+        assert.ok(!(i >= 0 && j >= 0 && i + j <= 1 && far > .01 && far < .995), `${name} is covered at ${u} ${v}`);
+      }
+    }
   }
 });
