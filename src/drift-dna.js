@@ -2357,10 +2357,10 @@ $('replayPitMat').onchange = event => {
 // Without a known engine in the edit the drive is heard as it was filmed.
 function chooseEngine(name) {
   engineVoice.choose(name);
-  $('replayEngine').checked = engineVoice.kind !== 'off';
+  $('replayEngine').value = engineVoice.kind;
 }
 $('replayEngine').onchange = event => {
-  chooseEngine(event.target.checked ? engineSounds[0] : 'off');
+  chooseEngine(event.target.value);
   return saveReplayChoice({ replayEngine: engineVoice.kind });
 };
 $('replayCarLights').onchange = event => {

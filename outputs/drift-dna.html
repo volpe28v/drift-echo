@@ -1376,7 +1376,7 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
       <label class="zoomOption"><input id="replayRealColor" type="checkbox"><span data-i18n="replayRealColor">実車の色を使う</span></label>
       <label class="replayCarType"><span data-i18n="replayCarKit">エアロ</span><select id="replayCarKit"><option value="aero" selected data-i18n="carKit_aero">エアロ付き</option><option value="stock" data-i18n="carKit_stock">ノーマル</option></select></label>
       <label class="replayCarType"><span data-i18n="replayCarWing">ウイング</span><select id="replayCarWing"><option value="own" selected data-i18n="carWing_own">標準</option><option value="none" data-i18n="carWing_none">なし</option><option value="gt3d" data-i18n="carWing_gt3d">3D GT</option><option value="flat" data-i18n="carWing_flat">フラット</option><option value="hoop" data-i18n="carWing_hoop">アーチ</option><option value="duck" data-i18n="carWing_duck">ダック</option></select></label>
-      <label class="zoomOption engineChoice"><input id="replayEngine" type="checkbox"><span data-i18n="replayEngine">エンジン音（直6ターボ）</span><small id="replayEngineStatus" role="status"></small></label>
+      <label class="replayCarType engineChoice"><span data-i18n="replayEngine">エンジン音</span><select id="replayEngine"><option value="off" selected data-i18n="engine_off">なし</option><option value="six" data-i18n="engine_six">直6ターボ</option><option value="rally" data-i18n="engine_rally">ラリー（3気筒ターボ）</option></select><small id="replayEngineStatus" role="status"></small></label>
       <label class="zoomOption"><input id="replayCarLights" type="checkbox" checked><span data-i18n="replayCarLights">ライト</span></label>
       <label class="zoomOption"><input id="replayRallySmoke" type="checkbox"><span data-i18n="replayRallySmoke">ラリーの煙</span></label>
       <label class="zoomOption"><input id="replayChaseCar" type="checkbox"><span data-i18n="replayChaseCar">追走の車</span></label>
@@ -1998,7 +1998,10 @@ const uiStrings = {
   replayF430: ["F430風", "F430 style"],
   replayBackdrop: ["背景", "Background"],
   replayPitMat: ["ピットマット", "Pit mat"],
-  replayEngine: ["エンジン音（直6ターボ）", "Engine sound (straight-six turbo)"],
+  replayEngine: ["エンジン音", "Engine sound"],
+  engine_off: ["なし", "None"],
+  engine_six: ["直6ターボ", "Straight-six turbo"],
+  engine_rally: ["ラリー（3気筒ターボ）", "Rally (three-cylinder turbo)"],
   replayEngineMaking: ["作っています…", "Being made…"],
   replayEngineNone: ["この動画には音がないので作れません", "This video has no sound to make it from"],
   replayEngineFailed: ["作れませんでした。元の音で再生します", "It could not be made. The original sound plays"],
@@ -23616,7 +23619,7 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   model.onchange = refreshCar;
   // Size, engine, lamps and the second car are set here once the garage is open.
   const extras = node('div', form, 'pitExtras');
-  extras.append(...pages.bench.querySelectorAll('.driveReplaySize, .zoomOption:has(#replayEngine), .zoomOption:has(#replayCarLights), .zoomOption:has(#replayRallySmoke), .zoomOption:has(#replayChaseCar)'));
+  extras.append(...pages.bench.querySelectorAll('.driveReplaySize, .engineChoice, .zoomOption:has(#replayCarLights), .zoomOption:has(#replayRallySmoke), .zoomOption:has(#replayChaseCar)'));
   // And the place around the course, which is the garage unless another is chosen.
   extras.append(...pages.bench.querySelectorAll('.replayCarType:has(#replayPitMat), .replayCarType:has(#replayBackdrop)'));
   // The mat changes under the car at once, also where the car does not turn.
@@ -24128,9 +24131,18 @@ function engineSoundWorks() {
   const kinds = {
     // An inline six with a big turbo: two trios of cylinders, each with its own pipe. What was filmed stays under it, at six
     // tenths of the level it was first tried at.
-    six: { idle: 950, low: 2700, high: 7000, up: .15, down: .32, shifts: true,
+    six: { idle: 950, low: 2700, high: 7000, up: .15, down: .32, shifts: true, hold: 1.1, apart: 3.2, reach: .78, pause: .09, drop: .74, regear: .9,
+      pull: [.12, .9, .75, .5], follow: [.75, .3], lift: [.55, .32],
       amps: [1, .8, 1.08, .88, 1.14, .84], bank: [0, 1, 0, 1, 0, 1], bankGain: [1, .6], bankDelay: [0, .0013], late: [0, 3, -2, 2, -3, 1],
-      pipe: .0052, ring: .56, sub: [[.5, .08], [1.5, .16]], sharp: 8.5, drive: 2.8, dark: 1200, bright: 7000, hiss: .4, intake: .12, crackle: .25, turbo: 1, lowShelf: 7, original: 10 ** (-17 / 20) * .6, originalFrom: 1500 }
+      pipe: .0052, ring: .56, sub: [[.5, .08], [1.5, .16]], sharp: 8.5, drive: 2.8, dark: 1200, bright: 7000, hiss: .4, intake: .12, crackle: .25, turbo: 1, lowShelf: 7, original: 10 ** (-17 / 20) * .6, originalFrom: 1500 },
+    // A rally car's three with a big turbo that is kept turning when the driver lifts: fuel burns in the exhaust in
+    // volleys of short dry shots, some 40 ms apart. The revs swing wide, the gears change fast and sing, and it is
+    // rough and bright more than deep. Set by what was measured of such cars at work.
+    rally: { idle: 1500, low: 3300, high: 7100, up: .10, down: .17, shifts: true, hold: .5, apart: 1, reach: .7, pause: .05, drop: .8, regear: .5,
+      pull: [0, 1.04, 1.5, .7], follow: [.95, .06], lift: [.5, .36],
+      amps: [1, .74, 1.14], bank: [0, 0, 0], bankGain: [1], bankDelay: [0], late: [0, 5, -5],
+      pipe: .0043, ring: .55, sub: [[.5, .05], [1.5, .08]], sharp: 7, drive: 4.4, dark: 2200, bright: 10000, hiss: .9, intake: .28, crackle: 0, turbo: .8, lowShelf: 1,
+      mid: [330, 4], edge: [2300, 9], shots: { loud: 1.25, gap: .042 }, gears: { teeth: 19, loud: .17 }, original: 10 ** (-17 / 20) * .6, originalFrom: 1500 },
   };
 
   // Revs and load at every 10 ms, held to what an engine can do: it turns up fast, falls slower, and never jumps.
@@ -24140,11 +24152,11 @@ function engineSoundWorks() {
     const press = smooth(load, .08), rnd = random(77); let r = p.idle, v = 0, held = 0, gear = 1, since = 9, pause = 0, wander = 0, armed = false, g = 0, stutter = 0;
     for (let f = 0; f < n; f++) {
       const x = clamp(press[f], 0, 1), rise = f > 5 ? Math.max(0, press[f] - press[f - 5]) : 0;
-      let want = clamp(.12 + .9 * x ** .75 + .5 * rise, 0, 1.06);
-      if (pitched) want += (clamp((Math.log2(line[f]) - a) / (b - a)) * .75 + .3 - want) * weight[f] * .8 * Math.min(1, x * 2);
+      let want = clamp(p.pull[0] + p.pull[1] * x ** p.pull[2] + p.pull[3] * rise, 0, 1.06);
+      if (pitched) want += (clamp((Math.log2(line[f]) - a) / (b - a)) * p.follow[0] + p.follow[1] - want) * weight[f] * .8 * Math.min(1, x * 2);
       held = x > .55 ? held + dt : x < .3 ? 0 : held; since += dt; if (x < .3) gear += (1 - gear) * dt / .25;
-      if (p.shifts && held > 1.1 && since > 3.2 && r > p.low + .78 * (p.high - p.low)) { pause = .09; since = 0; gear = .74; shifts.push(f); }
-      gear += (1 - gear) * dt / .9;
+      if (p.shifts && held > p.hold && since > p.apart && r > p.low + p.reach * (p.high - p.low)) { pause = p.pause; since = 0; gear = p.drop; shifts.push(f); }
+      gear += (1 - gear) * dt / p.regear;
       wander += (rnd() - .5) * .012 - wander * .06;
       let to = (p.low + (p.high - p.low) * want * (1 + wander)) * gear; to += (p.idle * (1 + wander) - to) * clamp(parked[f] * 1.3);
       if (p.shifts && r > p.high) stutter = .03; if (stutter > 0) stutter -= dt; if (pause > 0) pause -= dt;
@@ -24152,7 +24164,7 @@ function engineSoundWorks() {
       const span = p.high - p.low, speed = clamp((to - r) / (to > r ? p.up : off ? .08 : p.down), -span * (off ? 5 : 2.6), span * 5.5);
       v += (speed - v) * .4; r = Math.max(p.idle * .85, r + v * dt); revs[f] = r;
       const open = pause > 0 ? .3 * x : off ? .12 * x : x * (1 - clamp(parked[f])); g += (open - g) * (open > g ? .45 : .3); gas[f] = g; cut[f] = off ? 1 : 0;
-      if (x > .55) armed = true; if (armed && x < .32) { armed = false; lifts.push(f); }
+      if (x > p.lift[0]) armed = true; if (armed && x < p.lift[1]) { armed = false; lifts.push(f); }
     }
     return { revs, gas, cut, lifts, shifts, pitched };
   }
@@ -24170,17 +24182,27 @@ function engineSoundWorks() {
   }
 
   function synthesise(control, p, rate, length) {
-    const { revs, gas, cut, lifts } = control, out = new Float32Array(length), noise = random(991), chance = random(4242), hop = rate * HOP_SECONDS, cylinders = p.amps.length;
+    const { revs, gas, cut, lifts, shifts } = control, out = new Float32Array(length), noise = random(991), chance = random(4242), hop = rate * HOP_SECONDS, cylinders = p.amps.length;
     const lines = p.bankDelay.map(() => new Float32Array(1024)), pipeLength = Math.round(p.pipe * rate), pipe = new Float32Array(pipeLength); let at = 0, mark = 0, damp = 0;
-    const body = [biquad('peak', rate, 78, .9, 4), biquad('peak', rate, 165, 1.1, 1), biquad('peak', rate, 430, 1, 5), biquad('peak', rate, 920, 1.1, 5), biquad('peak', rate, 2300, 1, 4), biquad('lowshelf', rate, 140, .707, p.lowShelf), biquad('high', rate, 32)];
+    const body = [biquad('peak', rate, 78, .9, 4), biquad('peak', rate, 165, 1.1, 1), biquad('peak', rate, 430, 1, 5), biquad('peak', rate, 920, 1.1, 5), biquad('peak', rate, 2300, 1, 4), biquad('lowshelf', rate, 140, .707, p.lowShelf), biquad('high', rate, 32), ...(p.mid ? [biquad('peak', rate, p.mid[0], .8, p.mid[1])] : [])];
     const suck = biquad('band', rate, 620, 1.1), rush = biquad('band', rate, 3200, .6), hush = biquad('high', rate, 5200, .7);
+    const edge = p.edge ? biquad('highshelf', rate, p.edge[0], .7, p.edge[1]) : v => v, crack = biquad('band', rate, 2400, .4), slap = biquad('band', rate, 420, .8), shots = [];
+    let volley = 0, nextShot = Infinity, shift = 0, mesh = 0, meshHz = 0;
+    const shoot = (amp, hz, long) => shots.push({ age: 0, amp: p.shots.loud * amp, hz, long });
     let open = 0, cycle = 0, next = 0, fired = 0, l1 = 0, l2 = 0, spool = 0, whistle = 0, blow = 0, flutter = 0, lift = 0, lifted = 9, bang = 0; const live = [];
     for (let i = 0; i < length; i++) {
       const h = i / hop, f = Math.min(revs.length - 1, h | 0), g = Math.min(revs.length - 1, f + 1), t = h - f, rpm = revs[f] + (revs[g] - revs[f]) * t, load = gas[f] + (gas[g] - gas[f]) * t, turn = clamp((rpm - p.idle) / (p.high - p.idle));
-      if (lift < lifts.length && f >= lifts[lift]) { lift++; lifted = 0; if (p.turbo && spool > .5) { blow = spool; flutter = 0; } } lifted += 1 / rate;
+      if (lift < lifts.length && f >= lifts[lift]) { lift++; lifted = 0; if (p.turbo && spool > .5) { blow = spool; flutter = 0; } if (p.shots) { nextShot = .03 + .03 * chance(); volley = .3 + .35 * chance(); } } lifted += 1 / rate;
+      // A volley right after the lift, then stray shots. Each change of gear is a shot too.
+      if (p.shots && lifted >= nextShot) {
+        const thick = lifted < volley;
+        if (load < .5 && turn > .06 && lifted < 1.8) { shoot(thick ? .6 + .6 * chance() : .3 + .5 * chance(), 110 + 90 * chance(), .008 + .008 * chance()); bang = .7; }
+        nextShot = lifted > 1.8 ? Infinity : lifted + (thick ? p.shots.gap * (.75 + .5 * chance()) : .12 + .3 * chance());
+      }
+      if (p.shots && shift < shifts.length && f >= shifts[shift]) { shift++; shoot(.85, 130, .014); bang = 1; }
       cycle += rpm / 120 / rate;                       // one cycle is two turns
       if (cycle >= next) { // a cylinder fires: the exact moment lies between two samples
-        const c = fired % cylinders, past = (cycle - next) / (rpm / 120), push = cut[f] ? .3 : .24 + .76 * load, bank = p.bank[c];
+        const c = fired % cylinders, past = (cycle - next) / (rpm / 120), push = cut[f] ? .3 : Math.max(.24 + .76 * load, p.shots && lifted < .9 ? .46 : 0), bank = p.bank[c];
         live.push({ age: past, width: clamp(p.sharp / rpm, .0008, .009), amp: p.amps[c] * push * (.94 + .12 * noise()) * p.bankGain[bank], bank, rough: 1 });
         if (p.crackle && lifted > .06 && lifted < 1 && turn > .3 && load < .4 && chance() < p.crackle * .2 * Math.exp(-lifted / .45)) { live.push({ age: -chance() * .004, width: .0016 + .002 * chance(), amp: (1.4 + 2 * chance()) * (.6 + .4 * p.crackle), bank, rough: 3 }); bang = p.crackle; }
         fired++; next = (fired + p.late[fired % cylinders] / (720 / cylinders)) / cylinders; if (fired % cylinders === 0 && cycle > 64) { cycle -= 64; fired -= 64 * cylinders; next -= 64; }
@@ -24196,9 +24218,24 @@ function engineSoundWorks() {
       for (let k = 0; k < body.length; k++) v = body[k](v);
       v = Math.tanh(v * p.drive * (.55 + .45 * load) * .55 + .12) - .119;     // a little lopsided, so that even harmonics appear
       if (i % 16 === 0) open = 1 - Math.exp(-TAU * (p.dark + (p.bright - p.dark) * clamp(.75 * load + .3 * turn * load + bang * .8)) / rate);
-      l1 += open * (v - l1); l2 += open * (l1 - l2); let made = (l2 * .75 + l1 * .25) * (.25 + .59 * load + .16 * turn + .5 * bang);
+      v = edge(v); l1 += open * (v - l1); l2 += open * (l1 - l2); let made = (l2 * .75 + l1 * .25) * (.25 + .59 * load + .16 * turn + .5 * bang);
       if (p.turbo) { spool += (load * turn - spool) / (rate * (load * turn > spool ? .45 : .7)); whistle = (whistle + (3800 + 5200 * spool) / rate) % 1; made += Math.sin(TAU * whistle) * .012 * spool * spool + hush(white) * .02 * spool * load;
-        if (blow > .01) { flutter += 1 / rate; blow *= 1 - 1 / (rate * .13); made += rush(white) * blow * .42 * (.6 + .4 * Math.sin(TAU * (27 - 14 * Math.min(1, flutter)) * flutter)) * Math.min(1, flutter * 120); } }
+        if (blow > .01) { flutter += 1 / rate; blow *= 1 - 1 / (rate * .13); made += rush(white) * blow * .42 * p.turbo * (.6 + .4 * Math.sin(TAU * (27 - 14 * Math.min(1, flutter)) * flutter)) * Math.min(1, flutter * 120); } }
+      if (p.shots) {
+        let boom = 0;
+        for (let k = shots.length - 1; k >= 0; k--) {
+          const e = shots[k]; e.age += 1 / rate; if (e.age > .25) { shots.splice(k, 1); continue; }
+          boom += e.amp * Math.min(1, e.age / .0004) * (white * (1.5 * Math.exp(-e.age / .0035) + .35 * Math.exp(-e.age / (e.long * 1.4)))
+            + 1.1 * Math.sin(TAU * e.hz * e.age * (1 + .8 * Math.exp(-e.age / .012))) * Math.exp(-e.age / e.long));
+        }
+        made += Math.tanh((boom * .55 + crack(boom) * .9 + slap(boom) * .9) * 1.3) * .72;
+      }
+      // Straight-cut gears sing with the wheels they turn, under power and off it alike, and are still when the car is.
+      if (p.gears) {
+        meshHz += (rpm / 60 * p.gears.teeth - meshHz) / (rate * .035); mesh = (mesh + meshHz / rate) % 1;
+        made += p.gears.loud * Math.min(1, turn * 3) * (.25 + .75 * turn) * (.45 + .55 * Math.abs(load - .25))
+          * (Math.sin(TAU * mesh) + .45 * Math.sin(TAU * 2 * mesh + .6) + .18 * Math.sin(TAU * 3 * mesh));
+      }
       out[i] = made;
     }
     return out;
@@ -24264,7 +24301,7 @@ function engineSoundWorks() {
 }
 
 // The engines to choose from, by the names an edit keeps. Any other name is no engine at all.
-const engineSounds = ['six'];
+const engineSounds = ['six', 'rally'];
 const engineRate = 48000;
 
 // Makes the sound away from the page, which keeps moving meanwhile. `cancel` stops the work.
@@ -26743,10 +26780,10 @@ $('replayPitMat').onchange = event => {
 // Without a known engine in the edit the drive is heard as it was filmed.
 function chooseEngine(name) {
   engineVoice.choose(name);
-  $('replayEngine').checked = engineVoice.kind !== 'off';
+  $('replayEngine').value = engineVoice.kind;
 }
 $('replayEngine').onchange = event => {
-  chooseEngine(event.target.checked ? engineSounds[0] : 'off');
+  chooseEngine(event.target.value);
   return saveReplayChoice({ replayEngine: engineVoice.kind });
 };
 $('replayCarLights').onchange = event => {
