@@ -2,6 +2,7 @@
 export const materials = { paint: 0, trim: 1, glass: 2, plate: 3, headlight: 4, taillight: 5, tire: 6, rim: 7 };
 const crease = Math.cos(38 * Math.PI / 180);
 export const positionScale = 40000;
+// Faces of two groups do not share their light, so that a crease shows between them however gentle the bend.
 export function pack(faces) {
   const around = new Map();
   const key = point => point.map(value => Math.round(value * positionScale)).join();
@@ -20,6 +21,7 @@ export function pack(faces) {
     for (const point of face.corners) {
       const normal = [0, 0, 0];
       for (const other of around.get(key(point))) {
+        if ((other.group ?? 0) !== (face.group ?? 0)) continue;
         // Round gentle bends, but keep the panel edges and the glass outline crisp.
         if (other.normal.reduce((sum, value, i) => sum + value * face.normal[i], 0) < crease) continue;
         for (let i = 0; i < 3; i++) normal[i] += other.area[i];

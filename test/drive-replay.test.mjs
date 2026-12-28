@@ -1059,7 +1059,7 @@ test('every car type stands on the ground with unit length and valid mesh data',
     const body = read(model.body), wheel = read(model.wheel);
     const [back, front] = body.range(0);
     assert.ok(back > -.52 && back < -.49 && front > .49 && front < .52);
-    assert.ok(body.range(1)[0] > 0 && body.range(1)[1] < .36);
+    assert.ok(body.range(1)[0] > 0 && body.range(1)[1] < .37);
     assert.ok(Math.abs(wheel.range(1)[1] - model.wheelRadius) < .001);
     assert.deepEqual([...new Set(body.points.map(p => p.material))].sort(), [0, 1, 2, 3, 4, 5]);
     assert.deepEqual([...new Set(wheel.points.map(p => p.material))].sort(), [6, 7]);

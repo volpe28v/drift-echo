@@ -34,6 +34,7 @@ const replayCarVertexShader = `
   uniform float mirror;
   uniform vec2 steer;
   uniform vec2 spin;
+  uniform vec2 camber;
   uniform mat3 lean;
   varying vec3 at;
   varying vec3 facing;
@@ -43,6 +44,8 @@ const replayCarVertexShader = `
   vec3 place(vec3 p) {
     p.z *= mirror;
     p = vec3(spin.x * p.x + spin.y * p.y, spin.x * p.y - spin.y * p.x, p.z);
+    // The top of a wheel leans in toward the car.
+    p = vec3(p.x, camber.x * p.y + camber.y * mirror * p.z, camber.x * p.z - camber.y * mirror * p.y);
     return vec3(steer.x * p.x - steer.y * p.z, p.y, steer.y * p.x + steer.x * p.z);
   }
   void main() {
@@ -75,7 +78,10 @@ const replayCarFragmentShader = `
   uniform float glitter;
   uniform float depth;
   uniform vec3 headlamp;
+  uniform float lensed;
   uniform vec3 taillamp;
+  // How far out the rim and the tire go, and from where on the rim is bright.
+  uniform vec3 hoop;
   uniform vec2 turn;
   uniform vec2 spot;
   uniform vec3 airSky;
@@ -154,14 +160,14 @@ const replayCarFragmentShader = `
     }
     else if (is(STUFF_RIM)) {
       // The rim is polished at its lip and falls into the dark toward the brake.
-      float lip = smoothstep(.0375, .0425, length(panel.xy));
+      float lip = smoothstep(hoop.z, hoop.z + .005, length(panel.xy));
       base = mix(vec3(.20, .205, .22), vec3(.56), lip);
       open = smoothstep(.008, .024, panel.z);
       gloss = 40.; shine = .8; mirror = .42; graze = .4; blur = .12;
     }
     else if (is(STUFF_TIRE)) {
       float r = length(panel.xy);
-      base = vec3(.013) + .010 * smoothstep(.0015, .0, abs(r - .0560)) + .008 * step(.0672, r) * step(.4, fract(panel.z * 160.));
+      base = vec3(.013) + .010 * smoothstep(.0015, .0, abs(r - mix(hoop.x, hoop.y, .58))) + .008 * step(mix(hoop.x, hoop.y, .931), r) * step(.4, fract(panel.z * 160.));
       gloss = 10.; shine = .05; mirror = .0; graze = .05; blur = .3;
     }
     else if (is(STUFF_HEADLIGHT) || is(STUFF_TAILLIGHT)) {
@@ -171,7 +177,11 @@ const replayCarFragmentShader = `
       vec2 off = vec2(abs(panel.z) - lamp.z, panel.y - lamp.y);
       vec2 bulb = vec2(abs(off.x) - .017, off.y);
       float r = length(bulb), ring = smoothstep(.0045, .0, abs(r - .0095)), core = 1. - smoothstep(.004, .0085, r);
-      if (head) {
+      if (head && lensed > .5) {
+        // Every face is a lens or a line of light of its own, in a housing that stays dark.
+        base = vec3(.20, .21, .23);
+        glow = lit > .5 ? vec3(1., .97, .90) * 1.6 : vec3(.05);
+      } else if (head) {
         base = mix(vec3(.10, .105, .115), vec3(.75), max(ring, core * .55));
         if (panel.x > 0.) glow = lit > .5 ? vec3(1., .97, .90) * (.55 + 2.2 * core + ring) : vec3(.10) * core;
       } else {
@@ -453,7 +463,7 @@ function createReplayCar(model, antialias = true) {
     return { vertices: upload(gl.ARRAY_BUFFER, decode(vertices)), indices: upload(gl.ELEMENT_ARRAY_BUFFER, order),
       count: order.length / 2 };
   }
-  const rounded = roundReplayBody(decode(model.body.vertices), new Uint16Array(decode(model.body.indices).buffer));
+  const rounded = roundReplayBody(decode(model.body.vertices), new Uint16Array(decode(model.body.indices).buffer), model.shaped);
   const body = { vertices: upload(gl.ARRAY_BUFFER, rounded.vertices), indices: upload(gl.ELEMENT_ARRAY_BUFFER, rounded.order), count: rounded.order.length };
   const wheel = createMesh(model.wheel);
   const ground = upload(gl.ARRAY_BUFFER, new Float32Array([-.75, -.5, .75, -.5, -.75, .5, .75, .5]));
@@ -486,7 +496,7 @@ function createReplayCar(model, antialias = true) {
     gl.enableVertexAttribArray(location);
     gl.vertexAttribPointer(location, size, type, normalized, stride, offset);
   }
-  function drawMesh(mesh, center, mirror, steer, spin) {
+  function drawMesh(mesh, center, mirror, steer, spin, camber = 0) {
     gl.bindBuffer(gl.ARRAY_BUFFER, mesh.vertices);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.indices);
     attribute(car, 'position', 3, gl.SHORT, false, 10, 0);
@@ -496,6 +506,7 @@ function createReplayCar(model, antialias = true) {
     gl.uniform1f(car.at('mirror'), mirror);
     gl.uniform2f(car.at('steer'), Math.cos(steer), Math.sin(steer));
     gl.uniform2f(car.at('spin'), Math.cos(spin), Math.sin(spin));
+    gl.uniform2f(car.at('camber'), Math.cos(camber), Math.sin(camber));
     gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_SHORT, 0);
   }
 
@@ -667,18 +678,21 @@ function createReplayCar(model, antialias = true) {
       gl.bindTexture(gl.TEXTURE_2D, livery);
       gl.uniform3fv(car.at('headlamp'), lamps.head);
       gl.uniform3fv(car.at('taillamp'), lamps.tail);
+      gl.uniform1f(car.at('lensed'), model.lensed ? 1 : 0);
       gl.uniform2f(car.at('turn'), cos, sin);
       gl.uniform2fv(car.at('spot'), place);
       for (const [name, value] of [['airSky', air.sky], ['airHorizon', air.horizon], ['airGround', air.ground], ['airLamps', air.lamps],
         ['airRows', [air.every, air.high, air.sun]]]) gl.uniform3fv(car.at(name), value);
       gl.uniform1f(car.at('ceiling'), open ? model.beltline ?? replayCarBeltline : 2);
+      gl.uniform3f(car.at('hoop'), model.rim ?? .0375, model.wheelRadius, model.rim ? 0 : .0375);
       gl.uniformMatrix3fv(car.at('lean'), false, replayLeanMatrix(roll, pitch));
       drawMesh(body, [0, 0, 0], 1, 0, 0);
       // The wheels stay flat on the ground.
       gl.uniformMatrix3fv(car.at('lean'), false, [1, 0, 0, 0, 1, 0, 0, 0, 1]);
       const spin = distance / model.wheelRadius % (2 * Math.PI);
       for (const [along, side] of wheels) {
-        drawMesh(wheel, [along, model.wheelRadius, side * model.track], side, along === front ? steer : 0, spin);
+        drawMesh(wheel, [along, model.wheelRadius, side * model.track], side, along === front ? steer : 0, spin,
+          model.camber?.[along === front ? 'front' : 'rear']);
       }
       if (lit) drawHalos(carPoint, size, eye, projection);
       drawSmoke(smoke, projection, light, tail);

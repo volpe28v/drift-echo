@@ -11,10 +11,11 @@ const replayCarFinish = { gloss: .35, depth: 1 };
 // The room a small car was filmed in: dark, with bright lamps overhead.
 const replayFilmedAir = { sky: [.035, .04, .05], horizon: [.20, .21, .23], ground: [.05, .048, .045], lamps: [2.6, 2.65, 2.7], every: 3, high: 2.6, sun: .5, ...replayCarFinish };
 
-// Splits every face of a body in four and lets the painted panels and the windows swell between their corners, so that
-// neither their outline nor the light on them breaks along the faces. Edges meant to be sharp stay straight.
+// Splits the painted panels and the windows of a body in four and lets them swell between their corners, so that
+// neither their outline nor the light on them breaks along the faces. Edges meant to be sharp stay straight, and all
+// that is flat stays as it is: more faces would not show there. A `shaped` body tells by its normals where it is sharp.
 // Takes and returns the packed vertices of ten bytes, and the order they are drawn in.
-function roundReplayBody(vertices, order) {
+function roundReplayBody(vertices, order, shaped = false) {
   const from = new DataView(vertices.buffer, vertices.byteOffset, vertices.byteLength);
   const crease = Math.cos(58 * Math.PI / 180), swell = .7;
   const corners = [], faces = [];
@@ -35,7 +36,7 @@ function roundReplayBody(vertices, order) {
       face.flat = face.flat.map(value => -value);
     }
     faces.push(face);
-    if (face.round) for (const corner of face.corners) {
+    if (face.round && !shaped) for (const corner of face.corners) {
       const key = corner.kind + ':' + corner.at;
       if (!around.has(key)) around.set(key, []);
       around.get(key).push(face);
@@ -44,7 +45,7 @@ function roundReplayBody(vertices, order) {
   const edges = new Map();
   const edgeKey = (a, b) => [String(a.at), String(b.at)].sort().join('|');
   for (const face of faces) {
-    if (face.round) face.corners = face.corners.map(corner => {
+    if (face.round && !shaped) face.corners = face.corners.map(corner => {
       const sum = [0, 0, 0];
       for (const other of around.get(corner.kind + ':' + corner.at)) {
         if (other.flat.reduce((total, value, k) => total + value * face.flat[k], 0) < crease) continue;
@@ -87,7 +88,11 @@ function roundReplayBody(vertices, order) {
     if (!known.has(name)) { known.set(name, packed.length); packed.push(vertex); }
     indices.push(known.get(name));
   };
-  for (const { corners: [a, b, c] } of faces) {
+  for (const { corners: [a, b, c], round } of faces) {
+    if (!round) {
+      for (const corner of [a, b, c]) put(corner);
+      continue;
+    }
     const between = (p, q) => {
       const sum = p.normal.map((value, k) => value + q.normal[k]), size = Math.hypot(...sum) || 1;
       return { at: middle(p, q), normal: sum.map(value => value / size), kind: a.kind };
@@ -191,14 +196,14 @@ function paintReplayCarDetails(model) {
     c.stroke();
   }
   // Black rubber around the windows, and a dark seam around the lamps.
-  function seal(place, fits) {
+  function seal(place, fits, own = [2, 4, 5]) {
     c.save();
     c.globalCompositeOperation = 'lighten';
     for (const [kinds, color, width] of [[[2], 'rgb(0,90,0)', 20], [[4, 5], 'rgb(0,90,0)', 14], [[2], 'rgb(238,90,0)', 9], [[4, 5], 'rgb(225,90,0)', 5]]) {
       c.strokeStyle = c.fillStyle = color;
       c.lineWidth = width;
       for (const face of faces) {
-        if (!kinds.includes(face.kind) || !fits(face)) continue;
+        if (!kinds.includes(face.kind) || !own.includes(face.kind) || !fits(face)) continue;
         c.beginPath();
         face.corners.forEach((corner, i) => c[i ? 'lineTo' : 'moveTo'](...place(corner)));
         c.closePath();
@@ -223,12 +228,12 @@ function paintReplayCarDetails(model) {
   within(side, tall, () => {
     seal(([along, up]) => beside([along, up]), face => face.across > .45);
     const hinge = Math.min(front - radius * 1.45, windowFront + .03), latch = Math.max(rear + radius * 1.12, windowRear - .02);
-    // Four doors where the window is long enough for them.
-    const split = windowFront - windowRear > .36 ? (windowFront + windowRear) / 2 - .02 : latch < windowRear + .1 ? Math.max(latch, windowRear + .03) : latch;
+    // Four doors where the window is long enough for them, unless the car says where its only door ends.
+    const split = model.door ?? (windowFront - windowRear > .36 ? (windowFront + windowRear) / 2 - .02 : latch < windowRear + .1 ? Math.max(latch, windowRear + .03) : latch), four = model.door === undefined && split > latch + .08;
     const door = (from, to) => gap(beside, [[from, sillLine + .004], [from - .003, .13], [from + .004, .048], [to, .048], [to + .004, .13], [to - .012, sillLine + .004]], .018);
     door(split, hinge);
-    if (split > latch + .08) door(latch, split - .001);
-    for (const at of split > latch + .08 ? [split, latch] : [split]) {
+    if (four) door(latch, split - .001);
+    for (const at of four ? [split, latch] : [split]) {
       const [x, y] = beside([at + .016, sillLine - .034]);
       c.fillStyle = 'rgb(150,80,0)';
       c.fillRect(x, y, 34, 7);
@@ -254,7 +259,9 @@ function paintReplayCarDetails(model) {
   });
 
   within(ends, tall, () => {
-    seal(([, up, across]) => ahead([across, up]), face => face.along > .3 && face.corners[0][0] > .1);
+    seal(([, up, across]) => ahead([across, up]), face => face.along > .3 && face.corners[0][0] > .1, model.shaped ? [4] : undefined);
+    // A shaped body has openings of its own.
+    if (model.shaped) return;
     hollow(ahead, [[-.105, .098], [.105, .098], [.088, .060], [-.088, .060]], .012);
     c.save();
     c.globalCompositeOperation = 'source-atop';
@@ -269,7 +276,8 @@ function paintReplayCarDetails(model) {
     gap(ahead, [[-.2, .122], [-.12, .112], [.12, .112], [.2, .122]], .02);
   }, 0, size / 2);
   within(ends, tall, () => {
-    seal(([, up, across]) => behind([across, up]), face => face.along > .3 && face.corners[0][0] < -.1);
+    seal(([, up, across]) => behind([across, up]), face => face.along > .3 && face.corners[0][0] < -.1, model.shaped ? [5] : undefined);
+    if (model.shaped) return;
     gap(behind, [[-.142, .215], [-.142, .112], [.142, .112], [.142, .215]], .014);
     gap(behind, [[-.21, .096], [-.142, .1], [.142, .1], [.21, .096]], .01);
   }, size / 2, size / 2);

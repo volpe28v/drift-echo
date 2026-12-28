@@ -9,21 +9,68 @@ const page = runInNewContext(source + '\n({ roundReplayBody, replayCarTypes, pai
 const bytes = text => Uint8Array.from(atob(text), letter => letter.charCodeAt(0));
 
 test('rounding a body opens no gaps in it and drowns nothing that lies on it', () => {
-  for (const [name, { body }] of Object.entries(page.replayCarTypes)) {
+  for (const [name, { body, shaped }] of Object.entries(page.replayCarTypes)) {
     const vertices = bytes(body.vertices), order = new Uint16Array(bytes(body.indices).buffer);
-    const round = page.roundReplayBody(vertices, order);
-    assert.equal(round.order.length, order.length * 4, name);
+    const round = page.roundReplayBody(vertices, order, shaped);
     assert.ok(round.vertices.length / 10 < 65536, name);
     const read = data => { const view = new DataView(data.buffer, data.byteOffset); return i => [0, 2, 4].map(k => view.getInt16(i * 10 + k, true)); };
-    const was = read(vertices), is = read(round.vertices), middles = new Map();
-    for (let i = 0; i < order.length; i += 3) for (let k = 0; k < 3; k++) {
-      const a = was(order[i + k]), b = was(order[i + (k + 1) % 3]);
-      // Faces are split into corner a, middle ab, middle ca and so on, so the middle after corner k has a fixed place.
-      const middle = is(round.order[i * 4 + [1, 5, 6][k]]), key = [String(a), String(b)].sort().join('|');
-      const moved = Math.hypot(...middle.map((value, c) => value - (a[c] + b[c]) / 2));
-      assert.ok(moved < 50, `${name} moved ${moved}`);
-      if (middles.has(key)) assert.ok(middles.get(key).every((value, c) => Math.abs(value - middle[c]) === 0), `${name} parts at ${key}`);
-      else middles.set(key, middle);
+    const was = read(vertices), is = read(round.vertices), middles = new Map(), whole = new Set();
+    let next = 0;
+    for (let i = 0; i < order.length; i += 3) {
+      const split = [0, 2].includes(vertices[order[i] * 10 + 9]);
+      for (let k = 0; k < 3; k++) {
+        const a = was(order[i + k]), b = was(order[i + (k + 1) % 3]), key = [String(a), String(b)].sort().join('|');
+        // What is flat keeps its one face.
+        if (!split) { assert.deepEqual(is(round.order[next + k]), a, name); whole.add(key); continue; }
+        // Faces are split into corner a, middle ab, middle ca and so on, so the middle after corner k has a fixed place.
+        const middle = is(round.order[next + [1, 5, 6][k]]), moved = Math.hypot(...middle.map((value, c) => value - (a[c] + b[c]) / 2));
+        assert.ok(moved < 50, `${name} moved ${moved}`);
+        if (middles.has(key)) assert.ok(middles.get(key).at.every((value, c) => Math.abs(value - middle[c]) === 0), `${name} parts at ${key}`);
+        else middles.set(key, { at: middle, moved });
+      }
+      next += split ? 12 : 3;
+    }
+    assert.equal(round.order.length, next, name);
+    // An edge shared with a face that stays whole stays straight, or a gap would open between the two.
+    for (const key of whole) assert.ok((middles.get(key)?.moved ?? 0) < 1, `${name} opens at ${key}`);
+  }
+});
+
+test('the shaped cars take fewer faces than the ones they replaced, with their wheels in their arches', () => {
+  for (const name of ['corvette', 'supra', 'silvia', 'yaris']) {
+    const model = page.replayCarTypes[name], vertices = bytes(model.body.vertices);
+    const faces = page.roundReplayBody(vertices, new Uint16Array(bytes(model.body.indices).buffer), model.shaped).order.length / 3 + 4 * bytes(model.wheel.indices).length / 6;
+    // The cars before them took some 13,000.
+    assert.ok(faces < 10000, `${name}: ${faces}`);
+    const wheel = new DataView(bytes(model.wheel.vertices).buffer), view = new DataView(vertices.buffer);
+    let out = 0;
+    for (let i = 0; i < wheel.byteLength; i += 10) out = Math.max(out, wheel.getInt16(i + 4, true) / model.positionScale);
+    for (const axle of [model.axles.front, model.axles.rear]) {
+      let arch = 0;
+      for (let i = 0; i < vertices.length; i += 10) {
+        const [x, y, z] = [0, 2, 4].map(k => view.getInt16(i + k, true) / model.positionScale);
+        // Nothing painted reaches into the wheel, and the arch covers its tread.
+        if (vertices[i + 9] === 0 && Math.abs(z) > model.track - .02) assert.ok(Math.hypot(x - axle, y - model.wheelRadius) > model.wheelRadius, `${name} at ${[x, y, z]}`);
+        if (Math.abs(x - axle) < .02 && y > model.wheelRadius) arch = Math.max(arch, Math.abs(z));
+      }
+      assert.ok(arch > model.track + out - .004 && arch < model.track + out + .02, `${name}: ${arch} over ${model.track + out}`);
+    }
+  }
+});
+
+test('the shaped cars have no hole to look into from above, where the faces under the cabin are left out', () => {
+  for (const name of ['corvette', 'supra', 'silvia', 'yaris']) {
+    const faces = page.readLiveryMesh(page.replayCarTypes[name]).map(({ corners }) => corners);
+    for (let x = -.46; x <= .46; x += .01) for (let z = .004; z < .15; z += .012) {
+      let top = 0;
+      for (const [a, b, c] of faces) {
+        const area = (b[0] - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (b[2] - a[2]);
+        if (Math.abs(area) < 1e-9) continue;
+        const u = ((x - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (z - a[2])) / area, v = ((b[0] - a[0]) * (z - a[2]) - (x - a[0]) * (b[2] - a[2])) / area;
+        if (u >= -1e-6 && v >= -1e-6 && u + v <= 1 + 1e-6) top = Math.max(top, a[1] + u * (b[1] - a[1]) + v * (c[1] - a[1]));
+      }
+      // The dark box inside ends at .124. The nose is the lowest part of the skin, and that of a car with its engine behind is lower still.
+      assert.ok(top > (x > .30 ? .125 : .155), `${name} is open at ${x.toFixed(2)}, ${z.toFixed(3)}: ${top.toFixed(3)}`);
     }
   }
 });
