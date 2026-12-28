@@ -20,8 +20,9 @@ export default {
     canards: [.070] },
   exhausts: [[[-.505, .060, -.108], .0145]],
   lensed: true,
-  wing: { along: -.452, up: .294, breadth: .388, stand: .088, chord: .066, plates: 1.7 },
-  extras({ kit, addInlay, addBox, addMark, addRod, addSide, addTail, addTop, put, front, back, skin }) {
+  mount: { lip: .87 },
+  wing: { along: -.452, up: .269, breadth: .388, stand: .088, chord: .066, plates: 1.7, small: .65 },
+  extras({ kit, asWing, addInlay, addBox, addMark, addRod, addSide, addTail, addTop, put, front, back, skin }) {
     if (kit) for (const up of [.052, .061, .070]) addBox(plate, [.476, up, 0], [.004, .005, .096]);
     else addBox(plate, [.507, .083, 0], [.004, .034, .072]);
     // Clear indicators, round fog lamps at the outer ends of the mouth, a slot at the corner and a small lamp on the wing.
@@ -48,7 +49,7 @@ export default {
     for (const i of [0, 1]) put(gear, [hinge[i], edge[i], [.431, .140, edge[i][2]], [.374, .140, edge[i][2]]], heart);
     put(gear, [...lid(.431, .187), ...lid(.431, .140).reverse()], heart);
     put(headlight, [[.4325, .1820, .0885], [.4325, .1820, .1475], [.4325, .1570, .1475], [.4325, .1570, .0885]], heart);
-    if (!kit) return spoiler(put);
+    if (!kit) return asWing(() => spoiler(put));
     towEye(addRod, [.508, .042, .062], trim);
     addTop(trim, [[[.262, .030], [.260, .052], [.256, .074]], [[.246, .030], [.244, .052], [.240, .074]]], 1, .0022);
     addTop(trim, [[[.236, .030], [.234, .052], [.230, .074]], [[.220, .030], [.218, .052], [.214, .074]]], 1, .0022);

@@ -55,10 +55,12 @@ export default {
       ...[[202, 766], [219, 783], [237, 803]].map(([x, y]) => [headlight, [[[x, y], [x + 13, y + 12]], [[x + 3, y + 30], [x + 16, y + 38]]], 1, .0052]),
     ] },
   ],
+  // Its roof runs on to the tail, and leaves no lid for a wing.
+  mount: null,
   mirror: { at: [.156, .264, .199], dark: true }, plain: true, exhausts: [[[-.494, .060, -.143], .0165], [[-.494, .060, .143], .0165]],
   // It wears the kit of the works: a wing between two tall plates, a lip, and ducts in the bonnet, the wings and the
   // corners behind.
-  extras({ kit, addBox, addMark, addTop, addTail, put, front }) {
+  extras({ kit, asWing, addBox, addMark, addTop, addTail, put, front }) {
     // The mesh before the cooler, in lozenges.
     for (let i = 0; i <= 4; i++) for (const lean of i ? [-1, 1] : [1]) {
       const at = i * .022, wide = .0014, foot = at - lean * .011, head = at + lean * .011;
@@ -116,12 +118,14 @@ export default {
       put(gear, [low(lip[i - 1]), low(lip[i]), back(lip[i]), back(lip[i - 1])], [-.42, .4, 0], 54);
     }
     if (!kit) return;
-    addBox(gear, [-.452, .352, 0], [.052, .007, .242], { pitch: -.14, taper: .3 });
-    // Each plate grows out of the side of the window and leans in as it climbs.
-    const plateAt = [[-.362, .3130], [-.392, .2760], [-.420, .2850], [-.474, .3330], [-.486, .3630], [-.436, .3560], [-.402, .3280]];
-    const leaf = thick => plateAt.map(([x, up]) => [x, up, .138 - (up - .276) * .24 + thick]);
-    for (const thick of [0, .005]) put(gear, leaf(thick), [-.42, .32, thick ? 0 : 1]);
-    const [a, b] = [leaf(0), leaf(.005)];
-    for (let i = 0; i < a.length; i++) { const n = (i + 1) % a.length; put(gear, [a[i], a[n], b[n], b[i]], [-.425, .318, .13]); }
+    asWing(() => {
+      addBox(gear, [-.452, .352, 0], [.052, .007, .242], { pitch: -.14, taper: .3 });
+      // Each plate grows out of the side of the window and leans in as it climbs.
+      const plateAt = [[-.362, .3130], [-.392, .2760], [-.420, .2850], [-.474, .3330], [-.486, .3630], [-.436, .3560], [-.402, .3280]];
+      const leaf = thick => plateAt.map(([x, up]) => [x, up, .138 - (up - .276) * .24 + thick]);
+      for (const thick of [0, .005]) put(gear, leaf(thick), [-.42, .32, thick ? 0 : 1]);
+      const [a, b] = [leaf(0), leaf(.005)];
+      for (let i = 0; i < a.length; i++) { const n = (i + 1) % a.length; put(gear, [a[i], a[n], b[n], b[i]], [-.425, .318, .13]); }
+    });
   },
 };

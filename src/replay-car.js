@@ -75,8 +75,10 @@ const replayCarFragmentShader = `
   // A racing livery in place of the filmed one, and the color of the rims that goes with it.
   uniform float racing;
   uniform vec3 wheels;
-  // The wing: a place on the side that has its color alone, how far out the plates at its ends stand, and from what height it is up.
-  uniform vec4 plates;
+  // Whether the wing is being drawn, apart from the body.
+  uniform float winged;
+  // The wing: a place on the side that has its color alone, and how far out the plates at its ends stand.
+  uniform vec3 plates;
   uniform sampler2D details;
   uniform float detailed;
   uniform vec3 light;
@@ -122,16 +124,16 @@ const replayCarFragmentShader = `
     bool added = is(STUFF_GEAR);
     vec3 side = racingAt(along, added && panel.y < .07 ? .97 : down, flank).rgb;
     vec3 end = racingAt(n.x > 0. ? (1. - across) * .5 : .5 + across * .5, down, vec2(${replayRacingSheet.ends.map(value => value.toFixed(1))})).rgb;
-    // The wing is painted by itself: what lies under it has a drawing of its own. Its plates have a logo on the outside,
-    // and what stands between them must not show pieces of that.
     if (added || is(STUFF_BARE)) {
       vec4 over = racingOver();
-      if (panel.x < -.34 && panel.y > plates.w && (abs(panel.z) < plates.z || (eye.z - at.z) * panel.z < 0.)) {
-        side = racingAt(plates.x / liveryReach.x + .5, 1. - plates.y / liveryReach.z, flank).rgb;
-      }
-      if (panel.x < -.34 && panel.y > plates.w) end = racingAt(plates.x / liveryReach.x + .5, 1. - plates.y / liveryReach.z, flank).rgb;
+      // The wing is painted by itself: what lies under it has a drawing of its own. Its plates have a logo on the outside,
+      // and what stands between them must not show pieces of that, nor of the stripes of the body.
+      if (winged > .5) {
+        end = racingAt(plates.x / liveryReach.x + .5, 1. - plates.y / liveryReach.z, flank).rgb;
+        if (abs(panel.z) < plates.z || (eye.z - at.z) * panel.z < 0.) side = end;
+        top = mix(end, over.rgb, over.a);
       // A raised lid goes on with the bonnet.
-      top = mix(added ? side : top, over.rgb, over.a);
+      } else top = mix(added ? side : top, over.rgb, panel.x < -.34 ? 0. : over.a);
     }
     return pow(mix(mix(side, end, smoothstep(.60, .72, abs(n.x))), top, smoothstep(.38, .86, n.y) * smoothstep(.07, .10, panel.y)), vec3(2.2));
   }
@@ -487,9 +489,48 @@ function replayLamps(vertices, scale) {
   return { head: middle(replayCarStuff.headlight, 1) ?? [.45, .12, .15], tail: middle(replayCarStuff.taillight, -1) ?? [-.49, .17, .14] };
 }
 
-// A car in one of its two states: with its aero, or as it left the works.
-function replayCarOf(type, kit) {
-  return (kit === 'stock' ? replayCarTypes[`${type}Stock`] : replayCarTypes[type]) ?? replayCarModel;
+// The wings to choose from: the one a car comes with, none, a blade whose ends turn up, a straight one, a bow and a lip.
+const replayCarWings = ['own', 'none', 'gt3d', 'flat', 'hoop', 'duck'];
+const replayCarNamed = type => Object.hasOwn(replayCarTypes, type) ? type : 'sedan';
+// Those that fit a type of car.
+function replayWingsFor(type) {
+  const made = replayCarWingMeshes[replayCarNamed(type)] ?? {};
+  return replayCarWings.filter(wing => wing === 'own' || wing === 'none' || Object.hasOwn(made, wing));
+}
+
+// A car in one of its two states, with its aero or as it left the works, and with the wing that was chosen. The same
+// choice gives the same model, by which what was made for it is known again.
+const replayWingedCars = new Map();
+function replayCarOf(type, kit, wing = 'own') {
+  const name = replayCarNamed(type), key = kit === 'stock' ? `${name}Stock` : name, own = replayCarTypes[key];
+  if (wing === 'own' || !replayWingsFor(name).includes(wing) || (wing === 'none' && !own.wing)) return own;
+  const chosen = `${key} ${wing}`;
+  if (!replayWingedCars.has(chosen)) {
+    const { slim, narrow, ...made } = replayCarWingMeshes[name] ?? {}, lying = wing === 'hoop' || wing === 'duck';
+    replayWingedCars.set(chosen, { ...changeReplayWing(own, made[wing], kit !== 'stock' ? 1 : lying ? slim : narrow, lying), base: key });
+  }
+  return replayWingedCars.get(chosen);
+}
+// The name in `replayCarTypes` of the car that a model is, whatever wing it has.
+const replayCarNameOf = model => model.base ?? Object.keys(replayCarTypes).find(name => replayCarTypes[name] === model);
+
+// A car whose own wing, the last of its faces, gives way to another one, or to none.
+function changeReplayWing(own, mesh, slim, plain) {
+  const bytes = text => Uint8Array.from(atob(text), letter => letter.charCodeAt(0));
+  const text = data => btoa(Array.from(new Uint8Array(data.buffer), value => String.fromCharCode(value)).join(''));
+  const read = ({ vertices, indices }) => ({ vertices: bytes(vertices), order: new Uint16Array(bytes(indices).buffer) });
+  const body = read(own.body), rest = body.order.subarray(0, own.wing ? own.wing.from * 3 : undefined);
+  const from = rest.reduce((last, index) => Math.max(last, index), 0) + 1, kept = body.vertices.subarray(0, from * 10);
+  const { wing: gone, ...model } = own;
+  if (!mesh) return { ...model, body: { vertices: text(kept.slice()), indices: text(rest.slice()) } };
+  const added = read(mesh), view = new DataView(added.vertices.buffer);
+  for (let i = 4; i < added.vertices.length; i += 10) view.setInt16(i, Math.round(view.getInt16(i, true) * slim), true);
+  const vertices = new Uint8Array(kept.length + added.vertices.length), order = new Uint16Array(rest.length + added.order.length);
+  vertices.set(kept);
+  vertices.set(added.vertices, kept.length);
+  order.set(rest);
+  order.set(added.order.map(index => index + from), rest.length);
+  return { ...model, wing: { from: rest.length / 3, plain }, body: { vertices: text(vertices), indices: text(order) } };
 }
 
 function createReplayCar(model, antialias = true) {
@@ -518,8 +559,11 @@ function createReplayCar(model, antialias = true) {
     return { vertices: upload(gl.ARRAY_BUFFER, decode(vertices)), indices: upload(gl.ELEMENT_ARRAY_BUFFER, order),
       count: order.length / 2 };
   }
-  const rounded = roundReplayBody(decode(model.body.vertices), new Uint16Array(decode(model.body.indices).buffer), model.shaped);
+  const bodyBytes = decode(model.body.vertices), bodyOrder = new Uint16Array(decode(model.body.indices).buffer);
+  const rounded = roundReplayBody(bodyBytes, bodyOrder, model.shaped);
   const body = { vertices: upload(gl.ARRAY_BUFFER, rounded.vertices), indices: upload(gl.ELEMENT_ARRAY_BUFFER, rounded.order), count: rounded.order.length };
+  // As they are rounded the faces of paint and glass become four each, and keep their order. The wing is the last of them.
+  const wingFrom = model.wing ? bodyOrder.subarray(0, model.wing.from * 3).reduce((sum, index) => sum + ([replayCarStuff.paint, replayCarStuff.glass].includes(bodyBytes[index * 10 + 9]) ? 4 : 1), 0) : body.count;
   const wheel = createMesh(model.wheel);
   const ground = upload(gl.ARRAY_BUFFER, new Float32Array([-.75, -.5, .75, -.5, -.75, .5, .75, .5]));
   const beamGround = upload(gl.ARRAY_BUFFER, new Float32Array([-1.5, -2, 4.7, -2, -1.5, 2, 4.7, 2]));
@@ -578,7 +622,7 @@ function createReplayCar(model, antialias = true) {
     gl.enableVertexAttribArray(location);
     gl.vertexAttribPointer(location, size, type, normalized, stride, offset);
   }
-  function drawMesh(mesh, center, mirror, steer, spin, camber = 0) {
+  function drawMesh(mesh, center, mirror, steer, spin, camber = 0, wingFrom = mesh.count) {
     gl.bindBuffer(gl.ARRAY_BUFFER, mesh.vertices);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, mesh.indices);
     attribute(car, 'position', 3, gl.SHORT, false, 10, 0);
@@ -589,7 +633,11 @@ function createReplayCar(model, antialias = true) {
     gl.uniform2f(car.at('steer'), Math.cos(steer), Math.sin(steer));
     gl.uniform2f(car.at('spin'), Math.cos(spin), Math.sin(spin));
     gl.uniform2f(car.at('camber'), Math.cos(camber), Math.sin(camber));
-    gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_SHORT, 0);
+    gl.uniform1f(car.at('winged'), 0);
+    gl.drawElements(gl.TRIANGLES, wingFrom, gl.UNSIGNED_SHORT, 0);
+    if (wingFrom === mesh.count) return;
+    gl.uniform1f(car.at('winged'), 1);
+    gl.drawElements(gl.TRIANGLES, mesh.count - wingFrom, gl.UNSIGNED_SHORT, wingFrom * 2);
   }
 
   // Overlapping clouds are the slowest part to draw. Without the car they are soft enough for half the size.
@@ -754,7 +802,7 @@ function createReplayCar(model, antialias = true) {
       gl.uniform1f(car.at('liveried'), worn || (liveried && !plain) ? 1 : 0);
       gl.uniform1f(car.at('racing'), worn ? 1 : 0);
       gl.uniform3fv(car.at('wheels'), worn?.rim ?? [1, 1, 1]);
-      gl.uniform4fv(car.at('plates'), worn?.plates ?? [0, 0, 0, 2]);
+      gl.uniform3fv(car.at('plates'), worn?.plates ?? [0, 0, 2]);
       gl.uniform3f(car.at('liveryReach'), liveryReach.along, liveryReach.across, liveryReach.up);
       gl.uniform2f(car.at('liverySplit'), ...liverySplit);
       gl.uniform1i(car.at('details'), 1);
@@ -774,7 +822,7 @@ function createReplayCar(model, antialias = true) {
       gl.uniform1f(car.at('ceiling'), open ? model.beltline ?? replayCarBeltline : 2);
       gl.uniform3f(car.at('hoop'), model.rim ?? .0375, model.wheelRadius, model.rim ? 0 : .0375);
       gl.uniformMatrix3fv(car.at('lean'), false, replayLeanMatrix(roll, pitch));
-      drawMesh(body, [0, 0, 0], 1, 0, 0);
+      drawMesh(body, [0, 0, 0], 1, 0, 0, 0, wingFrom);
       // The wheels stay flat on the ground.
       gl.uniformMatrix3fv(car.at('lean'), false, [1, 0, 0, 0, 1, 0, 0, 0, 1]);
       const spin = distance / model.wheelRadius % (2 * Math.PI);

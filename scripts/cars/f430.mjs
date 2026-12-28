@@ -49,7 +49,8 @@ export default {
   lensed: true, bulbs: [0, -1],
   mirror: { at: [.150, .206, .200], dark: true },
   exhausts: [-1, 1].flatMap(s => [[[-.474, .0655, s * .173], .0118], [[-.482, .0655, s * .149], .0118]]),
-  wing: { along: -.446, up: .290, breadth: .374, stand: .078, plates: 1.5 },
+  mount: { broad: .82 },
+  wing: { along: -.446, up: .255, breadth: .374, stand: .078, plates: 1.5, small: .63 },
   extras({ kit, addBox, addTop, addTail, addSide, put, front, section, skin }) {
     // How high the top of the body is at a place.
     const top = (x, z) => {

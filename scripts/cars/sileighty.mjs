@@ -43,7 +43,8 @@ export default {
   nose, lamps: drawn(blinkers),
   exhausts: [[[-.505, .060, -.108], .0125]],
   lensed: true,
-  extras({ kit, addInlay, addBox, addRod, addSide, addTail, put, front, back, skin }) {
+  mount: { lip: .87 },
+  extras({ kit, asWing, addInlay, addBox, addRod, addSide, addTail, put, front, back, skin }) {
     if (kit) for (const up of [.056, .066, .076]) addBox(plate, [.478, up, 0], [.004, .005, .15]);
     else addBox(plate, [.509, .078, 0], [.004, .034, .072]);
     // Each lamp is an indicator that runs round the corner to a point, a clear pane, and three round lenses in the dark.
@@ -71,7 +72,7 @@ export default {
     moulding(addSide, kit ? .0022 : .0055);
     if (!kit) return;
     skirts(put, skin);
-    spoiler(put);
+    asWing(() => spoiler(put));
     towEye(addRod, [.508, .042, .070], trim);
   },
 };

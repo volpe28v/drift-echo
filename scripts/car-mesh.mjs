@@ -50,6 +50,23 @@ export function pack(faces) {
   return { vertices: buffer.toString('base64'), indices: Buffer.from(new Uint16Array(indices).buffer).toString('base64') };
 }
 
+// One mesh out of two, the faces of the second after those of the first.
+export function joinMeshes(first, second) {
+  const [a, b] = [first, second].map(({ vertices, indices }) => ({ vertices: Buffer.from(vertices, 'base64'), indices: Buffer.from(indices, 'base64') }));
+  const from = a.vertices.length / 10, more = Buffer.alloc(b.indices.length);
+  for (let i = 0; i < more.length; i += 2) more.writeUInt16LE(b.indices.readUInt16LE(i) + from, i);
+  return { vertices: Buffer.concat([a.vertices, b.vertices]).toString('base64'), indices: Buffer.concat([a.indices, more]).toString('base64') };
+}
+// The faces of the body of a model, each with its corners in car lengths and the stuff it is of.
+export function readFaces({ body }) {
+  const vertices = Buffer.from(body.vertices, 'base64'), indices = Buffer.from(body.indices, 'base64');
+  const point = at => [0, 2, 4].map(offset => vertices.readInt16LE(at * 10 + offset) / positionScale);
+  return Array.from({ length: indices.length / 6 }, (_, i) => {
+    const order = [0, 2, 4].map(offset => indices.readUInt16LE(i * 6 + offset));
+    return { corners: order.map(point), id: vertices[order[0] * 10 + 9] };
+  });
+}
+
 export function curve(...points) {
   points.sort((a, b) => a[0] - b[0]);
   const slope = points.map((p, i) => {

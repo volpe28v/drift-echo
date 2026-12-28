@@ -2,6 +2,7 @@
 // Usage: node scripts/build-car-types.mjs
 import { writeFile } from 'node:fs/promises';
 import { shapeCoupe, stockCoupe } from './car-coupes.mjs';
+import { shapeWings } from './car-wings.mjs';
 
 const names = ['corvette', 'supra', 'silvia', 'yaris', '180sx', 'sileighty', 'r34', 'gr86', 'f430'];
 // Each car is described in a file of its own.
@@ -15,5 +16,10 @@ const stock = ['sedan', ...names].map(name => {
   const same = own === JSON.stringify(shapeCoupe(coupes[name]).wheel);
   return `replayCarTypes['${name}Stock'] = { ...${JSON.stringify(model)}, wheel: ${same ? `replayCarTypes['${name}'].wheel` : own} };`;
 });
+// The wings to choose from, once for each car.
+const wings = ['sedan', ...names].flatMap(name => {
+  const made = shapeWings(coupes[name]);
+  return made ? [`  '${name}': ${JSON.stringify(made)},`] : [];
+});
 await write('replay-car-model', `const replayCarModel = ${shaped('sedan')};\n`);
-await write('replay-car-types', `const replayCarTypes = {\n  sedan: replayCarModel,\n${models.join('\n')}\n};\n${stock.join('\n')}\n`);
+await write('replay-car-types', `const replayCarTypes = {\n  sedan: replayCarModel,\n${models.join('\n')}\n};\n${stock.join('\n')}\nconst replayCarWingMeshes = {\n${wings.join('\n')}\n};\n`);

@@ -54,7 +54,7 @@ export default {
       [headlight, [[[-186, -201], [-184, -187], [-176, -173], [-160, -160.5], [-142, -150], [-119, -141.5]], [[-181, -203], [-179, -188], [-172, -177.5], [-158, -165], [-140, -153.5], [-119, -144.5]]], 2, .0044],
     ] },
   ],
-  extras({ kit, addBox, addRod, addSide, addTail, addTop, put, front, section, skin, deck }) {
+  extras({ kit, asWing, addBox, addRod, addSide, addTail, addTop, put, front, section, skin, deck }) {
     // Painted corners make a trapeze of the mouth: broadest low down, and cut off under that.
     const edge = (level, t) => mix(front[level][3], front[level][4], t), wide = mix(edge(1, 0), edge(2, 0), .34);
     put(paint, [edge(2, 0), edge(2, .55), wide], [.3, .08, .1], 2);
@@ -103,14 +103,16 @@ export default {
     // Tall vents in the corners of the rear bumper.
     addTail(trim, [[[.188, .142], [.172, .140], [.158, .136]], [[.185, .106], [.174, .107], [.166, .108]]], 1, .0024);
     // The blade: level over the lid, and bent down at its ends.
-    const across = [0, .118, .160, .187, .201, .206], up = [.276, .275, .271, .260, .244, .222], chord = [.074, .074, .072, .066, .056, .044];
-    for (let i = 1; i < across.length; i++) {
-      const row = (k, lift, share) => [-.440 - .5 * chord[k] + share * chord[k] - (k > 3 ? 0 : .004), up[k] + lift - share * .014 + .010, across[k]];
-      put(bare, [row(i - 1, 0, 0), row(i, 0, 0), row(i, 0, 1), row(i - 1, 0, 1)], [-.44, 0, 0], 20);
-      put(bare, [row(i - 1, -.007, 0), row(i, -.007, 0), row(i, -.003, 1), row(i - 1, -.003, 1)], [-.44, .6, .05], 21);
-      put(gear, [row(i - 1, 0, 0), row(i, 0, 0), row(i, -.007, 0), row(i - 1, -.007, 0)], [0, .26, 0], 22);
-      put(bare, [row(i - 1, 0, 1), row(i, 0, 1), row(i, -.003, 1), row(i - 1, -.003, 1)], [-1, .26, 0], 23);
-    }
-    for (const s of [-1, 1]) addBox(gear, [-.438, .252, s * .090], [.034, .040, .005], { pitch: .1 });
+    asWing(() => {
+      const across = [0, .118, .160, .187, .201, .206], up = [.276, .275, .271, .260, .244, .222], chord = [.074, .074, .072, .066, .056, .044];
+      for (let i = 1; i < across.length; i++) {
+        const row = (k, lift, share) => [-.440 - .5 * chord[k] + share * chord[k] - (k > 3 ? 0 : .004), up[k] + lift - share * .014 + .010, across[k]];
+        put(bare, [row(i - 1, 0, 0), row(i, 0, 0), row(i, 0, 1), row(i - 1, 0, 1)], [-.44, 0, 0], 20);
+        put(bare, [row(i - 1, -.007, 0), row(i, -.007, 0), row(i, -.003, 1), row(i - 1, -.003, 1)], [-.44, .6, .05], 21);
+        put(gear, [row(i - 1, 0, 0), row(i, 0, 0), row(i, -.007, 0), row(i - 1, -.007, 0)], [0, .26, 0], 22);
+        put(bare, [row(i - 1, 0, 1), row(i, 0, 1), row(i, -.003, 1), row(i - 1, -.003, 1)], [-1, .26, 0], 23);
+      }
+      for (const s of [-1, 1]) addBox(gear, [-.438, .2495, s * .090], [.034, .045, .005], { pitch: .1 });
+    });
   },
 };

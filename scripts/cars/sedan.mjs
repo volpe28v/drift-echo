@@ -48,8 +48,10 @@ export default {
     screen: { bow: [.024, .012] }, rear: { bow: [-.010, -.008] }, crown: { front: .009, rear: .009, high: .001 }, glazed: [1, 3, 4],
   },
   lensed: true, bulbs: [.0135, .0070],
+  // Between the glass of its hatch and the tail there is only a short lid to stand on.
+  mount: { along: -.456, ground: [-.463, -.442], legs: .152 },
   mirror: { at: [.130, .214, .198], dark: true }, exhausts: [[[-.500, .050, -.105], .0125]],
-  extras({ kit, addBox, addBolts, addSide, addTail, face, put, front, back, skin, section }) {
+  extras({ kit, asWing, addBox, addBolts, addSide, addTail, face, put, front, back, skin, section }) {
     // A place on a bumper: how many columns from the wheel toward the middle, or how far along the side, and how high.
     const spot = (grid, way, k, up) => {
       if (k < 0) { const x = (way > 0 ? .43 : -.44) + way * k; return [x, up, skin(x, up)]; }
@@ -124,10 +126,12 @@ export default {
     for (const end of ['front', 'rear']) addBolts(end, { step: 3, size: .0028 });
     // The lid of the hatch ends in a small tail that turns up.
     const top = (x, z) => { const rows = section(Math.max(-.44, x)), i = rows.findIndex(row => row[1] <= z); return mix(rows[i - 1], rows[i], (rows[i - 1][1] - z) / (rows[i - 1][1] - rows[i][1]))[0]; };
-    const cuts = [[0, 1], [.070, 1], [.120, .96], [.152, .72], [.171, .20]].map(([z, t]) =>
-      [[-.432, top(-.432, z) + .0005], [-.462, top(-.44, z) + .003 + .006 * t], [-.484 - .006 * t, .208 + .017 * t], [-.484 - .006 * t, .204 + .017 * t], [-.464, .196]].map(([x, up]) => [x, up, z]));
-    for (let i = 1; i < cuts.length; i++) for (let k = 1; k < 5; k++) put(paint, [cuts[i - 1][k - 1], cuts[i][k - 1], cuts[i][k], cuts[i - 1][k]], [-.462, .205, 0], 60 + (k > 2 ? k : 0));
-    put(paint, cuts.at(-1), [-.462, .205, 0], 66);
+    asWing(() => {
+      const cuts = [[0, 1], [.070, 1], [.120, .96], [.152, .72], [.171, .20]].map(([z, t]) =>
+        [[-.432, top(-.432, z) + .0005], [-.462, top(-.44, z) + .003 + .006 * t], [-.484 - .006 * t, .208 + .017 * t], [-.484 - .006 * t, .204 + .017 * t], [-.464, .196]].map(([x, up]) => [x, up, z]));
+      for (let i = 1; i < cuts.length; i++) for (let k = 1; k < 5; k++) put(paint, [cuts[i - 1][k - 1], cuts[i][k - 1], cuts[i][k], cuts[i - 1][k]], [-.462, .205, 0], 60 + (k > 2 ? k : 0));
+      put(paint, cuts.at(-1), [-.462, .205, 0], 66);
+    });
     // Hooks to be towed by.
     for (const [x, z, way] of [[.508, .070, 1], [-.497, .098, -1]]) {
       const ring = r => Array.from({ length: 7 }, (_, i) => [x, .049 + r * Math.cos(i * Math.PI / 3), z + r * Math.sin(i * Math.PI / 3)]), [out, hole] = [ring(.0098), ring(.0058)];

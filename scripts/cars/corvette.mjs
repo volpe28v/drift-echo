@@ -51,8 +51,9 @@ export default {
   lensed: true, bulbs: [0, -1],
   mirror: { at: [.135, .200, .200], dark: true },
   exhausts: pipes(.062, .013, .039),
-  wing: { along: -.448, up: .288, breadth: .362, stand: .092 },
-  extras({ kit, addBox, addTop, addTail, addSide, put, front, skin }) {
+  mount: { broad: .80 },
+  wing: { along: -.448, up: .253, breadth: .362, stand: .092, small: .64 },
+  extras({ kit, asWing, addBox, addTop, addTail, addSide, put, front, skin }) {
     // The intake behind the door. Its dark throat climbs off the door to an edge that stands out from the side like a blade,
     // and the wing falls away behind it.
     const out = ([x, up], off) => [x, up, skin(x, up) + off];
@@ -92,7 +93,7 @@ export default {
       }
       put(id, rings.at(-1), [rings.at(-1)[0][0], rings.at(-1)[0][1], 0], 59);
     };
-    if (!kit) blade(paint, [[0, -.496, .218, .040, .012], [.090, -.494, .219, .040, .012], [.150, -.482, .224, .042, .016], [.176, -.470, .218, .040, .016]], .020);
+    if (!kit) asWing(() => blade(paint, [[0, -.496, .218, .040, .012], [.090, -.494, .219, .040, .012], [.150, -.482, .224, .042, .016], [.176, -.470, .218, .040, .016]], .020));
     // The black panel of the roof and the black pillars beside the windscreen.
     if (kit) {
       const { belt, rail } = cabin, pillar = (i, t) => [belt.at[i] + (rail.at[i] - belt.at[i]) * t, belt.up[i] - .016 + (rail.up[i] - belt.up[i] + .016) * t];

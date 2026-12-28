@@ -11,7 +11,7 @@ const replayAfterimage = .1;
 
 function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, orbitButton, watchButton, spots, broadcastSpot, sofaSpot, walkSpot, trackCar,
   orbitHelp, seats, driverSeat, roadSeat, wheelSeat, rearSeat, tandemSeat,
-  original, corrected, rotationComparison, play, seek, timeLabel, carSize, carSizeValue, carType, carKit, realColor, realColorStatus, carLights, backdropChoice,
+  original, corrected, rotationComparison, play, seek, timeLabel, carSize, carSizeValue, carType, carKit, carWing, realColor, realColorStatus, carLights, backdropChoice,
   status, video, driveStart, chaseCar, rallySmoke, getOut }) {
   let starting;
   function cancelStart() {
@@ -844,9 +844,12 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     showBackdrop();
   }
 
-  const carModel = () => replayCarOf(carType.value, carKit.value);
+  const carModel = () => replayCarOf(carType.value, carKit.value, carWing.value);
+  // The car as it comes, by which it is measured: another wing on it does not make the car larger or smaller.
+  const measuredModel = () => replayCarOf(carType.value, carKit.value);
 
   function showCarType() {
+    if (!sizeChosen) setCarSize(null);
     if (!car) return;
     car.dispose();
     car = createReplayCar(carModel());
@@ -869,6 +872,15 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     if (carKit.value === known) return;
     carKit.value = known;
     showCarType();
+  }
+
+  // One that is not known is the car's own. What does not fit a type of car is kept for the next one it fits.
+  function setCarWing(name) {
+    const known = replayCarWings.includes(name) ? name : 'own';
+    if (carWing.value === known) return;
+    const before = carModel();
+    carWing.value = known;
+    if (carModel() !== before) showCarType();
   }
 
   // Read the colors only once someone asks for them, since that seeks through the source again.
@@ -989,7 +1001,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     canvas.hidden = !available;
     play.disabled = !available;
     carSize.disabled = !available;
-    carType.disabled = carKit.disabled = realColor.disabled = carLights.disabled = !available || !car;
+    carType.disabled = carKit.disabled = carWing.disabled = realColor.disabled = carLights.disabled = !available || !car;
     backdropChoice.disabled = !available || !floor;
     for (const button of [...Object.values(views), ...Object.values(seatButtons), ...Object.values(spotButtons), trackCar, ...(getOut ? [getOut] : [])]) {
       button.disabled = !available;
@@ -1101,7 +1113,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     updateCarSize();
   };
   function carScaleFor(drive) {
-    return sizeChosen ? Number(carSize.value) / 100 : drive?.carScale ?? 1;
+    return sizeChosen ? Number(carSize.value) / 100 : drive?.carScaleOf?.(measuredModel()) ?? drive?.carScale ?? 1;
   }
   // Without a size the user chose, follow the one measured in the video.
   function setCarSize(percent) {
@@ -1216,7 +1228,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       if (!car || !course.duration) return false;
       // The direct effect has its own defaults. Leave garage paint and size untouched.
       const model = carModel();
-      const scale = fitShiftScale(course, selection, model) * .95;
+      const scale = fitShiftScale(course, selection, measuredModel()) * .95;
       // The filmed car's picture is read only where it is shown: reading it seeks through the video again.
       if (filmed) car.setLivery(await readLivery(model));
       // One take from the camera that filmed it, in the video's own surroundings, so that the place never changes.
@@ -1410,7 +1422,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       } catch {
         return false;
       }
-      const scale = fitShiftScale(still, selection, carModel()) * .95 * share;
+      const scale = fitShiftScale(still, selection, measuredModel()) * .95 * share;
       const wide = replayBreadthScale(still), cos = Math.cos(heading), sin = Math.sin(heading);
       return Boolean(car.paint(ctx, ([along, up, across]) =>
         camera((cos * along - sin * across * wide) * scale, up * scale, (sin * along + cos * across * wide) * scale), {
@@ -1460,6 +1472,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     },
     setCarType,
     setCarKit,
+    setCarWing,
     showCarType,
     setRealColor,
     setBackdrop,

@@ -295,7 +295,7 @@ function paintOwnBody(design, model) {
   }
   const canvas = globalThis.document?.createElement?.('canvas'), c = canvas?.getContext?.('2d');
   if (!c?.getImageData) return null;
-  const faces = readLiveryMesh(model), { wing, highest } = findReplayWing(faces), stuff = replayCarStuff;
+  const faces = readLiveryMesh(model), wing = findReplayWing(faces, model), stuff = replayCarStuff;
   const parts = new Set(wing.filter(({ kind }) => kind === stuff.gear || kind === stuff.bare));
   const painted = new Set([stuff.paint, stuff.dark, stuff.gear, stuff.bare]);
   const shots = {}, pictures = {}, surfaces = {};
@@ -385,7 +385,7 @@ function paintOwnBody(design, model) {
     c.fillRect(...box);
     if (pictures.top && pictures.top.blade.some(Boolean)) lay('top', pictures.top.blade, 0, sheet.over[0], sheet.width, sheet.over[1], false, box);
   }
-  canvas.plates = parts.size ? [-.5, .31, 1, highest - .07] : null;
+  canvas.plates = parts.size ? [-.5, .31, 1] : null;
   canvas.rim = readCarCaptureRims(model, shots);
   canvas.color = color;
   return canvas;

@@ -62,6 +62,40 @@ export async function copyOriginalAudio(original, sourceDuration, sourceStart = 
   }
 }
 
+// A sound made in the page, given as a WAV file of 16 bits a sample, as a file of the kind `addOriginalAudio` reads.
+export async function encodeSound(wav) {
+  const bytes = await wav.arrayBuffer(), head = new DataView(bytes);
+  const numberOfChannels = head.getUint16(22, true), sampleRate = head.getUint32(24, true);
+  const samples = new Int16Array(bytes, 44), frames = samples.length / numberOfChannels;
+  if (!await canEncodeAudio('aac', { sampleRate, numberOfChannels, bitrate: audioBitrate })) {
+    throw new Error('This browser cannot encode AAC audio');
+  }
+  const target = new BufferTarget();
+  const output = new Output({ target, format: new Mp4OutputFormat({ fastStart: 'in-memory' }) });
+  const track = new AudioSampleSource({ codec: 'aac', bitrate: audioBitrate });
+  output.addAudioTrack(track);
+  await output.start();
+  try {
+    for (let from = 0; from < frames; from += sampleRate) {
+      const sample = new AudioSample({
+        data: samples.slice(from * numberOfChannels, Math.min(frames, from + sampleRate) * numberOfChannels),
+        format: 's16', numberOfChannels, sampleRate, timestamp: from / sampleRate,
+      });
+      try {
+        await track.add(sample);
+      } finally {
+        sample.close();
+      }
+    }
+    track.close();
+    await output.finalize();
+    return new Blob([target.buffer], { type: 'audio/mp4' });
+  } catch (error) {
+    await output.cancel();
+    throw error;
+  }
+}
+
 async function addCabinAudio(track, target, driveStart, sourceDuration, sourceStart, cuts) {
   const sampleRate = await track.getSampleRate(), channelCount = await track.getNumberOfChannels();
   const cabin = createCabinSound(sampleRate, channelCount, cuts);

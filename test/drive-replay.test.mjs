@@ -1267,11 +1267,13 @@ test('the 3D car is as dark as it was filmed where it meets the footage, and onl
   const blank = new Proxy({ canvas: { width: 800, height: 450 } }, { get: (target, key) => target[key] ?? (() => {}), set: () => true });
   const { start, end, pace } = runInNewContext(source + "\nreplayShiftClock", {})(course), options = { cameras: ['orbit'], smoke: false };
   const draw = (time, more = {}) => { viewer.drawShiftTo(blank, time, {}, { ...options, ...more }); return seen.at(-1); };
-  for (const time of [start + pace * .12, end - pace * .12]) assert.deepEqual({ ...draw(time) }, { light: .5, vivid: .8 });
+  // The 3D car's own shade does the rest of the darkening.
+  const met = .5 ** .6;
+  for (const time of [start + pace * .12, end - pace * .12]) assert.deepEqual({ ...draw(time) }, { light: met, vivid: .8 });
   // Away from the footage it comes a little toward its paint, still among a floor as dark as it was filmed, and never jumps.
   const middle = draw((start + end) / 2).light;
-  assert.ok(middle > .52 && middle < .62, `${middle}`);
-  let last = .5;
+  assert.ok(middle > met + .02 && middle < .8, `${middle}`);
+  let last = met;
   for (let share = .1; share <= .5; share += .01) {
     const { light } = draw(start + pace * share);
     assert.ok(light >= last - 1e-9 && light - last < .05, `${share}: ${last} to ${light}`);
@@ -1485,7 +1487,7 @@ test('the real colors are read once when asked for and can be turned off again',
     createReplayCar = model => ({ setLivery: image => shown.push(image), dispose() { disposed.push(model); } });
     drawDriveReplay = () => {};
     createDriveReplayViewer`, { shown, disposed, console: { warn: (...args) => warnings.push(args) }, bindUiText() {}, formatTimelineTime: String,
-    cancelAnimationFrame() {}, setUiText(element, key) { element.textContent = key; } });
+    atob, btoa, cancelAnimationFrame() {}, setUiText(element, key) { element.textContent = key; } });
   const control = () => ({ dataset: {}, classList: { toggle() {} }, setAttribute() {}, removeAttribute() {}, getBoundingClientRect: () => ({ left: 0, top: 0, right: 400, width: 400, height: 225 }) });
   const controls = new Proxy({}, { get: (made, name) => made[name] ??= control() });
   const viewer = viewerFactory(replayViewerParts(name => controls[name], { canvas: { ...control(), width: 800, height: 450, getContext: () => blankSurface() },
@@ -1534,6 +1536,16 @@ test('the real colors are read once when asked for and can be turned off again',
   viewer.setCarKit('no such kit');
   assert.equal(controls.carKit.value, 'aero');
   assert.equal(models[3], models[1]);
+  // And the same car with another wing, but for a wing that does not fit it.
+  viewer.setCarWing('none');
+  assert.ok(models.length === 5 && models[4] !== models[1]);
+  viewer.setCarWing('hoop');
+  assert.equal(models.length, 6);
+  assert.equal(models[5], models[1]);
+  viewer.setCarWing('gt3d');
+  assert.equal(models.length, 6);
+  viewer.setCarWing('no such wing');
+  assert.equal(controls.carWing.value, 'own');
   // The key of a body without its kit is not the name of a car.
   viewer.setCarType('yarisStock');
   assert.equal(controls.carType.value, 'sedan');
@@ -1555,7 +1567,7 @@ test('the real colors are read once when asked for and can be turned off again',
 test('the viewer follows its clock from its own controls and from the clock itself', async () => {
   const course = createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3);
   let pendingFrame;
-  const viewerFactory = runInNewContext(source + '\ncreateDriveReplayViewer', {
+  const [viewerFactory, shapes] = runInNewContext(source + '\n[createDriveReplayViewer, replayCarTypes]', {
     performance,
     document: { createElement: () => ({ getContext: () => null }) },
     requestAnimationFrame(callback) { pendingFrame = callback; return 1; },
@@ -1584,7 +1596,7 @@ test('the viewer follows its clock from its own controls and from the clock itse
   const seats = control(), driverSeat = control(), roadSeat = control(), wheelSeat = control(), rearSeat = control(), tandemSeat = control();
   const viewer = viewerFactory({ panel, canvas, onboard, drone: chase, orbitButton, watchButton, spots, broadcastSpot, sofaSpot, walkSpot, trackCar, orbitHelp, seats, driverSeat, roadSeat, wheelSeat, rearSeat, tandemSeat,
     original: control(), corrected: control(), rotationComparison: control(), play, seek, timeLabel: control(), carSize, carSizeValue,
-    carType: control(), carKit: control(), realColor: control(), realColorStatus: control(), carLights: control(), backdropChoice: control(),
+    carType: control(), carKit: control(), carWing: control(), realColor: control(), realColorStatus: control(), carLights: control(), backdropChoice: control(),
     status: control(), video, driveStart: () => .9 });
   viewer.setCourse(() => course);
   panel.open = true;
@@ -1685,17 +1697,23 @@ test('the viewer follows its clock from its own controls and from the clock itse
     panel.ontoggle();
   };
   viewer.setCarSize(null);
-  open({ ...course, carScale: .8 });
+  open({ ...course, carScale: .8, carScaleOf: undefined });
   assert.equal(carSizeValue.textContent, 'auto 80%');
   assert.equal(viewer.carScaleFor({ carScale: .65 }), .65);
-  open({ ...course, carScale: .65 });
+  open({ ...course, carScale: .65, carScaleOf: undefined });
+  assert.equal(carSize.value, '65');
+  // Another shape of car reaches farther or less far in the picture, and is given its own size as it is chosen.
+  open({ ...course, carScale: .65, carScaleOf: model => model === shapes.supra ? .61 : .65 });
+  viewer.setCarType('supra');
+  assert.equal(carSize.value, '61');
+  viewer.setCarType('sedan');
   assert.equal(carSize.value, '65');
   assert.equal(viewer.isCarSizeChosen(), false);
   carSize.value = '90';
   carSize.oninput();
   assert.equal(viewer.isCarSizeChosen(), true);
   assert.equal(viewer.carScaleFor({ carScale: .65 }), .9);
-  open({ ...course, carScale: .8 });
+  open({ ...course, carScale: .8, carScaleOf: undefined });
   assert.equal(carSizeValue.textContent, '90%');
 });
 
@@ -2545,7 +2563,7 @@ test('a car read too roughly, or too little of it, says nothing about the tilt',
 });
 
 test('the 3D car takes the size at which it is as long in the picture as the car in the footage', () => {
-  const page = runInNewContext(source + '\n({ createReplayCourse, replayPoseAt, replaySourceCamera, groundFocalLength, groundGuideForTilt, createGroundProjection, readLiveryMesh, replayCarModel })', { atob });
+  const page = runInNewContext(source + '\n({ createReplayCourse, replayPoseAt, replaySourceCamera, groundFocalLength, groundGuideForTilt, createGroundProjection, readLiveryMesh, replayCarModel, replayCarTypes })', { atob });
   const width = 1280, height = 720, guide = page.groundGuideForTilt(width, height, 45);
   const floor = page.createGroundProjection(guide.corners, guide.ratio, guide.eye);
   const chosen = { box: { x: 590, y: 380, w: 100, h: 40 }, shape: { length: 100, breadth: 46 }, heading: 0 };
@@ -2557,7 +2575,7 @@ test('the 3D car takes the size at which it is as long in the picture as the car
   // The drive as it comes out with no outline read, then the outline a car of 1.2 times the size would leave on it.
   const plain = page.createReplayCourse(drive(), floor, chosen, width, height, 2);
   const camera = page.replaySourceCamera(plain, width, height), focal = page.groundFocalLength(width, height);
-  const breadth = Math.max(.92, Math.min(1.1, plain.breadth / .43));
+  const breadth = Math.max(.92, Math.min(1, plain.breadth / .43));
   const corners = page.readLiveryMesh(page.replayCarModel).flatMap(face => face.corners);
   const outlineOf = size => time => {
     const pose = page.replayPoseAt(plain, time), cos = Math.cos(pose.heading), sin = Math.sin(pose.heading);
@@ -2572,6 +2590,46 @@ test('the 3D car takes the size at which it is as long in the picture as the car
   // A car too round in the picture to have a length says nothing, and the size falls back on the floor's.
   const round = time => ({ ...outlineOf(1.2)(time), aspectRatio: 1.1 });
   assert.equal(page.createReplayCourse(drive(round), floor, chosen, width, height, 2).carScale, plain.carScale);
+  // The outline holds the shade around the car as well. The body, where it was told from the shade, is what counts.
+  const shaded = page.createReplayCourse(drive(time => {
+    const { length, axis } = outlineOf(.97)(time);
+    return { length: length * 1.12, axis, aspectRatio: 2, body: { length, breadth: length / 2.2, axis } };
+  }), floor, chosen, width, height, 2);
+  assert.equal(shaded.carScale, .97);
+  // A shape that is longer than the one the drive was fitted with is drawn that much smaller.
+  const reach = model => { const along = page.readLiveryMesh(model).flatMap(face => face.corners.map(corner => corner[0])); return Math.max(...along) - Math.min(...along); };
+  const longer = Object.values(page.replayCarTypes).reduce((a, b) => reach(b) > reach(a) ? b : a);
+  assert.equal(shaded.carScaleOf(page.replayCarModel), .97);
+  assert.ok(shaded.carScaleOf(longer) < .97);
+});
+
+test('the length of the car leaves out the shade around it, and goes on past the edge of its crop', () => {
+  const measureCarBody = runInNewContext(source + '\nmeasureCarBody', {});
+  const W = 200, H = 120, blank = () => ({ W, H, scale: .5, p: new Uint8ClampedArray(W * H * 4).fill(150), noise: new Uint8Array(W * H) });
+  const paint = (picture, left, top, wide, tall, color) => {
+    for (let y = top; y < top + tall; y++) for (let x = left; x < left + wide; x++) picture.p.set(color, (y * W + x) * 4);
+    return picture;
+  };
+  // A blue car of 60 by 26 at 70, 47, with the floor at six tenths of its light for 6 pixels around it, and a thin line.
+  const floor = blank(), frame = blank();
+  paint(frame, 64, 41, 72, 38, [90, 90, 90]);
+  paint(frame, 70, 47, 60, 26, [20, 60, 200]);
+  paint(frame, 130, 58, 12, 1, [240, 240, 240]);
+  const crop = (w, h) => {
+    const left = 100 - w / 2, top = 60 - h / 2, p = new Uint8Array(w * h);
+    for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) p[y * w + x] = frame.p[((top + y) * W + left + x) * 4] === 150 ? 0 : 1;
+    return [{ x: 200, y: 120, w: w * 2, h: h * 2 }, { w, h, p }];
+  };
+  // In the video's pixels, which are twice as many.
+  const whole = measureCarBody(frame, ...crop(90, 60), floor);
+  assert.ok(Math.abs(whole.length - 120) <= 4 && Math.abs(whole.breadth - 52) <= 4, JSON.stringify(whole));
+  assert.ok(Math.abs(whole.axis) < 2);
+  const cut = measureCarBody(frame, ...crop(50, 50), floor);
+  assert.ok(Math.abs(cut.length - 120) <= 4, JSON.stringify(cut));
+  // Without the empty floor there is nothing to tell shade by, and a car half out of the picture has no length.
+  assert.equal(measureCarBody(frame, ...crop(90, 60), null), null);
+  paint(frame, 0, 47, 70, 26, [20, 60, 200]);
+  assert.equal(measureCarBody(frame, ...crop(90, 60), floor), null);
 });
 
 test('the chosen car is followed through small pictures of the drive, past a larger thing that moves elsewhere', () => {

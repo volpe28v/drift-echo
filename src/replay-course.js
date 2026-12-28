@@ -730,24 +730,31 @@ function measureReplayCarScale(samples, carLength, projection) {
   return Math.max(.5, Math.min(1.5, Math.round(lengths[Math.floor(lengths.length / 2)] * 20) / 20));
 }
 
-// How much wider or narrower than its model the car is drawn, from the breadth that was read of it. Kept near one:
-// a reading far off it is a bad reading, not another car.
+// How much narrower than its model the car is drawn, from the breadth that was read of it. Kept near one: a reading far
+// off it is a bad reading, not another car. Never wider: the reading holds the car's height and its shade as well, and
+// on every drive tried it said wider where the car itself was not.
 function replayBreadthScale(course) {
-  return Math.max(.92, Math.min(1.1, course.breadth / .43));
+  return Math.max(.92, Math.min(1, course.breadth / .43));
 }
 
 // The size at which the 3D car is as long in the picture as the car in the footage, over the whole drive: what a
 // person finds by laying one over the other. The length of a box fitted on the floor is not that size. It came out
 // at 65 to 90 percent where 80 to 135 looked right, and this within 7 of the right one on three drives of five, and
 // 20 to 25 short on the two with the steepest tilt. Null where the car's outline in the picture was not read.
-function fitReplayCarScale(course, samples) {
-  const seen = samples.filter(sample => sample.outline?.aspectRatio >= 1.25 && sample.outline.length > 0);
-  if (seen.length < 15 || !course.projection?.imagePlane) return null;
+//
+// The outline holds the shade around the car too, so the car's body is measured wherever it could be told from it, and
+// the outline only for a drive where it could not, or that was kept before bodies were measured.
+function fitReplayCarScale(course, samples, model = replayCarModel) {
+  const read = pick => samples.map(sample => ({ t: sample.t, ...pick(sample) }))
+    .filter(({ aspectRatio, length }) => aspectRatio >= 1.25 && length > 0);
+  const bodies = read(({ outline }) => outline?.body && { ...outline.body, aspectRatio: outline.body.length / outline.body.breadth });
+  const seen = bodies.length >= 15 ? bodies : read(({ outline }) => outline);
+  if (seen.length < 15 || (course.projection && !course.projection.imagePlane)) return null;
   const { sourceWidth: width, sourceHeight: height } = course;
   const camera = replaySourceCamera(course, width, height), focal = groundFocalLength(width, height);
   const breadth = replayBreadthScale(course);
   const known = new Set(), corners = [];
-  for (const face of readLiveryMesh(replayCarModel)) {
+  for (const face of readLiveryMesh(model)) {
     for (const corner of face.corners) {
       const name = corner.join();
       if (!known.has(name)) { known.add(name); corners.push(corner); }
@@ -755,10 +762,10 @@ function fitReplayCarScale(course, samples) {
   }
   const sizes = [], every = Math.max(1, Math.floor(seen.length / 160));
   for (let i = 0; i < seen.length; i += every) {
-    const { t, outline } = seen[i], pose = replayPoseAt(course, t);
+    const { t, axis, length } = seen[i], pose = replayPoseAt(course, t);
     if (pose.gap || !Number.isFinite(pose.heading)) continue;
     const cos = Math.cos(pose.heading), sin = Math.sin(pose.heading);
-    const alongX = Math.cos(outline.axis * replayRadians), alongY = Math.sin(outline.axis * replayRadians);
+    const alongX = Math.cos(axis * replayRadians), alongY = Math.sin(axis * replayRadians);
     let size = 1;
     // Twice more, since a car of another size has its nearest and farthest points at other depths.
     for (let pass = 0; pass < 3 && size > 0; pass++) {
@@ -771,13 +778,13 @@ function fitReplayCarScale(course, samples) {
         min = Math.min(min, pixel);
         max = Math.max(max, pixel);
       }
-      size *= outline.length / (max - min);
+      size *= length / (max - min);
     }
     if (size > 0 && Number.isFinite(size)) sizes.push(size);
   }
   if (sizes.length < 15) return null;
   sizes.sort((a, b) => a - b);
-  return Math.max(.5, Math.min(1.5, Math.round(sizes[sizes.length >> 1] * 20) / 20));
+  return Math.max(.5, Math.min(1.5, Math.round(sizes[sizes.length >> 1] * 100) / 100));
 }
 
 function createReplayCourse(samples, projection, car, width, height, duration) {
@@ -857,6 +864,13 @@ function createReplayCourse(samples, projection, car, width, height, duration) {
     paint: replayPaintPalette(car.sprite?.canvas),
     breadth: Math.max(.29, Math.min(.68, shape.breadth / shape.length || .46)) };
   course.carScale = fitReplayCarScale(course, samples) ?? measureReplayCarScale(samples, carLength, projection);
+  // Cars of one length differ in how far their wings and corners reach in the picture, so each shape has its own size.
+  // The speed and the pushes of the drive stay with `carScale`, whichever car is shown.
+  const sizes = new Map();
+  course.carScaleOf = model => {
+    if (!sizes.has(model)) sizes.set(model, fitReplayCarScale(course, samples, model) ?? course.carScale);
+    return sizes.get(model);
+  };
   return course;
 }
 

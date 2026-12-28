@@ -120,6 +120,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
   const downloads = [];
   let nextVideoUrl = 0;
   const context = createContext({
+    atob, btoa,
     document: {
       documentElement: { lang: 'ja' },
       addEventListener() {},
@@ -346,6 +347,11 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   carKit.value = 'stock';
   await carKit.onchange({ target: carKit });
   assert.equal(saved.effects.replayCarKit, 'stock');
+  const carWing = first.element('replayCarWing');
+  assert.equal(saved.effects.replayCarWing, 'own');
+  carWing.value = 'duck';
+  await carWing.onchange({ target: carWing });
+  assert.equal(saved.effects.replayCarWing, 'duck');
   const surroundings = first.element('replayBackdrop');
   assert.equal(saved.effects.replayBackdrop, 'loft');
   surroundings.value = 'wood';
@@ -376,6 +382,7 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   assert.equal(replay.element('replayCarLights').checked, false);
   assert.equal(replay.element('replayCarType').value, 'yaris');
   assert.equal(replay.element('replayCarKit').value, 'stock');
+  assert.equal(replay.element('replayCarWing').value, 'duck');
   assert.equal(replay.element('replayBackdrop').value, 'wood');
   assert.equal(replay.element('replayPitMat').value, 'mrd');
   assert.equal(replay.element('analyze').disabled, false);
@@ -401,6 +408,7 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   assert.equal(replay.element('replayCarLights').checked, true);
   assert.equal(replay.element('replayCarType').value, 'sedan');
   assert.equal(replay.element('replayCarKit').value, 'aero');
+  assert.equal(replay.element('replayCarWing').value, 'own');
   assert.equal(replay.element('replayBackdrop').value, 'loft');
   assert.equal(replay.element('replayPitMat').value, 'echo');
   assert.equal(replay.element('analyze').disabled, true);
@@ -425,6 +433,7 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   delete saved.effects.replayCarLights;
   delete saved.effects.replayCarType;
   delete saved.effects.replayCarKit;
+  delete saved.effects.replayCarWing;
   delete saved.effects.replayBackdrop;
   delete saved.effects.replayPitMat;
   await load(replay, 'renamed.mp4');
@@ -432,6 +441,7 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   assert.equal(replay.element('replayCarSize').value, '100');
   // An edit saved before there was a choice of kit keeps the car it had.
   assert.equal(replay.element('replayCarKit').value, 'aero');
+  assert.equal(replay.element('replayCarWing').value, 'own');
   // An edit saved before the cuts existed gets them, as a new video does.
   assert.equal(replay.element('onboardCuts').checked, true);
   assert.equal(replay.element('replayRealColor').checked, false);

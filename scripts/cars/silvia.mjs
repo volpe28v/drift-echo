@@ -17,7 +17,7 @@ const eyes = seam => [{ pitch: radians(14), scale: .001, at: { picture: [0, -140
 ] }];
 
 const axles = { front: .288, rear: -.280 }, arches = { front: .223, rear: .229, reach: .014, kind: dark, own: true }, radius = .0726;
-const wing = { along: -.462, up: .312, breadth: .400, stand: .072, chord: .074, plates: 2.6 };
+const wing = { along: -.462, up: .274, breadth: .410, stand: .072, chord: .074, plates: 2.6, small: .62 };
 export default {
   stock: { arches: { front: .198, rear: .200, kind: paint, own: false },
     // The bumper of the works has a smaller mouth, and a round fog lamp in a pocket on either side of it.
@@ -66,11 +66,13 @@ export default {
     rail: { at: [-.190, -.158, -.122, -.108, -.045, .012, .030], up: [.263, .270, .275, .276, .277, .270, .264], out: [.122, .127, .130, .131, .131, .129, .125] },
     screen: { bow: [.030, .016] }, rear: { bow: [-.022, -.012] }, crown: { front: .012, rear: .010, high: .002 }, glazed: [1, 3, 4],
   },
+  // The lid falls away behind this.
+  mount: { along: -.450, broad: .91, lip: .765 },
   mirror: { at: [.118, .206, .200] }, exhausts: [[[-.507, .064, -.100], .0150]],
   lensed: true,
   lamps: eyes(false), bulbs: [.0125, .0075],
   wing,
-  extras({ kit, addBox, addMark, addTail, addSide, addRod, face, put, section, skin, deck }) {
+  extras({ kit, asWing, addBox, addMark, addTail, addSide, addRod, face, put, section, skin, deck }) {
     // The tail lamps lie round the corners and run down to a point toward the middle: a bar over the red lamp, and the reversing lamp in the point.
     addTail(trim, [[[.170, .193], [.156, .192], [.138, .1885], [.120, .180], [.100, .167], [.085, .155], [.076, .148]], [[.177, .147], [.160, .146], [.140, .1455], [.120, .145], [.100, .145], [.085, .145], [.076, .1455]]], 3, .0026);
     addSide(trim, [[[-.468, .193], [-.4645, .193], [-.454, .191], [-.443, .185]], [[-.4725, .147], [-.4695, .147], [-.457, .148], [-.443, .152]]], 3, .0026);
@@ -120,11 +122,13 @@ export default {
     }
     // The wing stands on plates that spread toward the boot.
     const { along, up, stand } = wing;
-    for (const s of [-1, 1]) {
-      const z = s * stand, plateOf = [[along + .046, deck(along + .046) - .002], [along - .012, deck(along) - .002], [along - .010, up - .004], [along + .016, up - .002]];
-      for (const side of [-1, 1]) face(gear, plateOf.map(([x, y]) => [x, y, z + side * .003]), [along, up - .04, z]);
-      addBox(plate, [along + .018, deck(along + .018) - .001, z], [.054, .005, .016], { pitch: .05 });
-    }
+    asWing(() => {
+      for (const s of [-1, 1]) {
+        const z = s * stand, plateOf = [[along + .046, deck(along + .046) - .002], [along - .012, deck(along) - .002], [along - .010, up - .004], [along + .016, up - .002]];
+        for (const side of [-1, 1]) face(gear, plateOf.map(([x, y]) => [x, y, z + side * .003]), [along, up - .04, z]);
+        addBox(plate, [along + .018, deck(along + .018) - .001, z], [.054, .005, .016], { pitch: .05 });
+      }
+    });
     // A ring to pull the car out of the gravel by.
     addRod(plate, [[.478, .068, .093], ...Array.from({ length: 7 }, (_, i) => [.500, .068 + Math.sin(i * Math.PI / 3) * .0105, .104 - Math.cos(i * Math.PI / 3) * .0105])], .0021, 3);
     // The wings are cut open behind the front wheels, and the corners behind the rear ones have slats.

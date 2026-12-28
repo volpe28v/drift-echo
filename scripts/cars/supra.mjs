@@ -70,7 +70,8 @@ export default {
     ] },
   ],
   mirror: { at: [.060, .214, .200], dark: true }, exhausts: [[[-.487, .058, -.130], .0150], [[-.487, .058, .130], .0150]],
-  wing: { along: -.462, up: .304, breadth: .392, stand: .070, chord: .076, plates: 1.9, swan: true },
+  mount: { broad: .85, lip: .74 },
+  wing: { along: -.462, up: .272, breadth: .412, stand: .070, chord: .076, plates: 1.9, small: .60, swan: true },
   extras({ kit, addBox, addMark, addTop, addSide, front, put }) {
     // A place on the upper or the lower edge of the mouth, by how far out it is, and a little beyond that edge.
     const edge = (level, out) => {

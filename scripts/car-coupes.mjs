@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { mix, radians } from './cars/common.mjs';
-import { createCarBody, curve, materials, pack, positionScale } from './car-mesh.mjs';
+import { createCarBody, curve, joinMeshes, materials, pack, positionScale } from './car-mesh.mjs';
 
 const { paint, trim, gear, glass, plate, headlight, taillight, tire, rim } = materials;
 // The page swells the panels as it loads them. What lies on them is laid on the swollen ones, or they would cut through it.
@@ -45,6 +45,13 @@ export function shapeCoupe({ axles, track, beltline, door, wheel, arches, curves
       face(id, points.map(([x, y, z]) => [x, y, z * s]), [inside[0], inside[1], inside[2] * s]);
       for (let i = from; i < body.length; i++) body[i].group = group;
     }
+  }
+
+  // What is drawn in here is the wing of the car, which can be taken off it.
+  function asWing(draw) {
+    const from = body.length;
+    draw();
+    for (let i = from; i < body.length; i++) body[i].wing = true;
   }
 
   function section(x) {
@@ -274,17 +281,19 @@ export function shapeCoupe({ axles, track, beltline, door, wheel, arches, curves
   const base = back[0].at(-1);
   if (!plain) addBox(trim, [base[0] + .040, .046, 0], [.085, .007, .27], { pitch: -.28 });
   for (const z of plain ? [] : [-.115, -.058, 0, .058, .115]) addBox(trim, [base[0] + .036, .046, z], [.070, .028, .004]);
-  if (wing) {
-    const { along, up, breadth, chord = .064, plates = 1, kind = gear, post = .005 } = wing, strut = up - deck(along) + .012;
+  // `plates` tells how deep the plates at its ends hang, and `small` what is left of their height on a wing that stands low.
+  if (wing) asWing(() => {
+    const { along, up, breadth, chord = .064, plates = 1, small = 1, kind = gear, post = .005 } = wing, strut = up - deck(along) + .007;
     addBox(kind, [along, up, 0], [chord, .008, breadth], { pitch: -.15, taper: .3 });
     addBox(gear, [along - chord * .5, up + .008, 0], [.012, .006, breadth], { pitch: -.6, taper: .5 });
     for (const s of [-1, 1]) {
       // Endplates cut away toward the front.
-      const z = s * (breadth / 2 + .001), corners = [[-.60, -.024], [.34, -.018], [.58, .004], [.30, .014], [-.66, .022]].map(([x, y]) => [along + x * chord, up + y * (y < 0 ? plates : 1), z]);
+      const z = s * (breadth / 2 + .001), corners = [[-.60, -.024], [.34, -.018], [.58, .004], [.30, .014], [-.66, .022]].map(([x, y]) => [along + x * chord, up + y * (y < 0 ? plates : 1) * small, z]);
       face(kind, corners, [along, up, z - s]);
       face(kind, corners, [along, up, z + s]);
       if (!wing.swan) {
-        addBox(kind, [along + .014, up - strut / 2, s * wing.stand], [post > .005 ? .036 : .022, strut, post], { pitch: .16 });
+        // It ends inside the blade, and does not show above it.
+        addBox(kind, [along + .014, up - .005 - strut / 2, s * wing.stand], [post > .005 ? .036 : .022, strut, post], { pitch: .16 });
         continue;
       }
       // The neck rises ahead of the blade, bows over its edge and holds it from above, so that the air under it is free.
@@ -296,7 +305,7 @@ export function shapeCoupe({ axles, track, beltline, door, wheel, arches, curves
         for (const line of [outer, inner]) face(gear, [at(line[i - 1], -.003), at(line[i], -.003), at(line[i], .003), at(line[i - 1], .003)], middle);
       }
     }
-  }
+  });
   // The painted skin as the page will draw it.
   let swollen = null;
   function paintedSkin() {
@@ -368,12 +377,15 @@ export function shapeCoupe({ axles, track, beltline, door, wheel, arches, curves
     const [a, b, c] = [at(0, 0), at(1, 0), at(0, 1)], n = cross(minus(b, a), minus(c, a)), long = Math.hypot(...n) * (n[0] * a[0] < 0 ? -1 : 1);
     put(id, [at(from, low), at(to, low), at(to, high), at(from, high)].map(point => point.map((value, i) => value + n[i] / long * off)), [0, .1, 0], 30 + id);
   }
-  extras?.({ kit, addBolts, addRod, addSide, addSlab, face, onScreen, addInlay, addBox, addPipe, addMark, addTop, addTail, put, front, back, skin, section, deck });
+  extras?.({ kit, asWing, addBolts, addRod, addSide, addSlab, face, onScreen, addInlay, addBox, addPipe, addMark, addTop, addTail, put, front, back, skin, section, deck });
 
   // Without its kit a car is as slim as it left the works.
   for (const part of body) part.corners = part.corners.map(([x, y, z]) => [x, y, z * slim]);
+  // The wing comes after everything else, and `from` tells the first of its faces.
+  const [rest, own] = [false, true].map(wanted => pack(body.filter(part => Boolean(part.wing) === wanted)));
+  const from = Buffer.from(rest.indices, 'base64').length / 6;
   return { positionScale, wheelRadius: radius, rim: wheel.radius * wheel.rim, axles, track, beltline, camber: wheel.camber, shaped: true, ...(lensed && { lensed }), ...(bulbs && { bulbs }), ...(door !== undefined && { door }),
-    body: pack(body), wheel: pack(shapeWheel(wheel)) };
+    ...(own.indices && { wing: { from } }), body: joinMeshes(rest, own), wheel: pack(shapeWheel(wheel)) };
 }
 
 // A wheel with its outside toward positive across: a tire with round shoulders, a deep barrel, a brake disc in the dark

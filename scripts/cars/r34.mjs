@@ -64,8 +64,8 @@ export default {
       [plate, [[[-187, -146], [-181, -149.5], [-167, -150]], [[-187, -133], [-183, -127], [-170, -124]]], 1, .0036],
     ] },
   ],
-  wing: { along: -.456, up: .304, breadth: .396, stand: .088, chord: .074, plates: 1.4 },
-  extras({ kit, addInlay, addBox, addMark, addRod, addSide, addTail, addTop, put, front, back, skin, deck }) {
+  wing: { along: -.456, up: .282, breadth: .396, stand: .088, chord: .074, plates: 1.4, small: .68 },
+  extras({ kit, asWing, addInlay, addBox, addMark, addRod, addSide, addTail, addTop, put, front, back, skin, deck }) {
     // The cooler shows in the mouth.
     for (const up of [.059, .070, .081]) addBox(plate, [.480, up, 0], [.004, .004, .146]);
     addBox(plate, [.483, .132, 0], [.003, .0016, .150]);
@@ -104,12 +104,14 @@ export default {
       for (let k = 1; k < lip.length; k++) for (let i = 0; i < 2; i++) put(gear, [lip[k - 1][i], lip[k][i], lip[k][i + 1], lip[k - 1][i + 1]], [.4, .05, 0], 52 + i);
       addBox(trim, [-.452, .043, 0], [.066, .006, .25], { pitch: -.18 });
       // The wing of the works: a blade with a black edge, that ends in broad drooping tips and stands on two feet.
-      const blade = [[0, 0, 0], [.160, 0, 0], [.170, .011, -.007], [.193, .006, -.006]].map(([z, more, drop]) =>
-        [[-.030, .006], [.004, .0065], [.030 + more, -.003 + drop], [.022, -.006 + drop], [-.030, .000 + drop * 1.4]].map(([x, up]) => [-.452 + x, .270 + up, z]));
-      for (let i = 1; i < blade.length; i++) for (let k = 0; k < 5; k++) put(i === 1 && k === 4 ? gear : paint, [blade[i - 1][k], blade[i][k], blade[i][(k + 1) % 5], blade[i - 1][(k + 1) % 5]], [-.452, .270, (blade[i][0][2] + blade[i - 1][0][2]) / 2], 54 + (k === 4 ? 1 : 0) + (i > 1 ? 2 : 0));
-      put(paint, blade.at(-1), [-.452, .270, 0], 58);
-      const foot = [[-.004, .030, .0125], [.052, .016, .0065]].map(([up, long, wide]) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, c]) => [-.446 - up * .15 + a * long, deck(-.446) + up, .108 + c * wide]));
-      for (let i = 1; i < foot.length; i++) for (let k = 0; k < 4; k++) put(paint, [foot[i - 1][k], foot[i][k], foot[i][(k + 1) % 4], foot[i - 1][(k + 1) % 4]], [-.446, foot[i][0][1] - .01, .108], 60 + i);
+      asWing(() => {
+        const blade = [[0, 0, 0], [.160, 0, 0], [.170, .011, -.007], [.193, .006, -.006]].map(([z, more, drop]) =>
+          [[-.030, .006], [.004, .0065], [.030 + more, -.003 + drop], [.022, -.006 + drop], [-.030, .000 + drop * 1.4]].map(([x, up]) => [-.452 + x, .270 + up, z]));
+        for (let i = 1; i < blade.length; i++) for (let k = 0; k < 5; k++) put(i === 1 && k === 4 ? gear : paint, [blade[i - 1][k], blade[i][k], blade[i][(k + 1) % 5], blade[i - 1][(k + 1) % 5]], [-.452, .270, (blade[i][0][2] + blade[i - 1][0][2]) / 2], 54 + (k === 4 ? 1 : 0) + (i > 1 ? 2 : 0));
+        put(paint, blade.at(-1), [-.452, .270, 0], 58);
+        const foot = [[-.004, .030, .0125], [.052, .016, .0065]].map(([up, long, wide]) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, c]) => [-.446 - up * .15 + a * long, deck(-.446) + up, .108 + c * wide]));
+        for (let i = 1; i < foot.length; i++) for (let k = 0; k < 4; k++) put(paint, [foot[i - 1][k], foot[i][k], foot[i][(k + 1) % 4], foot[i - 1][(k + 1) % 4]], [-.446, foot[i][0][1] - .01, .108], 60 + i);
+      });
       return;
     }
     // A painted blade parts each slot of the bumper in two.

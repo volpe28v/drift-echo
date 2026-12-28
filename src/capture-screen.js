@@ -374,7 +374,7 @@ function createCaptureScreen({ viewer, sheet = document }) {
       viewer.previewCar(ui.car, dressing, .5, 1);
       const small = Object.assign(sheet.createElement('canvas'), { width: 190, height: 105 });
       small.getContext('2d').drawImage(ui.car, 0, 0, small.width, small.height);
-      const id = await ownBodies.save({ name: ui.name.value.trim(), carType: setting.carType, carKit: setting.carKit, color: base,
+      const id = await ownBodies.save({ name: ui.name.value.trim(), carType: setting.carType, carKit: setting.carKit, carWing: setting.carWing, color: base,
         photo: small.toDataURL('image/png'), views, light }, setting.card?.id ?? null);
       finish(id);
     } catch (error) {
@@ -419,7 +419,7 @@ function createCaptureScreen({ viewer, sheet = document }) {
       if (resolveStart) return Promise.resolve(null);
       if (!dialog) build();
       setting = asked;
-      model = replayCarOf(asked.carType, asked.carKit);
+      model = replayCarOf(asked.carType, asked.carKit, asked.carWing);
       views = { ...asked.views };
       light = asked.light ?? 1;
       at = turn = 0;

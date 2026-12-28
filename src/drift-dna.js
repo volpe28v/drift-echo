@@ -11,7 +11,7 @@ function selectionPoint(event) {
 function screen(p){let r=ov.getBoundingClientRect();return{x:p.x/v.videoWidth*r.width,y:p.y/v.videoHeight*r.height}}
 const videoSource = createVideoSource(v);
 const editHistory = createEditHistory(window);
-const historyAnalysisVersion = 2;
+const historyAnalysisVersion = 3;
 const historyBackgroundVersion = 1;
 let activeEdit;
 const pendingEditSaves = new Map();
@@ -53,7 +53,7 @@ const driveReplayViewer = createDriveReplayViewer({
   original: $('replayBeforeRotation'), corrected: $('replayAfterRotation'), rotationComparison: $('replayRotationComparison'),
   play: $('replayPlay'), seek: $('replaySeek'), timeLabel: $('replayTime'), status: $('replayStatus'),
   carSize: $('replayCarSize'), carSizeValue: $('replayCarSizeValue'),
-  carType: $('replayCarType'), carKit: $('replayCarKit'), realColor: $('replayRealColor'), realColorStatus: $('replayRealColorStatus'),
+  carType: $('replayCarType'), carKit: $('replayCarKit'), carWing: $('replayCarWing'), realColor: $('replayRealColor'), realColorStatus: $('replayRealColorStatus'),
   carLights: $('replayCarLights'), chaseCar: $('replayChaseCar'), rallySmoke: $('replayRallySmoke'), getOut: $('replayGetOut'), backdropChoice: $('replayBackdrop'),
   video: replayClock, driveStart: () => outputSourceStart,
 });
@@ -64,6 +64,8 @@ replayClock.onplay = () => {
   outputVideo.pause();
   driveReplayViewer.sync();
 };
+// An engine over the sound of the drive, where one is asked for in the pit.
+const engineVoice = createEngineVoice({ clock: replayClock, tell: word => setUiText($('replayEngineStatus'), word ?? '') });
 // Drives kept on this device. `keptDrive` is the one the garage shows without its video, with what to put back once
 // it is left; `keptCards` are their photos for the wall, the newest first.
 const driveCollection = createDriveCollection(window);
@@ -117,7 +119,7 @@ $('analyzeOutput').onclick = () => outputAnalysis.show();
 const garage = createGarageScreen({
   find: $, viewer: driveReplayViewer, clock: replayClock, fullscreen: garageScreen,
   save: choice => saveReplayChoice(choice), makeMovie: (settings, progress) => makeReplayVideo(settings, null, progress), isExporting: () => isExporting(),
-  source: () => ({ url: replayClockUrl, start: outputSourceStart, filmed: !keptDrive }), pauseOutput: () => outputVideo.pause(),
+  source: () => ({ url: replayClockUrl, start: outputSourceStart, filmed: !keptDrive, engine: engineVoice.url }), pauseOutput: () => outputVideo.pause(),
   prepare: () => prepareGarage(),
   album: {
     available: driveCollection.available,
@@ -250,7 +252,14 @@ async function makeReplayVideo(shift, previewCanvas = null, progress = null) {
     let video = await session.finish(), message = 'replayMade';
     if (previewCanvas) return { video, driveStart };
     try {
-      const heard = kept ? kept.sound : original;
+      let heard = kept ? kept.sound : original;
+      if (engineVoice.kind !== 'off') try {
+        const engine = await engineVoice.ready();
+        if (engine) heard = await DriftAudio.encodeSound(engine.blob);
+      } catch (error) {
+        console.warn('The engine sound could not be added to the 3D video:', error);
+        message = 'replayMadeNoEngine';
+      }
       if (heard) video = await DriftAudio.addOriginalAudio(
         video, heard, driveStart, length, filmed ? session.sourceStart : outputSourceStart) ?? video;
     } catch (error) {
@@ -819,6 +828,7 @@ $('file').onchange = async event => {
   garage.restorePaint(null);
   driveReplayViewer.setCarType('sedan');
   driveReplayViewer.setCarKit('aero');
+  driveReplayViewer.setCarWing('own');
   driveReplayViewer.setRealColor(false);
   driveReplayViewer.setBackdrop('loft');
   showPitMat('echo');
@@ -1696,11 +1706,13 @@ function readEditEffects() {
     replayCarSizeChosen: driveReplayViewer.isCarSizeChosen(),
     replayCarType: $('replayCarType').value,
     replayCarKit: $('replayCarKit').value,
+    replayCarWing: $('replayCarWing').value,
     replayPaintId: garage.paintId,
     replayRealColor: $('replayRealColor').checked,
     replayCarLights: $('replayCarLights').checked,
     replayBackdrop: $('replayBackdrop').value,
     replayPitMat: $('replayPitMat').value,
+    replayEngine: engineVoice.kind,
     shiftCamera: $('shiftCamera').value,
     shiftPaintId: garage.shiftPaint,
     sliders: Object.fromEntries(editEffectSliders.map(id => [id, $(id).value])),
@@ -1739,10 +1751,12 @@ function applyGarageChoices(effects) {
   garage.restorePaint(effects.replayPaintId ?? legacyPaint);
   driveReplayViewer.setCarType(effects.replayCarType);
   driveReplayViewer.setCarKit(effects.replayCarKit);
+  driveReplayViewer.setCarWing(effects.replayCarWing);
   driveReplayViewer.setRealColor(effects.replayRealColor ?? false);
   driveReplayViewer.setLights(effects.replayCarLights ?? true);
   driveReplayViewer.setBackdrop(effects.replayBackdrop);
   showPitMat(effects.replayPitMat);
+  chooseEngine(effects.replayEngine);
 }
 $('png').onclick=()=>{let c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;let z=c.getContext('2d');z.drawImage(v,0,0);paintAfterimages(z,v.currentTime);download(new Promise(r=>c.toBlob(r,'image/png')),'drift-afterimage.png')};
 function resetOutput() {
@@ -1839,6 +1853,7 @@ function configureReplay(direct, clock = !direct) {
       if (clock) {
         replayClock.src = replayClockUrl = URL.createObjectURL(original);
         replayReady = { file: original, car, tilt: groundTiltKey() };
+        engineVoice.show(original, replayClockUrl);
       }
       driveReplayViewer.setCourse(loadCourse, background, replaySmokeSettings(), loadLivery, garageSmokeSettings());
     }
@@ -1854,6 +1869,7 @@ function releaseReplayClock() {
   URL.revokeObjectURL(replayClockUrl);
   replayClockUrl = null;
   replayReady = null;
+  engineVoice.show(null);
 }
 
 outputVideo.onplay = () => replayClock.pause();
@@ -2043,6 +2059,7 @@ function createDriveTracker(interval, { analysisOnly = false, measureImageRotati
       x: detected.x, y: detected.y, length: detected.apparentLength, axis: toDegrees(detected.heading),
       aspectRatio: detected.length / detected.breadth,
       ...maskSpread(sprite, track.mask),
+      body: measureCarBody(frame, sprite, track.mask, backgroundFrame),
     } : null;
     const sample = { index: track.samples.length, t: time, x: center.x, y: center.y, heading, travel, speed, pathDistance, drift, outline,
       quality: car.n, vx, vy, sprite: analysisOnly ? null : sprite, frontValid, travelValid: previewTravel !== undefined,
@@ -2315,7 +2332,7 @@ function saveReplayChoice(choice) {
 
 $('replayCarSize').onchange = () =>
   saveReplayChoice({ replayCarSize: Number($('replayCarSize').value), replayCarSizeChosen: true });
-$('replayCarType').onchange = $('replayCarKit').onchange = () => {
+$('replayCarType').onchange = $('replayCarKit').onchange = $('replayCarWing').onchange = () => {
   driveReplayViewer.showCarType();
   return garage.rememberCar();
 };
@@ -2331,6 +2348,15 @@ function showPitMat(name) {
 $('replayPitMat').onchange = event => {
   showPitMat(event.target.value);
   return saveReplayChoice({ replayPitMat: event.target.value });
+};
+// Without a known engine in the edit the drive is heard as it was filmed.
+function chooseEngine(name) {
+  engineVoice.choose(name);
+  $('replayEngine').checked = engineVoice.kind !== 'off';
+}
+$('replayEngine').onchange = event => {
+  chooseEngine(event.target.checked ? engineSounds[0] : 'off');
+  return saveReplayChoice({ replayEngine: engineVoice.kind });
 };
 $('replayCarLights').onchange = event => {
   driveReplayViewer.showLights();
@@ -3272,7 +3298,7 @@ async function keepShownDrive() {
   // The car as it was filmed, for each shape it was read for, and the plain cut-out for the others.
   const liveries = { cutout: replayCutoutLivery(car) };
   for (const [model, reading] of replayLiveries.get(course) ?? []) {
-    const name = Object.keys(replayCarTypes).find(type => replayCarTypes[type] === model), image = await reading.catch(() => null);
+    const name = replayCarNameOf(model), image = await reading.catch(() => null);
     if (name && image) liveries[name] = image;
   }
   const photo = Object.assign(document.createElement('canvas'), { width: 480, height: 270 });
@@ -3393,13 +3419,14 @@ async function showKeptDrive(id) {
   replayClock.pause();
   URL.revokeObjectURL(replayClockUrl);
   replayClock.src = replayClockUrl = URL.createObjectURL(sound ?? silentDriveSound(course.duration));
+  engineVoice.show(sound, replayClockUrl);
   replayReady = null;
   outputSourceStart = 0;
   keptDrive = { id, restore, sound, car };
   applyGarageChoices({ ...defaultEditEffects, ...reading.effects });
   const liveries = reading.liveries ?? {};
   driveReplayViewer.setCourse(() => course, reading.background, reading.smoke ?? null,
-    model => Promise.resolve(liveries[Object.keys(replayCarTypes).find(type => replayCarTypes[type] === model)] ?? liveries.cutout ?? null),
+    model => Promise.resolve(liveries[replayCarNameOf(model)] ?? liveries.cutout ?? null),
     reading.roomSmoke ?? null);
   $('driveReplay').classList.add('keptDrive');
   setUiText($('garageLeave'), 'garageLeaveKept');
