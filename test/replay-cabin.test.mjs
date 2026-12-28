@@ -136,13 +136,13 @@ test('all that is built for the cabin is drawn, and its dial never takes the pla
   const pen = new Proxy({ createLinearGradient: () => ({ addColorStop() {} }), measureText: () => ({ width: 1 }) }, { get: (own, name) => own[name] ?? (() => {}), set: () => true });
   const { createReplayCabin, driver, air } = vm.runInNewContext(`${readPageScripts('replay-cabin-logos.js', 'replay-logos.js', 'replay-cabin.js')}
     const createReplayCarProgram = () => ({ program: 1, at: name => name, attributeAt: () => 1 }), replaySun = [.4, .8, .4];
-    ({ createReplayCabin, driver: replayDriverAt(planReplayHands(() => 0, 0, 1), 0), air: { sky: [0, 0, 0], horizon: [0, 0, 0], ground: [0, 0, 0], lamps: [1, 1, 1], every: 3, high: 2, sun: 0 } })`,
+    ({ createReplayCabin, driver: { ...replayDriverAt(planReplayHands(() => 0, 0, 1), 0), head: {}, feet: { clutch: 0, brake: 0, gas: 0, over: 0, ready: 1 } }, air: { sky: [0, 0, 0], horizon: [0, 0, 0], ground: [0, 0, 0], lamps: [1, 1, 1], every: 3, high: 2, sun: 0 } })`,
   { Path2D: class {}, document: { createElement: () => ({ getContext: () => pen }) } });
   const cabin = createReplayCabin(gl);
   bound.TEXTURE0 = 'livery';
   bound.TEXTURE1 = 'details';
   for (const slip of [10, 10, 40]) {
-    cabin.draw({ projection: [1, 1, 1, 1], origin: [0, 0, 0], axes: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], eye: [0, 0, 0], ...driver, dial: { kmh: 47, slip },
+    cabin.draw({ projection: [1, 1, 1, 1], origin: [0, 0, 0], axes: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], eye: [0, 0, 0], driver, dial: { kmh: 47, slip },
       paint: [1, 1, 1], light: [1, 1, 1], air, place: [0, 0], heading: 0 });
     assert.deepEqual([bound.TEXTURE0, bound.TEXTURE1, unit], ['livery', 'details', 'TEXTURE0']);
   }
@@ -219,7 +219,7 @@ test('the needles of the gauges stay on their faces, and the boost rises as the 
 });
 
 test('a car takes its color however it is written', () => {
-  const { replayPaintColor } = vm.runInNewContext(`${readPageScripts('replay-livery.js')}${readPageScripts('replay-car-finish.js')}${readPageScripts('replay-car.js')}
+  const { replayPaintColor } = vm.runInNewContext(`${readPageScripts('replay-livery.js')}${readPageScripts('replay-car-finish.js', 'replay-cabin.js', 'replay-car.js')}
     ({ replayPaintColor })`, { document: {} });
   assert.deepEqual([...replayPaintColor('#3d4a57')], [...replayPaintColor('rgb(61, 74, 87)')]);
 });

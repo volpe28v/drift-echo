@@ -1,4 +1,6 @@
 const replayCarBeltline = .205;
+// The kinds of stuff on a car, as scripts/car-mesh.mjs packs them into the meshes.
+const replayCarStuff = { paint: 0, trim: 1, glass: 2, plate: 3, headlight: 4, taillight: 5, tire: 6, rim: 7 };
 // The sun stays fixed in the course so highlights travel across the body as the car turns.
 const replaySun = [.42, .80, .43];
 
@@ -86,6 +88,8 @@ const replayCarFragmentShader = `
   varying float kind;
   varying vec3 panel;
   varying vec3 outward;
+  ${replayStuffNames(replayCarStuff)}
+  bool is(float stuff) { return abs(kind - stuff) < .5; }
   vec3 liveryColor() {
     float along = panel.x / liveryReach.x + .5;
     vec2 edge = vec2(.5, liverySplit.y - .5);
@@ -133,7 +137,7 @@ const replayCarFragmentShader = `
     vec3 base = paint, glow = vec3(0.);
     // How much a surface mirrors seen straight on and at a grazing angle, and how blurred.
     float mirror = .085, graze = .66, blur = .02, gloss = 90., shine = .5, open = 1.;
-    bool body = kind < .5, pictured = body && liveried > .5;
+    bool body = is(STUFF_PAINT), pictured = body && liveried > .5;
     if (body) {
       if (pictured) base = liveryColor() * 1.12;
       // Metal in the paint: brighter where it faces the eye, deeper where the panel turns away.
@@ -148,21 +152,21 @@ const replayCarFragmentShader = `
         graze *= 1. - drawn.r;
       }
     }
-    else if (kind > 6.5) {
+    else if (is(STUFF_RIM)) {
       // The rim is polished at its lip and falls into the dark toward the brake.
       float lip = smoothstep(.0375, .0425, length(panel.xy));
       base = mix(vec3(.20, .205, .22), vec3(.56), lip);
       open = smoothstep(.008, .024, panel.z);
       gloss = 40.; shine = .8; mirror = .42; graze = .4; blur = .12;
     }
-    else if (kind > 5.5) {
+    else if (is(STUFF_TIRE)) {
       float r = length(panel.xy);
       base = vec3(.013) + .010 * smoothstep(.0015, .0, abs(r - .0560)) + .008 * step(.0672, r) * step(.4, fract(panel.z * 160.));
       gloss = 10.; shine = .05; mirror = .0; graze = .05; blur = .3;
     }
-    else if (kind > 3.5) {
+    else if (is(STUFF_HEADLIGHT) || is(STUFF_TAILLIGHT)) {
       // Lamps are glass over a dark housing: a bright ring around each bulb, and nothing but reflections beside it.
-      bool head = kind < 4.5;
+      bool head = is(STUFF_HEADLIGHT);
       vec3 lamp = head ? headlamp : taillamp;
       vec2 off = vec2(abs(panel.z) - lamp.z, panel.y - lamp.y);
       vec2 bulb = vec2(abs(off.x) - .017, off.y);
@@ -176,8 +180,8 @@ const replayCarFragmentShader = `
       }
       mirror = .09; graze = .7; blur = .0;
     }
-    else if (kind > 2.5) { base = vec3(.42); shine = .1; mirror = .0; graze = .1; }
-    else if (kind > 1.5) {
+    else if (is(STUFF_PLATE)) { base = vec3(.42); shine = .1; mirror = .0; graze = .1; }
+    else if (is(STUFF_GLASS)) {
       // Smoked glass, a little lighter low down where the cabin shows.
       base = vec3(.010, .013, .016) + vec3(.018, .019, .02) * (1. - smoothstep(.17, .26, panel.y));
       gloss = 220.; shine = 1.; mirror = .10; graze = .85; blur = .0;
@@ -420,7 +424,7 @@ function replayLamps(vertices, scale) {
     }
     return count ? total.map(value => value / count / scale) : null;
   }
-  return { head: middle(4, 1) ?? [.45, .12, .15], tail: middle(5, -1) ?? [-.49, .17, .14] };
+  return { head: middle(replayCarStuff.headlight, 1) ?? [.45, .12, .15], tail: middle(replayCarStuff.taillight, -1) ?? [-.49, .17, .14] };
 }
 
 function createReplayCar(model, antialias = true) {
@@ -689,7 +693,7 @@ function createReplayCar(model, antialias = true) {
     },
     // The inside of the car around a camera in it, laid over what is seen through its windows. `carPoint` takes places
     // in the body as it leans. It is made when it is first looked at.
-    paintCabin(ctx, carPoint, { focal, scale, turn, hands, feet, head, dial, paint, light, air = replayOpenAir, place, heading, sun }) {
+    paintCabin(ctx, carPoint, { focal, scale, driver, dial, paint, light, air = replayOpenAir, place, heading, sun }) {
       if (gl.isContextLost()) return false;
       if (cabin === undefined) cabin = createReplayCabin(gl);
       if (!cabin) return false;
@@ -697,7 +701,7 @@ function createReplayCar(model, antialias = true) {
       startPicture(ctx.canvas, false);
       const { origin, axes } = measure(carPoint);
       const eye = axes.map(axis => -axis.reduce((sum, value, i) => sum + value * origin[i], 0) / axis.reduce((sum, value) => sum + value * value, 0));
-      cabin.draw({ projection: lens({ focal, near: .012 * scale, reach: scale }, width, height), origin, axes, eye, turn, hands, feet, head, dial,
+      cabin.draw({ projection: lens({ focal, near: .012 * scale, reach: scale }, width, height), origin, axes, eye, driver, dial,
         paint: replayPaintColor(paint), light, air, place, heading, sun });
       // The camera is set for the dim cabin, so what is outside comes out brighter, and its lights burn out.
       ctx.save();

@@ -336,7 +336,7 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
       return camera(own.x + (cos * along - sin * across) * carScale, y * carScale, own.z + (sin * along + cos * across) * carScale);
     };
     const dial = rider ? replayDialAt(course, time, carScale, moment => replayChaserAt(course, moment, carScale)) : replayDialAt(course, time, carScale);
-    if (!car?.paintCabin?.(ctx, point, { focal, scale: carScale, ...replayCourseDriverAt(course, at), dial,
+    if (!car?.paintCabin?.(ctx, point, { focal, scale: carScale, driver: replayCourseDriverAt(course, at), dial,
       paint: rider ? replayChaserPaint : course.paint[4], light: garage ? garage.lightAt(own.x, own.z) : [1, 1, 1], air: air ?? garage?.air, sun: garage?.sunAt?.(own.x, own.z),
       place: [own.x / carScale, own.z / carScale], heading: own.heading })) paintCockpit(ctx, point, focal, carScale, course, at, dial);
   }

@@ -10,6 +10,11 @@ const replayCabinWheel = (() => {
 // The kinds of stuff in the cabin, as the shader tells them apart.
 const replayCabinStuff = { shell: 0, cage: 1, flock: 2, suede: 3, metal: 4, carbon: 5, suit: 6, rubber: 7, screen: 8, helmet: 9, belt: 10, glove: 11, mark: 12, visor: 13, glass: 14, bar: 15, gauge: 16, mirror: 17, wing: 18, jacket: 19, vinyl: 20, cluster: 21, fitting: 22, anodized: 23 };
 
+// The kinds of stuff as names for a shader, so that no number of a kind is written in one.
+function replayStuffNames(kinds) {
+  return `const float ${Object.entries(kinds).map(([name, kind]) => `STUFF_${name.toUpperCase()} = ${kind}.`).join(', ')};`;
+}
+
 // The levers on the tunnel, from their feet to their tops: the handbrake is the one next to the wheel, and the shift lever is beyond it. They stand clear of the arm that goes by above them.
 const replayCabinLevers = {
   brake: [[.062, .094, .006], [.0567, .15, .0025], [.0514, .204, -.001]],
@@ -318,16 +323,16 @@ function replayFeetAt({ from, step, count, ...plan }, time) {
 }
 
 const replayDriverPlans = new WeakMap();
-// The driver of a course. The plan is kept for as long as the course is.
+// The driver of a course. The plan is kept for as long as its points are, which a copy of the course in another paint shares.
 function replayCourseDriverAt(course, time) {
-  let plan = replayDriverPlans.get(course);
+  let plan = replayDriverPlans.get(course.points);
   if (!plan) {
     const { points } = course, pulls = replayBrakePulls(course);
     const shifts = replayGearShifts(course, pulls);
     plan = planReplayHands(moment => replaySteerAt(course, moment), points[0].t, points[points.length - 1].t, pulls, shifts);
     plan.feet = planReplayPedals(course, pulls, shifts);
     plan.headAt = planReplayHead(course);
-    replayDriverPlans.set(course, plan);
+    replayDriverPlans.set(course.points, plan);
   }
   return { ...replayDriverAt(plan, time), head: plan.headAt(time), feet: replayFeetAt(plan.feet, time) };
 }
@@ -1176,20 +1181,21 @@ const replayCabinFragmentShader = `
   const vec4 WRAP_LEFT = ${replayCabinWrapPlace('left')}, WRAP_RIGHT = ${replayCabinWrapPlace('right')}, WRAP_LEFT_LEG = ${replayCabinWrapPlace('leftLeg')}, WRAP_RIGHT_LEG = ${replayCabinWrapPlace('rightLeg')}, WRAP_BODY = ${replayCabinWrapPlace('body')}, WRAP_HELMET = ${replayCabinWrapPlace('helmet')}, WRAP_LEFT_GLOVE = ${replayCabinWrapPlace('leftGlove')}, WRAP_RIGHT_GLOVE = ${replayCabinWrapPlace('rightGlove')};
   const float LONG_ARM = ${replayCabinWraps.left.long.toFixed(4)}, LONG_LEG = ${replayCabinWraps.leftLeg.long.toFixed(4)}, LONG_BODY = ${replayCabinWraps.body.long.toFixed(4)}, LONG_GLOVE = ${replayCabinWraps.leftGlove.long.toFixed(4)};
   const float HELMET_HIGH = ${replayCabinWraps.helmet.high.toFixed(4)}, HELMET_TALL = ${(replayCabinWraps.helmet.at[3] / replayCabinWraps.helmet.at[2] * 2 * Math.PI).toFixed(5)};
+  ${replayStuffNames(replayCabinStuff)}
   bool is(float stuff) { return abs(kind - stuff) < .5; }
   // Where on the picture of the prints a place on a wrap is. The last value tells whether the wrap reaches there. A little over
   // its edge still counts, and is printed too, or a dotted line would show where a wrap closes.
   vec3 wrapped(vec2 on, vec4 where) { return vec3(where.xy + on * where.zw, step(max(max(-on.x, -on.y), max(on.x, on.y) - 1.), .01)); }
   void main() {
-    if (is(8.)) { gl_FragColor = vec4(texture2D(picture, vec2(place.x, place.y * SCREEN)).rgb, 1.); return; }
-    if (is(21.)) {
+    if (is(STUFF_SCREEN)) { gl_FragColor = vec4(texture2D(picture, vec2(place.x, place.y * SCREEN)).rgb, 1.); return; }
+    if (is(STUFF_CLUSTER)) {
       // The display under the cowl is cut to half a round.
       vec2 on = vec2(abs(place.x * 2. - 1.), max(.7 - place.y, 0.) / .7);
       if (pow(on.x, 2.6) + pow(on.y, 2.6) > 1.) discard;
       gl_FragColor = vec4(texture2D(picture, vec2(place.x, mix(GAUGES, 1., place.y))).rgb, 1.);
       return;
     }
-    if (is(16.)) {
+    if (is(STUFF_GAUGE)) {
       // The face of a gauge, and its needle.
       float which = floor(place.x);
       vec2 on = vec2(fract(place.x), place.y) - .5;
@@ -1204,14 +1210,14 @@ const replayCabinFragmentShader = `
       gl_FragColor = vec4(face * (.55 + .35 * light), 1.);
       return;
     }
-    if (is(17.)) {
+    if (is(STUFF_MIRROR)) {
       // What is behind, turned round as a mirror does, a little dimmer, and with a dark rim.
       vec2 rim = min(place, 1. - place) * vec2(MIRROR, 1.);
       vec3 seen = texture2D(behind, vec2(1. - place.x, place.y)).rgb * vec3(.88, .92, .92);
       gl_FragColor = vec4(seen * smoothstep(.0, .09, min(rim.x, rim.y)), 1.);
       return;
     }
-    if (is(18.)) {
+    if (is(STUFF_WING)) {
       // The mirrors on the doors show the two ends of the same wide picture, and the flank of the car along their inner side.
       vec2 on = abs(place * 2. - 1.);
       on *= on;
@@ -1226,14 +1232,14 @@ const replayCabinFragmentShader = `
     }
     vec3 view = normalize(eye - at), n = normalize(facing);
     if (dot(n, view) < 0.) n = -n;
-    if (is(15.) && place.x > 0.) {
+    if (is(STUFF_BAR) && place.x > 0.) {
       // The broad sides of the handbrake: the holes through them, and the round end.
       vec2 on = vec2(place.x - .5, (1. - place.y) * BAR_LONG);
       if (on.y < .5 && length(vec2(on.x, .5 - on.y)) > .5) discard;
       float hole = (on.y - .62) / BAR_LONG * BAR_HOLES * 1.06;
       if (length(vec2(on.x, (fract(hole) - .5) * BAR_LONG / BAR_HOLES / 1.06)) < .27 && hole > 0. && hole < BAR_HOLES) discard;
     }
-    if (is(14.)) {
+    if (is(STUFF_GLASS)) {
       bool screen = n.x < -.3 && at.x > 0., beside = abs(n.z) > .5;
       vec2 size = screen ? vec2(.375, .237) : beside ? vec2(.44, .095) : vec2(.33, .081);
       vec2 rim = min(place, 1. - place) * size;
@@ -1277,20 +1283,20 @@ const replayCabinFragmentShader = `
     vec3 base = vec3(.02);
     float rough = .5, metal = 0., nap = 0., clear = .04;
     // Around the arms 0 is their left, and a quarter their top. Around a leg it goes from its top to its right, and around the body from the front to its left.
-    float which = is(19.) || is(11.) ? floor(place.x * .5 + .25) : 0., round_ = place.x - which * 2., turn = 0., high = 0., stripe = 0.;
+    float which = is(STUFF_JACKET) || is(STUFF_GLOVE) ? floor(place.x * .5 + .25) : 0., round_ = place.x - which * 2., turn = 0., high = 0., stripe = 0.;
     vec3 spot = vec3(0.);
-    if (is(19.)) spot = which < 1.5 ? wrapped(vec2(place.y / LONG_ARM, round_), which < .5 ? WRAP_LEFT : WRAP_RIGHT) : wrapped(vec2(place.y / LONG_LEG, round_), which < 2.5 ? WRAP_LEFT_LEG : WRAP_RIGHT_LEG);
-    else if (is(6.)) spot = wrapped(vec2(place.y / LONG_BODY, round_), WRAP_BODY);
-    else if (is(11.) && which > .5) spot = wrapped(vec2(place.y / LONG_GLOVE, round_), dot(cross(part[0].xyz, part[1].xyz), part[2].xyz) < 0. ? WRAP_LEFT_GLOVE : WRAP_RIGHT_GLOVE);
-    else if (is(9.) && at.y > .1) {
+    if (is(STUFF_JACKET)) spot = which < 1.5 ? wrapped(vec2(place.y / LONG_ARM, round_), which < .5 ? WRAP_LEFT : WRAP_RIGHT) : wrapped(vec2(place.y / LONG_LEG, round_), which < 2.5 ? WRAP_LEFT_LEG : WRAP_RIGHT_LEG);
+    else if (is(STUFF_SUIT)) spot = wrapped(vec2(place.y / LONG_BODY, round_), WRAP_BODY);
+    else if (is(STUFF_GLOVE) && which > .5) spot = wrapped(vec2(place.y / LONG_GLOVE, round_), dot(cross(part[0].xyz, part[1].xyz), part[2].xyz) < 0. ? WRAP_LEFT_GLOVE : WRAP_RIGHT_GLOVE);
+    else if (is(STUFF_HELMET) && at.y > .1) {
       // Where that is on the helmet, however the head is held. The map of it closes at the front, where the visor is.
       vec3 own = (vec4(at - part[3].xyz, 0.) * part).xyz, on = normalize((own - vec3(${replayCabinHelmet.at})) / vec3(${replayCabinHelmet.size}));
       turn = .5 - atan(-on.z, -on.x) / 6.28319; high = asin(clamp(on.y, -1., 1.)); stripe = abs(own.z - .086);
       spot = wrapped(vec2(turn, (HELMET_HIGH - high) / HELMET_TALL), WRAP_HELMET);
     }
-    vec4 print = is(22.) ? texture2D(fittings, place) : texture2D(prints, spot.xy) * spot.z;
+    vec4 print = is(STUFF_FITTING) ? texture2D(fittings, place) : texture2D(prints, spot.xy) * spot.z;
     vec2 flatPlace = abs(n.y) > .6 ? at.xz : abs(n.x) > .6 ? at.zy : at.xy;
-    if (is(0.)) {
+    if (is(STUFF_SHELL)) {
       // Painted sheet metal, scuffed and dusty low down.
       float worn = noise(flatPlace * 90.) * .6 + noise(flatPlace * 310.) * .4;
       base = paint * (.80 + .25 * worn);
@@ -1300,27 +1306,27 @@ const replayCabinFragmentShader = `
       vec2 weld = vec2(fract(at.x * 42.) - .5, 0.);
       if (abs(n.z) > .5) weld.y = (at.y - .2) * 42.; else weld.y = 9.;
       base *= 1. - .35 * (1. - smoothstep(.10, .16, length(weld)));
-    } else if (is(1.)) { base = vec3(.022, .023, .025); rough = .34 + .10 * noise(place * vec2(90., 1500.)); clear = .055; }
-    else if (is(2.)) {
+    } else if (is(STUFF_CAGE)) { base = vec3(.022, .023, .025); rough = .34 + .10 * noise(place * vec2(90., 1500.)); clear = .055; }
+    else if (is(STUFF_FLOCK)) {
       // Flock: black, but every fiber that stands against the light shows.
       float fiber = hash(floor(at.xz * 5200.) + floor(at.y * 5200.));
       base = vec3(.013) * (.7 + .6 * fiber); rough = .95; nap = .06; clear = .0;
-    } else if (is(20.)) {
+    } else if (is(STUFF_VINYL)) {
       // Vinyl with a fine grain, satin where a window lies in it.
       float grain = noise(flatPlace * 1500.);
       n = normalize(n + (vec3(grain, noise(flatPlace * 1500. + 7.), noise(flatPlace * 1500. + 19.)) - .5) * .10);
       base = vec3(.021, .022, .024) * (.82 + .36 * grain); rough = .46; clear = .05;
-    } else if (is(3.)) { base = vec3(.020, .020, .022) * (.75 + .5 * noise(place * vec2(60., 900.))); rough = .9; nap = .09; clear = .0; }
-    else if (is(4.)) { base = vec3(.36, .37, .39) * (.86 + .22 * noise(vec2(at.y * 260., (at.x + at.z) * 2600.))); rough = .30; metal = 1.; }
-    else if (is(15.)) { base = vec3(.93, .94, .97) * (.92 + .12 * noise(vec2(place.x * 90., place.y * 9.))); rough = .30; metal = .45; }
-    else if (is(23.)) { base = vec3(.62, .018, .022); rough = .28; metal = .7; }
-    else if (is(5.) || is(22.)) {
-      vec2 cloth = is(22.) ? flatPlace * 700. : place * 8., cell = floor(cloth);
+    } else if (is(STUFF_SUEDE)) { base = vec3(.020, .020, .022) * (.75 + .5 * noise(place * vec2(60., 900.))); rough = .9; nap = .09; clear = .0; }
+    else if (is(STUFF_METAL)) { base = vec3(.36, .37, .39) * (.86 + .22 * noise(vec2(at.y * 260., (at.x + at.z) * 2600.))); rough = .30; metal = 1.; }
+    else if (is(STUFF_BAR)) { base = vec3(.93, .94, .97) * (.92 + .12 * noise(vec2(place.x * 90., place.y * 9.))); rough = .30; metal = .45; }
+    else if (is(STUFF_ANODIZED)) { base = vec3(.62, .018, .022); rough = .28; metal = .7; }
+    else if (is(STUFF_CARBON) || is(STUFF_FITTING)) {
+      vec2 cloth = is(STUFF_FITTING) ? flatPlace * 700. : place * 8., cell = floor(cloth);
       float over = mod(cell.x + cell.y, 2.), thread = over > .5 ? fract(cloth.x) : fract(cloth.y);
-      base = vec3(.014 + .022 * over) * (.7 + .5 * sin(thread * 3.14159)); rough = is(22.) ? .34 : .16; clear = .06;
-    } else if (is(6.) || is(11.) || is(19.)) {
+      base = vec3(.014 + .022 * over) * (.7 + .5 * sin(thread * 3.14159)); rough = is(STUFF_FITTING) ? .34 : .16; clear = .06;
+    } else if (is(STUFF_SUIT) || is(STUFF_GLOVE) || is(STUFF_JACKET)) {
       // Cloth in folds. The gloves have a palm and seams of another color.
-      bool cloth = !is(11.);
+      bool cloth = !is(STUFF_GLOVE);
       vec2 fold = cloth ? vec2(place.x * 5., place.y * 105.) : vec2(place.x * 7., place.y * 260.);
       float a = noise(fold), dx = noise(fold + vec2(.35, 0.)) - a, dy = noise(fold + vec2(0., .35)) - a;
       vec3 t = normalize(cross(n, vec3(.3, 1., .2))), b = cross(n, t);
@@ -1329,15 +1335,15 @@ const replayCabinFragmentShader = `
       if (cloth) {
         // A white suit. A broad navy stripe with a thin one beside it runs down the arms, the legs and the flanks, and
         // the cuffs, the shoulders and the collar are navy too.
-        float middle = is(6.) ? .27 : which < .5 ? .74 : which < 1.5 ? .42 : which < 2.5 ? .16 : .90;
+        float middle = is(STUFF_SUIT) ? .27 : which < .5 ? .74 : which < 1.5 ? .42 : which < 2.5 ? .16 : .90;
         float off = fract(round_ - middle + .5) - .5, navy = step(abs(off), .055) + step(abs(off - .085), .010) * step(which, 1.5);
-        if (is(6.)) navy += step(.203, at.y);
+        if (is(STUFF_SUIT)) navy += step(.203, at.y);
         else if (which < 1.5) navy += step(.136, place.y) + step(place.y, .010);
         base = mix(vec3(.60, .60, .61), vec3(.010, .019, .072), min(navy, 1.));
       } else base = mix(vec3(.026, .027, .030), vec3(.055, .055, .058), step(abs(round_ - .27), .05) * step(.004, place.y));
       base *= knit; rough = .85; nap = .035; clear = .01;
-    } else if (is(7.)) { base = vec3(.014); rough = .55; clear = .03; }
-    else if (is(9.)) {
+    } else if (is(STUFF_RUBBER)) { base = vec3(.014); rough = .55; clear = .03; }
+    else if (is(STUFF_HELMET)) {
       base = vec3(.34, .014, .012); rough = .12; clear = .06;
       if (at.y > .1) {
         // A white helmet with a stripe of the car's color over its top, black where it ends at the neck.
@@ -1345,9 +1351,9 @@ const replayCabinFragmentShader = `
         base = mix(base, vec3(.02), step(abs(stripe - .0098), .0008) + step(high, -.57));
       }
     }
-    else if (is(10.)) { base = vec3(.26, .015, .02) * (.7 + .4 * step(.5, fract(place.y * 26.)) * step(.08, abs(place.x - .5))); rough = .7; clear = .02; }
-    else if (is(12.)) { base = at.x > .05 && at.y > .27 ? vec3(.008, .009, .011) : vec3(.62, .40, .03); rough = .5; clear = at.y > .27 ? .02 : .04; }
-    else if (is(13.)) { base = vec3(.004); rough = .03; clear = .09; }
+    else if (is(STUFF_BELT)) { base = vec3(.26, .015, .02) * (.7 + .4 * step(.5, fract(place.y * 26.)) * step(.08, abs(place.x - .5))); rough = .7; clear = .02; }
+    else if (is(STUFF_MARK)) { base = at.x > .05 && at.y > .27 ? vec3(.008, .009, .011) : vec3(.62, .40, .03); rough = .5; clear = at.y > .27 ? .02 : .04; }
+    else if (is(STUFF_VISOR)) { base = vec3(.004); rough = .03; clear = .09; }
 
     // The picture holds its colors as thick as they lie, so that no dark rim comes in around a white letter.
     vec3 ink = print.rgb / max(print.a, .004);
@@ -1377,7 +1383,7 @@ const replayCabinFragmentShader = `
     // A nap glows where it is seen from the side.
     color += nap * pow(1. - straight, 2.2) * diffuse * .55;
     // The keys are lit from behind.
-    if (is(22.) && place.y > .56 && place.x < .172) color += ink * ink * .30;
+    if (is(STUFF_FITTING) && place.y > .56 && place.x < .172) color += ink * ink * .30;
     // The cabin is dim next to the day or the lamps outside.
     color *= .74;
     color = color * (1. + color * .12) / (1. + color * .55);
@@ -1596,7 +1602,8 @@ function createReplayCabin(gl) {
     // The pen for the picture that the mirror shows.
     mirror,
     triangles: (parts.cabin.count + parts.wheel.count + parts.handbrake.count + parts.shift.count + parts.head.count + parts.legs.count + parts.torso.count + parts.pedals.clutch.count * 3 + (parts.hand.count + parts.shoe.count) * 2) / 3,
-    draw({ projection, origin, axes, eye, turn, hands, feet, head, dial, paint, light, air, place, heading, sun }) {
+    // `driver` is all that the driver does at the moment, as replayCourseDriverAt tells it. None of it may be missing.
+    draw({ projection, origin, axes, eye, driver: { turn, hands, feet, head }, dial, paint, light, air, place, heading, sun }) {
       const left = replayCabinHandPart(-1, hands.left), right = replayCabinHandPart(1, hands.right), shoes = replayCabinFeet(feet);
       const cloth = buildReplayCabinLegs(shoes).values;
       for (let i = 0; i < legLight.length; i++) cloth[i * 10 + 9] = legLight[i];
@@ -1617,7 +1624,7 @@ function createReplayCabin(gl) {
         arms.count = order.length;
       }
       gl.useProgram(shader.program);
-      showDial({ ...dial, gear: (hands.left.gear ?? -1) > 0 ? 3 : 2, clutch: feet?.clutch, gas: feet?.gas });
+      showDial({ ...dial, gear: (hands.left.gear ?? -1) > 0 ? 3 : 2, clutch: feet.clutch, gas: feet.gas });
       showMirror();
       gl.uniform1i(shader.at('picture'), 2);
       gl.uniform1i(shader.at('behind'), 3);
@@ -1647,7 +1654,7 @@ function createReplayCabin(gl) {
       draw(parts.wheel, wheelPart(turn));
       draw(parts.shoe, shoes.left);
       draw(parts.shoe, shoes.right);
-      for (const name in parts.pedals) draw(parts.pedals[name], replayCabinPedalPart(name, feet?.[name] ?? 0));
+      for (const name in parts.pedals) draw(parts.pedals[name], replayCabinPedalPart(name, feet[name]));
       draw(parts.handbrake, replayCabinBrakePart(hands.left.pull ?? 0));
       draw(parts.shift, replayCabinShiftPart(hands.left.gear ?? -1));
       draw(parts.cabin, still);
