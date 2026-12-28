@@ -162,7 +162,7 @@ function slidingCourse(slipAt, seconds = 6) {
 }
 const smooth = value => { const share = Math.min(1, Math.max(0, value)); return share * share * (3 - 2 * share); };
 
-test('the handbrake is pulled on the way into a slide, and whenever the tail swings out again, and not on the straight, for a wobble, or in a slide that is held', () => {
+test('the handbrake is pulled on the way into a slide and for a throw from one deep slide to the other, and both hands do the rest at the wheel', () => {
   const { replayBrakePulls, replayCourseDriverAt } = vm.runInNewContext(`${readPageScripts('replay-course.js')}${readPageScripts('replay-cabin.js')}
     ({ replayBrakePulls, replayCourseDriverAt })`, { document: {} });
   for (const side of [-1, 1]) {
@@ -177,13 +177,16 @@ test('the handbrake is pulled on the way into a slide, and whenever the tail swi
   }
   assert.equal(replayBrakePulls(slidingCourse(() => 0)).length, 0);
   assert.equal(replayBrakePulls(slidingCourse(time => 18 * Math.sin(time * 3))).length, 0);
-  // Over to the other side, and out again after the slide has died down.
-  assert.equal(replayBrakePulls(slidingCourse(time => 50 * smooth((time - 1) / .6) - 100 * smooth((time - 3) / .8))).length, 2);
-  assert.equal(replayBrakePulls(slidingCourse(time => 50 * smooth((time - 1) / .6) - 30 * smooth((time - 2.4) / .6) + 40 * smooth((time - 3.6) / .6))).length, 2);
+  const over = (deep, other, at = 4.5) => replayBrakePulls(slidingCourse(time => deep * smooth((time - 1) / .6) - (deep + other) * smooth((time - at) / .8))).length;
+  assert.equal(over(60, 65), 2);
+  // A small change of sides, one that comes soon after a pull, and a slide that dies down are no work for the lever.
+  assert.equal(over(40, 40), 1);
+  assert.equal(over(60, 65, 2.6), 1);
+  assert.equal(replayBrakePulls(slidingCourse(time => 50 * smooth((time - 1) / .6) - 30 * smooth((time - 2.4) / .6) + 40 * smooth((time - 4.6) / .6))).length, 1);
   assert.equal(replayBrakePulls(slidingCourse(time => 55 + 4 * Math.sin(time * 4))).length, 0);
   // However wildly it goes from side to side, there is time for the wheel between two pulls.
   const wild = replayBrakePulls(slidingCourse(time => 60 * Math.sin(time * 2.5), 20));
-  assert.ok(wild.length > 5 && wild.every((pull, i) => !i || pull.from - wild[i - 1].to >= 1.29));
+  assert.ok(wild.length > 3 && wild.every((pull, i) => !i || pull.from - wild[i - 1].to >= 2.49));
 });
 
 test('the hand on the handbrake closes around its grip, wherever it is pulled to, and its arm passes clear of the shift lever', () => {
@@ -448,9 +451,35 @@ test('the driver looks into the corner ahead of the car, leans into it, and the 
   assert.ok(Math.hypot(still[0] + .083, still[1] - .22, still[2] - .086) < 1e-9);
 });
 
+test('the shoulder of a hand that goes over the wheel comes along, the body leans with the head, and hips and belts stay where they are', () => {
+  const { bodyOf, at, arm, wristOf, neck, headPart, moved } = vm.runInNewContext(`${readPageScripts('replay-cabin.js')}
+    ({ bodyOf: replayCabinBody, at: replayCabinBodyAt, arm: replayCabinArm, neck: replayCabinNeck, headPart: replayCabinHeadPart, moved: replayCabinMoved,
+      wristOf: (which, angle, more) => replayCabinWrist(which, replayCabinHandPart(which, { angle, off: 0, ...more })) })`, { document: {} });
+  const wrists = (left, right, more) => [wristOf(-1, left * degrees, more), wristOf(1, right * degrees)], shoulder = (body, side) => at(body, [-.064, .198, .086 + side * .044]);
+  const calm = bodyOf(wrists(-94, 94));
+  assert.ok(Math.abs(calm.twist) < .015, `the driver sits askew: ${calm.twist}`);
+  for (const [side, set] of [[1, wrists(-120, -35)], [-1, wrists(35, 120)]]) {
+    const body = bodyOf(set), ahead = shoulder(body, side)[0] - shoulder(calm, side)[0];
+    // Some three to five centimetres of a real driver.
+    assert.ok(ahead * 4.3 > .025 && ahead * 4.3 < .05, `${ahead * 4.3} m`);
+    assert.ok(shoulder(body, -side)[0] < shoulder(calm, -side)[0]);
+    assert.deepEqual(Array.from(arm(side, set[side < 0 ? 0 : 1][1], body).shoulder), Array.from(shoulder(body, side)));
+  }
+  assert.ok(shoulder(bodyOf(wrists(-94, 75, { lever: 1, pull: 1 })), -1)[0] > shoulder(calm, -1)[0] + .002, 'the shoulder stays behind when the hand is at the lever');
+  const head = { sway: .2, nod: .06 }, leant = bodyOf(wrists(-94, 94), head), base = [-.083, .22, .086], was = Array.from(moved(headPart(), base)), is = Array.from(moved(headPart(head), base));
+  // The neck of the body and that of the helmet are one.
+  at(leant, base).forEach((value, k) => { if (k !== 1) assert.ok(Math.abs(value - at(calm, base)[k] - (is[k] - was[k])) < .0012, 'the neck comes off'); });
+  const wild = { twist: .3, lean: neck({ sway: .25, nod: .1 }) };
+  for (const place of [[-.07, .085, .11], [-.285, .2, .11]]) at(wild, place).forEach((value, k) => assert.ok(Math.abs(value - place[k]) < 1e-9, 'the seat or the belts let go'));
+});
+
 test('no logo on the suit is cut off, covered or crushed, however the driver holds the wheel', () => {
   const cabin = vm.runInNewContext(`${readPageScripts('replay-cabin-logos.js', 'replay-cabin.js')}({ wraps: replayCabinWraps, logos: replayCabinLogoShapes, stuff: replayCabinStuff, still: buildReplayCabin(), hand: buildReplayCabinHand(), legs: [{}, { ready: 1 }, { ready: 1, clutch: 1, gas: 1 }, { ready: 1, clutch: 1, over: 1, brake: 1 }].map(feet => buildReplayCabinLegs(replayCabinFeet(feet))),
-    arms: poses => poses.map(pair => buildReplayCabinArms(pair.map(([which, pose]) => replayCabinWrist(which, replayCabinHandPart(which, pose))))) })`, { document: {} });
+    arms: poses => poses.map(([pair, head]) => {
+      const wrists = pair.map(([which, pose]) => replayCabinWrist(which, replayCabinHandPart(which, pose))), body = replayCabinBody(wrists, head), torso = buildReplayCabinTorso();
+      for (let i = 0; i < torso.values.length; i += torso.stride) replayCabinBodyAt(body, torso.values.slice(i, i + 3)).forEach((value, k) => { torso.values[i + k] = value; });
+      return { arms: buildReplayCabinArms(wrists, body), torso };
+    }) })`, { document: {} });
   const minus = (a, b) => a.map((value, k) => value - b[k]), dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
   const faces = ({ values, order }) => Array.from({ length: order.length / 3 }, (_, i) => {
     const corners = [0, 1, 2].map(k => Array.from(values.slice(order[i * 3 + k] * 10, order[i * 3 + k] * 10 + 10))), places = corners.map(corner => corner.slice(0, 3));
@@ -472,13 +501,14 @@ test('no logo on the suit is cut off, covered or crushed, however the driver hol
     }
     return null;
   };
-  const still = faces(cabin.still), legs = cabin.legs.map(faces), sets = cabin.arms([[-94, 94, {}], [-120, 60, {}], [-60, 120, {}], [-94, 75, { lever: 1, pull: 1 }]].map(([left, right, more]) =>
-    [[-1, { angle: left * degrees, off: 0, ...more }], [1, { angle: right * degrees, off: 0 }]])).map(faces);
+  const still = faces(cabin.still), legs = cabin.legs.map(faces), made = cabin.arms([[-94, 94, {}], [-120, 60, {}, { sway: .24, nod: .08 }], [-60, 120, {}, { sway: -.14, nod: .08 }], [-94, 75, { lever: 1, pull: 1 }], [-94, 94, {}, { sway: .24, nod: .08 }], [-94, 94, {}, { sway: -.14, nod: .08 }]].map(([left, right, more, head]) =>
+    [[[-1, { angle: left * degrees, off: 0, ...more }], [1, { angle: right * degrees, off: 0 }]], head]));
+  const torsos = made.map(({ torso }) => faces(torso)), sets = made.map(({ arms }, i) => [...faces(arms), ...torsos[i]]);
   for (const [name, first] of Object.entries({ left: 0, right: 2, leftLeg: 4, rightLeg: 6, body: 0 })) {
     const arm = name === 'left' || name === 'right', leg = name.endsWith('Leg'), wrap = cabin.wraps[name];
-    // The legs move with the pedals, and the arms with the wheel. One leg passes the other at a hand's breadth, and covers nothing from there.
-    for (const set of arm ? sets.map(set => [...set, ...legs[1]]) : leg ? legs.map(set => [...sets[0], ...set]) : [[...sets[0], ...legs[1]]]) {
-      const cloth = (arm || leg ? set : still).filter(face => face.stuff === (name === 'body' ? cabin.stuff.suit : cabin.stuff.jacket) && face.flat.every(([u]) => name === 'body' || (u >= first - .01 && u <= first + 1.01)));
+    // The legs move with the pedals, and the arms with the wheel. The body leans, and an arm that swings past it hides a logo only for that moment. One leg passes the other at a hand's breadth, and covers nothing from there.
+    for (const set of arm ? sets.map(set => [...set, ...legs[1]]) : leg ? legs.map(set => [...sets[0], ...set]) : [0, 4, 5].map(i => [...sets[i], ...legs[1]])) {
+      const cloth = set.filter(face => face.stuff === (name === 'body' ? cabin.stuff.suit : cabin.stuff.jacket) && face.flat.every(([u]) => name === 'body' || (u >= first - .01 && u <= first + 1.01)));
       for (const [logo, along, round, size, turn] of wrap.logos) {
         const tall = size * cabin.logos[logo].tall / cabin.logos[logo].wide, c = Math.cos(turn * degrees), s = Math.sin(turn * degrees), what = `${logo} at ${along}, ${round} of ${name}`;
         for (const y of [-.48, 0, .48]) {
@@ -536,7 +566,7 @@ const drivenFeet = course => vm.runInNewContext(`${readPageScripts('replay-cours
 
 test('the clutch is down through every pull of the handbrake, and the right foot is never on two pedals', () => {
   for (const side of [-1, 1]) {
-    const { pulls, plan, at } = drivenFeet(slidingCourse(time => side * (50 * smooth((time - 1) / .6) - 100 * smooth((time - 3) / .8))));
+    const { pulls, plan, at } = drivenFeet(slidingCourse(time => side * (60 * smooth((time - 1) / .6) - 125 * smooth((time - 4.5) / .8))));
     assert.equal(pulls.length, 2);
     for (const pull of pulls) {
       for (const share of [.3, .6, 1]) assert.ok(at(pull.from + (pull.to - pull.from) * share).clutch > .9);
