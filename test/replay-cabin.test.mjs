@@ -63,9 +63,11 @@ test('the wheel turns eight times as far as the front wheels and never jumps', (
 
 test('the cabin is light enough for a phone and every corner of it can be drawn', () => {
   const hand = buildReplayCabinHand(), wrists = [[-1, [.02, .2, .02], [0, -1, 0]], [1, [.02, .2, .15], [0, -1, 0]]];
-  const parts = [buildReplayCabin(), buildReplayCabinWheel(), hand, hand, buildReplayCabinArms(wrists), buildReplayCabinGlass(), buildReplayCabinBrake(), buildReplayCabinShift(), buildReplayCabinHead()];
+  const moving = vm.runInNewContext(`${readPageScripts('replay-cabin.js')}
+    [buildReplayCabinLegs(replayCabinFeet()), buildReplayCabinShoe(), buildReplayCabinShoe(), ...Object.keys(replayCabinPedals).map(buildReplayCabinPedal)]`, { document: {} });
+  const parts = [buildReplayCabin(), buildReplayCabinWheel(), hand, hand, buildReplayCabinArms(wrists), buildReplayCabinGlass(), buildReplayCabinBrake(), buildReplayCabinShift(), buildReplayCabinHead(), ...moving];
   const triangles = parts.reduce((sum, { order }) => sum + order.length / 3, 0);
-  assert.ok(triangles < 10800, `${triangles} triangles`);
+  assert.ok(triangles < 11400, `${triangles} triangles`);
   for (const { values, order, stride } of parts) {
     assert.ok(values.every(Number.isFinite));
     assert.ok(values.length / stride < 65536);
@@ -274,7 +276,7 @@ test('the upper edge of the doors comes down to the bonnets in one smooth line, 
 
 test('the wraps of the suit and the helmet lie clear of each other on their picture, and every logo has its whole place on one', () => {
   const { wraps, logos, mesh, arms } = vm.runInNewContext(`${readPageScripts('replay-cabin-logos.js', 'replay-cabin.js')}
-    ({ wraps: replayCabinWraps, logos: replayCabinLogoShapes, mesh: buildReplayCabin(), arms: [-1, 1].map(which => buildReplayCabinArms([replayCabinWrist(which, replayCabinHandPart(which, { angle: which * 1.2, off: 0 }))])) })`, { document: {} });
+    ({ wraps: replayCabinWraps, logos: replayCabinLogoShapes, mesh: buildReplayCabinLegs(replayCabinFeet()), arms: [-1, 1].map(which => buildReplayCabinArms([replayCabinWrist(which, replayCabinHandPart(which, { angle: which * 1.2, off: 0 }))])) })`, { document: {} });
   const { wide, tall, ...places } = wraps, all = Object.values(places);
   // The card makes smaller copies of a picture only where both sides are powers of two.
   for (const side of [wide, tall]) assert.equal(Math.log2(side) % 1, 0);
@@ -424,19 +426,19 @@ test('the driver looks into the corner ahead of the car, leans into it, and the 
 });
 
 test('no logo on the suit is cut off, covered or crushed, however the driver holds the wheel', () => {
-  const cabin = vm.runInNewContext(`${readPageScripts('replay-cabin-logos.js', 'replay-cabin.js')}({ wraps: replayCabinWraps, logos: replayCabinLogoShapes, stuff: replayCabinStuff, still: buildReplayCabin(), hand: buildReplayCabinHand(),
+  const cabin = vm.runInNewContext(`${readPageScripts('replay-cabin-logos.js', 'replay-cabin.js')}({ wraps: replayCabinWraps, logos: replayCabinLogoShapes, stuff: replayCabinStuff, still: buildReplayCabin(), hand: buildReplayCabinHand(), legs: [{}, { ready: 1 }, { ready: 1, clutch: 1, gas: 1 }, { ready: 1, clutch: 1, over: 1, brake: 1 }].map(feet => buildReplayCabinLegs(replayCabinFeet(feet))),
     arms: poses => poses.map(pair => buildReplayCabinArms(pair.map(([which, pose]) => replayCabinWrist(which, replayCabinHandPart(which, pose))))) })`, { document: {} });
   const minus = (a, b) => a.map((value, k) => value - b[k]), dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
   const faces = ({ values, order }) => Array.from({ length: order.length / 3 }, (_, i) => {
     const corners = [0, 1, 2].map(k => Array.from(values.slice(order[i * 3 + k] * 10, order[i * 3 + k] * 10 + 10))), places = corners.map(corner => corner.slice(0, 3));
     return { places, ups: corners.map(corner => corner.slice(3, 6)), flat: corners.map(corner => corner.slice(6, 8)), stuff: corners[0][8], low: [0, 1, 2].map(k => Math.min(...places.map(p => p[k])) - .031), high: [0, 1, 2].map(k => Math.max(...places.map(p => p[k])) + .031) };
   });
-  const over = (from, way, list) => list.some(({ places: [a, b, c], low, high }) => {
+  const over = (from, way, list, reach = .03) => list.some(({ places: [a, b, c], low, high }) => {
     if (from.some((value, k) => value < low[k] || value > high[k])) return false;
     const e = minus(b, a), f = minus(c, a), h = cross(way, f), k = dot(e, h);
     if (Math.abs(k) < 1e-14) return false;
     const s = minus(from, a), u = dot(s, h) / k, q = cross(s, e), v = dot(way, q) / k, far = dot(f, q) / k;
-    return u >= 0 && v >= 0 && u + v <= 1 && far > 0 && far < .03;
+    return u >= 0 && v >= 0 && u + v <= 1 && far > 0 && far < reach;
   });
   const placeOn = (list, u, v) => {
     for (const { flat: [a, b, c], places, ups } of list) {
@@ -447,12 +449,13 @@ test('no logo on the suit is cut off, covered or crushed, however the driver hol
     }
     return null;
   };
-  const still = faces(cabin.still), sets = cabin.arms([[-94, 94, {}], [-120, 60, {}], [-60, 120, {}], [-94, 75, { lever: 1, pull: 1 }]].map(([left, right, more]) =>
+  const still = faces(cabin.still), legs = cabin.legs.map(faces), sets = cabin.arms([[-94, 94, {}], [-120, 60, {}], [-60, 120, {}], [-94, 75, { lever: 1, pull: 1 }]].map(([left, right, more]) =>
     [[-1, { angle: left * degrees, off: 0, ...more }], [1, { angle: right * degrees, off: 0 }]])).map(faces);
   for (const [name, first] of Object.entries({ left: 0, right: 2, leftLeg: 4, rightLeg: 6, body: 0 })) {
-    const arm = name === 'left' || name === 'right', wrap = cabin.wraps[name];
-    for (const set of arm ? sets : sets.slice(0, 1)) {
-      const cloth = (arm ? set : still).filter(face => face.stuff === (name === 'body' ? cabin.stuff.suit : cabin.stuff.jacket) && face.flat.every(([u]) => name === 'body' || (u >= first - .01 && u <= first + 1.01)));
+    const arm = name === 'left' || name === 'right', leg = name.endsWith('Leg'), wrap = cabin.wraps[name];
+    // The legs move with the pedals, and the arms with the wheel. One leg passes the other at a hand's breadth, and covers nothing from there.
+    for (const set of arm ? sets.map(set => [...set, ...legs[1]]) : leg ? legs.map(set => [...sets[0], ...set]) : [[...sets[0], ...legs[1]]]) {
+      const cloth = (arm || leg ? set : still).filter(face => face.stuff === (name === 'body' ? cabin.stuff.suit : cabin.stuff.jacket) && face.flat.every(([u]) => name === 'body' || (u >= first - .01 && u <= first + 1.01)));
       for (const [logo, along, round, size, turn] of wrap.logos) {
         const tall = size * cabin.logos[logo].tall / cabin.logos[logo].wide, c = Math.cos(turn * degrees), s = Math.sin(turn * degrees), what = `${logo} at ${along}, ${round} of ${name}`;
         for (const y of [-.48, 0, .48]) {
@@ -461,7 +464,7 @@ test('no logo on the suit is cut off, covered or crushed, however the driver hol
             const at = placeOn(cloth, first + (((round + (x * size * s + y * tall * c) / wrap.round) % 1) + 1) % 1, along + x * size * c - y * tall * s);
             assert.ok(at, `${what} is cut off`);
             const [place, up] = at, long = Math.hypot(...up), way = up.map(value => value / long);
-            assert.ok(!over(place.map((value, k) => value + way[k] * .0009), way, [...still, ...set]), `${what} is covered`);
+            assert.ok(!over(place.map((value, k) => value + way[k] * .0009), way, [...still, ...set], leg ? .016 : .03), `${what} is covered`);
             if (before) { const share = Math.hypot(...minus(place, before)) / (size * .24); assert.ok(share > .62 && share < 1.45, `${what} is crushed to ${share}`); }
             before = place;
           }
@@ -502,5 +505,57 @@ test('the logos on the lid of the glove box are whole, and nothing of the cabin 
         assert.ok(!(i >= 0 && j >= 0 && i + j <= 1 && far > .01 && far < .995), `${name} is covered at ${u} ${v}`);
       }
     }
+  }
+});
+
+const drivenFeet = course => vm.runInNewContext(`${readPageScripts('replay-course.js')}${readPageScripts('replay-cabin.js')}
+  const pulls = replayBrakePulls(course), shifts = replayGearShifts(course, pulls); ({ pulls, shifts, plan: planReplayPedals(course, pulls, shifts), at: time => replayCourseDriverAt(course, time).feet })`, { document: {}, course });
+
+test('the clutch is down through every pull of the handbrake, and the right foot is never on two pedals', () => {
+  for (const side of [-1, 1]) {
+    const { pulls, plan, at } = drivenFeet(slidingCourse(time => side * (50 * smooth((time - 1) / .6) - 100 * smooth((time - 3) / .8))));
+    assert.equal(pulls.length, 2);
+    for (const pull of pulls) {
+      for (const share of [.3, .6, 1]) assert.ok(at(pull.from + (pull.to - pull.from) * share).clutch > .9);
+      assert.ok(at(pull.to + .4).clutch === 0, 'the clutch is not let up');
+    }
+    for (let i = 1; i < plan.count; i++) for (const name of ['clutch', 'brake', 'gas', 'over', 'ready']) {
+      assert.ok(plan[name][i] >= 0 && plan[name][i] <= 1);
+      // A foot is quick, but takes its time from one pedal to the other.
+      assert.ok(Math.abs(plan[name][i] - plan[name][i - 1]) < .5, `${name} jumps`);
+    }
+    assert.ok(plan.gas.every((gas, i) => Math.min(gas, plan.brake[i]) < .02));
+    assert.ok(at(2.4).gas > .5, 'nobody holds the slide');
+  }
+});
+
+test('a slide that dies down and grows again gets a short kick of the clutch with the throttle open, and one that is held gets none', () => {
+  const kicks = angle => drivenFeet(slidingCourse(angle));
+  const { plan, at } = kicks(time => 45 * smooth((time - .8) / .6) - 9 * smooth((time - 2.6) / .4) + 9 * smooth((time - 3.05) / .4)), found = plan.spans.clutch.filter(span => span.kick);
+  assert.equal(found.length, 1);
+  const [{ from, to }] = found;
+  assert.ok(from > 2.6 && to < 3.5 && to - from < .4);
+  assert.ok(at((from + to) / 2).clutch > .9 && at((from + to) / 2).gas > .4);
+  assert.equal(kicks(time => 45 * smooth((time - .8) / .6)).plan.spans.clutch.filter(span => span.kick).length, 0);
+});
+
+test('the feet stay over the floor and clear of each other, reach their pedals, and the legs keep their length', () => {
+  const { feet, knee, pad, moved, ankle, leg } = vm.runInNewContext(`${readPageScripts('replay-cabin.js')}
+    ({ feet: replayCabinFeet, knee: replayCabinKnee, pad: replayCabinPadAt, moved: replayCabinMoved, ankle: replayCabinShoe.ankle, leg: replayCabinLeg })`, { document: {} });
+  const far = (a, b) => Math.hypot(...a.map((value, i) => value - b[i])), steps = [0, .25, .5, .75, 1];
+  for (const clutch of steps) for (const ready of clutch ? [1] : steps) for (const over of steps) for (const press of steps) {
+    const { left, right } = feet({ clutch, ready, over, gas: over ? 0 : press, brake: over === 1 ? press : 0 });
+    for (const [side, part] of [[-1, left], [1, right]]) {
+      for (const x of [0, .03, .06]) assert.ok(moved(part, [x, 0, 0])[1] > .0385, 'a sole goes through the floor');
+      assert.ok(moved(part, [.06, .006, 0])[0] < .189, 'a toe goes through the wall');
+      const at = moved(part, ankle), { hip, knee: bend } = knee(side, at);
+      assert.ok(Math.abs(far(hip, bend) - leg.thigh) < 1e-6 && Math.abs(far(bend, at) - leg.shin) < 1e-6 && far(hip, at) < (leg.thigh + leg.shin) * .97);
+      assert.ok(bend[1] > .115 && bend[1] < .142);
+    }
+    for (const x of [0, .03, .06]) assert.ok(moved(right, [x, 0, 0])[2] - moved(left, [x, 0, 0])[2] > .0205, 'the shoes meet');
+    const under = (part, name, pressed) => { const [x, y, z] = pad(name, pressed), sole = moved(part, [far(moved(part, [0, 0, 0]), [x, y, z]), 0, 0]); return far(sole, [x, y, z]); };
+    if (clutch >= .25) assert.ok(under(left, 'clutch', clutch) < .004, 'the clutch goes down by itself');
+    if (!over) assert.ok(under(right, 'gas', press) < .004);
+    if (over === 1) assert.ok(under(right, 'brake', press) < .004);
   }
 });

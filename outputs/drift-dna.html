@@ -7674,17 +7674,90 @@ function planReplayHead(course) {
   };
 }
 
+// What the driver's feet do, worked out from the drive as well. Nothing tells the pedals of a model car: this is what a
+// driver would do to have it go so. The times are those of a drifter filmed at the pedals. `press` is how long a foot takes
+// down or up, and `cross` how long the right one takes from one pedal to the other.
+const replayPedals = { press: .13, cross: .14, kick: .31, apart: 1.6, slow: -1.7, slide: 24 };
+// The spans of time in which the clutch is down, and those in which the right foot is on the brake.
+//  - A pull of the handbrake: the clutch goes down with it and comes up last. Where the car is to lose speed too, the right
+//    foot goes over for a tap of the brake.
+//  - A change of gear: the clutch goes down before the hand moves the lever, and comes up after.
+//  - A slide that dies down in the middle of a corner and then grows again: that is a kick, short and with the throttle open.
+//  - A car that loses speed while it is not sliding: the brake.
+function planReplayPedals(course, pulls, shifts) {
+  const { points } = course, step = .02, from = points[0].t, count = Math.max(2, Math.ceil((points[points.length - 1].t - from) / step) + 1), size = course.carScale || 1;
+  const { press, kick, apart, slow, slide } = replayPedals, degree = Math.PI / 180, within = i => Math.min(count - 1, Math.max(0, i));
+  const raw = Array.from({ length: count }, (_, i) => {
+    const time = from + i * step, now = replayPoseAt(course, time), a = replayPoseAt(course, time - .08), b = replayPoseAt(course, time + .08);
+    if (now.gap || now.stopped || a.gap || b.gap) return { speed: 0, slip: 0 };
+    const x = b.x - a.x, z = b.z - a.z, speed = Math.hypot(x, z) / .16 / size, way = Math.atan2(z, x);
+    return { speed, slip: speed > .8 ? Math.abs(mixReplayAngle(way, now.heading, 1) - way) / degree : 0 };
+  });
+  const even = (name, reach) => raw.map((_, i) => { let sum = 0; for (let k = -reach; k <= reach; k++) sum += raw[within(i + k)][name] * (reach + 1 - Math.abs(k)); return sum / (reach + 1) ** 2; });
+  const speeds = even('speed', 9), slips = even('slip', 5), gains = speeds.map((_, i) => (speeds[within(i + 6)] - speeds[within(i - 6)]) / (12 * step));
+  const spin = slips.map((_, i) => (slips[within(i + 4)] - slips[within(i - 4)]) / (8 * step)), at = time => within(Math.round((time - from) / step));
+  const clutch = [...pulls.map(span => ({ from: span.from - .06, to: span.to + .28 })), ...shifts.map(span => ({ from: span.from - .16, to: span.to + .16 }))];
+  const brake = pulls.filter(span => speeds[at(span.from - .1)] - speeds[at(span.to + .2)] > .5).map(span => ({ from: span.from - .02, to: Math.min(span.to, span.from + .4) }));
+  for (let i = 0; i < count; i++) {
+    if (gains[i] > slow || slips[i] > 14 || speeds[i] < 1) continue;
+    let end = i;
+    while (end < count - 1 && gains[end] < slow * .4 && slips[end] < slide) end++;
+    if ((end - i) * step >= .3) brake.push({ from: from + i * step, to: from + end * step });
+    i = Math.max(i, end);
+  }
+  for (let i = 30; i < count - 30; i++) {
+    const time = from + i * step, low = slips[i];
+    if (low < 16 || low > 48 || speeds[i] < 1.4) continue;
+    const before = Math.max(...slips.slice(i - 25, i)), after = Math.max(...slips.slice(i, i + 25));
+    if (low > Math.min(...slips.slice(i - 12, i + 13)) || before - low < 3 || after - low < 4) continue;
+    if (clutch.some(span => time < span.to + (span.kick ? apart : .4) && time + kick > span.from - .4) || brake.some(span => time < span.to + .3 && time + kick > span.from - .3)) continue;
+    clutch.push({ from: time - kick * .6, to: time + kick * .4, kick: true });
+  }
+  // Every value goes to and from the pedal in an even swing, so a span is as long as the foot is away from its rest.
+  const ease = value => { const share = Math.min(1, Math.max(0, value)); return share * share * (3 - 2 * share); };
+  const pressed = (spans, time, takes) => spans.reduce((most, span) => Math.max(most, Math.min(ease((time - span.from) / takes), ease((span.to - time) / takes))), 0);
+  const near = (spans, time, margin, takes) => pressed(spans.map(span => ({ from: span.from - margin - takes, to: span.to + margin + takes })), time, takes);
+  const wanted = raw.map((_, i) => {
+    if (speeds[i] < .4) return 0;
+    // On the way the throttle follows how the car gathers speed. In a slide it is held well open, more where the slide dies down,
+    // and less where it grows too fast.
+    const out = ease((slips[i] - 8) / 16), straight = Math.min(1, Math.max(.12, .34 + gains[i] * .16)), held = Math.min(1, Math.max(.3, .74 - spin[i] / 260));
+    return straight + (held - straight) * out;
+  });
+  const gas = wanted.map((_, i) => { let sum = 0; for (let k = -5; k <= 5; k++) sum += wanted[within(i + k)] * (6 - Math.abs(k)); return sum / 36; });
+  const { cross } = replayPedals, plan = { from, step, count, spans: { clutch, brake }, clutch: [], brake: [], gas: [], over: [], ready: [] };
+  const lifts = shifts.map(span => ({ from: span.from - .18, to: span.to + .16 }));
+  for (let i = 0; i < count; i++) {
+    const time = from + i * step, over = near(brake, time, 0, cross);
+    plan.clutch.push(pressed(clutch, time, press));
+    plan.over.push(over);
+    plan.brake.push(pressed(brake, time, press) * ease((over - .7) / .3));
+    plan.gas.push(gas[i] * (1 - ease(over * 1.8)) * (1 - .8 * pressed(lifts, time, .12)));
+    // The left foot waits over the clutch while the car slides and around each use of it, and otherwise stands on its rest.
+    plan.ready.push(Math.max(near(clutch, time, .12, .22), 0));
+  }
+  const sliding = slips.map(slip => slip > 15 ? 1 : 0), reach = 18;
+  plan.ready = plan.ready.map((value, i) => { let sum = 0; for (let k = -reach; k <= reach; k++) sum += sliding[within(i + k)] * (reach + 1 - Math.abs(k)); return Math.max(value, ease(sum / (reach + 1) ** 2 * 1.4 - .2)); });
+  return plan;
+}
+function replayFeetAt({ from, step, count, ...plan }, time) {
+  const at = Math.min(count - 1, Math.max(0, (time - from) / step)), low = Math.floor(at), high = Math.min(count - 1, low + 1);
+  return Object.fromEntries(['clutch', 'brake', 'gas', 'over', 'ready'].map(name => [name, plan[name][low] + (plan[name][high] - plan[name][low]) * (at - low)]));
+}
+
 const replayDriverPlans = new WeakMap();
 // The driver of a course. The plan is kept for as long as the course is.
 function replayCourseDriverAt(course, time) {
   let plan = replayDriverPlans.get(course);
   if (!plan) {
     const { points } = course, pulls = replayBrakePulls(course);
-    plan = planReplayHands(moment => replayDrivenSteerAt(course, moment), points[0].t, points[points.length - 1].t, pulls, replayGearShifts(course, pulls));
+    const shifts = replayGearShifts(course, pulls);
+    plan = planReplayHands(moment => replayDrivenSteerAt(course, moment), points[0].t, points[points.length - 1].t, pulls, shifts);
+    plan.feet = planReplayPedals(course, pulls, shifts);
     plan.headAt = planReplayHead(course);
     replayDriverPlans.set(course, plan);
   }
-  return { ...replayDriverAt(plan, time), head: plan.headAt(time) };
+  return { ...replayDriverAt(plan, time), head: plan.headAt(time), feet: replayFeetAt(plan.feet, time) };
 }
 
 const replayVector = {
@@ -7839,9 +7912,18 @@ const replayCabinCluster = { low: .1705, high: .2, half: .0265, near: .117, lean
 
 // What is printed on the plates of the dash: the picture of all of them, and the place of each on it, as left, top, width
 // and height. The logos on the lid keep to its right, where no bar of the cage lies between them and the camera.
-const replayCabinFittings = { wide: 1024, tall: 256, places: { lid: [4, 4, 1016, 139], keys: [4, 148, 170, 104], battery: [182, 148, 88, 104], switches: [278, 148, 222, 104], shifter: [508, 148, 76, 104] }, logos: [['smileWhite', 440, 330], ['mrdOrange', 790, 230]] };
+const replayCabinFittings = { wide: 1024, tall: 256, places: { lid: [4, 4, 1016, 139], keys: [4, 148, 170, 104], battery: [182, 148, 88, 104], switches: [278, 148, 222, 104], shifter: [508, 148, 76, 104], pedal: [592, 148, 104, 104], gas: [704, 148, 48, 104] }, logos: [['smileWhite', 440, 330], ['mrdOrange', 790, 230]] };
 // The lid of the glove box, from its upper left corner around.
 const replayCabinLid = [[.1156, .159, -.1855], [.1156, .159, -.0835], [.1156, .145, -.0835], [.1156, .145, -.1855]];
+// Puts a plate with its print into a mesh, told from its upper left corner around.
+function putReplayCabinPlate(mesh, name, corners) {
+  const { wide, tall, places: { [name]: [left, top, width, height] } } = replayCabinFittings, first = mesh.values.length;
+  mesh.flat(corners, replayCabinStuff.fitting);
+  for (let k = first; k < mesh.values.length; k += mesh.stride) {
+    mesh.values[k + 6] = (left + mesh.values[k + 6] * width) / wide;
+    mesh.values[k + 7] = (top + mesh.values[k + 7] * height) / tall;
+  }
+}
 function paintReplayCabinFittings(ctx) {
   const { wide, tall, places, logos } = replayCabinFittings;
   ctx.clearRect(0, 0, wide, tall);
@@ -7870,6 +7952,11 @@ function paintReplayCabinFittings(ctx) {
     write('BATTERY', w / 2, 15, 15, '#15171a'); write('ON', 13, h * .64, 12, '#15171a'); write('OFF', w - 13, h * .64, 12, '#15171a');
   });
   plate('shifter', (w, h) => bolts(w, h, 3.4, 7));
+  // The pedals: worn metal with rows of holes.
+  for (const [name, wide_, high] of [['pedal', 4, 4], ['gas', 2, 5]]) plate(name, (w, h) => {
+    ctx.fillStyle = '#7d8286'; ctx.fillRect(-4, -4, w + 8, h + 8);
+    for (let i = 0; i < wide_; i++) for (let k = 0; k < high; k++) disc((i + .5) * w / wide_, (k + .5) * h / high, 6.5, '#1a1c1e');
+  });
 }
 
 // Everything that keeps its place in the cabin.
@@ -7949,15 +8036,7 @@ function buildReplayCabin() {
   for (const z of [outer, inner]) mesh.sheet((u, v) => [mix(.12, .0, u), mix(.05, .0915, v), z], 1, 1, vinyl, [.05, .07, z < -.03 ? -9 : 9]);
   // What lies on the stack: a place on it, how far along it, and how far off it.
   const lies = (share, z, off) => { const [x, y] = stack(share), [a, b] = stack(share + .01), long = Math.hypot(a - x, b - y); return [x + (b - y) / long * off, y - (a - x) / long * off, z]; };
-  // A plate with its place on the picture of the fittings, told from its upper left corner around.
-  const printed = (name, corners) => {
-    const { wide, tall, places: { [name]: [left, top, width, height] } } = replayCabinFittings, first = mesh.values.length;
-    mesh.flat(corners, fitting);
-    for (let k = first; k < mesh.values.length; k += mesh.stride) {
-      mesh.values[k + 6] = (left + mesh.values[k + 6] * width) / wide;
-      mesh.values[k + 7] = (top + mesh.values[k + 7] * height) / tall;
-    }
-  };
+  const printed = (name, corners) => putReplayCabinPlate(mesh, name, corners);
   // The angle and the speed are let into the dash at the top of the stack, where both the driver and the camera read them.
   mesh.box([.1, .1698, -.0695], [.111, .2004, -.0065], vinyl, false);
   mesh.box([.0988, .1716, -.0673], [.101, .1988, -.0087], rubber, false);
@@ -7997,6 +8076,10 @@ function buildReplayCabin() {
   // The lid of the glove box is a flat plate now.
   mesh.box([.1158, .1435, -.187], [.12, .1605, -.082], vinyl, false);
   printed('lid', replayCabinLid);
+  // The rest for the left foot, beside the clutch.
+  mesh.flat([[.166, .090, .030], [.166, .090, .048], [.136, .040, .048], [.136, .040, .030]], vinyl);
+  for (const z of [.030, .048]) mesh.flat([[.166, .090, z], [.192, .090, z], [.192, .036, z], [.136, .040, z]], vinyl, [.15, .06, z < .03 ? -9 : 9]);
+  mesh.flat([[.166, .090, .030], [.166, .090, .048], [.192, .090, .048], [.192, .090, .030]], vinyl);
   // The control unit on the wall of the footwell, with its fins, its plug and its looms: one up into the dash, one along the tunnel.
   mesh.box([.158, .046, -.165], [.192, .078, -.098], metal, false);
   for (let i = 0; i < 4; i++) mesh.box([.1555, .050 + i * .0068, -.161], [.158, .0522 + i * .0068, -.114], metal, false);
@@ -8048,11 +8131,7 @@ function buildReplayCabin() {
     return [-.093 - v * .034 + wing * mix(.052, .018, v), .068 + v * .13, .086 + a * wide];
   }, 10, 8, carbon, [-.6, .3, .086], [18, 48]);
   mesh.sheet((u, v) => { const a = (u - .5) * 2; return [mix(-.088, .022, v), .066 + Math.abs(a) ** 4 * .04 + v * .012, .086 + a * .05]; }, 8, 3, suede, [0, 1, .086], [1, 2]);
-  // The driver: the legs, the body, the neck and the helmet. The arms move, and are made for each picture.
-  for (const side of [-1, 1]) {
-    mesh.tube([[-.062, .09, .086 + side * .02], [-.012, .116, .086 + side * .032], [.026, .131, .086 + side * .041], [.058, .108, .086 + side * .038], [.112, .052, .086 + side * .028]],
-      share => { const r = mix(.0205, .0125, share); return [r, r]; }, replayCabinStuff.jacket, { sides: 9, steps: 9, from: side < 0 ? 4 : 6 });
-  }
+  // The driver: the body, the neck and the helmet. The arms and the legs move, and are made for each picture.
   mesh.tube([[-.07, .085, .086], [-.076, .128, .086], [-.078, .168, .086], [-.078, .198, .086], [-.077, .216, .086]],
     share => [[.03, .042], [.026, .038], [.029, .045], [.025, .05], [.012, .021]].reduce((sum, pair, i) => pair.map((value, k) => sum[k] + value * Math.max(0, 1 - Math.abs(share * 4 - i))), [0, 0]), suit, { sides: 12, steps: 9, flat: [1, 0, 0] });
   for (const side of [-1, 1]) {
@@ -8082,7 +8161,7 @@ const replayCabinWraps = {
   right: { at: [8, 768, 560, 248], long: .14, round: .072, logos: [['mrd', .119, .125, .036, 180], ['smileBand', .113, .819, .0309, 180], ['smileWhite', .117, .431, .0334, 180], ['labo', .035, .208, .0162, -90], ['hrd', .061, .183, .024, -90],
     ['mrdOrange', .071, .141, .0131, -90], ['smile', .049, .597, .042, 180], ['laboBar', .049, .736, .036, 180], ['smileWhite', .049, .431, .0325, 180]] },
   leftLeg: { at: [584, 504, 420, 512], long: .16, round: .104, logos: [['hrd', .069, .010, .0164, 90], ['laboBar', .069, .298, .034, 0], ['smileWhite', .065, .163, .036, 0], ['smileWhite', .131, .163, .046, 0],
-    ['smileBand', .133, .971, .046, 0], ['mrdOrange', .131, .837, .040, 180], ['laboBar', .131, .298, .038, 0], ['smile', .137, .567, .044, 180], ['mrd', .1395, .413, .0326, 0]] },
+    ['smileBand', .133, .971, .046, 0], ['mrdOrange', .131, .837, .040, 180], ['laboBar', .131, .298, .038, 0], ['smile', .1405, .567, .036, 180], ['mrd', .1395, .413, .0326, 0]] },
   rightLeg: { at: [1020, 504, 420, 512], long: .16, round: .104, logos: [['hrd', .069, .047, .0182, 90], ['mrd', .057, .106, .028, 90], ['smileBand', .047, .087, .0266, 90], ['smile', .065, .317, .040, 0], ['laboBar', .067, .702, .034, 180], ['smileWhite', .065, .894, .036, 0],
     ['smileWhite', .131, .894, .046, 0], ['smileBand', .131, .067, .046, 0], ['mrdOrange', .131, .202, .040, 0], ['laboBar', .131, .740, .040, 180], ['smile', .131, .394, .044, 0], ['mrd', .141, .606, .0361, 180]] },
   body: { at: [1456, 504, 440, 512], long: .137, round: .225, logos: [['smileBand', .117, .5, .0361, 90], ['ball', .097, .004, .015, 90], ['mrd', .085, .004, .016, 90], ['laboBar', .077, .004, .016, 90], ['hrd', .067, .004, .015, 90], ['zero', .057, .004, .015, 90],
@@ -8151,10 +8230,11 @@ function replayCabinNeedles({ kmh, slip }) {
 }
 
 // How fast the engine turns, by the speed and the gear, and more while the wheels spin in a slide. This was not measured
-// either. The display shows it as a row of bars up to the most.
+// either. With the clutch down the engine runs free, and goes where the throttle has it. The display shows it as a row of bars up to
+// the most.
 const replayCabinMostRevs = 9000, replayCabinBars = 24;
-function replayCabinRevs({ kmh, slip, gear }) {
-  return Math.max(1100, Math.min(8400, kmh * (gear > 2 ? 72 : 98) + 2600 * Math.min(1, slip / 45) * Math.min(1, kmh / 20)));
+function replayCabinRevs({ kmh, slip, gear, clutch = 0, gas = 0 }) {
+  return Math.max(1100, Math.min(8400, kmh * (gear > 2 ? 72 : 98) + 2600 * Math.min(1, slip / 45) * Math.min(1, kmh / 20) + clutch * (gas - .35) * 2600));
 }
 
 // The picture of all the dials: the display of the angle, the three gauges under it, and the display under the cowl.
@@ -8306,6 +8386,81 @@ function replayCabinArm(side, wrist) {
 }
 
 // The two arms, from the shoulders to where the hands are.
+// The pedals hang from under the dash: where each turns, how far its pad is below that and toward the driver, half its width and
+// height, and how far it swings when it is pressed to the floor, in radians.
+const replayCabinPedals = {
+  clutch: { at: [.166, .134, .060], pad: [-.017, -.058], half: [.0082, .0076], swing: .34 },
+  brake: { at: [.166, .134, .085], pad: [-.017, -.058], half: [.0082, .0076], swing: .20 },
+  gas: { at: [.166, .134, .109], pad: [-.013, -.062], half: [.0056, .0125], swing: .24 },
+};
+function buildReplayCabinPedal(name) {
+  const mesh = createReplayCabinMesh(), { metal } = replayCabinStuff, { pad: [x, y], half: [across, high] } = replayCabinPedals[name];
+  // The pad leans the way the sole comes to it.
+  const lean = [.62 * high, .78 * high], on = (side, up, off = 0) => [x + lean[0] * up + off * .78, y + lean[1] * up - off * .62, side * across];
+  putReplayCabinPlate(mesh, name === 'gas' ? 'gas' : 'pedal', [on(-1, 1), on(1, 1), on(1, -1), on(-1, -1)]);
+  mesh.flat([on(-1, -1), on(1, -1), on(1, -1, .003), on(-1, -1, .003)], metal, [-1, -.2, 0]);
+  for (const side of [-1, 1]) mesh.flat([on(side, 1), on(side, -1), on(side, -1, .003), on(side, 1, .003)], metal, [x, y, side * 9]);
+  mesh.tube([[0, 0, 0], [x * .35, y * .5, 0], [x + .0026, y, 0]], () => [.0022, .0034], metal, { sides: 4, steps: 3 });
+  return mesh;
+}
+function replayCabinPedalPart(name, press) {
+  const { at, swing } = replayCabinPedals[name], c = Math.cos(press * swing), s = Math.sin(press * swing);
+  return [c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, ...at, 1];
+}
+// The middle of the pad of a pedal, at the side of the foot.
+function replayCabinPadAt(name, press) {
+  return replayCabinMoved(replayCabinPedalPart(name, press), [...replayCabinPedals[name].pad, 0]);
+}
+
+// A shoe, from its heel at the floor along its sole: forward, up, and to the right.
+const replayCabinShoe = { long: .060, ankle: [.0015, .0235, 0] };
+function buildReplayCabinShoe() {
+  const mesh = createReplayCabinMesh(), { glove, rubber } = replayCabinStuff, { ankle } = replayCabinShoe;
+  const mix = (list, share) => { const at = Math.min(list.length - 1.0001, share * (list.length - 1)), i = Math.floor(at); return list[i] + (list[i + 1] - list[i]) * (at - i); };
+  mesh.tube([[-.0045, .0095, 0], [.008, .0118, 0], [.022, .0112, 0], [.040, .0080, 0], [.0575, .0055, 0]], share => [mix([.0070, .0096, .0092, .0062, .0030], share), mix([.0062, .0082, .0088, .0100, .0052], share)], glove, { sides: 8, steps: 6, capped: true });
+  mesh.tube([[-.006, .0016, 0], [.010, .0016, 0], [.024, .0016, 0], [.044, .0016, 0], [.060, .0022, 0]], share => [.0019, mix([.0060, .0082, .0084, .0106, .0050], share)], rubber, { sides: 6, steps: 5, capped: true });
+  mesh.tube([[.004, .012, 0], ankle, [-.001, .036, 0]], share => [.0092 - share * .0012, .0084 - share * .0006], glove, { sides: 8, steps: 2, flat: [1, 0, 0] });
+  return mesh;
+}
+// How a shoe lies in the cabin: its heel, and what its sole points to.
+function replayCabinShoePart(heel, toward) {
+  const { add, cross, unit } = replayVector, along = unit(add(toward, heel, -1)), side = unit(cross(along, [0, 1, 0])), up = cross(side, along);
+  return [...along, 0, ...up, 0, ...side, 0, ...heel, 1];
+}
+// Where both feet are. The right heel stands on the floor before the throttle, and the sole turns about it. To the brake the whole
+// foot goes over, a little back from the pads on its way. The left foot stands on its rest, waits over the clutch, or goes down
+// with it: then the heel comes along, and the knee with it.
+function replayCabinFeet({ clutch = 0, brake = 0, gas = 0, over = 0, ready = 0 } = {}) {
+  const { add } = replayVector, mix = (a, b, share) => a.map((value, i) => value + (b[i] - value) * share);
+  const waits = add(replayCabinPadAt('clutch', 0), [-.0045, .0035, 0]), pressed = add(replayCabinPadAt('clutch', clutch), [-.0016, .0010, 0]), touch = Math.min(1, clutch * 5);
+  const pad = replayCabinPadAt('clutch', clutch), rest = replayCabinPadAt('clutch', 0), lift = 4 * ready * (1 - ready);
+  const left = [
+    add(mix([.1085, .0405, .040], add([.1085, .0440, .058], add(pad, rest, -1), .85), ready), [-.004, .006, 0], lift),
+    add(mix([.1530, .0725, .0385], mix(waits, pressed, touch), ready), [-.005, .007, 0], lift)];
+  const back = 4 * over * (1 - over);
+  const right = [
+    add(mix([.1065, .0400, .1055], [.1050, .0440, .0880], over), [-.002, .003, 0], back),
+    add(mix(add(replayCabinPadAt('gas', gas), [-.0016, .0010, 0]), add(replayCabinPadAt('brake', brake), [-.0016, .0010, 0]), over), [-.007, .004, 0], back)];
+  return { left: replayCabinShoePart(...left), right: replayCabinShoePart(...right) };
+}
+// The thighs and the shins, from the seat to the shoes. Both keep their length: the knee is where they meet, up and a little out.
+const replayCabinLeg = { hip: [-.062, .09, .020], knee: [.026, .131, .041], thigh: .0993, shin: .1010 };
+function replayCabinKnee(side, ankle) {
+  const { add, dot, unit } = replayVector, { hip: [x, y, z], knee: [a, b, c], thigh, shin } = replayCabinLeg, hip = [x, y, .086 + side * z], way = add(ankle, hip, -1);
+  const far = Math.min(thigh + shin - 1e-4, Math.hypot(...way)), along = unit(way), out = add([a, b, .086 + side * c], hip, -1);
+  const share = (thigh ** 2 - shin ** 2 + far ** 2) / (2 * far), high = Math.sqrt(Math.max(0, thigh ** 2 - share ** 2));
+  return { hip, knee: add(add(hip, along, share), unit(add(out, along, -dot(out, along))), high) };
+}
+function buildReplayCabinLegs(feet) {
+  const mesh = createReplayCabinMesh(), { add } = replayVector, mix = (a, b, share) => a.map((value, i) => value + (b[i] - value) * share);
+  for (const [side, part] of [[-1, feet.left], [1, feet.right]]) {
+    const ankle = replayCabinMoved(part, replayCabinShoe.ankle), { hip, knee } = replayCabinKnee(side, ankle);
+    mesh.tube([hip, add(mix(hip, knee, .57), [0, .0026, 0]), knee, add(mix(knee, ankle, .45), [-.0015, -.001, 0]), ankle],
+      share => { const r = .0205 - .0085 * share; return [r, r]; }, replayCabinStuff.jacket, { sides: 9, steps: 9, from: side < 0 ? 4 : 6 });
+  }
+  return mesh;
+}
+
 function buildReplayCabinArms(wrists) {
   const mesh = createReplayCabinMesh(), { add, cross, unit } = replayVector;
   for (const [side, wrist, way] of wrists) {
@@ -8763,6 +8918,10 @@ function createReplayCabin(gl) {
   };
   const rest = { left: { angle: -75 * Math.PI / 180, off: 0 }, right: { angle: 75 * Math.PI / 180, off: 0 } };
   const parts = { cabin: put(buildReplayCabin()), wheel: put(buildReplayCabinWheel(), wheelPart(0)), hand: put(buildReplayCabinHand(), replayCabinHandPart(1, rest.right)), glass: put(buildReplayCabinGlass()), brake: put(buildReplayCabinBrake()), shift: put(buildReplayCabinShift()), head: put(buildReplayCabinHead()) };
+  // The legs move too little for the light on them to change: it is told once, for a driver who sits still.
+  const standing = replayCabinFeet({ ready: 1 }), legs = buildReplayCabinLegs(standing);
+  Object.assign(parts, { legs: put(legs), shoe: put(buildReplayCabinShoe(), standing.right), ...Object.fromEntries(Object.keys(replayCabinPedals).map(name => [name, put(buildReplayCabinPedal(name), replayCabinPedalPart(name, 0))])) });
+  const legLight = legs.values.filter((_, i) => i % legs.stride === 9);
   const arms = { corners: gl.createBuffer(), order: gl.createBuffer(), count: 0 };
   const picture = gl.createTexture(), behind = gl.createTexture();
   const send = image => {
@@ -8829,9 +8988,13 @@ function createReplayCabin(gl) {
   return {
     // The pen for the picture that the mirror shows.
     mirror,
-    triangles: (parts.cabin.count + parts.wheel.count + parts.brake.count + parts.shift.count + parts.head.count + parts.hand.count * 2) / 3,
-    draw({ projection, origin, axes, eye, turn, hands, head, dial, paint, light, air, place, heading, sun }) {
-      const left = replayCabinHandPart(-1, hands.left), right = replayCabinHandPart(1, hands.right);
+    triangles: (parts.cabin.count + parts.wheel.count + parts.brake.count + parts.shift.count + parts.head.count + parts.legs.count + parts.clutch.count * 3 + (parts.hand.count + parts.shoe.count) * 2) / 3,
+    draw({ projection, origin, axes, eye, turn, hands, feet, head, dial, paint, light, air, place, heading, sun }) {
+      const left = replayCabinHandPart(-1, hands.left), right = replayCabinHandPart(1, hands.right), shoes = replayCabinFeet(feet);
+      const cloth = buildReplayCabinLegs(shoes).values;
+      for (let i = 0; i < legLight.length; i++) cloth[i * 10 + 9] = legLight[i];
+      gl.bindBuffer(gl.ARRAY_BUFFER, parts.legs.corners);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(cloth), gl.DYNAMIC_DRAW);
       // How much light an arm gets is told from where it is held most, which is near enough for it.
       const mesh = buildReplayCabinArms([replayCabinWrist(-1, left), replayCabinWrist(1, right)]), { values, order, stride } = mesh;
       for (let i = 0; i < values.length; i += stride) values[i + 9] = Math.max(.08, Math.min(.5, .24 + .16 * values[i + 4] + 1.1 * (values[i] + .02)));
@@ -8843,7 +9006,7 @@ function createReplayCabin(gl) {
         arms.count = order.length;
       }
       gl.useProgram(shader.program);
-      showDial({ ...dial, gear: (hands.left.gear ?? -1) > 0 ? 3 : 2 });
+      showDial({ ...dial, gear: (hands.left.gear ?? -1) > 0 ? 3 : 2, clutch: feet?.clutch, gas: feet?.gas });
       showMirror();
       gl.uniform1i(shader.at('picture'), 2);
       gl.uniform1i(shader.at('behind'), 3);
@@ -8868,7 +9031,11 @@ function createReplayCabin(gl) {
       draw(parts.hand, left);
       draw(parts.hand, right);
       draw(parts.head, replayCabinHeadPart(head));
+      draw(parts.legs, still);
       draw(parts.wheel, wheelPart(turn));
+      draw(parts.shoe, shoes.left);
+      draw(parts.shoe, shoes.right);
+      for (const [name, press] of [['clutch', feet?.clutch], ['brake', feet?.brake], ['gas', feet?.gas]]) draw(parts[name], replayCabinPedalPart(name, press ?? 0));
       draw(parts.brake, replayCabinBrakePart(hands.left.pull ?? 0));
       draw(parts.shift, replayCabinShiftPart(hands.left.gear ?? -1));
       draw(parts.cabin, still);
@@ -9571,7 +9738,7 @@ function createReplayCar(model, antialias = true) {
     },
     // The inside of the car around a camera in it, laid over what is seen through its windows. `carPoint` takes places
     // in the body as it leans. It is made when it is first looked at.
-    paintCabin(ctx, carPoint, { focal, scale, turn, hands, head, dial, paint, light, air = replayOpenAir, place, heading, sun }) {
+    paintCabin(ctx, carPoint, { focal, scale, turn, hands, feet, head, dial, paint, light, air = replayOpenAir, place, heading, sun }) {
       if (gl.isContextLost()) return false;
       if (cabin === undefined) cabin = createReplayCabin(gl);
       if (!cabin) return false;
@@ -9579,7 +9746,7 @@ function createReplayCar(model, antialias = true) {
       startPicture(ctx.canvas, false);
       const { origin, axes } = measure(carPoint);
       const eye = axes.map(axis => -axis.reduce((sum, value, i) => sum + value * origin[i], 0) / axis.reduce((sum, value) => sum + value * value, 0));
-      cabin.draw({ projection: lens({ focal, near: .012 * scale, reach: scale }, width, height), origin, axes, eye, turn, hands, head, dial,
+      cabin.draw({ projection: lens({ focal, near: .012 * scale, reach: scale }, width, height), origin, axes, eye, turn, hands, feet, head, dial,
         paint: replayPaintColor(paint), light, air, place, heading, sun });
       // The camera is set for the dim cabin, so what is outside comes out brighter, and its lights burn out.
       ctx.save();

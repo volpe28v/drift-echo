@@ -689,7 +689,7 @@ function createReplayCar(model, antialias = true) {
     },
     // The inside of the car around a camera in it, laid over what is seen through its windows. `carPoint` takes places
     // in the body as it leans. It is made when it is first looked at.
-    paintCabin(ctx, carPoint, { focal, scale, turn, hands, head, dial, paint, light, air = replayOpenAir, place, heading, sun }) {
+    paintCabin(ctx, carPoint, { focal, scale, turn, hands, feet, head, dial, paint, light, air = replayOpenAir, place, heading, sun }) {
       if (gl.isContextLost()) return false;
       if (cabin === undefined) cabin = createReplayCabin(gl);
       if (!cabin) return false;
@@ -697,7 +697,7 @@ function createReplayCar(model, antialias = true) {
       startPicture(ctx.canvas, false);
       const { origin, axes } = measure(carPoint);
       const eye = axes.map(axis => -axis.reduce((sum, value, i) => sum + value * origin[i], 0) / axis.reduce((sum, value) => sum + value * value, 0));
-      cabin.draw({ projection: lens({ focal, near: .012 * scale, reach: scale }, width, height), origin, axes, eye, turn, hands, head, dial,
+      cabin.draw({ projection: lens({ focal, near: .012 * scale, reach: scale }, width, height), origin, axes, eye, turn, hands, feet, head, dial,
         paint: replayPaintColor(paint), light, air, place, heading, sun });
       // The camera is set for the dim cabin, so what is outside comes out brighter, and its lights burn out.
       ctx.save();
