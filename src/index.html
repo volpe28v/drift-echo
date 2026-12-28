@@ -124,6 +124,7 @@
 <div id="shiftSettings" class="modeSettings hidden" role="tabpanel" aria-labelledby="shiftTab">
   <strong id="shiftCarLabel" data-i18n="replayCarType">車のタイプ</strong>
   <fieldset id="shiftCars" aria-labelledby="shiftCarLabel"></fieldset>
+  <fieldset id="shiftKits" class="carKits"></fieldset>
   <strong id="shiftPaintLabel"><span data-i18n="shiftPaint">ボディカラー</span> <span id="shiftPaintName" class="effectValue"></span></strong>
   <fieldset id="shiftPaints" aria-labelledby="shiftPaintLabel"></fieldset>
   <div class="setting"><label for="shiftSize" data-i18n="replayCarSize">車体サイズ</label><input id="shiftSize" type="range" min="60" max="140" value="100" step="5"><span id="shiftSizeVal" class="value" data-i18n="shiftSizeAuto">自動</span></div>
@@ -252,8 +253,9 @@
       <output id="replayCarSizeValue" for="replayCarSize">100%</output>
     </div>
     <div class="replayCarLook">
-      <label class="replayCarType"><span data-i18n="replayCarType">車のタイプ</span><select id="replayCarType"><option value="sedan" selected data-i18n="replaySedan">スポーツセダン</option><option value="corvette" data-i18n="replayCorvette">コルベット風</option><option value="supra" data-i18n="replaySupra">スープラ風</option><option value="silvia" data-i18n="replaySilvia">シルビア風</option><option value="yaris" data-i18n="replayYaris">ヤリス風</option></select></label>
+      <label class="replayCarType"><span data-i18n="replayCarType">車のタイプ</span><select id="replayCarType"><option value="sedan" selected data-i18n="replaySedan">AE86風</option><option value="corvette" data-i18n="replayCorvette">コルベット風</option><option value="supra" data-i18n="replaySupra">スープラ風</option><option value="silvia" data-i18n="replaySilvia">シルビア風</option><option value="yaris" data-i18n="replayYaris">ヤリス風</option><option value="180sx" data-i18n="replay180sx">180SX風</option><option value="sileighty" data-i18n="replaySileighty">シルエイティ風</option><option value="r34" data-i18n="replayR34">R34風</option><option value="gr86" data-i18n="replayGr86">GR86風</option></select></label>
       <label class="zoomOption"><input id="replayRealColor" type="checkbox"><span data-i18n="replayRealColor">実車の色を使う</span></label>
+      <label class="replayCarType"><span data-i18n="replayCarKit">エアロ</span><select id="replayCarKit"><option value="aero" selected data-i18n="carKit_aero">エアロ付き</option><option value="stock" data-i18n="carKit_stock">ノーマル</option></select></label>
       <label class="zoomOption"><input id="replayCarLights" type="checkbox" checked><span data-i18n="replayCarLights">ライト</span></label>
       <label class="zoomOption"><input id="replayRallySmoke" type="checkbox"><span data-i18n="replayRallySmoke">ラリーの煙</span></label>
       <label class="zoomOption"><input id="replayChaseCar" type="checkbox"><span data-i18n="replayChaseCar">追走の車</span></label>

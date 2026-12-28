@@ -29,7 +29,7 @@ function openGarage(options = {}) {
   const viewer = {
     act: name => acts.push(name), attach(garage) { this.garage = garage; },
     setPaint: palette => paints.push(palette), setRealColor: on => calls.push(['real', on]),
-    setDroneReadings: on => calls.push(['readings', on]), setCarType: type => calls.push(['type', type]), previewCar() {}, sync: () => calls.push(['sync']),
+    setDroneReadings: on => calls.push(['readings', on]), setCarType: type => calls.push(['type', type]), setCarKit: kit => { find('replayCarKit').value = kit; calls.push(['kit', kit]); }, previewCar() {}, sync: () => calls.push(['sync']),
   };
   const clock = { paused: true, playbackRate: 1, pause() { this.paused = true; calls.push(['pause']); }, play: async () => {} };
   const fullscreen = { open: false, staying: false, enter() { this.open = true; }, leave() { this.open = false; },
@@ -38,11 +38,12 @@ function openGarage(options = {}) {
     setUiText(element, key) { element.textContent = key; }, bindUiText(_element, render) { render(); }, uiText: key => key,
     createAnalysisScreen: given => reader = { open: false, show() { this.open = true; calls.push(['analysis']); }, close() { if (this.open) given.closed(); this.open = false; } },
     createShiftEditor: given => studio = { ...given, done: createNode(made), open() { calls.push(['studio']); }, dismiss() { calls.push(['dismiss']); } },
-    getComputedStyle: () => ({ transform: 'none' }), setTimeout: () => 1, clearTimeout() {}, replayCarTypes: {}, uiLanguage: 'en', console,
+    getComputedStyle: () => ({ transform: 'none' }), setTimeout: () => 1, clearTimeout() {}, replayCarTypes: {}, replayCarOf() {}, uiLanguage: 'en', console,
   };
   const api = runInNewContext(readPageScripts('drive-collection.js', 'garage-screen.js') +
     '\n({ createGarageScreen, garagePalette, knownGaragePaint, garageSwipe })', context);
   Object.assign(find('replayCarType'), { value: 'supra' });
+  Object.assign(find('replayCarKit'), { value: 'aero' });
   Object.assign(find('replayRealColor'), { checked: false });
   find('driveReplay').ontoggle = () => {};
   const garage = api.createGarageScreen({
@@ -110,7 +111,7 @@ test('the first visit chooses a car before the drive starts, and later visits st
   assert.equal(viewer.garage.choosing(), false);
   assert.equal(named('garageSetup').hidden, true);
   assert.equal(garage.paintId, 'auto');
-  assert.deepEqual(saved.at(-1), { replayCarType: 'supra', replayPaintId: 'auto', replayRealColor: false });
+  assert.deepEqual(saved.at(-1), { replayCarType: 'supra', replayCarKit: 'aero', replayPaintId: 'auto', replayRealColor: false });
   // The drive starts on the sofa, with the whole of it in view.
   assert.deepEqual(acts, ['sofa']);
   assert.equal(find('replayPlay').clicks, 1);
@@ -184,6 +185,26 @@ test('leaving while a car is being chosen puts back the car that was there', asy
   assert.equal(viewer.garage.choosing(), false);
   assert.deepEqual(calls.filter(([name]) => name === 'type').at(-1), ['type', 'supra']);
   assert.equal(garage.paintId, null);
+});
+
+test('a car is chosen with its aero or without it, and leaving puts back what was there', async () => {
+  const { find, viewer, saved, made, named } = openGarage();
+  const kits = () => named('carKits').children.map(node => node.attributes['aria-pressed']);
+  const choose = kit => made.find(node => node.dataset.kit === kit && node.type === 'button').onclick();
+  const enter = () => find('driveReplay').querySelector('summary').onclick({ preventDefault() {} });
+  await enter();
+  assert.deepEqual(kits(), ['true', 'false']);
+  choose('stock');
+  assert.deepEqual(kits(), ['false', 'true']);
+  assert.equal(find('replayCarKit').value, 'stock');
+  viewer.garage.leave();
+  assert.equal(find('replayCarKit').value, 'aero');
+
+  await enter();
+  viewer.garage.liveryChanged('failed');
+  choose('stock');
+  named('startDrive').onclick();
+  assert.equal(saved.at(-1).replayCarKit, 'stock');
 });
 
 test('an edit brings its paint back, and the video\'s own picture is one of the paints', () => {

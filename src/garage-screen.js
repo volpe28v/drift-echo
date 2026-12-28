@@ -29,7 +29,14 @@ function garageSwipe(from, to, turned) {
   return dx < 0 ? 1 : -1;
 }
 
-// Small side profiles from the actual models, drawn once without a WebGL context.
+// The small pictures of a row of cars, drawn again only where the cars have changed their state.
+function drawCarIcons(row, typeOf, kit) {
+  if (row.dataset.kit === kit) return;
+  row.dataset.kit = kit;
+  for (const car of row.children) drawCarTab(car.querySelector('canvas'), replayCarOf(typeOf(car), kit));
+}
+
+// Small side profiles from the actual models, drawn without a WebGL context.
 function drawCarTab(canvas, model) {
   canvas.width = 200;
   canvas.height = 88;
@@ -65,7 +72,7 @@ function drawCarTab(canvas, model) {
 function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, isExporting, source, pauseOutput,
   prepare = async () => true, album = null, left = () => {}, sheet = document }) {
   const panel = find('driveReplay'), stage = find('replayStage'), canvas = find('replayCanvas');
-  const type = find('replayCarType'), real = find('replayRealColor');
+  const type = find('replayCarType'), kit = find('replayCarKit'), real = find('replayRealColor');
 
   function node(tag, parent, name, key) {
     const element = sheet.createElement(tag);
@@ -203,7 +210,7 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   node('strong', pages.bench, '', 'garageBench');
   pages.bench.append(...panel.querySelectorAll('.driveReplaySize,.replayCarLook'));
   function rememberCar() {
-    return save({ replayCarType: type.value, replayPaintId: paintId, replayRealColor: real.checked });
+    return save({ replayCarType: type.value, replayCarKit: kit.value, replayPaintId: paintId, replayRealColor: real.checked });
   }
   function choosePaint(id) {
     paintId = id;
@@ -260,7 +267,7 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
           refreshCar();
         });
         car.dataset.car = option.value;
-        drawCarTab(node('canvas', car, ''), replayCarTypes[option.value]);
+        node('canvas', car, '');
         node('span', car, '', `carTab_${option.value}`);
       }
     }
@@ -268,6 +275,25 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
       car.setAttribute('aria-pressed', String(car.dataset.car === model.value));
       car.disabled = model.disabled;
     }
+  }
+  // Each of them with its aero, or as it left the works.
+  const kits = node('div', form, 'carKits');
+  kits.setAttribute('role', 'group');
+  bindUiText(kits, () => kits.setAttribute('aria-label', uiText('replayCarKit')));
+  let draftKit, priorKit;
+  for (const name of ['aero', 'stock']) {
+    button(kits, '', `carKit_${name}`, () => {
+      if (model.disabled) return;
+      draftKit = name;
+      refreshCar();
+    }).dataset.kit = name;
+  }
+  function showKits() {
+    for (const choice of kits.children) {
+      choice.setAttribute('aria-pressed', String(choice.dataset.kit === draftKit));
+      choice.disabled = model.disabled;
+    }
+    drawCarIcons(lineup, car => car.dataset.car, draftKit);
   }
   const pager = node('div', display, 'carPager');
   pager.setAttribute('aria-hidden', 'true');
@@ -336,12 +362,14 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   function refreshCar() {
     dots.forEach((dot, index) => dot.classList.toggle('current', index === model.selectedIndex));
     showLineup();
+    showKits();
     const original = draft === 'original';
     start.disabled = original;
     notice.hidden = true;
     cutout.setAttribute('aria-pressed', String(original));
     if (!original && real.checked) viewer.setRealColor(false);
     viewer.setCarType(model.value);
+    viewer.setCarKit(draftKit);
     mark(colors, draft);
     setUiText(colorName, `paint_${draft}`);
     if (original) viewer.setRealColor(true);
@@ -385,6 +413,7 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     if (!pit) draft = 'auto';
     viewer.setRealColor(pit && paintId === 'original');
     viewer.setCarType(prior);
+    viewer.setCarKit(priorKit);
     closeSetup();
   }
   function openPit() {
@@ -403,6 +432,7 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     cutout.hidden = real.disabled;
     tip.hidden = true;
     prior = model.value = type.value;
+    priorKit = draftKit = kit.value;
     // The car as it was filmed is the first offer, where the video can give it. In the pit it is the car as it drives.
     draft = pit ? (paintId === 'original' && real.disabled ? 'auto' : paintId ?? 'auto') : real.disabled ? 'auto' : 'original';
     choosing = true;
@@ -437,7 +467,8 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
   };
 
   // The effect's own tabs and the garage share a single choice of car.
-  const cars = find('shiftCars');
+  const cars = find('shiftCars'), shiftKits = find('shiftKits');
+  bindUiText(shiftKits, () => shiftKits.setAttribute('aria-label', uiText('replayCarKit')));
   function syncCarTabs() {
     if (find('visualMode').value !== 'shift') return;
     if (!cars.childElementCount) {
@@ -453,11 +484,22 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
         };
         const icon = node('canvas', label, '');
         icon.setAttribute('aria-hidden', 'true');
-        drawCarTab(icon, replayCarTypes[option.value]);
         node('span', label, '', `carTab_${option.value}`);
+      }
+      for (const name of ['aero', 'stock']) {
+        const label = node('label', shiftKits, ''), input = node('input', label, '');
+        Object.assign(input, { type: 'radio', name: 'shiftKit', value: name });
+        input.onchange = () => {
+          if (!input.checked || isExporting()) return;
+          viewer.setCarKit(name);
+          drawCarIcons(cars, label => label.querySelector('input').value, name);
+        };
+        node('span', label, '', `carKit_${name}`);
       }
     }
     for (const input of cars.elements) input.checked = input.value === type.value;
+    for (const input of shiftKits.elements) input.checked = input.value === kit.value;
+    drawCarIcons(cars, label => label.querySelector('input').value, kit.value);
   }
 
   // The effect's own paint: the car as it was filmed unless another is chosen, whatever the garage's car wears.

@@ -1044,7 +1044,14 @@ test('tire smoke follows the drift setting, stays put for a seek, and leaves the
 });
 
 test('every car type stands on the ground with unit length and valid mesh data', () => {
-  assert.deepEqual(Object.keys(replayCarTypes), ['sedan', 'corvette', 'supra', 'silvia', 'yaris']);
+  const cars = ['sedan', 'corvette', 'supra', 'silvia', 'yaris', '180sx', 'sileighty', 'r34', 'gr86'];
+  assert.deepEqual(Object.keys(replayCarTypes), [...cars, ...cars.map(name => `${name}Stock`)]);
+  // Without its kit a car is slimmer, and stands on the same wheels.
+  for (const name of cars) {
+    const [kitted, stock] = [replayCarTypes[name], replayCarTypes[`${name}Stock`]];
+    assert.ok(stock.wheel === kitted.wheel && stock.track < kitted.track, name);
+    assert.notEqual(stock.body.vertices, kitted.body.vertices);
+  }
   for (const model of Object.values(replayCarTypes)) {
     const read = ({ vertices, indices }) => {
       const data = Buffer.from(vertices, 'base64'), order = Buffer.from(indices, 'base64');
@@ -1517,7 +1524,15 @@ test('the real colors are read once when asked for and can be turned off again',
   finish('yaris colors');
   await new Promise(setImmediate);
   assert.equal(shown.at(-1), 'yaris colors');
-  viewer.setCarType('no such car');
+  // So has the same car without its aero.
+  viewer.setCarKit('stock');
+  assert.equal(controls.carKit.value, 'stock');
+  assert.ok(models.length === 3 && models[2] !== models[1]);
+  viewer.setCarKit('no such kit');
+  assert.equal(controls.carKit.value, 'aero');
+  assert.equal(models[3], models[1]);
+  // The key of a body without its kit is not the name of a car.
+  viewer.setCarType('yarisStock');
   assert.equal(controls.carType.value, 'sedan');
   finish(null);
   await new Promise(setImmediate);
@@ -1566,7 +1581,7 @@ test('the viewer follows its clock from its own controls and from the clock itse
   const seats = control(), driverSeat = control(), roadSeat = control(), wheelSeat = control(), rearSeat = control(), tandemSeat = control();
   const viewer = viewerFactory({ panel, canvas, onboard, drone: chase, orbitButton, watchButton, spots, broadcastSpot, sofaSpot, walkSpot, trackCar, orbitHelp, seats, driverSeat, roadSeat, wheelSeat, rearSeat, tandemSeat,
     original: control(), corrected: control(), rotationComparison: control(), play, seek, timeLabel: control(), carSize, carSizeValue,
-    carType: control(), realColor: control(), realColorStatus: control(), carLights: control(), backdropChoice: control(),
+    carType: control(), carKit: control(), realColor: control(), realColorStatus: control(), carLights: control(), backdropChoice: control(),
     status: control(), video, driveStart: () => .9 });
   viewer.setCourse(() => course);
   panel.open = true;

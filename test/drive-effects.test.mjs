@@ -341,6 +341,11 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   carType.value = 'yaris';
   await carType.onchange({ target: carType });
   assert.equal(saved.effects.replayCarType, 'yaris');
+  const carKit = first.element('replayCarKit');
+  assert.equal(saved.effects.replayCarKit, 'aero');
+  carKit.value = 'stock';
+  await carKit.onchange({ target: carKit });
+  assert.equal(saved.effects.replayCarKit, 'stock');
   const surroundings = first.element('replayBackdrop');
   assert.equal(saved.effects.replayBackdrop, 'loft');
   surroundings.value = 'wood';
@@ -370,6 +375,7 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   assert.equal(replay.element('replayRealColor').checked, true);
   assert.equal(replay.element('replayCarLights').checked, false);
   assert.equal(replay.element('replayCarType').value, 'yaris');
+  assert.equal(replay.element('replayCarKit').value, 'stock');
   assert.equal(replay.element('replayBackdrop').value, 'wood');
   assert.equal(replay.element('replayPitMat').value, 'mrd');
   assert.equal(replay.element('analyze').disabled, false);
@@ -394,6 +400,7 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   assert.equal(replay.element('replayRealColor').checked, false);
   assert.equal(replay.element('replayCarLights').checked, true);
   assert.equal(replay.element('replayCarType').value, 'sedan');
+  assert.equal(replay.element('replayCarKit').value, 'aero');
   assert.equal(replay.element('replayBackdrop').value, 'loft');
   assert.equal(replay.element('replayPitMat').value, 'echo');
   assert.equal(replay.element('analyze').disabled, true);
@@ -417,11 +424,14 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   delete saved.effects.replayRealColor;
   delete saved.effects.replayCarLights;
   delete saved.effects.replayCarType;
+  delete saved.effects.replayCarKit;
   delete saved.effects.replayBackdrop;
   delete saved.effects.replayPitMat;
   await load(replay, 'renamed.mp4');
   await replay.element('restoreEdit').onclick();
   assert.equal(replay.element('replayCarSize').value, '100');
+  // An edit saved before there was a choice of kit keeps the car it had.
+  assert.equal(replay.element('replayCarKit').value, 'aero');
   // An edit saved before the cuts existed gets them, as a new video does.
   assert.equal(replay.element('onboardCuts').checked, true);
   assert.equal(replay.element('replayRealColor').checked, false);

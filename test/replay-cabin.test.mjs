@@ -295,7 +295,9 @@ test('the upper edge of the doors comes down to the bonnets in one smooth line, 
       const [x, y, z] = [0, 2, 4].map(k => bytes.readInt16LE(at + k) / positionScale);
       if (Math.abs(x - .3) < .025 && Math.abs(z) > .13) bonnet = Math.max(bonnet, y);
     }
-    assert.ok(Math.abs(replayCabinBelt(.24) - bonnet) < .03, `${name}: ${replayCabinBelt(.24)} and ${bonnet}`);
+    // A bonnet may stand higher, as that of a tall hatchback does. A lower one would leave a gap to look through.
+    const over = bonnet - replayCabinBelt(.24);
+    assert.ok(over > -.03 && over < .045, `${name}: ${replayCabinBelt(.24)} and ${bonnet}`);
   }
   // The sheet goes from side to side, from under the windscreen to where every bonnet has begun.
   const { values, stride } = build(), sheet = [];

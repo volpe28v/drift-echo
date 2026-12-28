@@ -37,7 +37,7 @@ test('rounding a body opens no gaps in it and drowns nothing that lies on it', (
 });
 
 test('the shaped cars take fewer faces than the ones they replaced, with their wheels in their arches', () => {
-  for (const name of ['corvette', 'supra', 'silvia', 'yaris']) {
+  for (const name of Object.keys(page.replayCarTypes)) {
     const model = page.replayCarTypes[name], vertices = bytes(model.body.vertices);
     const faces = page.roundReplayBody(vertices, new Uint16Array(bytes(model.body.indices).buffer), model.shaped).order.length / 3 + 4 * bytes(model.wheel.indices).length / 6;
     // The cars before them took some 13,000.
@@ -59,9 +59,10 @@ test('the shaped cars take fewer faces than the ones they replaced, with their w
 });
 
 test('the shaped cars have no hole to look into from above, where the faces under the cabin are left out', () => {
-  for (const name of ['corvette', 'supra', 'silvia', 'yaris']) {
-    const faces = page.readLiveryMesh(page.replayCarTypes[name]).map(({ corners }) => corners);
-    for (let x = -.46; x <= .46; x += .01) for (let z = .004; z < .15; z += .012) {
+  for (const name of Object.keys(page.replayCarTypes)) {
+    const faces = page.readLiveryMesh(page.replayCarTypes[name]).map(({ corners }) => corners).filter(corners => corners.some(([, , z]) => z > 0));
+    // So fine that a crack beside a window is met too.
+    for (let x = -.46; x <= .46; x += .008) for (let z = .004; z < .15; z += .003) {
       let top = 0;
       for (const [a, b, c] of faces) {
         const area = (b[0] - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (b[2] - a[2]);
@@ -70,7 +71,8 @@ test('the shaped cars have no hole to look into from above, where the faces unde
         if (u >= -1e-6 && v >= -1e-6 && u + v <= 1 + 1e-6) top = Math.max(top, a[1] + u * (b[1] - a[1]) + v * (c[1] - a[1]));
       }
       // The dark box inside ends at .124. The nose is the lowest part of the skin, and that of a car with its engine behind is lower still.
-      assert.ok(top > (x > .30 ? .125 : .155), `${name} is open at ${x.toFixed(2)}, ${z.toFixed(3)}: ${top.toFixed(3)}`);
+      // The box is not there ahead of .36, so a hole would show far lower than the skin at the tip.
+      assert.ok(top > (x > .37 ? .120 : x > .30 ? .125 : .155), `${name} is open at ${x.toFixed(2)}, ${z.toFixed(3)}: ${top.toFixed(3)}`);
     }
   }
 });

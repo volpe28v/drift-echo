@@ -53,7 +53,7 @@ const driveReplayViewer = createDriveReplayViewer({
   original: $('replayBeforeRotation'), corrected: $('replayAfterRotation'), rotationComparison: $('replayRotationComparison'),
   play: $('replayPlay'), seek: $('replaySeek'), timeLabel: $('replayTime'), status: $('replayStatus'),
   carSize: $('replayCarSize'), carSizeValue: $('replayCarSizeValue'),
-  carType: $('replayCarType'), realColor: $('replayRealColor'), realColorStatus: $('replayRealColorStatus'),
+  carType: $('replayCarType'), carKit: $('replayCarKit'), realColor: $('replayRealColor'), realColorStatus: $('replayRealColorStatus'),
   carLights: $('replayCarLights'), chaseCar: $('replayChaseCar'), rallySmoke: $('replayRallySmoke'), getOut: $('replayGetOut'), backdropChoice: $('replayBackdrop'),
   video: replayClock, driveStart: () => outputSourceStart,
 });
@@ -817,6 +817,7 @@ $('file').onchange = async event => {
   driveReplayViewer.setCarSize(null);
   garage.restorePaint(null);
   driveReplayViewer.setCarType('sedan');
+  driveReplayViewer.setCarKit('aero');
   driveReplayViewer.setRealColor(false);
   driveReplayViewer.setBackdrop('loft');
   showPitMat('echo');
@@ -953,7 +954,7 @@ function ready() {
   showPath();
   // The effect belongs to the video that is made of the car, so it waits for the car as the button does.
   $('effectOptions').hidden = $('effectDetails').hidden = !selectedCar;
-  $('shiftTab').disabled = $('shiftCars').disabled = $('shiftPaints').disabled = $('shiftSize').disabled = $('shiftCamera').disabled = isExporting();
+  $('shiftTab').disabled = $('shiftCars').disabled = $('shiftKits').disabled = $('shiftPaints').disabled = $('shiftSize').disabled = $('shiftCamera').disabled = isExporting();
   garage.syncCarTabs();
   setUiText($('analyzeLabel'), $('visualMode').value === 'shift' ? 'shiftMake' : outputUrl ? 'remake' : 'create');
   $('uiLanguage').disabled = isExporting();
@@ -1670,7 +1671,7 @@ $('strobeTime').oninput = event => {
 };
 selectVisualMode($('visualMode').value);
 // The car over the chosen frame is the one chosen here.
-$('shiftCars').addEventListener('change', () => draw());
+for (const id of ['shiftCars', 'shiftKits']) $(id).addEventListener('change', () => draw());
 
 // The 3D effect fits the car to the video by itself. Where the fit looks off, the size is set as a share of it.
 $('shiftSize').oninput = event => {
@@ -1693,6 +1694,7 @@ function readEditEffects() {
     replayCarSize: Number($('replayCarSize').value),
     replayCarSizeChosen: driveReplayViewer.isCarSizeChosen(),
     replayCarType: $('replayCarType').value,
+    replayCarKit: $('replayCarKit').value,
     replayPaintId: garage.paintId,
     replayRealColor: $('replayRealColor').checked,
     replayCarLights: $('replayCarLights').checked,
@@ -1735,6 +1737,7 @@ function applyGarageChoices(effects) {
     effects.replayCarType && effects.replayCarType !== 'sedan' ? 'auto' : null;
   garage.restorePaint(effects.replayPaintId ?? legacyPaint);
   driveReplayViewer.setCarType(effects.replayCarType);
+  driveReplayViewer.setCarKit(effects.replayCarKit);
   driveReplayViewer.setRealColor(effects.replayRealColor ?? false);
   driveReplayViewer.setLights(effects.replayCarLights ?? true);
   driveReplayViewer.setBackdrop(effects.replayBackdrop);
@@ -2311,7 +2314,7 @@ function saveReplayChoice(choice) {
 
 $('replayCarSize').onchange = () =>
   saveReplayChoice({ replayCarSize: Number($('replayCarSize').value), replayCarSizeChosen: true });
-$('replayCarType').onchange = event => {
+$('replayCarType').onchange = $('replayCarKit').onchange = () => {
   driveReplayViewer.showCarType();
   return garage.rememberCar();
 };

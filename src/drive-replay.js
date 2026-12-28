@@ -11,7 +11,7 @@ const replayAfterimage = .1;
 
 function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, orbitButton, watchButton, spots, broadcastSpot, sofaSpot, walkSpot, trackCar,
   orbitHelp, seats, driverSeat, roadSeat, wheelSeat, rearSeat, tandemSeat,
-  original, corrected, rotationComparison, play, seek, timeLabel, carSize, carSizeValue, carType, realColor, realColorStatus, carLights, backdropChoice,
+  original, corrected, rotationComparison, play, seek, timeLabel, carSize, carSizeValue, carType, carKit, realColor, realColorStatus, carLights, backdropChoice,
   status, video, driveStart, chaseCar, rallySmoke, getOut }) {
   let starting;
   function cancelStart() {
@@ -829,7 +829,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     showBackdrop();
   }
 
-  const carModel = () => replayCarTypes[carType.value] ?? replayCarModel;
+  const carModel = () => replayCarOf(carType.value, carKit.value);
 
   function showCarType() {
     if (!car) return;
@@ -843,9 +843,16 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     applyLivery();
   }
   function setCarType(name) {
-    const known = Object.hasOwn(replayCarTypes, name) ? name : 'sedan';
+    const known = Object.hasOwn(replayCarTypes, name) && !name.endsWith('Stock') ? name : 'sedan';
     if (carType.value === known) return;
     carType.value = known;
+    showCarType();
+  }
+  // With its aero, unless the car is asked for as it left the works.
+  function setCarKit(name) {
+    const known = name === 'stock' ? name : 'aero';
+    if (carKit.value === known) return;
+    carKit.value = known;
     showCarType();
   }
 
@@ -967,7 +974,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     canvas.hidden = !available;
     play.disabled = !available;
     carSize.disabled = !available;
-    carType.disabled = realColor.disabled = carLights.disabled = !available || !car;
+    carType.disabled = carKit.disabled = realColor.disabled = carLights.disabled = !available || !car;
     backdropChoice.disabled = !available || !floor;
     for (const button of [...Object.values(views), ...Object.values(seatButtons), ...Object.values(spotButtons), trackCar, ...(getOut ? [getOut] : [])]) {
       button.disabled = !available;
@@ -1437,6 +1444,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       }
     },
     setCarType,
+    setCarKit,
     showCarType,
     setRealColor,
     setBackdrop,

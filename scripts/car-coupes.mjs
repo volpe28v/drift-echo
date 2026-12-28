@@ -18,7 +18,15 @@ const shoulder = 5;
 // How the section goes over the shoulder: how far out, and how far up from the edge of the wing to the deck.
 const flatTop = { upper: .982, drop: .005, out: [.945, .87, .68, .45, .22, 0], rise: [0, .55, .85, .97, 1] };
 
-export function shapeCoupe({ axles, track, beltline, door, wheel, arches, curves, nose, tail, cabin, mirror, wing, exhausts, skirt = 0, lamps = [], lensed, top: over = flatTop, extras }) {
+// The same car without its kit, as it left the works: no wing, lip or diffuser, and wings that swell only as far as those
+// of the real one, with the wheels drawn in under them. `stock` holds what is its own in that state.
+export function stockCoupe({ stock, ...spec }) {
+  const { arches, slim = 1, ...own } = stock, wide = { ...spec.arches, soft: true, reach: .050, ...arches };
+  return { ...spec, wing: undefined, skirt: -.004, plain: true, kit: false, slim, track: wide.front * slim - .034,
+    nose: { ...spec.nose, lip: { reach: .002 }, canards: [] }, wheel: { ...spec.wheel, camber: { front: .02, rear: .015 } }, arches: wide, ...own };
+}
+
+export function shapeCoupe({ axles, track, beltline, door, wheel, arches, curves, nose, tail, cabin, mirror, wing, exhausts, bulbs, skirt = 0, plain = false, kit = true, slim = 1, tone = () => paint, lamps = [], lensed, top: over = flatTop, extras }) {
   const { body, addBox, addSlab, face } = createCarBody();
   const [half, crest, deck, line, sill] = ['half', 'crest', 'deck', 'line', 'sill'].map(name => curve(...curves[name]));
   const middle = shoulder + over.out.length - 1;
@@ -65,7 +73,7 @@ export function shapeCoupe({ axles, track, beltline, door, wheel, arches, curves
     // The windows lean in over it, so its ends stay, and so does what reaches out beside it.
     if (level >= 7 && [rows[i - 1], rows[i]].every(row => row[level][2] < cabinOut(row[0][0]) - .004) && rows[i - 1][0][0] > cabin.belt.at[0] + .06 && rows[i][0][0] < cabin.belt.at.at(-1) - .05) continue;
     if (level < shoulder && archAt(x) && rows[i][level + 1][1] - rows[i][level][1] < .0035 && rows[i - 1][level + 1][1] - rows[i - 1][level][1] < .0035) continue;
-    put(paint, [rows[i - 1][level], rows[i][level], rows[i][level + 1], rows[i - 1][level + 1]], [x, deck(x) * .5, 0], groupOf(level, x));
+    put(tone(level, x), [rows[i - 1][level], rows[i][level], rows[i][level + 1], rows[i - 1][level + 1]], [x, deck(x) * .5, 0], groupOf(level, x));
   }
 
   // A bumper: every level of the side goes on round the corner to the middle of the car.
@@ -103,7 +111,7 @@ export function shapeCoupe({ axles, track, beltline, door, wheel, arches, curves
       return point;
     }));
     for (let step = 1; step <= steps; step++) for (let k = 0; k < columns; k++) {
-      put(paint, [top[step - 1][k], top[step][k], top[step][k + 1], top[step - 1][k + 1]], [edge[0][0], .05, 0], groupOf(shoulder + k, way));
+      put(tone(shoulder + k, (top[step - 1][k][0] + top[step][k][0]) / 2), [top[step - 1][k], top[step][k], top[step][k + 1], top[step - 1][k + 1]], [edge[0][0], .05, 0], groupOf(shoulder + k, way));
     }
     return grid;
   }
@@ -139,7 +147,7 @@ export function shapeCoupe({ axles, track, beltline, door, wheel, arches, curves
       return [at(opening - .001, out - .030), at(opening - .001, out), at(opening + .007, out), [foot[0], foot[1], skin(foot[0], foot[1]) - .0015]];
     });
     for (let i = 1; i <= count; i++) for (let k = 0; k < ring[0].length - 1; k++) {
-      put(k ? paint : trim, [ring[i - 1][k], ring[i][k], ring[i][k + 1], ring[i - 1][k + 1]], k ? [axle, radius * .4, 0] : [axle + (ring[i][0][0] - axle) * 3, radius + (ring[i][0][1] - radius) * 3, wide], k && arches.soft ? 9 : 8 + k);
+      put(k ? arches.kind ?? paint : trim, [ring[i - 1][k], ring[i][k], ring[i][k + 1], ring[i - 1][k + 1]], k ? [axle, radius * .4, 0] : [axle + (ring[i][0][0] - axle) * 3, radius + (ring[i][0][1] - radius) * 3, wide], k && arches.soft ? 9 : 8 + k);
     }
   }
 
@@ -156,9 +164,10 @@ export function shapeCoupe({ axles, track, beltline, door, wheel, arches, curves
   const shares = [1, .70, .36, 0];
   // A window that bows out in the middle, from the pillar to the middle of the car.
   function window(i, ahead, lift, way) {
-    const pillar = [0, 1, 2, 3].map(k => side(i, k)), levels = [pillar[0], mix(pillar[1], pillar[2], .35), mix(pillar[1], pillar[2], .75), pillar[3]];
+    // It has its corners where the pillar has its own, or a crack would open between the two.
+    const levels = [0, 1, 2, 3].map(k => side(i, k)), [low, , , high] = heights(i);
     const grid = levels.map((point, row) => shares.map(share => {
-      const bow = 1 - share * share, t = row / 3;
+      const bow = 1 - share * share, t = (heights(i)[row] - low) / (high - low);
       return [point[0] + bow * (ahead[0] + (ahead[1] - ahead[0]) * t), point[1] + bow * lift * t, point[2] * share];
     }));
     for (let row = 0; row < 3; row++) for (let k = 0; k < 3; k++) put(glass, [grid[row][k], grid[row][k + 1], grid[row + 1][k + 1], grid[row + 1][k]], [-.08, .1, 0], 12);
@@ -225,19 +234,19 @@ export function shapeCoupe({ axles, track, beltline, door, wheel, arches, curves
   }
   // The diffuser under the tail.
   const base = back[0].at(-1);
-  addBox(trim, [base[0] + .040, .046, 0], [.085, .007, .27], { pitch: -.28 });
-  for (const z of [-.115, -.058, 0, .058, .115]) addBox(trim, [base[0] + .036, .046, z], [.070, .028, .004]);
+  if (!plain) addBox(trim, [base[0] + .040, .046, 0], [.085, .007, .27], { pitch: -.28 });
+  for (const z of plain ? [] : [-.115, -.058, 0, .058, .115]) addBox(trim, [base[0] + .036, .046, z], [.070, .028, .004]);
   if (wing) {
-    const { along, up, breadth, chord = .064, plates = 1 } = wing, strut = up - deck(along) + .012;
-    addBox(trim, [along, up, 0], [chord, .008, breadth], { pitch: -.15, taper: .3 });
+    const { along, up, breadth, chord = .064, plates = 1, kind = trim, post = .005 } = wing, strut = up - deck(along) + .012;
+    addBox(kind, [along, up, 0], [chord, .008, breadth], { pitch: -.15, taper: .3 });
     addBox(trim, [along - chord * .5, up + .008, 0], [.012, .006, breadth], { pitch: -.6, taper: .5 });
     for (const s of [-1, 1]) {
       // Endplates cut away toward the front.
       const z = s * (breadth / 2 + .001), corners = [[-.60, -.024], [.34, -.018], [.58, .004], [.30, .014], [-.66, .022]].map(([x, y]) => [along + x * chord, up + y * (y < 0 ? plates : 1), z]);
-      face(trim, corners, [along, up, z - s]);
-      face(trim, corners, [along, up, z + s]);
+      face(kind, corners, [along, up, z - s]);
+      face(kind, corners, [along, up, z + s]);
       if (!wing.swan) {
-        addBox(trim, [along + .014, up - strut / 2, s * wing.stand], [.022, strut, .005], { pitch: .16 });
+        addBox(kind, [along + .014, up - strut / 2, s * wing.stand], [post > .005 ? .036 : .022, strut, post], { pitch: .16 });
         continue;
       }
       // The neck rises ahead of the blade, bows over its edge and holds it from above, so that the air under it is free.
@@ -302,9 +311,17 @@ export function shapeCoupe({ axles, track, beltline, door, wheel, arches, curves
   const addTail = (id, lines, rows, off) => layBand(id, lines, rows, off, [-.279, .08, .05], ([z, up]) => [-1, up, z], [1, 0, 0]);
   // What is drawn on the side of the car, by how far along and how high it is.
   const addMark = lines => layBand(trim, lines, 1, .0018, [0, .12, 0], ([x, up]) => [x, up, 1], [0, 0, -1]);
-  extras?.({ addBox, addPipe, addMark, addTop, addTail, put, front, back, section, deck });
+  // A patch on a bumper, inside one field of its grid: from where to where along it, and from where to where up it.
+  function addInlay(id, grid, level, k, [from, to], [low, high], off) {
+    const at = (t, up) => mix(mix(grid[level][k], grid[level][k + 1], t), mix(grid[level + 1][k], grid[level + 1][k + 1], t), up);
+    const [a, b, c] = [at(0, 0), at(1, 0), at(0, 1)], n = cross(minus(b, a), minus(c, a)), long = Math.hypot(...n) * (n[0] * a[0] < 0 ? -1 : 1);
+    put(id, [at(from, low), at(to, low), at(to, high), at(from, high)].map(point => point.map((value, i) => value + n[i] / long * off)), [0, .1, 0], 30 + id);
+  }
+  extras?.({ kit, addInlay, addBox, addPipe, addMark, addTop, addTail, put, front, back, skin, section, deck });
 
-  return { positionScale, wheelRadius: radius, rim: wheel.radius * wheel.rim, axles, track, beltline, camber: wheel.camber, shaped: true, ...(lensed && { lensed }), ...(door !== undefined && { door }),
+  // Without its kit a car is as slim as it left the works.
+  for (const part of body) part.corners = part.corners.map(([x, y, z]) => [x, y, z * slim]);
+  return { positionScale, wheelRadius: radius, rim: wheel.radius * wheel.rim, axles, track, beltline, camber: wheel.camber, shaped: true, ...(lensed && { lensed }), ...(bulbs && { bulbs }), ...(door !== undefined && { door }),
     body: pack(body), wheel: pack(shapeWheel(wheel)) };
 }
 
@@ -356,10 +373,109 @@ function shapeWheel({ radius, rim: share, breadth, spokes, hub = .30, dish }) {
 
 const every = (count, make) => Array.from({ length: count }, (_, i) => make(i * 2 * Math.PI / count + Math.PI / 2));
 
+// The upper and the lower half of a disc, as the two lines of a band.
+const disc = (x, y, r) => [1, -1].map(s => Array.from({ length: 7 }, (_, i) => [x + Math.cos(i * Math.PI / 6) * r, y + s * Math.sin(i * Math.PI / 6) * r]));
+
+// The 180SX: 4540, 1690, 1290 and 2475 mm. A long hatch, whose glass meets that of the sides at thin pillars. The
+// Sileighty is the same car with the face of the Silvia S13 on it, so what lies behind the front wheels is said once.
+const hatch = {
+  axles: { front: .303, rear: -.242 }, track: .184, beltline: .212, door: -.116, skirt: .010,
+  arches: { front: .217, rear: .222, reach: .058, soft: true },
+  top: { upper: .972, drop: .010, out: [.915, .83, .68, .50, .32, .16, 0], rise: [0, .45, .78, .92, .98, 1] },
+  curves: {
+    half: [[-.42, .188], [-.34, .201], [-.242, .209], [-.15, .200], [0, .193], [.12, .194], [.22, .203], [.303, .208], [.36, .201], [.40, .187]],
+    crest: [[-.42, .201], [-.34, .206], [-.24, .207], [-.1, .202], [0, .199], [.12, .197], [.22, .193], [.30, .182], [.36, .165], [.40, .150]],
+    deck: [[-.42, .213], [-.3, .212], [-.1, .206], [.1, .204], [.2, .201], [.28, .191], [.35, .172], [.40, .155]],
+    line: [[-.42, .150], [0, .142], [.3, .141], [.40, .118]],
+    sill: [[-.42, .042], [-.3, .042], [0, .034], [.3, .034], [.40, .036]],
+    stations: [-.16, -.08, .02, .11, .19],
+  },
+  tail: { from: -.42, round: .62, turns: [0, .16, .34, .52, .68, .84, 1],
+    middles: [[-.484, .050], [-.496, .078], [-.501, .120], [-.499, .136], [-.492, .186], [-.482, .208]],
+    openings: [],
+    cells: level => level === 0 ? trim : paint },
+  cabin: {
+    belt: { at: [-.392, -.362, -.128, -.112, .03, .160, .203], up: [.210, .206, .203, .203, .201, .199, .199], out: [.135, .157, .171, .172, .172, .168, .157] },
+    rail: { at: [-.200, -.178, -.122, -.104, -.040, .018, .036], up: [.253, .260, .272, .273, .274, .268, .262], out: [.112, .119, .127, .128, .129, .127, .123] },
+    panes: { 1: [.210, .217] },
+    screen: { bow: [.040, .020] }, rear: { bow: [-.034, -.014] }, crown: { front: .010, rear: .010, high: .002 }, glazed: [1, 3, 4],
+  },
+  mirror: { at: [.132, .216, .203] },
+  // Two round lamps in a long lens on either side, whose inner end leans.
+  bulbs: [.027, .0135],
+};
+const hatchLamps = addTail => {
+  addTail(trim, [[[.182, .176], [.172, .184], [.150, .187], [.110, .187], [.056, .186]], [[.183, .146], [.172, .139], [.150, .137], [.110, .137], [.072, .138]]], 3, .0024);
+  addTail(taillight, [[[.179, .174], [.170, .181], [.150, .184], [.110, .184], [.062, .183]], [[.180, .148], [.170, .142], [.150, .140], [.110, .140], [.074, .141]]], 3, .0040);
+};
+
 export const coupes = {
+  // Length, breadth, height and wheelbase of the Trueno of the AE86 are 4205, 1625, 1335 and 2400 mm. A small light
+  // hatchback of straight lines in two tones: black below the waist, with its bonnet black too, square lamps that stand up
+  // out of it, and a long window down to a short tail. Its name is that of the first car, by which edits remember it.
+  sedan: {
+    stock: { arches: { front: .1965, rear: .197, reach: .012, soft: false }, tone: level => level < 3 ? trim : paint },
+    axles: { front: .298, rear: -.276 }, track: .172, beltline: .212, door: -.128, plain: true, skirt: .006,
+    wheel: { radius: .0725, rim: .715, breadth: .056, camber: { front: .08, rear: .03 }, dish: .013, hub: .34,
+      spokes: every(8, at => ({ at, wide: [.24, .15, .19] })) },
+    arches: { front: .211, rear: .216, reach: .028, kind: trim },
+    tone: (level, x) => level < 3 || (level > 5 && x > .165 && x < .462) ? trim : paint,
+    curves: {
+      half: [[-.44, .184], [-.34, .190], [-.2, .192], [0, .193], [.2, .192], [.34, .190], [.43, .184]],
+      crest: [[-.44, .192], [-.3, .196], [0, .197], [.17, .198], [.3, .185], [.43, .168]],
+      deck: [[-.44, .206], [-.3, .208], [0, .208], [.17, .208], [.3, .193], [.43, .173]],
+      line: [[-.44, .134], [0, .133], [.43, .136]],
+      sill: [[-.44, .044], [-.3, .036], [0, .034], [.3, .034], [.43, .032]],
+      stations: [-.13, -.06, .02, .10, .166, .21],
+    },
+    nose: { from: .43, round: .42, lip: { reach: .012 }, turns: [0, .30, .58, .80, .92, 1],
+      middles: [[.489, .030], [.500, .054], [.504, .112], [.500, .136], [.489, .143], [.480, .164]],
+      openings: [
+        { levels: [1, 2], columns: [2, 5], deep: .022, kind: trim },
+        { levels: [4, 5], columns: [2, 5], deep: .006, kind: trim },
+        { levels: [4, 5], columns: [1, 2], deep: .003, kind: plate },
+      ],
+      cells: level => level < 3 ? trim : paint },
+    tail: { from: -.44, round: .42, turns: [0, .30, .62, .89, .95, 1],
+      middles: [[-.488, .042], [-.500, .062], [-.503, .108], [-.499, .130], [-.489, .168], [-.480, .200]],
+      openings: [
+        { levels: [3, 4], columns: [1, 3], deep: .003, kind: taillight },
+        { levels: [3, 4], columns: [3, 5], deep: .003, kind: trim },
+      ],
+      cells: level => level < 3 ? trim : paint },
+    cabin: {
+      belt: { at: [-.428, -.402, -.152, -.130, .02, .156, .182], up: [.204, .200, .199, .199, .200, .204, .205], out: [.150, .163, .170, .170, .170, .166, .158] },
+      rail: { at: [-.232, -.220, -.146, -.128, -.050, .006, .022], up: [.298, .302, .307, .308, .309, .305, .299], out: [.121, .126, .129, .130, .130, .128, .124] },
+      // The window behind the door is a triangle that runs out to a point.
+      panes: { 1: [.203, .209] },
+      screen: { bow: [.024, .012] }, rear: { bow: [-.016, -.008] }, crown: { front: .009, rear: .009, high: .001 }, glazed: [1, 3, 4],
+    },
+    lensed: true,
+    mirror: { at: [.130, .214, .198], dark: true }, exhausts: [[[-.500, .056, -.105], .0105]],
+    extras({ kit, addBox, put, front, back, skin }) {
+      // White lines run round the whole car: along the doors under the waist, and over both bumpers.
+      const line = (points, up) => { for (let i = 1; i < points.length; i++) put(paint, [points[i - 1][0], points[i][0], points[i][1], points[i - 1][1]], up, 31); };
+      line(Array.from({ length: 6 }, (_, i) => -.176 + i * .0722).map(x => [.1125, .1205].map(up => [x, up, skin(x, up) + .0016])), [0, .11, 0]);
+      for (const [grid, way] of [[front, 1], [back, -1]]) line(grid[2].map((low, k) => [.52, .90].map(t => {
+        const [x, up, z] = mix(low, grid[3][k], t);
+        return [x + way * .0022, up, z + (k < grid[2].length - 1 ? .0014 : 0)];
+      })), [way * .3, .11, 0]);
+      if (kit) for (const up of [.074, .084, .094]) addBox(plate, [.488, up, 0], [.004, .005, .17]);
+      addBox(plate, [-.4985, .149, 0], [.004, .026, .068]);
+      for (const s of [-1, 1]) {
+        // The lamps are up: a square lens in a dark frame, under a lid that was part of the bonnet.
+        addBox(trim, [.424, .186, s * .126], [.044, .040, .076], { taper: .25 });
+        addBox(headlight, [.4465, .187, s * .126], [.003, .026, .060]);
+        addBox(kit ? trim : paint, [.424, .2075, s * .126], [.048, .004, .079], { pitch: .04 });
+      }
+      // The small spoiler at the end of the hatch.
+      if (kit) addBox(trim, [-.468, .216, 0], [.044, .014, .310], { pitch: -.22, taper: .5 });
+    },
+  },
   // Length, breadth, height and wheelbase are those of the S15: 4445, 1695, 1285 and 2525 mm, on 18 inch wheels.
   // It wears the kit of a car of the D1: a bumper in three parts, wider arches with vents behind them, and a high wing.
   silvia: {
+    stock: { arches: { front: .198, rear: .200 } },
     axles: { front: .288, rear: -.280 }, track: .190, beltline: .212,
     wheel: { radius: .0726, rim: .725, breadth: .060, camber: { front: .10, rear: .035 }, dish: .014,
       spokes: every(6, at => ({ at, wide: [.36, .25, .33] })) },
@@ -404,14 +520,15 @@ export const coupes = {
       ] },
     ],
     wing: { along: -.462, up: .312, breadth: .400, stand: .072, chord: .074, plates: 2.6 },
-    extras({ addBox, addMark, addTail, deck }) {
+    extras({ kit, addBox, addMark, addTail, deck }) {
       // The cooler behind the wide mouth of the bumper, the plate, and two ducts that let the heat out of the bonnet.
-      for (const up of [.059, .069, .079]) addBox(plate, [.474, up, 0], [.004, .006, .15]);
+      if (kit) for (const up of [.059, .069, .079]) addBox(plate, [.474, up, 0], [.004, .006, .15]);
       addBox(plate, [-.4955, .107, 0], [.004, .026, .066]);
-      for (const s of [-1, 1]) for (const x of [.250, .268, .286]) addBox(trim, [x, deck(x) - .0005, s * .062], [.011, .004, .056], { pitch: -.12 });
+      if (kit) for (const s of [-1, 1]) for (const x of [.250, .268, .286]) addBox(trim, [x, deck(x) - .0005, s * .062], [.011, .004, .056], { pitch: -.12 });
       // The tail lamps are drops that lie round the corners and point at the middle.
       addTail(trim, [[[.176, .174], [.166, .186], [.146, .190], [.120, .186], [.100, .177], [.082, .165]], [[.176, .149], [.165, .142], [.146, .139], [.120, .143], [.100, .151], [.083, .162]]], 3, .0026);
       addTail(taillight, [[[.173, .170], [.164, .180], [.146, .184], [.121, .180], [.102, .172]], [[.173, .154], [.163, .148], [.146, .145], [.121, .149], [.103, .156]]], 2, .0042);
+      if (!kit) return;
       // The wings are cut open behind the front wheels, and the corners behind the rear ones have slats.
       addMark([[[.178, .150], [.170, .118], [.168, .084], [.172, .060]], [[.156, .150], [.146, .118], [.144, .084], [.148, .060]]]);
       for (const x of [-.392, -.408, -.424]) addMark([[[x + .005, .116], [x + .005, .092], [x + .005, .070]], [[x - .004, .116], [x - .004, .092], [x - .004, .070]]]);
@@ -422,6 +539,7 @@ export const coupes = {
   // It wears the kit of a car of the D1: still wider wings with vents behind the wheels, a lip whose ends stand up, and a
   // broad wing that hangs from two bowed necks over the edge of the lid.
   supra: {
+    stock: { arches: { front: .218, rear: .226 }, slim: .985 },
     axles: { front: .279, rear: -.285 }, track: .200, beltline: .215,
     wheel: { radius: .0755, rim: .74, breadth: .064, camber: { front: .09, rear: .03 }, dish: .016, hub: .27,
       spokes: every(5, at => at).flatMap(at => [-1, 1].map(s => ({ at: at + s * .13, lean: s * .15, wide: [.17, .13, .15] }))) },
@@ -484,20 +602,21 @@ export const coupes = {
     ],
     mirror: { at: [.060, .214, .200], dark: true }, exhausts: [[[-.488, .068, -.122], .0135], [[-.488, .068, .122], .0135]],
     wing: { along: -.462, up: .304, breadth: .392, stand: .070, chord: .076, plates: 1.9, swan: true },
-    extras({ addBox, addMark, addTop }) {
-      for (const up of [.060, .071, .082]) addBox(plate, [.474, up, 0], [.004, .006, .10]);
+    extras({ kit, addBox, addMark, addTop }) {
+      if (kit) for (const up of [.060, .071, .082]) addBox(plate, [.474, up, 0], [.004, .006, .10]);
       addBox(plate, [-.4955, .112, 0], [.004, .026, .068]);
       // The dark slit that follows the back of the door, and the short one in the wing behind the front wheel.
       addMark([[[-.136, .184], [-.140, .166], [-.147, .148], [-.158, .124], [-.172, .102]], [[-.142, .184], [-.154, .166], [-.163, .148], [-.172, .124], [-.178, .102]]]);
-      addMark([[[.184, .152], [.176, .124], [.174, .094], [.177, .062]], [[.160, .156], [.148, .124], [.146, .094], [.150, .062]]]);
+      if (kit) addMark([[[.184, .152], [.176, .124], [.174, .094], [.177, .062]], [[.160, .156], [.148, .124], [.146, .094], [.150, .062]]]);
       addMark([[[-.384, .164], [-.382, .140], [-.386, .114]], [[-.396, .160], [-.396, .140], [-.397, .118]]]);
       // Two dark grilles let the heat out of the bonnet.
-      addTop(trim, [[[.322, .052], [.280, .066], [.240, .078], [.200, .088]], [[.318, .078], [.280, .094], [.240, .108], [.204, .118]]], 2, .0024);
+      if (kit) addTop(trim, [[[.322, .052], [.280, .066], [.240, .078], [.200, .088]], [[.318, .078], [.280, .094], [.240, .108], [.204, .118]]], 2, .0024);
     },
   },
   // Length, breadth, height and wheelbase of the C8 are 4630, 1933, 1234 and 2723 mm. The engine is behind the seats: the
   // cabin stands far ahead, the nose is short and low, and a long window runs down to a broad flat tail.
   corvette: {
+    stock: { arches: { front: .216, rear: .226 }, slim: .965 },
     axles: { front: .300, rear: -.290 }, track: .190, beltline: .205,
     wheel: { radius: .0732, rim: .765, breadth: .064, camber: { front: .08, rear: .03 }, dish: .013, hub: .25,
       spokes: every(5, at => at).flatMap(at => [-1, 1].map(s => ({ at: at + s * .20, lean: s * -.13, wide: [.19, .13, .17] }))) },
@@ -533,7 +652,7 @@ export const coupes = {
     mirror: { at: [.135, .200, .200], dark: true },
     exhausts: [.158, .128].flatMap(z => [-z, z]).map(z => [[-.484, .066, z], .0120]),
     wing: { along: -.448, up: .288, breadth: .362, stand: .092 },
-    extras({ addBox, addMark, addTop, addTail }) {
+    extras({ kit, addBox, addMark, addTop, addTail }) {
       // The lamps are long blades that point forward along the wings, with a line of light round their outside.
       addTop(trim, [[[.350, .1765], [.372, .181], [.398, .177], [.422, .164], [.445, .143], [.466, .113]], [[.347, .165], [.372, .156], [.398, .142], [.422, .129], [.445, .117], [.467, .107]]], 3, .0022);
       addTop(headlight, [[[.356, .1745], [.374, .1775], [.398, .1735], [.421, .1605], [.442, .1415], [.458, .121]], [[.357, .1685], [.374, .1715], [.396, .168], [.418, .156], [.438, .1375], [.456, .118]]], 1, .0032);
@@ -553,6 +672,7 @@ export const coupes = {
   // Length, breadth, height and wheelbase of the GR Yaris are 3995, 1805, 1455 and 2560 mm, on 18 inch wheels. A short
   // hatchback of three doors: its narrow cabin stands between wings that swell far out, and its roof falls toward the tail.
   yaris: {
+    stock: { arches: { front: .228, rear: .234 }, slim: .985 },
     axles: { front: .318, rear: -.320 }, track: .196, beltline: .240, door: -.082,
     wheel: { radius: .0797, rim: .735, breadth: .062, camber: { front: .08, rear: .03 }, dish: .012, hub: .27,
       spokes: every(10, at => ({ at, wide: [.15, .11, .15] })) },
@@ -560,15 +680,15 @@ export const coupes = {
     top: { upper: .972, drop: .010, out: [.915, .83, .68, .50, .32, .16, 0], rise: [0, .45, .78, .92, .98, 1] },
     curves: {
       half: [[-.44, .204], [-.39, .220], [-.32, .230], [-.24, .222], [-.14, .206], [0, .200], [.12, .204], [.23, .218], [.318, .224], [.37, .218], [.405, .205]],
-      crest: [[-.44, .226], [-.36, .238], [-.28, .238], [-.16, .232], [0, .228], [.14, .228], [.25, .223], [.32, .2165], [.37, .205], [.405, .192]],
-      deck: [[-.44, .232], [-.34, .238], [-.1, .234], [.10, .234], [.22, .233], [.28, .226], [.34, .215], [.405, .200]],
+      crest: [[-.44, .226], [-.36, .238], [-.28, .238], [-.16, .232], [0, .228], [.14, .236], [.25, .234], [.32, .2275], [.37, .216], [.405, .203]],
+      deck: [[-.44, .232], [-.34, .238], [-.1, .234], [.10, .243], [.22, .245], [.28, .239], [.34, .228], [.405, .212]],
       line: [[-.44, .160], [-.3, .165], [0, .150], [.3, .150], [.405, .136]],
       sill: [[-.44, .060], [-.32, .044], [0, .036], [.318, .036], [.405, .038]],
       stations: [-.18, -.09, .02, .12, .19],
     },
     // One black mouth nearly as broad as the car, a thin slit between the lamps, and a duct in each corner.
     nose: { from: .405, round: .72, turns: [0, .12, .37, .47, .66, .84, 1],
-      middles: [[.486, .034], [.498, .046], [.503, .126], [.503, .142], [.497, .154], [.480, .176]],
+      middles: [[.486, .034], [.498, .046], [.503, .126], [.503, .148], [.497, .162], [.480, .187]],
       openings: [
         { levels: [1, 2], columns: [3, 6], deep: .026, kind: trim },
         { levels: [1, 2], columns: [1, 2], deep: .016, kind: trim },
@@ -579,8 +699,8 @@ export const coupes = {
       openings: [],
       cells: level => level === 0 ? trim : paint },
     cabin: {
-      belt: { at: [-.428, -.330, -.225, -.165, -.078, -.060, .04, .155, .212], up: [.236, .240, .240, .238, .237, .237, .236, .236, .236], out: [.150, .168, .176, .180, .182, .182, .181, .174, .160] },
-      rail: { at: [-.372, -.300, -.210, -.150, -.085, -.068, -.005, .045, .062], up: [.314, .330, .341, .346, .3505, .3515, .352, .346, .339], out: [.124, .131, .136, .139, .141, .141, .140, .136, .131] },
+      belt: { at: [-.428, -.330, -.225, -.165, -.078, -.060, .04, .172, .234], up: [.236, .240, .240, .238, .238, .239, .241, .244, .244], out: [.150, .168, .176, .180, .182, .182, .181, .174, .160] },
+      rail: { at: [-.372, -.300, -.210, -.150, -.085, -.068, -.012, .026, .042], up: [.314, .330, .341, .346, .3505, .3515, .352, .346, .339], out: [.124, .131, .136, .139, .141, .141, .140, .136, .131] },
       // The window of the back seat grows narrow toward its round end.
       panes: { 2: [.264, .300], 3: [.246, .331] },
       screen: { bow: [.048, .022] }, rear: { bow: [-.030, -.014] }, crown: { front: .011, rear: .010, high: .002 }, glazed: [2, 3, 5, 6, 7],
@@ -588,19 +708,19 @@ export const coupes = {
     lensed: true,
     lamps: [
       // An almond that comes to its point beside the slit, with three lenses in a row and the line of light under them.
-      { pitch: radians(30), scale: .00083, at: { picture: [422, 752], along: .385, up: .212, across: 0 }, bands: [
+      { pitch: radians(30), scale: .00083, at: { picture: [422, 752], along: .385, up: .223, across: 0 }, bands: [
         [trim, [[[190, 753], [212, 768], [240, 798], [262, 824], [284, 848]], [[184, 786], [196, 815], [216, 836], [245, 853], [283, 856]]], 3, .0024],
         [headlight, [[[188, 781], [200, 808], [219, 827], [246, 844], [268, 848]], [[193, 777], [205, 802], [223, 820], [248, 836], [268, 842]]], 1, .0034],
         ...[[200, 771], [216, 786], [233, 803]].map(([x, y]) => [headlight, [[[x, y], [x + 11, y + 10]], [[x + 2, y + 18], [x + 14, y + 27]]], 1, .0034]),
       ] },
     ],
-    mirror: { at: [.150, .256, .214], dark: true }, exhausts: [[[-.486, .064, -.125], .0145], [[-.486, .064, .125], .0145]],
+    mirror: { at: [.150, .265, .214], dark: true }, exhausts: [[[-.486, .064, -.125], .0145], [[-.486, .064, .125], .0145]],
     // It wears the kit of the works: a wing on two bowed arms, and ducts in the bonnet, the wings and the corners behind.
-    extras({ addBox, addMark, addTop, addTail, put }) {
+    extras({ kit, addBox, addMark, addTop, addTail, put }) {
       for (const up of [.060, .071, .082]) addBox(plate, [.480, up, 0], [.004, .006, .17]);
-      addTop(trim, [[[.284, 0], [.284, .030], [.286, .062]], [[.316, 0], [.315, .028], [.311, .050]]], 1, .0022);
+      if (kit) addTop(trim, [[[.284, 0], [.284, .030], [.286, .062]], [[.316, 0], [.315, .028], [.311, .050]]], 1, .0022);
       // The duct behind the front wheel is a ladder that follows the arch.
-      for (const [x, up] of [[.219, .186], [.213, .172], [.209, .158], [.207, .144]]) addMark([[[x + .010, up], [x - .012, up - .001]], [[x + .009, up - .009], [x - .012, up - .008]]]);
+      if (kit) for (const [x, up] of [[.219, .186], [.213, .172], [.209, .158], [.207, .144]]) addMark([[[x + .010, up], [x - .012, up - .001]], [[x + .009, up - .009], [x - .012, up - .008]]]);
       for (const up of [.118, .100]) addMark([[[.436, up], [.416, up + .004]], [[.436, up - .008], [.416, up - .003]]]);
       // A black band joins the lamps across the hatch. Each lamp is a bracket that is open toward the middle, and a thin
       // line of light leads along the foot of the band from one to the other.
@@ -613,6 +733,7 @@ export const coupes = {
       addBox(plate, [-.4985, .150, 0], [.004, .028, .072]);
       // The end of the roof, and over it the wing. Each arm leaves the side of the window, bows down and climbs to the blade.
       addBox(trim, [-.386, .3185, 0], [.046, .008, .240], { pitch: .15, taper: .6 });
+      if (!kit) return;
       addBox(trim, [-.450, .349, 0], [.056, .007, .300], { pitch: -.12, taper: .3 });
       const under = [[-.352, .296], [-.392, .279], [-.434, .284], [-.466, .312], [-.482, .359]], over = [[-.356, .321], [-.394, .303], [-.420, .306], [-.434, .322], [-.424, .353]];
       const out = [.123, .131, .140, .147, .151];
@@ -621,6 +742,210 @@ export const coupes = {
         put(trim, [at(under, i - 1), at(under, i), at(over, i), at(over, i - 1)], [-.42, .31, thick ? 0 : 1]);
       }
       for (const line of [under, over]) for (let i = 1; i < out.length; i++) put(trim, [[...line[i - 1], out[i - 1]], [...line[i], out[i]], [...line[i], out[i] + .005], [...line[i - 1], out[i - 1] + .005]], line === under ? [-.41, .34, .14] : [-.41, .25, .14]);
+    },
+  },
+  '180sx': {
+    stock: { arches: { front: .211, rear: .213 }, slim: .95 },
+    ...hatch,
+    wheel: { radius: .0715, rim: .735, breadth: .060, camber: { front: .10, rear: .035 }, dish: .016, hub: .28,
+      spokes: every(9, at => ({ at, wide: [.20, .13, .17] })) },
+    // A low nose like a wedge. The mouth is in three parts, with a square lamp over each of the outer ones.
+    nose: { from: .40, round: .74, lip: { reach: .015, fins: .022 }, turns: [0, .16, .38, .52, .66, .78, 1],
+      middles: [[.488, .034], [.498, .047], [.503, .080], [.502, .096], [.492, .122], [.468, .137]],
+      openings: [
+        { levels: [1, 2], columns: [5, 6], deep: .030, kind: trim },
+        { levels: [1, 2], columns: [2, 4], deep: .022, kind: trim },
+      ],
+      lift: (level, k) => level === 2 ? [0, 0, .004, .002, 0, 0, -.002][k] : 0,
+      canards: [.070] },
+    exhausts: [[[-.505, .060, -.108], .0145]],
+    lensed: true,
+    wing: { along: -.452, up: .294, breadth: .388, stand: .088, chord: .066, plates: 1.7 },
+    extras({ kit, addInlay, addBox, addMark, addTail, addTop, front }) {
+      if (kit) for (const up of [.056, .066]) addBox(plate, [.476, up, 0], [.004, .005, .10]);
+      addInlay(trim, front, 3, 2, [.18, .98], [.12, .72], .0012);
+      addInlay(plate, front, 3, 2, [.28, .90], [.24, .62], .0022);
+      hatchLamps(addTail);
+      addBox(plate, [-.4995, .104, 0], [.004, .026, .068]);
+      for (const s of [-1, 1]) {
+        // The lamps are up. Their lids are in the color of the bonnet, and leave a dark well in it.
+        addBox(trim, [.402, .163, s * .118], [.050, .044, .076], { taper: .25 });
+        addBox(headlight, [.4275, .166, s * .118], [.003, .025, .062]);
+        addBox(paint, [.402, .1855, s * .118], [.056, .005, .082], { pitch: .03 });
+      }
+      if (!kit) return;
+      addTop(trim, [[[.262, .030], [.260, .052], [.256, .074]], [[.246, .030], [.244, .052], [.240, .074]]], 1, .0022);
+      addTop(trim, [[[.236, .030], [.234, .052], [.230, .074]], [[.220, .030], [.218, .052], [.214, .074]]], 1, .0022);
+      addMark([[[.196, .148], [.190, .118], [.188, .086], [.190, .062]], [[.178, .148], [.170, .118], [.168, .086], [.172, .062]]]);
+    },
+  },
+  sileighty: {
+    stock: { arches: { front: .211, rear: .213 }, slim: .95 },
+    ...hatch,
+    wheel: { radius: .0715, rim: .735, breadth: .060, camber: { front: .10, rear: .035 }, dish: .014, hub: .30,
+      spokes: every(7, at => ({ at, wide: [.30, .20, .25] })) },
+    curves: { ...hatch.curves,
+      crest: [...hatch.curves.crest.slice(0, 7), [.30, .184], [.36, .173], [.40, .163]],
+      deck: [...hatch.curves.deck.slice(0, 5), [.28, .193], [.35, .180], [.40, .169]],
+      line: [[-.42, .150], [0, .142], [.3, .141], [.40, .124]] },
+    // The face of the S13: a slim band of glass from corner to corner, with the grille in the middle of it.
+    nose: { from: .40, round: .66, lip: { reach: .014 }, turns: [0, .16, .42, .64, .80, .90, 1],
+      middles: [[.488, .034], [.499, .048], [.503, .086], [.500, .119], [.493, .146], [.478, .157]],
+      openings: [
+        { levels: [1, 2], columns: [3, 6], deep: .028, kind: trim },
+        { levels: [1, 2], columns: [1, 2], deep: .016, kind: trim },
+        { levels: [3, 4], columns: [1, 6], deep: .005, kind: trim },
+      ],
+      lift: (level, k) => level === 2 ? [0, -.010, -.008, 0, 0, 0, 0][k] : 0 },
+    exhausts: [[[-.505, .060, -.108], .0125]],
+    lensed: true,
+    extras({ kit, addInlay, addBox, addMark, addTail, front }) {
+      if (kit) for (const up of [.058, .069]) addBox(plate, [.476, up, 0], [.004, .005, .15]);
+      // The lamps: an indicator round the corner, and two lenses beside each other.
+      addInlay(plate, front, 3, 1, [.06, .60], [.14, .86], -.003);
+      addInlay(headlight, front, 3, 2, [.06, .92], [.18, .82], -.003);
+      addInlay(headlight, front, 3, 3, [.08, .86], [.18, .82], -.003);
+      for (const k of [4, 5]) for (const up of [.22, .56]) addInlay(plate, front, 3, k, [0, 1], [up, up + .10], -.003);
+      addInlay(plate, front, 2, 2, [.10, .90], [.52, .84], .0014);
+      // A dark panel joins the lamps at the back.
+      addTail(trim, [[[.058, .1855], [.030, .1855], [0, .1855]], [[.074, .140], [.036, .140], [0, .140]]], 3, .0024);
+      hatchLamps(addTail);
+      addBox(plate, [-.4995, .104, 0], [.004, .026, .068]);
+      if (!kit) return;
+      // The spoiler of the last 180SX: a blade in the color of the car on two broad feet, with its ends drawn down.
+      addBox(paint, [-.454, .243, 0], [.064, .008, .360], { pitch: -.08, taper: .4 });
+      for (const s of [-1, 1]) {
+        addBox(paint, [-.450, .226, s * .128], [.056, .032, .034], { pitch: -.06, taper: .8 });
+        addBox(paint, [-.454, .239, s * .178], [.058, .018, .006], { pitch: -.08, taper: .5 });
+      }
+      addMark([[[.196, .070], [.080, .070], [-.040, .070], [-.144, .070]], [[.196, .066], [.080, .066], [-.040, .066], [-.144, .066]]]);
+    },
+  },
+  // The Skyline GT-R of the R34: 4600, 1785, 1360 and 2665 mm. A square car with a high tail, four round lamps and a wing
+  // on two broad feet, and the bumper and the vents of the works.
+  r34: {
+    stock: { arches: { front: .220, rear: .222 }, slim: .95, wing: { along: -.450, up: .272, breadth: .370, stand: .108, chord: .058, plates: .5, kind: paint, post: .018 } },
+    axles: { front: .310, rear: -.269 }, track: .192, beltline: .222, door: -.140, skirt: .012,
+    wheel: { radius: .0748, rim: .745, breadth: .064, camber: { front: .07, rear: .03 }, dish: .012, hub: .30,
+      spokes: every(5, at => ({ at, wide: [.50, .27, .34] })) },
+    arches: { front: .225, rear: .229, reach: .056, soft: true },
+    top: { upper: .978, drop: .008, out: [.930, .85, .70, .52, .34, .17, 0], rise: [0, .50, .80, .93, .98, 1] },
+    curves: {
+      half: [[-.42, .201], [-.35, .212], [-.269, .218], [-.17, .206], [0, .199], [.14, .201], [.23, .212], [.31, .217], [.36, .212], [.405, .200]],
+      crest: [[-.42, .216], [-.3, .220], [-.15, .215], [0, .210], [.14, .207], [.24, .202], [.32, .192], [.38, .180], [.405, .172]],
+      deck: [[-.42, .223], [-.3, .225], [-.1, .217], [.12, .214], [.22, .213], [.32, .203], [.38, .189], [.405, .181]],
+      line: [[-.42, .152], [-.2, .150], [0, .142], [.3, .146], [.405, .130]],
+      sill: [[-.42, .042], [-.3, .042], [0, .034], [.3, .034], [.405, .036]],
+      stations: [-.15, -.07, .02, .11, .19],
+    },
+    nose: { from: .405, round: .58, lip: { reach: .016, fins: .016 }, turns: [0, .16, .46, .66, .80, .88, 1],
+      middles: [[.488, .034], [.499, .047], [.504, .090], [.503, .114], [.495, .147], [.480, .165]],
+      openings: [
+        { levels: [1, 2], columns: [4, 6], deep: .030, kind: trim },
+        { levels: [1, 2], columns: [1, 3], deep: .018, kind: trim },
+        { levels: [3, 4], columns: [5, 6], deep: .014, kind: trim },
+        { levels: [3, 4], columns: [1, 4], deep: .004, kind: trim },
+      ],
+      // The lamps rise toward the corners, and the ducts under them are low.
+      lift: (level, k) => level === 2 ? [0, -.010, -.014, -.010, 0, 0, 0][k] : level === 4 ? [0, .003, .002, 0, 0, 0, 0][k] : 0 },
+    tail: { from: -.42, round: .50, turns: [0, .14, .30, .48, .66, .84, 1],
+      middles: [[-.486, .048], [-.498, .080], [-.503, .124], [-.500, .142], [-.493, .196], [-.484, .219]],
+      openings: [{ levels: [1, 2], columns: [5, 6], deep: .006, kind: trim }],
+      cells: level => level === 0 ? trim : paint },
+    cabin: {
+      belt: { at: [-.306, -.232, -.152, -.134, .01, .142, .186], up: [.221, .218, .215, .215, .212, .210, .210], out: [.150, .167, .176, .177, .178, .174, .163] },
+      rail: { at: [-.172, -.152, -.124, -.106, -.045, .010, .028], up: [.271, .278, .285, .286, .287, .281, .274], out: [.121, .127, .132, .133, .134, .132, .128] },
+      panes: { 1: [.226, .250] },
+      screen: { bow: [.034, .016] }, rear: { bow: [-.024, -.010] }, crown: { front: .010, rear: .010, high: .002 }, glazed: [1, 3, 4],
+    },
+    mirror: { at: [.116, .229, .212] }, exhausts: [[[-.508, .062, -.112], .0145]],
+    lensed: true, bulbs: [.0245, .0125],
+    wing: { along: -.456, up: .304, breadth: .396, stand: .088, chord: .074, plates: 2.2 },
+    extras({ kit, addInlay, addBox, addMark, addTail, addTop, front }) {
+      for (const up of [.054, .064, .074]) addBox(plate, [.476, up, 0], [.004, .005, .15]);
+      // Each lamp has a large lens and a smaller one inside it, and an indicator round the corner.
+      addInlay(plate, front, 3, 1, [.10, .72], [.16, .84], -.002);
+      addInlay(headlight, front, 3, 2, [.06, .88], [.16, .86], -.002);
+      addInlay(headlight, front, 3, 3, [.10, .84], [.20, .80], -.002);
+      addInlay(plate, front, 2, 2, [.12, .72], [.44, .86], .0014);
+      for (const [z, r] of [[.158, .0225], [.109, .0185]]) {
+        addTail(trim, disc(z, .170, r + .003), 2, .0022);
+        addTail(taillight, disc(z, .170, r), 2, .0038);
+      }
+      addBox(plate, [-.4985, .105, 0], [.004, .028, .072]);
+      if (!kit) return;
+      // Two slits let the air of the bumper out ahead of the wheel, and a vent behind it that of the arch.
+      for (const x of [.428, .414]) addMark([[[x - .004, .116], [x, .094], [x + .002, .074]], [[x - .012, .116], [x - .008, .094], [x - .006, .074]]]);
+      addMark([[[.198, .152], [.192, .120], [.190, .086], [.194, .062]], [[.180, .152], [.172, .120], [.170, .086], [.176, .062]]]);
+      addTop(trim, [[[.288, .040], [.286, .062], [.280, .086]], [[.268, .040], [.266, .062], [.262, .086]]], 1, .0022);
+    },
+  },
+  // The GR86: 4265, 1775, 1310 and 2575 mm. High hips and a roof that falls to a short tail, with the kit it drifts in: wide
+  // arches that are bolted on, and a tail that turns up into a blade whose ends come down to the corners.
+  gr86: {
+    stock: { arches: { front: .220, rear: .222 }, slim: .96 },
+    axles: { front: .312, rear: -.292 }, track: .208, beltline: .226, door: -.138, skirt: .020,
+    wheel: { radius: .0765, rim: .75, breadth: .068, camber: { front: .10, rear: .035 }, dish: .018, hub: .29,
+      spokes: every(5, at => ({ at, wide: [.38, .24, .31] })) },
+    arches: { front: .243, rear: .250, reach: .030 },
+    top: { upper: .970, drop: .012, out: [.905, .81, .67, .50, .32, .16, 0], rise: [0, .43, .76, .92, .98, 1] },
+    curves: {
+      half: [[-.42, .200], [-.35, .216], [-.292, .220], [-.2, .208], [-.05, .200], [.1, .203], [.2, .213], [.312, .218], [.37, .211], [.40, .198]],
+      crest: [[-.42, .214], [-.34, .226], [-.27, .228], [-.16, .218], [0, .212], [.14, .212], [.24, .213], [.312, .207], [.36, .191], [.40, .172]],
+      deck: [[-.42, .231], [-.32, .231], [-.1, .222], [.12, .220], [.22, .217], [.3, .208], [.36, .192], [.40, .175]],
+      line: [[-.42, .164], [-.2, .156], [0, .140], [.3, .150], [.40, .132]],
+      sill: [[-.42, .044], [-.3, .040], [0, .034], [.3, .034], [.40, .036]],
+      stations: [-.16, -.07, .02, .11, .19],
+    },
+    nose: { from: .40, round: .76, lip: { reach: .022, fins: .030 }, turns: [0, .16, .38, .54, .68, .82, 1],
+      middles: [[.486, .034], [.499, .050], [.505, .104], [.503, .120], [.492, .142], [.466, .158]],
+      openings: [
+        { levels: [1, 2], columns: [3, 6], deep: .030, kind: trim },
+        { levels: [1, 2], columns: [1, 2], deep: .016, kind: trim },
+      ],
+      canards: [.070, .092] },
+    tail: { from: -.42, round: .62, turns: [0, .16, .34, .52, .68, .84, 1],
+      middles: [[-.478, .050], [-.490, .082], [-.502, .140], [-.500, .158], [-.492, .206], [-.488, .233]],
+      openings: [{ levels: [1, 2], columns: [5, 6], deep: .006, kind: trim }],
+      cells: level => level === 0 ? trim : paint },
+    cabin: {
+      belt: { at: [-.385, -.325, -.150, -.132, .01, .152, .204], up: [.228, .226, .220, .219, .216, .215, .215], out: [.138, .158, .175, .176, .178, .174, .162] },
+      rail: { at: [-.212, -.188, -.128, -.110, -.045, .012, .030], up: [.274, .282, .294, .295, .296, .290, .283], out: [.114, .121, .130, .131, .132, .130, .126] },
+      panes: { 1: [.236, .245] },
+      screen: { bow: [.040, .020] }, rear: { bow: [-.032, -.014] }, crown: { front: .011, rear: .010, high: .002 }, bubble: .003, glazed: [1, 3, 4],
+    },
+    mirror: { at: [.128, .236, .218], dark: true }, exhausts: [[[-.496, .062, -.128], .0145], [[-.496, .062, .128], .0145]],
+    lensed: true,
+    lamps: [
+      // An eye that rises toward the wing, with one round lens and a line of light that turns up at its outer end.
+      { pitch: radians(14), scale: .001, at: { picture: [0, -140], along: .47, up: .140, across: 0 }, bands: [
+        [trim, [[[-184, -196], [-174, -212], [-154, -204], [-130, -186], [-110, -166], [-92, -146]], [[-184, -172], [-172, -161], [-150, -152], [-130, -146], [-110, -140], [-92, -138]]], 3, .0024],
+        [headlight, disc(-138, -168, 9), 2, .0038],
+        [headlight, disc(-159, -181, 7), 2, .0038],
+        [headlight, [[[-182, -180], [-170, -168], [-150, -158.5], [-130, -152], [-108, -146]], [[-182, -175], [-171, -163.5], [-150, -154.5], [-130, -148.5], [-108, -142.5]]], 1, .0038],
+      ] },
+    ],
+    extras({ kit, addBox, addMark, addTail, addTop, put }) {
+      if (kit) for (const up of [.060, .071, .082, .093]) addBox(plate, [.474, up, 0], [.004, .006, .17]);
+      if (kit) addTop(trim, [[[.272, 0], [.271, .034], [.266, .066]], [[.250, 0], [.249, .034], [.246, .066]]], 1, .0022);
+      // The tail lamps are brackets round a dark middle, and a thin dark line joins them over the lid.
+      addTail(trim, [[[.192, .197], [.176, .202], [.140, .203], [.112, .201], [.092, .1995], [0, .1995]], [[.192, .164], [.176, .159], [.140, .159], [.112, .161], [.092, .1945], [0, .1945]]], 3, .0026);
+      addTail(taillight, [[[.189, .176], [.175, .171], [.140, .171], [.110, .173]], [[.189, .167], [.175, .1615], [.140, .1615], [.116, .163]]], 1, .0040);
+      addTail(taillight, [[[.190, .195], [.178, .199]], [[.189, .174], [.177, .169]]], 2, .0041);
+      addTail(taillight, [[[.180, .199], [.150, .2005], [.114, .1985]], [[.180, .195], [.150, .1965], [.116, .195]]], 1, .0040);
+      addBox(plate, [-.4945, .110, 0], [.004, .028, .076]);
+      addMark([[[.168, .128], [.165, .106], [.164, .084], [.168, .060]], [[.146, .128], [.143, .106], [.142, .084], [.148, .060]]]);
+      if (!kit) return;
+      // The blade: level over the lid, and bent down at its ends.
+      const across = [0, .120, .165, .196, .212, .218], up = [.276, .275, .271, .260, .244, .222], chord = [.074, .074, .072, .066, .056, .044];
+      for (let i = 1; i < across.length; i++) {
+        const row = (k, lift, share) => [-.440 - .5 * chord[k] + share * chord[k] - (k > 3 ? 0 : .004), up[k] + lift - share * .014 + .010, across[k]];
+        put(paint, [row(i - 1, 0, 0), row(i, 0, 0), row(i, 0, 1), row(i - 1, 0, 1)], [-.44, 0, 0], 20);
+        put(paint, [row(i - 1, -.007, 0), row(i, -.007, 0), row(i, -.003, 1), row(i - 1, -.003, 1)], [-.44, .6, .05], 21);
+        put(trim, [row(i - 1, 0, 0), row(i, 0, 0), row(i, -.007, 0), row(i - 1, -.007, 0)], [0, .26, 0], 22);
+        put(paint, [row(i - 1, 0, 1), row(i, 0, 1), row(i, -.003, 1), row(i - 1, -.003, 1)], [-1, .26, 0], 23);
+      }
+      for (const s of [-1, 1]) addBox(trim, [-.438, .252, s * .090], [.034, .040, .005], { pitch: .1 });
     },
   },
 };
