@@ -39,24 +39,47 @@ test('a hand that holds a slow wheel goes with it, and a wheel that runs is let 
 });
 
 test('the wheel goes into the corner before the slide, and to the other side once the tail is out', () => {
-  const { replayDrivenSteerAt, replaySteerAt } = vm.runInNewContext(`${readPageScripts('replay-course.js')}${readPageScripts('replay-cabin.js')}
-    ({ replayDrivenSteerAt, replaySteerAt })`, { document: {} });
+  const { replaySteerAt } = vm.runInNewContext(`${readPageScripts('replay-course.js')}${readPageScripts('replay-cabin.js')}
+    ({ replaySteerAt })`, { document: {} });
   for (const side of [-1, 1]) {
     // Straight on for a second, and then the nose swings away from where the car goes.
     const points = Array.from({ length: 121 }, (_, i) => {
       const t = i / 40, share = Math.min(1, Math.max(0, (t - 1) / .7));
       return { t, x: t * 4, z: 0, heading: side * .8 * share * share * (3 - 2 * share), travel: 0, distance: t * 4, roll: 0, pitch: 0, stopped: false };
     });
-    const course = { points, carScale: 1 }, at = time => side * replayDrivenSteerAt(course, time) / degrees;
+    const course = { points, carScale: 1 }, at = time => side * replaySteerAt(course, time) / degrees;
     assert.ok(Math.max(at(.95), at(1), at(1.05)) > 6, 'no turn into the corner');
     assert.ok(at(1.9) < -30, 'no countersteer');
     assert.ok(Math.abs(at(.5)) < 1, 'the wheel wanders on the straight');
-    assert.ok(Math.sign(at(1.9)) === Math.sign(side * replaySteerAt(course, 1.9)));
   }
 });
 
-test('the wheel turns eight times as far as the front wheels and never jumps', () => {
-  assert.ok(Math.abs(replayWheelAt(() => .5, 3) - 4) < 1e-9);
+test('the gyro turns the front wheels against a slide before it is deep, within what the steering and its servo can do', () => {
+  const { replaySteerAt, replayRollAt } = vm.runInNewContext(`${readPageScripts('replay-course.js')}
+    ({ replaySteerAt, replayRollAt })`, { document: {} });
+  // The nose comes around by so many degrees in so long, while the car goes straight on.
+  const slide = (degree, seconds) => ({ carScale: 1, points: Array.from({ length: 161 }, (_, i) => {
+    const t = i / 40, share = Math.min(1, Math.max(0, (t - 1) / seconds));
+    return { t, x: t * 4, z: 0, heading: degree * degrees * share * share * (3 - 2 * share), travel: 0, distance: t * 4, roll: 0, pitch: 0, stopped: false };
+  }) });
+  for (const side of [-1, 1]) {
+    const deep = slide(side * 40, .8), at = time => -side * replaySteerAt(deep, time) / degrees, rolls = time => -side * replayRollAt(deep, time).angle / degrees;
+    // Ahead of the slide while it grows, and as deep as the slide itself once it stands.
+    assert.ok(at(1.4) > rolls(1.4) + 3, `the countersteer is late: ${at(1.4)} for ${rolls(1.4)}`);
+    assert.ok(Math.abs(at(3) - 40) < .5, `a steady slide is held at ${at(3)}`);
+    const wild = slide(side * 85, .3);
+    let most = 0, fastest = 0;
+    for (let time = 0; time < 4; time += .02) {
+      most = Math.max(most, Math.abs(replaySteerAt(wild, time)) / degrees);
+      fastest = Math.max(fastest, Math.abs(replaySteerAt(wild, time + .02) - replaySteerAt(wild, time)) / degrees / .02);
+    }
+    assert.ok(most > 52 && most < 58, `the wheels stand at ${most}`);
+    assert.ok(fastest < 390, `the wheels turn ${fastest} degrees a second`);
+  }
+});
+
+test('the wheel turns six times as far as the front wheels and never jumps', () => {
+  assert.ok(Math.abs(replayWheelAt(() => .5, 3) - 3) < 1e-9);
   const step = time => time < 1 ? 0 : 1;
   for (let time = .8; time < 1.2; time += .01) assert.ok(Math.abs(replayWheelAt(step, time + .01) - replayWheelAt(step, time)) < 3);
 });

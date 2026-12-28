@@ -821,8 +821,7 @@ function paintCockpit(ctx, carPoint, focal, scale, course, time, dial = replayDi
     disc(58,lit);
   });
   // Turn the rim and its centre stripe with the estimated front axle angle.
-  // The ratio of a drift car's quick rack. Full countersteer (60°) turns the rim 480°, a turn and a third.
-  const steer = steering * 8;
+  const steer = steering * replayRimRatio;
   function wheel(x,y,depth=0) {
     const u=x*Math.cos(steer)+y*Math.sin(steer), v=y*Math.cos(steer)-x*Math.sin(steer);
     return [.078+v*.25+depth,.21+v,axis+u];

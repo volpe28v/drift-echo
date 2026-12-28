@@ -16,35 +16,13 @@ const replayCabinLevers = {
   shift: [[.036, .088, -.025], [.032, .142, -.026]],
 };
 
-// How the driver steers at a moment, as an angle of the front wheels. In a slide they point where the car goes, which is
-// countersteer, but that alone would only answer to what the car does. A driver starts it: the wheel is turned into the
-// corner just before the nose swings, and while the tail is out it is fed more as the slide grows, and less as it dies.
-function replayDrivenSteerAt(course, time) {
-  const swing = moment => {
-    const w = .1, [a, b, c] = [-w, 0, w].map(by => replayPoseAt(course, moment + by));
-    if (a.gap || b.gap || c.gap || a.stopped || c.stopped) return 0;
-    const turned = (from, to) => mixReplayAngle(from.heading, to.heading, 1) - from.heading;
-    return Math.max(-7, Math.min(7, (turned(b, c) - turned(a, b)) / (w * w)));
-  };
-  const degree = Math.PI / 180, before = replayPoseAt(course, time - .05), after = replayPoseAt(course, time + .05);
-  const steer = replaySteerAt(course, time);
-  if (before.gap || after.gap) return steer;
-  const x = after.x - before.x, z = after.z - before.z, speed = Math.hypot(x, z) * 10 / (course.carScale || 1);
-  const slip = speed > .3 ? Math.abs(mixReplayAngle(Math.atan2(z, x), after.heading, 1) - Math.atan2(z, x)) / degree : 0;
-  const ease = value => { const share = Math.min(1, Math.max(0, value)); return share * share * (3 - 2 * share); };
-  const slide = ease((slip - 6) / 18), moving = ease((speed - .5) / 1.5);
-  // The front wheels go to their stops only at the last: up to there a larger slide still takes a little more of them.
-  const size = Math.abs(steer) / degree, held = size < 35 ? size : 35 + 23 * (1 - Math.exp((35 - size) / 23));
-  const driven = Math.sign(steer) * held * degree + moving * (swing(time + .12) * 3.6 * (1 - slide) - swing(time - .06) * .9 * slide) * degree;
-  return Math.max(-60 * degree, Math.min(60 * degree, driven));
-}
-
 // How far the wheel is turned at a moment, in turns of the driver's hands: the quick rack of a drift car turns the rim
-// eight times as far as the front wheels. Evened out over a moment, since a wheel has weight.
+// this many times as far as the front wheels. Evened out over a moment, since a wheel has weight.
+const replayRimRatio = 6;
 function replayWheelAt(steerAt, time) {
   let sum = 0;
   for (let i = -3; i <= 3; i++) sum += steerAt(time + i * .04) * (4 - Math.abs(i));
-  return sum / 16 * 8;
+  return sum / 16 * replayRimRatio;
 }
 
 // When the driver pulls the handbrake, as spans of time: whenever the tail is to swing out. That is on the way into a corner,
@@ -341,7 +319,7 @@ function replayCourseDriverAt(course, time) {
   if (!plan) {
     const { points } = course, pulls = replayBrakePulls(course);
     const shifts = replayGearShifts(course, pulls);
-    plan = planReplayHands(moment => replayDrivenSteerAt(course, moment), points[0].t, points[points.length - 1].t, pulls, shifts);
+    plan = planReplayHands(moment => replaySteerAt(course, moment), points[0].t, points[points.length - 1].t, pulls, shifts);
     plan.feet = planReplayPedals(course, pulls, shifts);
     plan.headAt = planReplayHead(course);
     replayDriverPlans.set(course, plan);

@@ -1031,18 +1031,59 @@ function replayScaleKmh(lengthsPerSecond, lengthMm = 155) {
   return lengthsPerSecond * lengthMm * 28 * .0036;
 }
 
-function replaySteerAt(course, time) {
+// The angle at which the front wheels would roll straight on: where the front axle is actually moving, against the nose. In a
+// slide this is countersteer.
+function replayRollAt(course, time) {
   const window = .1;
   const before = replayPoseAt(course, time - window), pose = replayPoseAt(course, time), after = replayPoseAt(course, time + window);
-  if (before.gap || pose.gap || after.gap) return 0;
+  if (before.gap || pose.gap || after.gap) return { angle: 0, speed: 0, slip: 0 };
   const vx = (after.x - before.x) / (2 * window), vz = (after.z - before.z) / (2 * window);
   const turn = (mixReplayAngle(before.heading, after.heading, 1) - before.heading) / (2 * window);
   const cos = Math.cos(pose.heading), sin = Math.sin(pose.heading);
-  // Point the front wheels where the front axle is actually moving. In a slide this becomes countersteer.
-  const axle = .3;
-  const forward = vx * cos + vz * sin, sideways = vz * cos - vx * sin + turn * axle;
-  // A drift car's front wheels turn about this far, with the knuckles made for it.
-  const limit = 60 * replayRadians;
-  const angle = Math.atan2(sideways, Math.max(.05, forward));
-  return Math.max(-limit, Math.min(limit, angle)) * Math.min(1, Math.hypot(vx, vz) / .6);
+  const axle = .3, speed = Math.hypot(vx, vz);
+  const forward = vx * cos + vz * sin, aside = vz * cos - vx * sin;
+  const slip = speed > .3 ? Math.abs(Math.atan2(aside, forward)) / replayRadians : 0;
+  return { angle: Math.atan2(aside + turn * axle, Math.max(.05, forward)) * Math.min(1, speed / .6), speed, slip };
+}
+// How hard the nose starts to turn, or stops turning, a moment from now.
+function replaySwingAt(course, time) {
+  const w = .1, [a, b, c] = [-w, 0, w].map(by => replayPoseAt(course, time + by));
+  if (a.gap || b.gap || c.gap || a.stopped || c.stopped) return 0;
+  const turned = (from, to) => mixReplayAngle(from.heading, to.heading, 1) - from.heading;
+  return Math.max(-7, Math.min(7, (turned(b, c) - turned(a, b)) / (w * w)));
+}
+
+// How the front wheels of an MRD stand, the same outside as for the driver in the cockpit. Nothing of this is seen in the
+// film, where the wheels are small and under the body: it is how such a car is driven. The driver turns into the corner,
+// which starts the slide, and then holds the wheel. The gyro does the rest: it feels the car come around and turns the
+// wheels against it at once, before the slide is deep. `early` is how far it is ahead of the slide itself. Both wheels
+// stand parallel, as the maker has them set for full countersteer, and the gyro's tremble is left out: a good one has none.
+// `fastest` is how many degrees the servo turns the wheels in a second.
+const replaySteering = { early: .1, enter: .2, into: 3.6, bends: 45, most: 58, fastest: 380, step: .02 };
+function planReplaySteer(course) {
+  const { early, enter, into, bends, most, fastest, step } = replaySteering, from = course.points[0].t, last = course.points[course.points.length - 1].t;
+  const ease = value => { const share = Math.min(1, Math.max(0, value)); return share * share * (3 - 2 * share); };
+  // Towards its stops the steering gives way more and more slowly, and never hits them.
+  const within = angle => { const size = Math.abs(angle); return Math.sign(angle) * (size < bends ? size : bends + (most - bends) * (1 - Math.exp((bends - size) / (most - bends)))); };
+  const wanted = moment => {
+    const now = replayRollAt(course, moment), ahead = Math.min(Math.max(moment, last - .1), moment + early), soon = replayRollAt(course, ahead);
+    const roll = soon.speed ? soon : now;
+    if (!now.speed) return 0;
+    const sliding = ease((roll.slip - 4) / 16), moving = ease((now.speed / (course.carScale || 1) - .5) / 1.5);
+    return within(roll.angle / replayRadians + moving * (1 - sliding) * into * replaySwingAt(course, moment + enter));
+  };
+  // The servo follows no faster than it can. Half of what it misses is made up for ahead of time, so that it is not late.
+  const asked = Array.from({ length: Math.max(1, Math.ceil((last - from) / step) + 1) }, (_, i) => wanted(from + i * step));
+  const chase = values => { let at = values[0]; return values.map(value => at += Math.max(-fastest * step, Math.min(fastest * step, value - at))); };
+  const late = chase(asked), soon = chase([...asked].reverse()).reverse();
+  const turned = late.map((value, i) => (value + soon[i]) / 2);
+  return { from, angles: turned.map((value, i) => ((turned[i - 1] ?? value) + 2 * value + (turned[i + 1] ?? value)) / 4 * replayRadians) };
+}
+// Worked out once for a drive, since the car, the driver's hands and the gauges all ask for it at every moment.
+const replaySteers = new WeakMap();
+function replaySteerAt(course, time) {
+  if (!replaySteers.has(course.points)) replaySteers.set(course.points, planReplaySteer(course));
+  const { from, angles } = replaySteers.get(course.points), at = Math.min(angles.length - 1, Math.max(0, (time - from) / replaySteering.step));
+  const i = Math.floor(at), next = angles[Math.min(angles.length - 1, i + 1)];
+  return angles[i] + (next - angles[i]) * (at - i);
 }
