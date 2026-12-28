@@ -6,6 +6,9 @@ function createReplaySmoke(course, { amount, startAngle, dust }) {
   const puffs = [];
   let density = 0, seed = 8233, nextHazeAt = 0;
   const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+  // White smoke comes off tires that slide: next to none on a shallow slide, all of it only on a deep one, and gone
+  // soon after the tires grip again. Dust is thrown up by any wheel on earth, is thick sooner, and hangs on.
+  const shape = dust ? { full: 48, fall: .42 } : { full: 70, fall: .22 };
   const end = points.at(-1).t;
   const steps = Math.floor((end - points[0].t) / replaySmokeStep);
   for (let i = 1; i < steps; i++) {
@@ -17,8 +20,13 @@ function createReplaySmoke(course, { amount, startAngle, dust }) {
     const moving = tracked && speed > .45;
     const travel = Math.atan2(vz, vx);
     const drift = moving ? Math.abs(mixReplayAngle(travel, pose.heading, 1) - travel) / replayRadians : 0;
-    density = settleSmokeDensity(density, moving ? smokeDensityFor(drift, speed, startAngle, dust) : 0, replaySmokeStep);
+    let target = moving ? smokeDensityFor(drift, speed, startAngle, dust, shape.full) : 0;
+    // On a track of loose earth a car trails a cloud down the straights too, the faster the thicker. A slide adds to it.
+    if (dust && moving) target = Math.max(target, Math.min(1, speed / 4) * .68 + target * .32);
+    density = settleSmokeDensity(density, target, replaySmokeStep, shape.fall);
     if (!moving || density < .03) continue;
+    // Thin white smoke comes in fewer puffs, not only in fainter ones: a shallow slide leaves wisps.
+    if (!dust && random() > density / .35) continue;
 
     const cos = Math.cos(pose.heading), sin = Math.sin(pose.heading);
     const strength = Math.min(1, density / .2) * (.45 + .55 * density);
@@ -30,11 +38,11 @@ function createReplaySmoke(course, { amount, startAngle, dust }) {
         t, x: pose.x, z: pose.z,
         offsetX: -.34 * cos - .18 * side * sin, offsetZ: -.34 * sin + .18 * side * cos,
         vx: vx * .10 - back * cos - spread * sin, vz: vz * .10 - back * sin + spread * cos,
-        life: ((dust ? .85 : 1.25) + random() * .45) * (1 + (amount - 1) * .18),
+        life: ((dust ? 1.35 : 1.25) + random() * .45) * (1 + (amount - 1) * .18),
         size: .09 + random() * .05,
-        growth: ((dust ? .40 : .34) + random() * .16) * (1 + (amount - 1) * .24) * (.6 + .4 * density),
-        rise: (dust ? .10 : .16) + random() * .12,
-        alpha: Math.min(.9, (dust ? .48 : .72) * strength * amount * (.8 + random() * .2)),
+        growth: ((dust ? .62 : .34) + random() * .16) * (1 + (amount - 1) * .24) * (.6 + .4 * density),
+        rise: (dust ? .26 : .16) + random() * .12,
+        alpha: Math.min(.9, (dust ? .70 : .72) * strength * amount * (.8 + random() * .2)),
         seed: random(), dust: dust ? 1 : 0,
       });
     }
@@ -42,15 +50,15 @@ function createReplaySmoke(course, { amount, startAngle, dust }) {
       nextHazeAt = t + .18;
       puffs.push({
         t, x: pose.x, z: pose.z, offsetX: -.30 * cos, offsetZ: -.30 * sin, vx: vx * .02, vz: vz * .02,
-        life: 2.75 + random() * .5, size: .20, growth: .75 + random() * .2, rise: .22,
-        alpha: Math.min(.16, strength * amount * .13), seed: random(), dust: .7,
+        life: 3.3 + random() * .5, size: .24, growth: 1.05 + random() * .25, rise: .30,
+        alpha: Math.min(.26, strength * amount * .22), seed: random(), dust: .7,
       });
     }
   }
   return puffs;
 }
 
-function replaySmokeAt(puffs, time, camera, carScale) {
+function replaySmokeAt(puffs, time, camera, carScale, clear = [.35, 1.3]) {
   const visible = [];
   for (const puff of puffs) {
     const age = time - puff.t;
@@ -62,8 +70,9 @@ function replaySmokeAt(puffs, time, camera, carScale) {
     const drift = .5 * (1 - Math.exp(-age / .5));
     const [x, y, z] = camera(puff.x + (puff.offsetX + puff.vx * drift) * carScale,
       size * .55 + puff.rise * progress * carScale, puff.z + (puff.offsetZ + puff.vz * drift) * carScale);
-    // Thin out clouds right in front of the lens so the chase view can still see the car.
-    const lens = Math.max(0, Math.min(1, (z - .35) / 1.3));
+    // Thin out clouds right in front of the lens so the chase view can still see the car: gone at the first distance of
+    // `clear`, and whole that much beyond it as the second says.
+    const lens = Math.max(0, Math.min(1, (z - clear[0]) / clear[1]));
     const alpha = puff.alpha * (1 - progress) ** 1.5 * Math.min(1, .25 + age / .12) * lens;
     if (alpha > .006) visible.push({ x, y, z, size, alpha, seed: puff.seed, dust: puff.dust });
   }

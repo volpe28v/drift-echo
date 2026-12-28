@@ -1,0 +1,59 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { runInNewContext } from 'node:vm';
+import { pageScripts, readPageScripts } from '../test-support/page-scripts.mjs';
+import { createStrictGl } from '../test-support/strict-gl.mjs';
+
+// The garages are left out: the light in them is worked out for too long to be done in a test.
+const surfaces = [];
+const pen = canvas => new Proxy({ canvas, createLinearGradient: () => ({ addColorStop() {} }), createRadialGradient: () => ({ addColorStop() {} }), createPattern: () => ({}),
+  measureText: () => ({ width: 10 }), getImageData: (x, y, width, height) => ({ width, height, data: new Uint8ClampedArray(width * height * 4) }),
+  createImageData: (width, height) => ({ width, height, data: new Uint8ClampedArray(width * height * 4) }) }, { get: (own, name) => own[name] ?? (() => {}), set: () => true });
+const createElement = () => {
+  const canvas = { width: 300, height: 150, style: {}, addEventListener() {}, removeEventListener() {} };
+  let drawing;
+  canvas.getContext = kind => drawing ??= kind === '2d' ? pen(canvas) : (surfaces.push(createStrictGl()), surfaces.at(-1).gl);
+  return canvas;
+};
+const app = runInNewContext(readPageScripts(...pageScripts.filter(name => !['i18n.js', 'drift-dna.js'].includes(name))) +
+  '\n({ createReplayCar, createReplayRoad, createReplayDirt, createReplaySmoke, drawDriveReplay, replayCarModel, replayCourseDriverAt })',
+{ document: { createElement }, console, Path2D: class { addPath() {} }, performance, atob });
+
+// Round a circle, sliding, once in five seconds.
+const points = Array.from({ length: 391 }, (_, i) => {
+  const t = i / 30, turn = t / 5 * Math.PI * 2;
+  return { t, x: Math.cos(turn) * 3, z: Math.sin(turn) * 3, travel: turn + Math.PI / 2, heading: turn + Math.PI / 2 + .5, distance: t * 3.8, roll: 0, pitch: 0 };
+});
+const course = { points, duration: 13, carScale: 1, breadth: .43, lengthMm: 155, paint: ['#a03020', '#a03020', '#802010', '#c04030', '#a03020'] };
+
+test('all of the car, its cabin, the road and the track of earth is drawn, and every value reaches a shader', () => {
+  const car = app.createReplayCar(app.replayCarModel), target = pen({ width: 960, height: 540 });
+  const smoke = app.createReplaySmoke(course, { amount: 1, startAngle: 14 }), places = [app.createReplayRoad(course), app.createReplayDirt(course)];
+  assert.ok(places.every(Boolean));
+  // On the plain floor the lamps of the car light the ground themselves.
+  for (const backdrop of [null, ...places]) {
+    for (const view of ['cockpit', 'onboard', 'orbit', 'rear', 'tandemCockpit']) for (const time of [2, 6]) {
+      app.drawDriveReplay(target, course, time, view, { car, backdrop, smoke, lights: true, meter: true, chased: true, look: { yaw: 0, pitch: 0 }, orbit: { yaw: .5, pitch: .3, distance: 3 } });
+    }
+  }
+  // The racing liveries bring a picture of their own to the same shader.
+  for (const racing of ['mrdBlade', 'mrdStripe']) {
+    app.drawDriveReplay(target, { ...course, paint: Object.assign([...course.paint], { racing }) }, 2, 'orbit', { car, orbit: { yaw: .5, pitch: .3, distance: 3 } });
+  }
+  assert.equal(surfaces.length, 3);
+  for (const { faults, shaders } of surfaces) {
+    assert.ok(shaders() > 5);
+    assert.deepEqual(faults(), []);
+  }
+});
+
+test('a course in another paint keeps the driver it has, and does not have the whole drive worked out again', () => {
+  const { points: own, ...rest } = course;
+  let read = 0;
+  const watched = { ...rest, points: new Proxy(own, { get(all, name) { read++; return all[name]; } }) };
+  const first = app.replayCourseDriverAt(watched, 4);
+  assert.ok(read > own.length);
+  read = 0;
+  assert.deepEqual(app.replayCourseDriverAt({ ...watched, paint: [] }, 4), first);
+  assert.ok(read < own.length / 4, `${read} looks at the points`);
+});

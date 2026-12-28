@@ -349,18 +349,21 @@ const smokeVariants = 8;
 const maxSmokePuffs = 140;
 
 // How thick the smoke grows, from none to 1, for a car sliding at `angle` degrees and moving at `speed` car lengths a
-// second. The smoke in the video and in the 3D replay both come from here, so the two stay alike.
-function smokeDensityFor(angle, speed, startAngle, dust) {
-  const slip = Math.max(0, Math.min(1, (angle - startAngle) / (48 - startAngle)));
+// second. The smoke in the video and in the 3D replay both come from here. The 3D replay asks for white smoke that
+// takes a deeper slide to be thick, and that is gone sooner on the straight.
+// `full` is the angle of the slide at which the smoke is as thick as it gets.
+function smokeDensityFor(angle, speed, startAngle, dust, full = 48) {
+  const slip = Math.max(0, Math.min(1, (angle - startAngle) / (full - startAngle)));
   // On gravel, rolling wheels lift dust even before the car begins to slide.
   const rolling = Math.max(0, Math.min(1, (speed - .65) / 2.15));
   const road = dust ? (.06 + .30 * rolling) * (1 + (14 - startAngle) * .025) : 0;
   return road + (1 - road) * slip * slip * (3 - 2 * slip);
 }
 
-// Smoke builds quickly and trails off slowly, across dips in the drift angle while the car is still moving.
-function settleSmokeDensity(density, target, elapsed) {
-  return density + (target - density) * (1 - Math.exp(-elapsed / (target > density ? .13 : .42)));
+// Smoke builds quickly and trails off slowly, across dips in the drift angle while the car is still moving. `fall` is
+// how slowly, in seconds.
+function settleSmokeDensity(density, target, elapsed, fall = .42) {
+  return density + (target - density) * (1 - Math.exp(-elapsed / (target > density ? .13 : fall)));
 }
 
 function smokeOrigin(samples, length) {

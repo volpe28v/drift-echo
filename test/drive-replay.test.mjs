@@ -6,15 +6,15 @@ import { pageScripts, readPageScripts } from '../test-support/page-scripts.mjs';
 // Every script of the page but the one that runs the page itself. The texts are left out too, so that a label reads as
 // its name here.
 const source = readPageScripts(...pageScripts.filter(name => !['i18n.js', 'drift-dna.js'].includes(name)));
-const { replayDroneAt, summarizeDrive, driveSlides, createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, replayLamps, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut, replayWipeBox, chooseWipeCorner, mixReplayWipeBox, replayRoomAround, planReplayShots, replayBroadcastAt, replaySofaAt, createReplayWalker, replayChaserAt, aimedReplayCamera, replayGarageWalls, replayGarageStyles } = runInNewContext(
-  source + '\n({ replayDroneAt, summarizeDrive, driveSlides, createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, replayLamps, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut, replayWipeBox, chooseWipeCorner, mixReplayWipeBox, replayRoomAround, planReplayShots, replayBroadcastAt, replaySofaAt, createReplayWalker, replayChaserAt, aimedReplayCamera, replayGarageWalls, replayGarageStyles });',
+const { replayDroneAt, driveSlides, createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, replayLamps, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut, replayWipeBox, chooseWipeCorner, mixReplayWipeBox, replayRoomAround, planReplayShots, replayBroadcastAt, replaySofaAt, createReplayWalker, replayChaserAt, aimedReplayCamera, replayGarageWalls, replayGarageStyles } = runInNewContext(
+  source + '\n({ replayDroneAt, driveSlides, createReplayCourse, replayPoseAt, replaySteerAt, drawDriveReplay, buildReplayFloorTexture, replayCarTypes, replayLamps, createReplaySmoke, replaySmokeAt, planReplayCuts, createReplayCutaway, replayDriftAngleAt, paintFilmFrame, chooseRearCut, replayWipeBox, chooseWipeCorner, mixReplayWipeBox, replayRoomAround, planReplayShots, replayBroadcastAt, replaySofaAt, createReplayWalker, replayChaserAt, aimedReplayCamera, replayGarageWalls, replayGarageStyles });',
 );
 const car = { box: { x: 0, y: 0, w: 20, h: 10 }, shape: { length: 20, breadth: 10 }, heading: 0 };
 
 // Everything on the page that a replay viewer is given: the parts a test names, and a stand-in made on demand for each
-// of the rest, so that a control added to the viewer needs no change here. Nobody listens to the sound unless a test does.
+// of the rest, so that a control added to the viewer needs no change here.
 function replayViewerParts(make, given) {
-  return new Proxy({ sound() {}, ...given }, { get: (parts, name) => parts[name] ??= make(name) });
+  return new Proxy({ ...given }, { get: (parts, name) => parts[name] ??= make(name) });
 }
 const samples = [
   { t: 0, x: 10, y: 5, replayHeading: 170, trackingValid: true },
@@ -585,11 +585,24 @@ test('the body leans out of either bend and settles on a straight', () => {
     }), null, car, 250, 220, 3);
     const roll = side * replayPoseAt(bend, 1.5).roll * 180 / Math.PI;
     // A positive roll raises the right side, which is the inside of a right-hand bend.
-    assert.ok(roll > 2 && roll <= 5, `roll ${roll}`);
+    assert.ok(roll > 3 && roll <= 9, `roll ${roll}`);
   }
   const straight = createReplayCourse(sampleDrive(t => ({ x: 20 + 60 * t, y: 100, dx: 60, dy: 0, drift: 0 })), null, car, 250, 220, 3);
   const { roll, pitch } = replayPoseAt(straight, 1.5);
   assert.ok(Math.max(Math.abs(roll), Math.abs(pitch)) * 180 / Math.PI < 1);
+});
+
+test('thrown into a bend, the body swings past where it settles', () => {
+  // Straight for a second and a half, then at once round a circle of the same pace.
+  const turnIn = createReplayCourse(sampleDrive(t => {
+    if (t < 1.5) return { x: 168, y: 100 + 96 * (t - 1.5), dx: 0, dy: 96, drift: 0 };
+    return { ...circle(t - 1.5), drift: 0 };
+  }, 180), null, car, 250, 220, 6);
+  const rolls = [];
+  for (let t = 1.5; t <= 4.5; t += 1 / 60) rolls.push(Math.abs(replayPoseAt(turnIn, t).roll) * 180 / Math.PI);
+  const settled = rolls.slice(-45).reduce((sum, roll) => sum + roll, 0) / 45, most = Math.max(...rolls.slice(0, 60));
+  assert.ok(settled > 3, `settled ${settled}`);
+  assert.ok(most > settled * 1.12, `swings to ${most} and settles at ${settled}`);
 });
 
 test('the driver leans into either bend while the body rolls out and the outside views barely tilt', () => {
@@ -923,6 +936,95 @@ test('the drone lifts off the floor where it stood, up before out, watching the 
   assert.ok(ground.pitch < .1 && flying.pitch > .7);
 });
 
+test('the garage raises dust on a track of earth and where it is asked for, and a movie starts with the same smoke', () => {
+  const drawn = [];
+  const viewerFactory = runInNewContext(source + `
+    createReplayFloor = (_course, background) => background && { dispose() {} };
+    createReplayGarage = (_course, kind) => ({ kind, dispose() {} });
+    createReplayRoad = createReplayDirt = () => ({ ground: { paint: () => true }, dispose() {} });
+    createReplayCar = () => null;
+    createReplaySmoke = (_course, settings) => ({ ...settings });
+    drawDriveReplay = (...args) => drawn.push(args[4].smoke);
+    createDriveReplayViewer`, { drawn, setUiText() {}, bindUiText() {}, formatTimelineTime: String, cancelAnimationFrame() {} });
+  const control = () => ({ dataset: {}, classList: { toggle() {} }, setAttribute() {}, removeAttribute() {}, getBoundingClientRect: () => ({ left: 0, top: 0, right: 400, width: 400, height: 225 }) });
+  const panel = control(), backdropChoice = control(), rallySmoke = { ...control(), checked: false };
+  const viewer = viewerFactory(replayViewerParts(control, { panel, backdropChoice, rallySmoke,
+    canvas: { ...control(), width: 800, height: 450, getContext: () => blankSurface() },
+    video: { currentTime: 1, duration: 3, paused: true, ended: false, pause() {} }, driveStart: () => 0 }));
+  const course = createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3);
+  viewer.setBackdrop('loft');
+  // The video is made without smoke of its own, and the garage shows the drive with its own all the same.
+  viewer.setCourse(() => course, { p: new Uint8ClampedArray(4), W: 1, H: 1 }, null, null, { amount: 2, startAngle: 20 });
+  panel.open = true;
+  panel.ontoggle();
+  const white = drawn.at(-1);
+  assert.deepEqual({ ...white }, { amount: 2, startAngle: 20 });
+  assert.equal(viewer.smokeKind, 'white');
+  // Asked for, the dust is as thick as the smoke was, and is worked out once.
+  rallySmoke.checked = true;
+  rallySmoke.onchange();
+  const dust = drawn.at(-1);
+  assert.deepEqual({ ...dust }, { amount: 2, startAngle: 20, dust: true });
+  assert.equal(viewer.smokeKind, 'dust');
+  rallySmoke.onchange();
+  assert.equal(drawn.at(-1), dust);
+  rallySmoke.checked = false;
+  rallySmoke.onchange();
+  assert.equal(drawn.at(-1), white);
+  // Going on to the earth turns the dust on, and coming off it, off again. Either can be chosen over after.
+  viewer.setBackdrop('dirt');
+  assert.equal(rallySmoke.checked, true);
+  assert.equal(drawn.at(-1), dust);
+  rallySmoke.checked = false;
+  rallySmoke.onchange();
+  assert.equal(drawn.at(-1), white);
+  viewer.setBackdrop('road');
+  assert.equal(rallySmoke.checked, false);
+  viewer.setBackdrop('dirt');
+  assert.equal(viewer.smokeKind, 'dust');
+  // A movie has the smoke it asks for, and it is the very smoke the garage shows.
+  const target = { canvas: { width: 800, height: 450 } }, cameras = ['orbit'];
+  viewer.drawShiftTo(target, viewer.shiftTime(1, 1, false), null, { cameras, smoke: 'dust', footage: false });
+  assert.equal(drawn.at(-1), dust);
+  viewer.drawShiftTo(target, viewer.shiftTime(1, 1, false), null, { cameras, smoke: 'white', footage: false });
+  assert.equal(drawn.at(-1), white);
+  viewer.drawShiftTo(target, viewer.shiftTime(1, 1, false), null, { cameras, smoke: false, footage: false });
+  assert.equal(drawn.at(-1), null);
+  // Another drive has smoke of its own.
+  viewer.setCourse(() => course, { p: new Uint8ClampedArray(4), W: 1, H: 1 }, null, null, { amount: 1, startAngle: 14 });
+  panel.open = true;
+  panel.ontoggle();
+  assert.deepEqual({ ...drawn.at(-1) }, { amount: 1, startAngle: 14, dust: true });
+});
+
+test('white smoke is wisps on a shallow slide and gone soon on the straight, and dust rises on the straight and thickens in a slide', () => {
+  // Along +x at two car lengths a second, with the nose `slideAt(t)` degrees off its way.
+  const drive = (seconds, slideAt) => ({ duration: seconds, carScale: 1, points: Array.from({ length: Math.round(seconds * 30) + 1 }, (_, i) => {
+    const t = i / 30;
+    return { t, x: 2 * t, z: 0, travel: 0, heading: slideAt(t) * Math.PI / 180, stopped: false, roll: 0, pitch: 0 };
+  }) });
+  const smokeOf = (angle, dust = false) => createReplaySmoke(drive(4, () => angle), { amount: 1, startAngle: 14, dust }).filter(puff => puff.t > 1);
+  const strength = puffs => puffs.reduce((sum, puff) => sum + puff.alpha, 0);
+  const [straight, shallow, middling, deep] = [0, 24, 40, 65].map(angle => smokeOf(angle));
+  assert.equal(straight.length, 0);
+  // Fewer puffs, and fainter ones: a shallow slide shows a small part of what a deep one does.
+  assert.ok(shallow.length > 0 && shallow.length < deep.length * .4, `${shallow.length} of ${deep.length} puffs`);
+  assert.ok(strength(shallow) < strength(deep) * .12, `${strength(shallow)} of ${strength(deep)}`);
+  assert.ok(strength(middling) > strength(shallow) * 3 && strength(middling) < strength(deep) * .8, `${strength(middling)} of ${strength(deep)}`);
+  // Dust comes off the earth under any wheel, and more of it in a slide.
+  const dusty = smokeOf(0, true), thrown = smokeOf(40, true);
+  assert.ok(strength(thrown) > strength(dusty) * 1.3, `${strength(thrown)} of ${strength(dusty)}`);
+  // On a straight at speed it is a cloud to be seen: a good part of what a deep slide throws up at that speed.
+  const fast = angle => strength(createReplaySmoke({ ...drive(4, () => angle), points: drive(4, () => angle).points.map(point => ({ ...point, x: point.x * 2.5 })) },
+    { amount: 1, startAngle: 14, dust: true }));
+  assert.ok(fast(0) > fast(65) * .5 && fast(0) < fast(65) * .9, `${fast(0)} of ${fast(65)}`);
+  assert.ok(fast(0) > strength(dusty) * 1.3, `${fast(0)} of ${strength(dusty)}`);
+  // Straightened after a deep slide, the tires smoke for well under a second more. The dust keeps coming.
+  const after = dust => createReplaySmoke(drive(5, t => t < 2 ? 65 : 0), { amount: 1, startAngle: 14, dust }).filter(puff => !puff.haze).at(-1).t;
+  assert.ok(after(false) > 2.2 && after(false) < 2.9, `white until ${after(false)}`);
+  assert.ok(after(true) > 4.5, `dust until ${after(true)}`);
+});
+
 test('tire smoke follows the drift setting, stays put for a seek, and leaves the rear wheels', () => {
   const settings = { amount: 1, startAngle: 14, dust: false };
   const slide = createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3);
@@ -947,7 +1049,14 @@ test('tire smoke follows the drift setting, stays put for a seek, and leaves the
 });
 
 test('every car type stands on the ground with unit length and valid mesh data', () => {
-  assert.deepEqual(Object.keys(replayCarTypes), ['sedan', 'corvette', 'supra', 'silvia', 'yaris']);
+  const cars = ['sedan', 'corvette', 'supra', 'silvia', 'yaris', '180sx', 'sileighty', 'r34', 'gr86', 'f430'];
+  assert.deepEqual(Object.keys(replayCarTypes), [...cars, ...cars.map(name => `${name}Stock`)]);
+  // Without its kit a car is slimmer, and stands on wheels of the same size, if not the same ones.
+  for (const name of cars) {
+    const [kitted, stock] = [replayCarTypes[name], replayCarTypes[`${name}Stock`]];
+    assert.ok(stock.wheelRadius === kitted.wheelRadius && stock.track < kitted.track, name);
+    assert.notEqual(stock.body.vertices, kitted.body.vertices);
+  }
   for (const model of Object.values(replayCarTypes)) {
     const read = ({ vertices, indices }) => {
       const data = Buffer.from(vertices, 'base64'), order = Buffer.from(indices, 'base64');
@@ -962,9 +1071,12 @@ test('every car type stands on the ground with unit length and valid mesh data',
     const body = read(model.body), wheel = read(model.wheel);
     const [back, front] = body.range(0);
     assert.ok(back > -.52 && back < -.49 && front > .49 && front < .52);
-    assert.ok(body.range(1)[0] > 0 && body.range(1)[1] < .36);
+    assert.ok(body.range(1)[0] > 0 && body.range(1)[1] < .37);
     assert.ok(Math.abs(wheel.range(1)[1] - model.wheelRadius) < .001);
-    assert.deepEqual([...new Set(body.points.map(p => p.material))].sort(), [0, 1, 2, 3, 4, 5]);
+    // Indicators, reflectors, bare paint and black paint are on some cars only.
+    const own = new Set(body.points.map(p => p.material));
+    assert.ok([0, 1, 2, 3, 4, 5].every(kind => own.has(kind)));
+    assert.ok([...own].every(kind => kind < 6 || (kind > 7 && kind < 13)));
     assert.deepEqual([...new Set(wheel.points.map(p => p.material))].sort(), [6, 7]);
   }
 });
@@ -1119,6 +1231,65 @@ test('the beams fall on the course before the furniture covers them, and only wi
   assert.deepEqual(steps.splice(0), ['ground', 'course', 'beams', 'room', 'lit car']);
   draw(false);
   assert.deepEqual(steps.splice(0), ['ground', 'course', 'room', 'car']);
+  // A place that lays the course by itself gets its picture and the lamps, and neither is painted a second time.
+  let given = null;
+  const own = { ...garage, paintGround: (...all) => { given = all.at(-1); steps.push('ground'); return 'laid'; } };
+  drawDriveReplay(ctx, course, 1, 'chase', { orbit: null, floor: { ...floor, image: 'picture' }, carScale: 1, car: { ...painted, lamps: { head: [1, 0, 0], tail: [-1, 0, 0] } }, smoke: null, look: null, backdrop: own, lights: true });
+  assert.deepEqual(steps.splice(0), ['ground', 'room', 'lit car']);
+  assert.equal(given.laid, 'picture');
+  assert.deepEqual([...given.beams.head], [1, 0, 0]);
+  // A place that lights itself with the lamps of the cars is told where they are, and no second light is laid on it.
+  let told = null;
+  Object.assign(garage, { ownBeams: true, paintGround: (...given) => { told = given.at(-1); return Boolean(steps.push('ground')); } });
+  draw(true);
+  assert.deepEqual(steps.splice(0), ['ground', 'course', 'room', 'lit car']);
+  assert.equal(told.lights, true);
+  assert.equal(told.time, 1);
+  assert.equal(told.cars.length, 1);
+  assert.equal(told.cars[0].x, replayPoseAt(course, 1).x);
+});
+
+test('the 3D car is as dark as it was filmed where it meets the footage, and only there', () => {
+  const seen = [], airs = [];
+  const viewerFactory = runInNewContext(source + `
+    createReplayFloor = () => null;
+    createReplayBackdrop = () => ({ strip: null });
+    createReplayGarage = () => null;
+    createReplayCar = () => ({ filmed: { light: .5, vivid: .8 }, setLivery() {}, paint: () => true, dispose() {} });
+    drawDriveReplay = (...args) => { seen.push(args[4].dimmed); airs.push(args[4].air); };
+    createDriveReplayViewer`, { seen, airs, setUiText() {}, bindUiText() {}, formatTimelineTime: String, cancelAnimationFrame() {} });
+  const control = () => ({ dataset: {}, classList: { toggle() {} }, setAttribute() {}, removeAttribute() {}, getBoundingClientRect: () => ({ left: 0, top: 0, right: 400, width: 400, height: 225 }) });
+  const panel = control();
+  const viewer = viewerFactory(replayViewerParts(control, { panel, canvas: { ...control(), width: 800, height: 450, getContext: () => blankSurface() },
+    video: { currentTime: 1, duration: 3, paused: true, ended: false }, driveStart: () => 0 }));
+  const course = createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3);
+  viewer.setCourse(() => course, { p: new Uint8ClampedArray(4), W: 1, H: 1 });
+  panel.open = true;
+  panel.ontoggle();
+  // What was drawn so far is the garage.
+  assert.ok(airs.every(air => !air));
+  airs.length = 0;
+  const blank = new Proxy({ canvas: { width: 800, height: 450 } }, { get: (target, key) => target[key] ?? (() => {}), set: () => true });
+  const { start, end, pace } = runInNewContext(source + "\nreplayShiftClock", {})(course), options = { cameras: ['orbit'], smoke: false };
+  const draw = (time, more = {}) => { viewer.drawShiftTo(blank, time, {}, { ...options, ...more }); return seen.at(-1); };
+  // The 3D car's own shade does the rest of the darkening.
+  const met = .5 ** .3;
+  for (const time of [start + pace * .12, end - pace * .12]) assert.deepEqual({ ...draw(time) }, { light: met, vivid: .8 });
+  // Away from the footage it comes a little toward its paint, still among a floor as dark as it was filmed, and never jumps.
+  const middle = draw((start + end) / 2).light;
+  assert.ok(middle > met + .02 && middle < .9, `${middle}`);
+  let last = met;
+  for (let share = .1; share <= .5; share += .01) {
+    const { light } = draw(start + pace * share);
+    assert.ok(light >= last - 1e-9 && light - last < .05, `${share}: ${last} to ${light}`);
+    last = light;
+  }
+  // It glitters like a filmed car all the while, and a movie without footage or a comparison is left as it is.
+  assert.ok(airs.length > 40 && airs.every(air => air?.gloss > 0 && air.depth > 0));
+  for (const more of [{ footage: false }, { compare: true }]) {
+    assert.equal(draw((start + end) / 2, more), null);
+    assert.equal(airs.at(-1), null);
+  }
 });
 
 test('every type of car has its headlights in front, its tail lamps behind, and both at lamp height', () => {
@@ -1131,10 +1302,12 @@ test('every type of car has its headlights in front, its tail lamps behind, and 
 });
 
 test('switching the background keeps one garage at a time and falls back to the video colors', () => {
-  const drawn = [], alive = new Set();
+  const drawn = [], floors = [], alive = new Set();
+  // What stands in for a garage that cannot be built: its ground is a color, and is no floor to paint.
+  const videoColors = { strip: 'video colors', groundColor: '1, 2, 3' };
   const viewerFactory = runInNewContext(source + `
     createReplayFloor = (_course, background) => background && { dispose() {} };
-    createReplayBackdrop = () => 'video colors';
+    createReplayBackdrop = () => videoColors;
     createReplayGarage = (_course, kind) => {
       if (kind === 'video' || unsupported.has(kind)) return null;
       const garage = { kind, dispose() { alive.delete(garage); } };
@@ -1142,8 +1315,8 @@ test('switching the background keeps one garage at a time and falls back to the 
       return garage;
     };
     createReplayCar = () => null;
-    drawDriveReplay = (...args) => drawn.push(args[4].backdrop);
-    createDriveReplayViewer`, { drawn, alive, unsupported: new Set(['wood']), setUiText() {}, bindUiText() {}, formatTimelineTime: String, cancelAnimationFrame() {} });
+    drawDriveReplay = (...args) => { drawn.push(args[4].backdrop); floors.push(args[4].floor); };
+    createDriveReplayViewer`, { drawn, floors, videoColors, alive, unsupported: new Set(['wood']), setUiText() {}, bindUiText() {}, formatTimelineTime: String, cancelAnimationFrame() {} });
   const control = () => ({ dataset: {}, classList: { toggle() {} }, setAttribute() {}, removeAttribute() {}, getBoundingClientRect: () => ({ left: 0, top: 0, right: 400, width: 400, height: 225 }) });
   const panel = control(), backdropChoice = control();
   const viewer = viewerFactory(replayViewerParts(control, { panel, backdropChoice,
@@ -1157,24 +1330,30 @@ test('switching the background keeps one garage at a time and falls back to the 
   panel.open = true;
   panel.ontoggle();
   assert.equal(drawn.at(-1).kind, 'loft');
-  viewer.setBackdrop('day');
-  assert.equal(drawn.at(-1).kind, 'day');
-  assert.deepEqual([...alive].map(({ kind }) => kind), ['day']);
   viewer.setBackdrop('wood');
-  assert.equal(drawn.at(-1), 'video colors');
+  assert.equal(drawn.at(-1), videoColors);
+  assert.equal(typeof floors.at(-1).dispose, 'function');
   viewer.setBackdrop('video');
-  assert.equal(drawn.at(-1), 'video colors');
+  assert.equal(drawn.at(-1), videoColors);
+  assert.equal(typeof floors.at(-1).dispose, 'function');
   assert.equal(alive.size, 0);
-  viewer.setBackdrop('mono');
+  // A garage that is no longer there opens as the concrete one.
+  for (const gone of ['mono', 'day']) {
+    viewer.setBackdrop('video');
+    viewer.setBackdrop(gone);
+    assert.equal(backdropChoice.value, 'loft');
+    assert.deepEqual([...alive].map(({ kind }) => kind), ['loft']);
+  }
   // A movie that turns the footage into 3D shows its cameras in the garage, or in the video's own surroundings when asked to.
   viewer.setCourse(() => course, { p: new Uint8ClampedArray(4), W: 1, H: 1 });
   panel.open = true;
   panel.ontoggle();
   const cameras = ['monitor', 'monitor', 'monitor'], target = { canvas: { width: 800, height: 450 } };
   viewer.drawShiftTo(target, viewer.shiftTime(1), {}, { cameras, smoke: false });
-  assert.equal(drawn.at(-1).kind, 'mono');
+  assert.equal(drawn.at(-1).kind, 'loft');
   viewer.drawShiftTo(target, viewer.shiftTime(1), {}, { cameras, smoke: false, surroundings: 'video' });
-  assert.equal(drawn.at(-1), 'video colors');
+  assert.equal(drawn.at(-1), videoColors);
+  assert.equal(typeof floors.at(-1).dispose, 'function');
   viewer.setCourse(null);
   assert.equal(alive.size, 0);
 });
@@ -1183,7 +1362,7 @@ const livery = runInNewContext(source + `
   ({ createLiveryCamera, readLiveryMesh, projectLivery, rasterLiveryCar, chooseLiveryMoments, outlineLiveryCar, fitLiveryPose,
     rateLiveryPicture, bakeReplayLivery, liveryTile, liveryTop, liverySide, groundGuideForTilt, createGroundProjection, replayCarModel })`, { atob });
 
-// A car on a gray floor with a red front, a blue rear, and a green stripe along its right edge.
+// A car on a gray floor with a red front, a blue rear, and a green stripe along either edge.
 function filmCar(mesh, camera, pose, crop) {
   const size = livery.liveryTile, pixels = new Uint8ClampedArray(size * size * 4).fill(90);
   const nearest = new Float32Array(size * size).fill(Infinity);
@@ -1191,7 +1370,7 @@ function filmCar(mesh, camera, pose, crop) {
     const depth = livery.rasterLiveryCar([face], pose, crop, camera, size);
     const along = face.corners.reduce((sum, corner) => sum + corner[0], 0) / 3;
     const across = face.corners.reduce((sum, corner) => sum + corner[2], 0) / 3;
-    const color = across > .12 ? [20, 220, 20] : along > 0 ? [220, 20, 20] : [20, 20, 220];
+    const color = Math.abs(across) > .12 ? [20, 220, 20] : along > 0 ? [220, 20, 20] : [20, 20, 220];
     for (let i = 0; i < depth.length; i++) {
       if (!(depth[i] < nearest[i])) continue;
       nearest[i] = depth[i];
@@ -1249,7 +1428,10 @@ test('the car colors land on the matching end and side, and reversed frames are 
   const reversed = { ...first, pose: reversedPose, score: first.score * 100,
     depth: livery.rasterLiveryCar(mesh, reversedPose, first.crop, camera, livery.liveryTile) };
   const { width, pixels } = livery.bakeReplayLivery(mesh, [reversed, ...frames], camera);
-  const strongest = (column, row) => {
+  // The paint is drawn larger than the car was read.
+  const larger = width / livery.liveryTop.width;
+  const strongest = (atColumn, atRow) => {
+    const column = Math.round((atColumn + .5) * larger), row = Math.round((atRow + .5) * larger);
     const color = [...pixels.slice((row * width + column) * 4, (row * width + column) * 4 + 3)];
     return color.indexOf(Math.max(...color));
   };
@@ -1257,8 +1439,14 @@ test('the car colors land on the matching end and side, and reversed frames are 
   assert.equal(strongest(215, middle), 0);
   assert.equal(strongest(90, middle), 2);
   assert.equal(strongest(215, Math.round(middle * 1.72)), 1);
-  assert.notEqual(strongest(215, Math.round(middle * .28)), 1);
-  assert.ok(side < pixels.length / 4 / width);
+  assert.equal(strongest(215, Math.round(middle * .28)), 1);
+  // The doors take the main paint, whichever of the two that is.
+  assert.notEqual(strongest(128, side), 1);
+  // Clean paint with a few fine lines over it, not a picture: most of it is one of three colors.
+  const tones = new Map();
+  for (let i = 0; i < pixels.length; i += 4) tones.set(pixels.slice(i, i + 3).join(), (tones.get(pixels.slice(i, i + 3).join()) ?? 0) + 1);
+  const main = [...tones.values()].sort((a, b) => b - a).slice(0, 3).reduce((sum, count) => sum + count, 0);
+  assert.ok(main > pixels.length / 4 * .75, `${main / pixels.length * 4}`);
 });
 
 test('livery frames avoid the moments where the front and rear swapped', () => {
@@ -1304,7 +1492,7 @@ test('the real colors are read once when asked for and can be turned off again',
     createReplayCar = model => ({ setLivery: image => shown.push(image), dispose() { disposed.push(model); } });
     drawDriveReplay = () => {};
     createDriveReplayViewer`, { shown, disposed, console: { warn: (...args) => warnings.push(args) }, bindUiText() {}, formatTimelineTime: String,
-    cancelAnimationFrame() {}, setUiText(element, key) { element.textContent = key; } });
+    atob, btoa, cancelAnimationFrame() {}, setUiText(element, key) { element.textContent = key; } });
   const control = () => ({ dataset: {}, classList: { toggle() {} }, setAttribute() {}, removeAttribute() {}, getBoundingClientRect: () => ({ left: 0, top: 0, right: 400, width: 400, height: 225 }) });
   const controls = new Proxy({}, { get: (made, name) => made[name] ??= control() });
   const viewer = viewerFactory(replayViewerParts(name => controls[name], { canvas: { ...control(), width: 800, height: 450, getContext: () => blankSurface() },
@@ -1346,7 +1534,25 @@ test('the real colors are read once when asked for and can be turned off again',
   finish('yaris colors');
   await new Promise(setImmediate);
   assert.equal(shown.at(-1), 'yaris colors');
-  viewer.setCarType('no such car');
+  // So has the same car without its aero.
+  viewer.setCarKit('stock');
+  assert.equal(controls.carKit.value, 'stock');
+  assert.ok(models.length === 3 && models[2] !== models[1]);
+  viewer.setCarKit('no such kit');
+  assert.equal(controls.carKit.value, 'aero');
+  assert.equal(models[3], models[1]);
+  // And the same car with another wing, but for a wing that does not fit it.
+  viewer.setCarWing('none');
+  assert.ok(models.length === 5 && models[4] !== models[1]);
+  viewer.setCarWing('hoop');
+  assert.equal(models.length, 6);
+  assert.equal(models[5], models[1]);
+  viewer.setCarWing('gt3d');
+  assert.equal(models.length, 6);
+  viewer.setCarWing('no such wing');
+  assert.equal(controls.carWing.value, 'own');
+  // The key of a body without its kit is not the name of a car.
+  viewer.setCarType('yarisStock');
   assert.equal(controls.carType.value, 'sedan');
   finish(null);
   await new Promise(setImmediate);
@@ -1366,7 +1572,7 @@ test('the real colors are read once when asked for and can be turned off again',
 test('the viewer follows its clock from its own controls and from the clock itself', async () => {
   const course = createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3);
   let pendingFrame;
-  const viewerFactory = runInNewContext(source + '\ncreateDriveReplayViewer', {
+  const [viewerFactory, shapes] = runInNewContext(source + '\n[createDriveReplayViewer, replayCarTypes]', {
     performance,
     document: { createElement: () => ({ getContext: () => null }) },
     requestAnimationFrame(callback) { pendingFrame = callback; return 1; },
@@ -1395,7 +1601,7 @@ test('the viewer follows its clock from its own controls and from the clock itse
   const seats = control(), driverSeat = control(), roadSeat = control(), wheelSeat = control(), rearSeat = control(), tandemSeat = control();
   const viewer = viewerFactory({ panel, canvas, onboard, drone: chase, orbitButton, watchButton, spots, broadcastSpot, sofaSpot, walkSpot, trackCar, orbitHelp, seats, driverSeat, roadSeat, wheelSeat, rearSeat, tandemSeat,
     original: control(), corrected: control(), rotationComparison: control(), play, seek, timeLabel: control(), carSize, carSizeValue,
-    carType: control(), realColor: control(), realColorStatus: control(), carLights: control(), backdropChoice: control(),
+    carType: control(), carKit: control(), carWing: control(), realColor: control(), realColorStatus: control(), carLights: control(), backdropChoice: control(),
     status: control(), video, driveStart: () => .9 });
   viewer.setCourse(() => course);
   panel.open = true;
@@ -1496,17 +1702,23 @@ test('the viewer follows its clock from its own controls and from the clock itse
     panel.ontoggle();
   };
   viewer.setCarSize(null);
-  open({ ...course, carScale: .8 });
+  open({ ...course, carScale: .8, carScaleOf: undefined });
   assert.equal(carSizeValue.textContent, 'auto 80%');
   assert.equal(viewer.carScaleFor({ carScale: .65 }), .65);
-  open({ ...course, carScale: .65 });
+  open({ ...course, carScale: .65, carScaleOf: undefined });
+  assert.equal(carSize.value, '65');
+  // Another shape of car reaches farther or less far in the picture, and is given its own size as it is chosen.
+  open({ ...course, carScale: .65, carScaleOf: model => model === shapes.supra ? .61 : .65 });
+  viewer.setCarType('supra');
+  assert.equal(carSize.value, '61');
+  viewer.setCarType('sedan');
   assert.equal(carSize.value, '65');
   assert.equal(viewer.isCarSizeChosen(), false);
   carSize.value = '90';
   carSize.oninput();
   assert.equal(viewer.isCarSizeChosen(), true);
   assert.equal(viewer.carScaleFor({ carScale: .65 }), .9);
-  open({ ...course, carScale: .8 });
+  open({ ...course, carScale: .8, carScaleOf: undefined });
   assert.equal(carSizeValue.textContent, '90%');
 });
 
@@ -1642,26 +1854,23 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
   const controls = new Proxy({}, { get: (made, name) => made[name] ??= control() });
   const context = blankSurface();
   const canvas = { ...control(), width: 800, height: 450, getContext: () => context };
-  const heard = [];
-  const viewer = viewerFactory(replayViewerParts(name => controls[name], { canvas, sound: inside => heard.push(inside),
+  const viewer = viewerFactory(replayViewerParts(name => controls[name], { canvas,
     video: { currentTime: 1, duration: 3, paused: true, ended: false, pause() {} }, driveStart: () => 0 }));
   viewer.setCourse(() => createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3));
   controls.panel.open = true;
   controls.panel.ontoggle();
-  // The sound is that of the car's cabin on a camera that rides on the car, and the room's from anywhere else.
-  assert.equal(heard.at(-1), false);
+  // The seat that was taken is kept while the replay is put away.
   controls.onboard.onclick();
-  assert.equal(heard.at(-1), true);
   controls.rearSeat.onclick();
-  assert.equal(heard.at(-1), true);
+  assert.equal(eyes.at(-1)[0], 'rear');
   controls.panel.open = false;
   controls.panel.ontoggle();
-  assert.equal(heard.at(-1), false);
   controls.panel.open = true;
   controls.panel.ontoggle();
-  assert.equal(heard.at(-1), true);
+  assert.equal(eyes.at(-1)[0], 'rear');
   controls.drone.onclick();
-  assert.equal(heard.at(-1), false);
+  // The picture is drawn for the time the bar is moved to.
+  const seekTo = at => { controls.seek.value = String(at); controls.seek.oninput(); };
   let now = 0;
   const run = count => {
     for (let i = 0; i < count && pendingFrame; i++) {
@@ -1761,14 +1970,12 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
   canvas.onpointerup({ pointerId: 7 });
   viewer.fit({ full: false, turned: false });
 
-  // A video of the replay is drawn from the view that is showing, a moment at a time, never past the end of the drive.
+  // From the sofa the drive is seen from where it stands, at whatever moment is shown.
   controls.sofaSpot.onclick();
-  const drawn = eyes.length;
   assert.equal(viewer.duration, 3);
-  assert.deepEqual({ ...viewer.drawTo({}, 1) }, { inside: false });
-  assert.deepEqual({ ...viewer.drawTo({}, 99) }, { inside: false });
-  assert.equal(eyes.length, drawn + 2);
-  assert.deepEqual(eyes.slice(-2).map(([shown, , , , time]) => [shown, time]), [['placed', 1], ['placed', 3]]);
+  seekTo(1.2);
+  assert.deepEqual([eyes.at(-1)[0], eyes.at(-1)[4]], ['placed', 1.2]);
+  seekTo(1);
   // The editor uses the same camera for paused previews and exported frames.
   // It never changes the current seat or switches the original audio.
   // The bonnet camera is not one of them: it shows each body's bonnet from too near.
@@ -1778,10 +1985,9 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
     for (let i = 0; i < 3; i++) {
       const cameras = ['orbit', 'orbit', 'orbit'];
       cameras[i] = camera;
-      const result = viewer.drawShiftTo({ canvas }, viewer.shiftTime(i), {}, { cameras, smoke: false });
+      assert.ok(viewer.drawShiftTo({ canvas }, viewer.shiftTime(i), {}, { cameras, smoke: false }));
       assert.equal(eyes.at(-1)[0], camera);
       assert.equal(eyes.at(-1)[3], 0);
-      assert.equal(result.inside, false);
     }
   }
   // The sofa is a camera too, set down in the room, and so are any number of cameras with or without the footage.
@@ -1791,6 +1997,13 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
   assert.equal(eyes.at(-1)[0], 'shift');
   assert.ok(viewer.drawShiftTo({ canvas }, viewer.shiftTime(0, 1, false), null, { cameras: ['sofa'], smoke: false, footage: false }));
   assert.equal(eyes.at(-1)[0], 'placed');
+  // A movie from the drone is the picture alone, without what its pilot sees over it.
+  for (const footage of [false, true]) {
+    const texts = [];
+    assert.ok(viewer.drawShiftTo(blankSurface({ canvas, fillText: text => texts.push(text) }), viewer.shiftTime(0, 1, footage), {},
+      { cameras: ['tour'], smoke: false, footage }));
+    assert.deepEqual(texts, []);
+  }
   // Laid over the footage to compare, the car is seen from the footage's own camera whatever cameras were chosen,
   // in a color of its own that is kept out of every other picture.
   const usual = eyes.at(-1)[5];
@@ -1802,20 +2015,22 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
   assert.equal(eyes.at(-1)[6], true);
   viewer.drawShiftTo(blankSurface({ canvas }), viewer.shiftTime(1), {}, { cameras: ['cockpit', 'cockpit', 'cockpit'] });
   assert.equal(eyes.at(-1)[6], false);
-  viewer.drawTo({}, 1);
+  // What a video was made of leaves the garage's own picture as it was.
+  seekTo(1.1);
   assert.equal(eyes.at(-1)[0], 'placed');
   assert.equal(eyes.at(-1)[5], usual);
-  // The video tells where it rides in the car, so that its sound can follow. A broadcast does so only in its onboard cuts.
   controls.onboard.onclick();
-  assert.deepEqual({ ...viewer.drawTo({}, 1) }, { inside: true });
+  assert.notEqual(eyes.at(-1)[0], 'placed');
+  // A broadcast is seen from beside the course, and cuts to a camera on the car now and then.
   controls.watchButton.onclick();
   controls.broadcastSpot.onclick();
   const rides = Array.from({ length: 90 }, (_, index) => {
-    const { inside } = viewer.drawTo({}, index / 30);
-    assert.equal(inside, eyes.at(-1)[0] !== 'placed');
-    return inside;
+    seekTo(index / 30);
+    assert.equal(eyes.at(-1)[4], index / 30);
+    return eyes.at(-1)[0] !== 'placed';
   });
   assert.ok(rides.includes(false));
+  seekTo(1);
   controls.watchButton.onclick();
   controls.walkSpot.onclick();
   const carAt = replayPoseAt(createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3), 1);
@@ -1824,7 +2039,6 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
   viewer.act('ride');
   // The seats come round in turn, without the camera on the bonnet.
   for (const expected of ['cockpit', 'road', 'wheel', 'rear', 'cockpit']) {
-    assert.equal(viewer.drawTo({}, 1).inside, true);
     assert.equal(eyes.at(-1)[0], expected);
     viewer.act('next');
   }
@@ -1834,13 +2048,42 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
   assert.ok(away > 3 && fromCar() < 1.5, `stood ${fromCar()} from the car, after ${away}`);
   controls.watchButton.onclick();
   viewer.setCourse(null);
-  assert.equal(viewer.drawTo({}, 1), null);
-  assert.equal(heard.at(-1), false);
+  // With no drive there is nothing to draw.
+  const drawnBefore = eyes.length;
+  seekTo(2);
+  assert.equal(eyes.length, drawnBefore);
   viewer.setCourse(() => createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3));
   controls.panel.ontoggle();
   controls.drone.onclick();
   assert.equal(controls.spots.hidden, true);
   assert.equal(controls.trackCar.hidden, true);
+});
+
+test('the pilot of the drone reads the numbers over the picture until they are put away', () => {
+  const painted = [];
+  const viewerFactory = runInNewContext(source + `
+    createReplayFloor = createReplayCar = () => null;
+    drawDriveReplay = () => {};
+    paintReplayDroneView = (_ctx, _course, time) => painted.push(time);
+    createDriveReplayViewer`, { painted, performance: { now: () => 0 }, setUiText() {}, bindUiText() {}, formatTimelineTime: String,
+    matchMedia: () => ({ matches: true }), requestAnimationFrame: () => 1, cancelAnimationFrame() {} });
+  const control = () => ({ dataset: {}, classList: { toggle() {} }, setAttribute() {}, removeAttribute() {}, getBoundingClientRect: () => ({ left: 0, top: 0, right: 400, width: 400, height: 225 }) });
+  const panel = control(), drone = control();
+  const viewer = viewerFactory(replayViewerParts(control, { panel, drone,
+    canvas: { ...control(), width: 800, height: 450, getContext: () => blankSurface() },
+    video: { currentTime: 1, duration: 3, paused: true, ended: false, pause() {} }, driveStart: () => 0 }));
+  viewer.setCourse(() => createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3));
+  panel.open = true;
+  panel.ontoggle();
+  assert.equal(painted.length, 0);
+  drone.onclick();
+  assert.ok(painted.length > 0);
+  painted.length = 0;
+  viewer.setDroneReadings(false);
+  viewer.setLights(true);
+  assert.equal(painted.length, 0);
+  viewer.setDroneReadings(true);
+  assert.equal(painted.length, 1);
 });
 
 test('the replay draws each shown picture of the video once and stays with it when the video falls behind its clock', () => {
@@ -1903,37 +2146,6 @@ test('the replay draws each shown picture of the video once and stays with it wh
   assert.equal(pendingPicture, undefined);
 });
 
-// A drive along a straight line at two car lengths a second, sliding by `slideAt(t)` degrees.
-function slidingDrive(seconds, slideAt, stoppedAt = () => false) {
-  return { points: Array.from({ length: Math.round(seconds * 30) + 1 }, (_, i) => {
-    const t = i / 30;
-    return { t, x: 2 * t, z: 0, travel: 0, heading: slideAt(t) * Math.PI / 180, stopped: stoppedAt(t), roll: 0, pitch: 0 };
-  }) };
-}
-
-test('the numbers of a drive count a drift through a short dip, and a change of side only between held drifts', () => {
-  // Left for 1.2 seconds with a dip under the angle in the middle, a flick to the right, left again, then right.
-  const course = slidingDrive(4, t => t < .5 ? 30 : t < .6 ? 8 : t < 1.2 ? 42 : t < 1.3 ? -20 : t < 2 ? 25 :
-    Math.abs(t - 2.5) < .01 ? -120 : t < 3 ? -35 : 5);
-  const numbers = summarizeDrive(course);
-  // The one frame read at 120 degrees is not an angle the car held.
-  assert.equal(Math.round(numbers.peak), 42);
-  // The dip does not end the first drift, and the flick is too short to be a change of side.
-  assert.ok(Math.abs(numbers.longest - 1.2) < .05, `longest ${numbers.longest}`);
-  assert.equal(numbers.switches, 1);
-  assert.ok(Math.abs(numbers.share - 2.9 / 4) < .03, `share ${numbers.share}`);
-});
-
-test('a car that stands still is not drifting, whichever way it points', () => {
-  assert.equal(summarizeDrive(slidingDrive(2, () => 60, () => true)), null);
-  const parked = slidingDrive(2, () => 60);
-  for (const point of parked.points) point.x = 0;
-  assert.equal(summarizeDrive(parked), null);
-  // Standing still at the end takes nothing from the share of the time spent drifting.
-  const numbers = summarizeDrive(slidingDrive(3, () => 30, t => t > 2));
-  assert.ok(numbers.share > .97, `share ${numbers.share}`);
-});
-
 test('cockpit and CSV use 1:28 scale speed in km/h', () => {
   const kmh = runInNewContext(source + '\nreplayScaleKmh');
   assert.equal(kmh(0), 0);
@@ -1947,7 +2159,7 @@ test('a masked cutout supplies the roof and side strip when video fitting fails'
   const ctx = { translate(){}, scale(){}, rotate(angle){rotation=angle;},
     drawImage(canvas){drawn=canvas;}, getImageData:()=>({data}) };
   const cutout = runInNewContext(source+'\nreplayCutoutLivery', {
-    document:{createElement:()=>({getContext:()=>ctx})},
+    atob, document:{createElement:()=>({getContext:()=>ctx})},
   });
   const sprite = {canvas:{width:40,height:20},w:80,h:40};
   const input = {sprite, introSprite:{...sprite,canvas:{width:80,height:40}}, heading:.7,shape:{length:80,breadth:40}};
@@ -1957,11 +2169,12 @@ test('a masked cutout supplies the roof and side strip when video fitting fails'
   const result=cutout(input);
   assert.equal(drawn,input.introSprite.canvas);
   assert.equal(rotation,-.7);
-  assert.equal(result.height,160);
-  for(const row of [0,64,159]){
-    const offset=row*256*4;
-    assert.deepEqual([...result.pixels.slice(offset,offset+4)],[0,0,245,255]);
-    assert.equal(result.pixels[offset+255*4],220);
+  // Blue at the back, red in front, on the roof as it was cut out.
+  assert.equal(result.width/result.height,256/160);
+  for(const row of [.1,.4,.7]){
+    const at=part=>{const i=(Math.floor(row*result.height)*result.width+Math.floor(part*result.width))*4;return [...result.pixels.slice(i,i+3)];};
+    assert.ok(at(.2)[2]>200&&at(.2)[0]<40,`${at(.2)}`);
+    assert.ok(at(.8)[0]>180&&at(.8)[2]<40,`${at(.8)}`);
   }
 });
 
@@ -2017,14 +2230,18 @@ test('the gauges of the chasing car read its own run, not the run of the car ahe
 });
 
 // A viewer shown in the garage, with a clock of the test's own: frames are drawn when asked for, and time passes with them.
-function garageViewer() {
+function garageViewer({ monitorAt = [7.5, 1.5], facing = [-.7, -.7] } = {}) {
   let pendingFrame, clock = 1000;
   const drawn = [], fed = [], onLaptop = [], framed = [], opened = [], texts = [];
   const course = createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3), around = replayRoomAround(course);
   const [standX, standZ] = around.stand;
+  // The corners of a screen from the upper left on, as it is read.
+  const glassAt = ([x, z], y, half, tall) => [[1, 1], [-1, 1], [-1, -1], [1, -1]].map(([a, b]) =>
+    [standX + x - facing[1] * a * half, y + b * tall, standZ + z + facing[0] * a * half]);
   const room = { ...around,
     bench: { x: standX - 6, z: standZ, at: [standX - 6, .6, standZ], surface: .05, radiusX: 1.1, radiusZ: .7 },
-    monitor: { x: standX + 6, z: standZ, at: [standX + 7.5, 1.4, standZ + 1.5], facing: [-.7, -.7] },
+    monitor: { x: standX + 6, z: standZ, at: [standX + monitorAt[0], 1.4, standZ + monitorAt[1]], facing, glass: glassAt(monitorAt, 1.4, .8, .45) },
+    laptop: { x: standX + 5, z: standZ, at: [standX + monitorAt[0], .3, standZ + monitorAt[1]], glass: glassAt(monitorAt, .3, .3, .2) },
     drone: { x: standX + 3, z: standZ - 3, at: [standX + 3, 1, standZ - 3] } };
   const context = blankSurface({ fillText: text => texts.push(text) });
   const viewerFactory = runInNewContext(source + `
@@ -2087,7 +2304,20 @@ test('in the garage the eye moves over to another place, and the picture comes t
 });
 
 test('the monitor in the garage shows the broadcast a few times a second, and frames it for someone who goes up to it', () => {
-  const { viewer, video, canvas, drawn, fed, onLaptop, framed, run, shown } = garageViewer();
+  // Beside whoever walks toward the mat, the monitor is out of sight, and nothing is drawn for it.
+  const aside = garageViewer();
+  aside.viewer.act('walk');
+  aside.run(40);
+  const unseen = aside.fed.length;
+  aside.run(50, 20, () => { aside.video.currentTime += .002; });
+  assert.equal(aside.fed.length, unseen);
+  // Nor from behind it, though it stands in the middle of the picture.
+  const behind = garageViewer({ monitorAt: [0, -4], facing: [0, -1] });
+  behind.viewer.act('walk');
+  behind.run(40);
+  assert.equal(behind.fed.length + behind.onLaptop.length, 0);
+
+  const { viewer, video, canvas, drawn, fed, onLaptop, framed, run, shown } = garageViewer({ monitorAt: [0, -4], facing: [0, 1] });
   viewer.act('walk');
   run(40);
   const before = fed.length, laptopBefore = onLaptop.length;
@@ -2125,6 +2355,39 @@ test('the monitor in the garage shows the broadcast a few times a second, and fr
   assert.equal(fed.length, watching);
 });
 
+test('while the drive plays, the screens in the garage are painted between two pictures and never on top of one', () => {
+  const { viewer, video, drawn, fed, run } = garageViewer({ monitorAt: [0, -4], facing: [0, 1] });
+  viewer.act('walk');
+  run(40);
+  video.paused = false;
+  video.currentTime = .5;
+  viewer.act('walk');
+  drawn.length = fed.length = 0;
+  let frame = 0, crowded = 0;
+  // Sixty frames a second, and a picture of the video every other one.
+  for (; frame < 60; frame++) {
+    const before = drawn.length;
+    assert.equal(run(1, 1000 / 60, () => { if (frame % 2) video.currentTime += 1 / 30; }), 1);
+    // The first pictures after the change of view may follow each other at once.
+    if (frame > 3 && drawn.length - before > 1) crowded++;
+  }
+  assert.ok(fed.length >= 3, `${fed.length} pictures on the monitor in a second`);
+  assert.equal(crowded, 0);
+});
+
+test('a screen in the room is seen from the front only, and as large as it is in the picture', () => {
+  const seen = runInNewContext(`${source}\nreplayGlassSeen`, { Math });
+  const camera = (x, y, z) => [x, y, z], glass = [[-1, 1, 4], [1, 1, 4], [1, -1, 4], [-1, -1, 4]];
+  // Two wide at a distance of four through a lens of 200: a hundred of the picture's four hundred.
+  assert.ok(Math.abs(seen(glass, camera, 200, 400, 400) - 1 / 16) < 1e-9);
+  assert.equal(seen(glass.toReversed(), camera, 200, 400, 400), 0);
+  const moved = (by, back = 0) => glass.map(([x, y, z]) => [x + by, y, z + back]);
+  assert.equal(seen(moved(9), camera, 200, 400, 400), 0);
+  assert.equal(seen(moved(0, -9), camera, 200, 400, 400), 0);
+  // Half of it past the edge.
+  assert.ok(Math.abs(seen(moved(4), camera, 200, 400, 400) - 1 / 32) < 1e-9);
+});
+
 test('the chasing car has its own round of seats, and its rider gets out beside it', () => {
   const { viewer, course, canvas, texts, run, shown } = garageViewer();
   viewer.act('walk');
@@ -2150,6 +2413,64 @@ test('the chasing car has its own round of seats, and its rider gets out beside 
   // The eye has come all the way out of the car, also with the video paused, and stands clear of it.
   assert.ok(from(chaser) > .9 && from(chaser) < 1.6 && from(chaser) < from(replayPoseAt(course, 1)),
     `stood ${from(chaser)} from the car that chased, and ${from(replayPoseAt(course, 1))} from the one ahead`);
+});
+
+test('a visit that is sent to the sofa it starts on stays seated there', () => {
+  const { viewer, run, shown } = garageViewer();
+  run(40);
+  const seated = shown().eye;
+  viewer.act('sofa');
+  // No step is taken on the way: the very next picture is the one from the sofa.
+  assert.deepEqual(shown().eye, seated);
+  run(40);
+  assert.deepEqual(shown().eye, seated);
+  // From anywhere else the sofa is gone to.
+  viewer.act('walk');
+  run(40);
+  assert.notDeepEqual(shown().eye, seated);
+  viewer.act('sofa');
+  run(40);
+  assert.deepEqual(shown().eye, seated);
+});
+
+test('whoever is sent from a place to the pit mat is put back there once it is done with', () => {
+  const { viewer, opened, run, shown } = garageViewer();
+  run(40);
+  const seated = shown().eye;
+  viewer.act('bench');
+  run(600);
+  assert.equal(opened.length, 1);
+  assert.notDeepEqual(shown().eye, seated);
+  viewer.act('return');
+  run(40);
+  assert.deepEqual(shown().eye, seated);
+  // There is a place to go back to only once.
+  viewer.act('walk');
+  run(40);
+  const afoot = shown().eye;
+  viewer.act('return');
+  run(40);
+  assert.deepEqual(shown().eye, afoot);
+  // Whoever walked up to the mat stays where they stand.
+  viewer.act('bench');
+  run(600);
+  assert.equal(opened.length, 2);
+  const atMat = shown().eye;
+  viewer.act('return');
+  run(40);
+  assert.deepEqual(shown().eye, atMat);
+  // Out of a seat the way back is into the same seat.
+  viewer.act('ride');
+  viewer.act('next');
+  run(40);
+  const riding = shown().view;
+  viewer.act('bench');
+  run(600);
+  assert.equal(opened.length, 3);
+  assert.notEqual(shown().view, riding);
+  viewer.act('return');
+  run(40);
+  assert.equal(shown().view, riding);
 });
 
 test('the pit mat is walked up to, and opens once the person is there', () => {
@@ -2247,7 +2568,7 @@ test('a car read too roughly, or too little of it, says nothing about the tilt',
 });
 
 test('the 3D car takes the size at which it is as long in the picture as the car in the footage', () => {
-  const page = runInNewContext(source + '\n({ createReplayCourse, replayPoseAt, replaySourceCamera, groundFocalLength, groundGuideForTilt, createGroundProjection, readLiveryMesh, replayCarModel })', { atob });
+  const page = runInNewContext(source + '\n({ createReplayCourse, replayPoseAt, replaySourceCamera, groundFocalLength, groundGuideForTilt, createGroundProjection, readLiveryMesh, replayCarModel, replayCarTypes })', { atob });
   const width = 1280, height = 720, guide = page.groundGuideForTilt(width, height, 45);
   const floor = page.createGroundProjection(guide.corners, guide.ratio, guide.eye);
   const chosen = { box: { x: 590, y: 380, w: 100, h: 40 }, shape: { length: 100, breadth: 46 }, heading: 0 };
@@ -2259,7 +2580,7 @@ test('the 3D car takes the size at which it is as long in the picture as the car
   // The drive as it comes out with no outline read, then the outline a car of 1.2 times the size would leave on it.
   const plain = page.createReplayCourse(drive(), floor, chosen, width, height, 2);
   const camera = page.replaySourceCamera(plain, width, height), focal = page.groundFocalLength(width, height);
-  const breadth = Math.max(.92, Math.min(1.1, plain.breadth / .43));
+  const breadth = Math.max(.92, Math.min(1, plain.breadth / .43));
   const corners = page.readLiveryMesh(page.replayCarModel).flatMap(face => face.corners);
   const outlineOf = size => time => {
     const pose = page.replayPoseAt(plain, time), cos = Math.cos(pose.heading), sin = Math.sin(pose.heading);
@@ -2274,6 +2595,46 @@ test('the 3D car takes the size at which it is as long in the picture as the car
   // A car too round in the picture to have a length says nothing, and the size falls back on the floor's.
   const round = time => ({ ...outlineOf(1.2)(time), aspectRatio: 1.1 });
   assert.equal(page.createReplayCourse(drive(round), floor, chosen, width, height, 2).carScale, plain.carScale);
+  // The outline holds the shade around the car as well. The body, where it was told from the shade, is what counts.
+  const shaded = page.createReplayCourse(drive(time => {
+    const { length, axis } = outlineOf(.97)(time);
+    return { length: length * 1.12, axis, aspectRatio: 2, body: { length, breadth: length / 2.2, axis } };
+  }), floor, chosen, width, height, 2);
+  assert.equal(shaded.carScale, .97);
+  // A shape that is longer than the one the drive was fitted with is drawn that much smaller.
+  const reach = model => { const along = page.readLiveryMesh(model).flatMap(face => face.corners.map(corner => corner[0])); return Math.max(...along) - Math.min(...along); };
+  const longer = Object.values(page.replayCarTypes).reduce((a, b) => reach(b) > reach(a) ? b : a);
+  assert.equal(shaded.carScaleOf(page.replayCarModel), .97);
+  assert.ok(shaded.carScaleOf(longer) < .97);
+});
+
+test('the length of the car leaves out the shade around it, and goes on past the edge of its crop', () => {
+  const measureCarBody = runInNewContext(source + '\nmeasureCarBody', {});
+  const W = 200, H = 120, blank = () => ({ W, H, scale: .5, p: new Uint8ClampedArray(W * H * 4).fill(150), noise: new Uint8Array(W * H) });
+  const paint = (picture, left, top, wide, tall, color) => {
+    for (let y = top; y < top + tall; y++) for (let x = left; x < left + wide; x++) picture.p.set(color, (y * W + x) * 4);
+    return picture;
+  };
+  // A blue car of 60 by 26 at 70, 47, with the floor at six tenths of its light for 6 pixels around it, and a thin line.
+  const floor = blank(), frame = blank();
+  paint(frame, 64, 41, 72, 38, [90, 90, 90]);
+  paint(frame, 70, 47, 60, 26, [20, 60, 200]);
+  paint(frame, 130, 58, 12, 1, [240, 240, 240]);
+  const crop = (w, h) => {
+    const left = 100 - w / 2, top = 60 - h / 2, p = new Uint8Array(w * h);
+    for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) p[y * w + x] = frame.p[((top + y) * W + left + x) * 4] === 150 ? 0 : 1;
+    return [{ x: 200, y: 120, w: w * 2, h: h * 2 }, { w, h, p }];
+  };
+  // In the video's pixels, which are twice as many.
+  const whole = measureCarBody(frame, ...crop(90, 60), floor);
+  assert.ok(Math.abs(whole.length - 120) <= 4 && Math.abs(whole.breadth - 52) <= 4, JSON.stringify(whole));
+  assert.ok(Math.abs(whole.axis) < 2);
+  const cut = measureCarBody(frame, ...crop(50, 50), floor);
+  assert.ok(Math.abs(cut.length - 120) <= 4, JSON.stringify(cut));
+  // Without the empty floor there is nothing to tell shade by, and a car half out of the picture has no length.
+  assert.equal(measureCarBody(frame, ...crop(90, 60), null), null);
+  paint(frame, 0, 47, 70, 26, [20, 60, 200]);
+  assert.equal(measureCarBody(frame, ...crop(90, 60), floor), null);
 });
 
 test('the chosen car is followed through small pictures of the drive, past a larger thing that moves elsewhere', () => {
@@ -2521,4 +2882,60 @@ test('the numbers of a drive are told for every moment of it, and grow to those 
   assert.ok(flashed.stats.peakAt > 7);
   assert.ok(flashed.sofar[Math.round(6 * 30)].peak < 40);
   assert.equal(data.stats.switches, data.switches.length);
+});
+
+test('the cabin and the lamps on the bonnet stand still in the picture from the driver\'s seat, however the body leans', () => {
+  const { replayCameraAt, replayLeaned, replayPoseAt, replaySeatRoll } =
+    runInNewContext(source + '\n({ replayCameraAt, replayLeaned, replayPoseAt, replaySeatRoll })');
+  // Standing, so that nothing trembles with the road: only the lean of the body changes from moment to moment.
+  const course = { duration: 4, carScale: 1, lengthMm: 155, points: Array.from({ length: 41 }, (_, i) => ({ t: i / 10, x: 1, z: 2,
+    heading: .7, travel: .7, distance: 0, roll: .2 * Math.sin(i), pitch: .05 * Math.cos(i * 1.7) })) };
+  for (const look of [{ yaw: 0, pitch: 0 }, { yaw: 1.2, pitch: .1 }]) {
+    const seen = course.points.map(({ t }) => {
+      const pose = replayPoseAt(course, t), { camera } = replayCameraAt(course, t, 'cockpit', null, 1, look, 640, 360);
+      return [[.45, .20, .12], [.12, .19, 0], [.13, .205, -.16]].map(place => {
+        const [along, up, across] = replayLeaned(place, pose.roll * replaySeatRoll, pose.pitch);
+        return [...camera(pose.x + Math.cos(.7) * along - Math.sin(.7) * across, up, pose.z + Math.sin(.7) * along + Math.cos(.7) * across)];
+      });
+    });
+    seen.forEach(places => places.forEach((place, i) => place.forEach((value, k) => assert.ok(Math.abs(value - seen[0][i][k]) < 1e-9))));
+  }
+});
+
+test('the race over the bare road tells the lap, its time and the best one that is done, and only the time without laps', () => {
+  const { analyzeDrive, findDriveLaps, replayRaceAt, replayRaceClock, paintReplayRaceView } =
+    runInNewContext(source + '\n({ analyzeDrive, findDriveLaps, replayRaceAt, replayRaceClock, paintReplayRaceView })');
+  assert.deepEqual([46.012, 0, 61.5, 12.887, 599.999, null].map(replayRaceClock), [`0'46"01`, `0'00"00`, `1'01"50`, `0'12"89`, `10'00"00`, `-'--"--`]);
+  const race = { gate: {}, passes: [1, 6, 10, 15], laps: [[1, 6], [6, 10], [10, 15]].map(([from, to]) => ({ from, to, seconds: to - from })), fastest: 1 };
+  const at = time => ({ ...replayRaceAt({ duration: 17 }, race, time) });
+  // Before the line, in the first lap, just over the line, in the last and after it.
+  assert.deepEqual([.5, 3, 6, 12, 16].map(t => [at(t).lap, at(t).seconds, at(t).done.length, at(t).best, at(t).from]),
+    [[0, null, 0, -1, 0], [1, 2, 0, -1, 1], [2, 0, 1, 0, 6], [3, 2, 2, 1, 10], [0, null, 3, 1, 15]]);
+  assert.equal(at(99).total, 17);
+  const round = { points: Array.from({ length: 391 }, (_, i) => { const t = i / 30, turn = t * Math.PI / 2;
+    return { t, x: Math.cos(turn) * 3, z: Math.sin(turn) * 3, travel: turn + Math.PI / 2, heading: turn + 2, distance: t, roll: 0, pitch: 0 }; }),
+    duration: 13, carScale: 1, lengthMm: 155 };
+  const data = analyzeDrive(round), laps = findDriveLaps(data);
+  // On a phone upright, on one across and on a desk: every word and dot stays inside the picture.
+  for (const [width, height, points] of [[640, 360, 1.86], [1280, 720, 1.5], [960, 540, 1]]) for (const known of [laps, null]) {
+    const words = [], dots = [];
+    const pen = new Proxy({ canvas: { width, height }, fillText: (text, x, y) => words.push([text, x, y]), arc: (x, y, r) => dots.push([x, y, r]),
+      measureText: text => ({ width: 9 * text.length }) },
+      { get: (own, key) => own[key] ?? (() => {}), set: () => true });
+    paintReplayRaceView(pen, { data, laps: known }, 7, { ride: { x: 3, z: 0 }, other: { x: -40, z: 0 }, points });
+    assert.equal(dots.length, 2);
+    for (const [x, y] of [...dots, ...words.map(([, x, y]) => [x, y])]) assert.ok(x >= 0 && x <= width && y >= 0 && y <= height * .8, `${x} ${y} in ${width}x${height}`);
+    assert.equal(words.some(([text]) => text === 'BEST LAP'), Boolean(known));
+    assert.ok(words.map(([text]) => text).join('').includes(`0'07"00`));
+  }
+  // From one moment to the next no digit moves aside, however narrow the ones in it are.
+  const placesAt = time => {
+    const places = [];
+    const pen = new Proxy({ canvas: { width: 1280, height: 720 }, fillText: (text, x, y) => { if (/^[\d'"-]$/.test(text)) places.push([x, y]); },
+      measureText: text => ({ width: Array.from(text, sign => sign === '1' ? 4 : sign === '"' ? 5 : 9).reduce((sum, wide) => sum + wide, 0) }) },
+      { get: (own, key) => own[key] ?? (() => {}), set: () => true });
+    paintReplayRaceView(pen, { data, laps }, time, { ride: { x: 3, z: 0 } });
+    return places;
+  };
+  assert.deepEqual(placesAt(laps.laps[1].from + 1.11), placesAt(laps.laps[1].from + 2.48));
 });

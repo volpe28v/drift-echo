@@ -44,7 +44,7 @@ function limit(value) {
 }
 
 // Bring the motor close, as if riding in the car. Small electric motors whine at 1-2 kHz, while the
-// room's hum lies below and hiss above. The 3D replay builds the same sound from these while it plays.
+// room's hum lies below and hiss above.
 export const cabinTone = {
   bands: [
     { type: 'low', frequency: 500, decibels: -6 },

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { readPageScripts } from '../test-support/page-scripts.mjs';
+import { pageScripts, readPageScripts } from '../test-support/page-scripts.mjs';
 import { createContext, runInContext } from 'node:vm';
 
 const width = 640;
@@ -19,16 +19,13 @@ const spriteSource = readFileSync(new URL('../src/car-sprite.js', import.meta.ur
 const perspectiveSource = readFileSync(new URL('../src/perspective.js', import.meta.url), 'utf8');
 const tiltPadSource = readFileSync(new URL('../src/tilt-pad.js', import.meta.url), 'utf8');
 const selectionSource = readFileSync(new URL('../src/car-selection.js', import.meta.url), 'utf8');
-const videoSourceScript = readFileSync(new URL('../src/video-source.js', import.meta.url), 'utf8');
 const driftAnalysisSource = readFileSync(new URL('../src/drift-analysis.js', import.meta.url), 'utf8');
-const carRotationSource = readFileSync(new URL('../src/car-rotation.js', import.meta.url), 'utf8');
 const i18nSource = readFileSync(new URL('../src/i18n.js', import.meta.url), 'utf8');
-const replayFloorSource = readFileSync(new URL('../src/replay-floor.js', import.meta.url), 'utf8');
-const driveReplaySource = readPageScripts('replay-car-model.js', 'replay-car-types.js', 'replay-garage.js', 'replay-watch.js', 'replay-course.js', 'replay-view.js', 'drive-summary.js', 'drive-analysis.js', 'drive-collection.js', 'shift-editor.js', 'replay-shift.js', 'drive-replay.js', 'replay-fullscreen.js', 'replay-sound.js', 'garage-screen.js');
-const replayCutsSource = readFileSync(new URL('../src/replay-cuts.js', import.meta.url), 'utf8');
 const introCardSource = readFileSync(new URL('../src/intro-card.js', import.meta.url), 'utf8');
 const editHistorySource = readFileSync(new URL('../src/edit-history.js', import.meta.url), 'utf8');
 const appSource = readFileSync(new URL('../src/drift-dna.js', import.meta.url), 'utf8');
+// Every script the page loads before the one that runs it, in the page's own order: the app is tried as it is built.
+const pageSource = readPageScripts(...pageScripts.filter(name => name !== 'drift-dna.js'));
 
 function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSource, mockEditHistory, onCanvasDraw,
   navigator = {}, localStorage, address = '?3d', clock = { performance, setTimeout } } = {}) {
@@ -123,6 +120,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
   const downloads = [];
   let nextVideoUrl = 0;
   const context = createContext({
+    atob, btoa,
     document: {
       documentElement: { lang: 'ja' },
       addEventListener() {},
@@ -132,7 +130,8 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
         return Object.values(elements).filter(node => node.getAttribute(name) !== null);
       },
       createElement(tag) {
-        if (tag === 'a') return { click() { downloads.push({ href: this.href, filename: this.download }); } };
+        // A link is a node like any other, and clicking one that downloads is noted.
+        if (tag === 'a') return Object.assign(createNode(), { click() { downloads.push({ href: this.href, filename: this.download }); } });
         return createNode();
       },
     },
@@ -214,8 +213,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
       DriftSmoke, openRealtimeRecorder,
     };
   `;
-  runInContext([i18nSource, videoSourceScript, selectionSource, trackingSource, spriteSource, perspectiveSource, tiltPadSource, directorSource, driftAnalysisSource,
-    introCardSource, editHistorySource, carRotationSource, replayFloorSource, driveReplaySource, replayCutsSource, 'Math.random = () => 0;', 'if (mockVideoSource) createVideoSource = () => mockVideoSource;',
+  runInContext([pageSource, 'Math.random = () => 0;', 'if (mockVideoSource) createVideoSource = () => mockVideoSource;',
     'if (mockEditHistory) createEditHistory = () => mockEditHistory;'].join('\n') + '\n' +
     appSource.replace(/\}\)\(\);\s*$/, hooks + '\n})();'), context);
   return { ...context.app, video: element('video'), overlay: element('overlay'), element, videoUrls,
@@ -344,11 +342,26 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   carType.value = 'yaris';
   await carType.onchange({ target: carType });
   assert.equal(saved.effects.replayCarType, 'yaris');
+  const carKit = first.element('replayCarKit');
+  assert.equal(saved.effects.replayCarKit, 'aero');
+  carKit.value = 'stock';
+  await carKit.onchange({ target: carKit });
+  assert.equal(saved.effects.replayCarKit, 'stock');
+  const carWing = first.element('replayCarWing');
+  assert.equal(saved.effects.replayCarWing, 'own');
+  carWing.value = 'duck';
+  await carWing.onchange({ target: carWing });
+  assert.equal(saved.effects.replayCarWing, 'duck');
   const surroundings = first.element('replayBackdrop');
   assert.equal(saved.effects.replayBackdrop, 'loft');
   surroundings.value = 'wood';
   await surroundings.onchange({ target: surroundings });
   assert.equal(saved.effects.replayBackdrop, 'wood');
+  const mat = first.element('replayPitMat');
+  assert.equal(saved.effects.replayPitMat, 'echo');
+  mat.value = 'mrd';
+  await mat.onchange({ target: mat });
+  assert.equal(saved.effects.replayPitMat, 'mrd');
   assert.ok(saved.analysis && saved.background);
 
   const replay = openApp();
@@ -368,7 +381,10 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   assert.equal(replay.element('replayRealColor').checked, true);
   assert.equal(replay.element('replayCarLights').checked, false);
   assert.equal(replay.element('replayCarType').value, 'yaris');
+  assert.equal(replay.element('replayCarKit').value, 'stock');
+  assert.equal(replay.element('replayCarWing').value, 'duck');
   assert.equal(replay.element('replayBackdrop').value, 'wood');
+  assert.equal(replay.element('replayPitMat').value, 'mrd');
   assert.equal(replay.element('analyze').disabled, false);
   replay.element('strobeTab').onclick();
   const restored = await exportEdit(replay, renamed);
@@ -391,7 +407,10 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   assert.equal(replay.element('replayRealColor').checked, false);
   assert.equal(replay.element('replayCarLights').checked, true);
   assert.equal(replay.element('replayCarType').value, 'sedan');
+  assert.equal(replay.element('replayCarKit').value, 'aero');
+  assert.equal(replay.element('replayCarWing').value, 'own');
   assert.equal(replay.element('replayBackdrop').value, 'loft');
+  assert.equal(replay.element('replayPitMat').value, 'echo');
   assert.equal(replay.element('analyze').disabled, true);
   chooseCar(replay);
   setTilt(replay, 32);
@@ -413,15 +432,22 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   delete saved.effects.replayRealColor;
   delete saved.effects.replayCarLights;
   delete saved.effects.replayCarType;
+  delete saved.effects.replayCarKit;
+  delete saved.effects.replayCarWing;
   delete saved.effects.replayBackdrop;
+  delete saved.effects.replayPitMat;
   await load(replay, 'renamed.mp4');
   await replay.element('restoreEdit').onclick();
   assert.equal(replay.element('replayCarSize').value, '100');
+  // An edit saved before there was a choice of kit keeps the car it had.
+  assert.equal(replay.element('replayCarKit').value, 'aero');
+  assert.equal(replay.element('replayCarWing').value, 'own');
   // An edit saved before the cuts existed gets them, as a new video does.
   assert.equal(replay.element('onboardCuts').checked, true);
   assert.equal(replay.element('replayRealColor').checked, false);
   assert.equal(replay.element('replayCarLights').checked, true);
   assert.equal(replay.element('replayBackdrop').value, 'loft');
+  assert.equal(replay.element('replayPitMat').value, 'echo');
 });
 
 test('an onboard cut replaces the source picture only while it lasts', () => {

@@ -167,6 +167,14 @@ function replayShiftCamera(course, time, width, height, shift, size) {
   return { ...view, camera };
 }
 
+// The light on the 3D car in a movie with footage. Where it meets the footage it looks as dark as it was `filmed`, and while
+// the lens is away from there it comes a little of the way to its paint, slowly enough that nobody sees it change.
+// The 3D car has shade, black glass and black parts of its own, so the light goes only a little of the way down: dimmed by
+// all that was filmed, or by half of it, a dark car came out nearly black.
+function replayShiftDimmed(filmed, lift) {
+  return filmed ? { light: filmed.light ** (.3 - .1 * lift), vivid: filmed.vivid ** (1 - .5 * lift) } : null;
+}
+
 // The 3D part is divided evenly among as many shots as there are cameras. Between the footage it is the middle of the
 // drive, a third of a short one, because the approach and the return always use the original calibrated camera.
 // Without footage it is the whole drive.
@@ -228,7 +236,7 @@ function fitShiftScale(course, selection, model) {
   const camera = replaySourceCamera(course, w, h), focal = groundFocalLength(w, h);
   const cos = Math.cos(pose.heading), sin = Math.sin(pose.heading);
   const ax = Math.cos(seen.heading), ay = Math.sin(seen.heading);
-  const breadth = Math.max(.92, Math.min(1.1, course.breadth / .43));
+  const breadth = replayBreadthScale(course);
   // The initial cutout can include floor markings. Bound its extent by
   // the projected corners of the fitted 3D box when available.
   const box = selection.groundRectangle;

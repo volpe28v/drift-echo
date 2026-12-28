@@ -3,9 +3,11 @@ import {
   canEncodeVideo, EncodedAudioPacketSource, EncodedPacketSink, EncodedVideoPacketSource, Input, MP4, Mp4OutputFormat,
   Output, QTFF, VideoSampleSink,
 } from 'mediabunny';
-import { cabinTone, createCabinSound } from './cabin-sound.mjs';
+import { createCabinSound } from './cabin-sound.mjs';
 
-export { cabinTone };
+import { findEncoder } from './encoder-check.mjs';
+
+export { describeEncoders } from './encoder-check.mjs';
 import { canReadPlanes, rgbaFromPlanes } from './frame-pixels.mjs';
 
 const audioBitrate = 192000;
@@ -57,6 +59,40 @@ export async function copyOriginalAudio(original, sourceDuration, sourceStart = 
     }
   } finally {
     source.dispose();
+  }
+}
+
+// A sound made in the page, given as a WAV file of 16 bits a sample, as a file of the kind `addOriginalAudio` reads.
+export async function encodeSound(wav) {
+  const bytes = await wav.arrayBuffer(), head = new DataView(bytes);
+  const numberOfChannels = head.getUint16(22, true), sampleRate = head.getUint32(24, true);
+  const samples = new Int16Array(bytes, 44), frames = samples.length / numberOfChannels;
+  if (!await canEncodeAudio('aac', { sampleRate, numberOfChannels, bitrate: audioBitrate })) {
+    throw new Error('This browser cannot encode AAC audio');
+  }
+  const target = new BufferTarget();
+  const output = new Output({ target, format: new Mp4OutputFormat({ fastStart: 'in-memory' }) });
+  const track = new AudioSampleSource({ codec: 'aac', bitrate: audioBitrate });
+  output.addAudioTrack(track);
+  await output.start();
+  try {
+    for (let from = 0; from < frames; from += sampleRate) {
+      const sample = new AudioSample({
+        data: samples.slice(from * numberOfChannels, Math.min(frames, from + sampleRate) * numberOfChannels),
+        format: 's16', numberOfChannels, sampleRate, timestamp: from / sampleRate,
+      });
+      try {
+        await track.add(sample);
+      } finally {
+        sample.close();
+      }
+    }
+    track.close();
+    await output.finalize();
+    return new Blob([target.buffer], { type: 'audio/mp4' });
+  } catch (error) {
+    await output.cancel();
+    throw error;
   }
 }
 
@@ -182,10 +218,11 @@ async function readSmallPicture(sample, width, height, raw) {
 export async function openCanvasExport(canvas, rate) {
   const { width, height } = canvas;
   const bitrate = 8000000, latencyMode = 'quality';
-  if (!await canEncodeVideo('avc', { width, height, bitrate, frameRate: rate, latencyMode })) return null;
+  const codec = await findEncoder(canEncodeVideo, { width, height, bitrate, frameRate: rate, latencyMode });
+  if (!codec) return null;
   const target = new BufferTarget();
   const output = new Output({ target, format: new Mp4OutputFormat() });
-  const source = new CanvasSource(canvas, { codec: 'avc', bitrate, latencyMode });
+  const source = new CanvasSource(canvas, { codec, bitrate, latencyMode });
   output.addVideoTrack(source, { frameRate: rate });
   await output.start();
   return {
@@ -205,7 +242,8 @@ export async function openFrameExport(original, canvas, rate, bitrate = 16000000
   // A null canvas is an analysis-only pass. No output, encoder or video is created.
   const { width, height } = canvas ?? {};
   const latencyMode = 'quality';
-  if (canvas && !await canEncodeVideo('avc', { width, height, bitrate, frameRate: rate, latencyMode })) return null;
+  const codec = canvas && await findEncoder(canEncodeVideo, { width, height, bitrate, frameRate: rate, latencyMode });
+  if (canvas && !codec) return null;
   const input = new Input({ source: new BlobSource(original), formats: [MP4, QTFF] });
   let output;
   try {
@@ -221,7 +259,7 @@ export async function openFrameExport(original, canvas, rate, bitrate = 16000000
     if (canvas) {
       target = new BufferTarget();
       output = new Output({ target, format: new Mp4OutputFormat() });
-      source = new CanvasSource(canvas, { codec: 'avc', bitrate, latencyMode });
+      source = new CanvasSource(canvas, { codec, bitrate, latencyMode });
       output.addVideoTrack(source, { frameRate: rate });
       await output.start();
     }

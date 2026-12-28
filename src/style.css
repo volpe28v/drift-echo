@@ -648,9 +648,16 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 .gFull { left: max(14px,env(safe-area-inset-left)); bottom: max(14px,env(safe-area-inset-bottom)); }
 /* Above the word on the picture that says what a tap would do. */
 .gFocusCar { left: 50%; transform: translateX(-50%); bottom: calc(max(14px,env(safe-area-inset-bottom)) + 52px); }
-.gMap,.gTime{right:max(14px,env(safe-area-inset-right))}
+.gMap,.gTime,.gReadings{right:max(14px,env(safe-area-inset-right))}
 .gTime{bottom:max(14px,env(safe-area-inset-bottom))}
 .gSeat{left:50%;transform:translateX(-50%)}
+/* Under the map: the compass of the drone runs along the top. */
+.gReadings{top:calc(max(12px,env(safe-area-inset-top)) + 60px)}
+/* In the page the picture is low, and the distance would lie under it there. The corner of the time is free. */
+.replayStage:not(.replayFull) .gReadings{top:auto;bottom:14px}
+/* Over the bare road the dials lie in the lower corners, so the two buttons there move in beside the one to get out. */
+#replayStage.replayFull[data-bare=true] .gTime{right:auto;left:calc(50% + 52px)}
+#replayStage.replayFull[data-bare=true] .gFull{left:auto;right:calc(50% + 52px)}
 #replayStage .gTip{top:14px;left:50%;transform:translateX(-50%);padding:10px 15px;font-size:13px;pointer-events:none;text-align:center}
 #replayStage .garageTray{right:max(12px,env(safe-area-inset-right));top:12px;max-height:calc(100% - 24px);overflow:auto;width:min(390px,80%);padding:18px;z-index:4;--ink:white;--muted:#ddd;--sheet:#303639}
 #replayStage .garageTray:has(.time:not([hidden])){top:auto;bottom:12px}
@@ -659,7 +666,11 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 #replayStage .garageTray button:is(:hover,[aria-pressed=true]){background:#ffca76;color:#181916}
 .garageClose{float:right;width:44px;font-size:22px!important}
 .gPage strong{display:block;line-height:44px;color:#ffca76}
-.garageGrid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:12px 0}
+.garageGrid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:4px 0 12px}
+/* The name of a kind of place stands over its rows, and a line parts each kind from the one before. */
+#replayStage .garageTray .garageGrid button{padding:6px 4px;white-space:nowrap}
+.garageKind{grid-column:1/-1;margin-top:8px;padding-top:10px;border-top:1px solid #ffffff26;font-size:12px;font-weight:700;letter-spacing:.08em;color:#ffca76}
+.garageKind:first-child{margin-top:0;padding-top:0;border-top:0}
 /* The photos on the wall: the drives that were kept. */
 .driveCards{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:8px;margin:10px 0}
 .driveCard{display:grid;gap:4px;min-width:0}
@@ -674,6 +685,7 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 #replayStage .garageTray .driveReplayTransport{position:static;grid-template-columns:auto 1fr auto;margin:10px 0}
 #replayStage .garageTray input{accent-color:#ffca76}
 #replayStage .garageTray p{color:#eee;font-size:13px}
+#replayStage .garageTray .garageGuide{display:inline-block;margin-top:4px;padding:6px 0;color:#ffca76;font-size:13px;font-weight:700}
 
 #replayStage .garageTray .replayCarType {color:#eee}
 #replayStage .garageTray .driveReplaySize {grid-template-columns:auto 1fr 6em}
@@ -755,7 +767,6 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
   padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 .analysisStage.readingDrive { display:block; }
 .analysisStage .driveAnalysis { position:relative; inset:auto; width:100%; height:100%; }
-.anGrid.noSeat .anPanel.seat { display:none; }
 /* A drive shown without its video: the view from the garage's drone lies where the footage would. */
 .anPanel.footage :is(video,canvas)[hidden] { display:none; }
 :is(#replayStage,.analysisStage) .anPanel.footage canvas { object-fit:cover; }
@@ -766,7 +777,6 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
 :is(#replayStage,.analysisStage) .driveAnalysis .anHead button { min-width:40px; min-height:34px; padding:0 12px; border:1px solid #ffffff2e; border-radius:6px; background:#18212a; color:#eef1f3; font:600 13px system-ui,sans-serif; }
 .anGrid { display:grid; gap:6px; padding:6px; min-height:0; grid-template-columns:repeat(3,minmax(0,1fr)) minmax(0,1.18fr); grid-template-rows:minmax(0,1.15fr) minmax(0,1fr);
   grid-template-areas:"footage seat line dial" "graph graph graph stats"; }
-.anGrid.noSeat { grid-template-areas:"footage footage line dial" "graph graph graph stats"; }
 .anPanel { position:relative; min-width:0; min-height:0; border:1px solid #ffffff1a; border-radius:6px; background:#121a21; overflow:hidden; }
 .anPanel.footage { grid-area:footage; } .anPanel.seat { grid-area:seat; } .anPanel.line { grid-area:line; }
 .anPanel.dial { grid-area:dial; } .anPanel.graph { grid-area:graph; } .anPanel.stats { grid-area:stats; }
@@ -808,7 +818,6 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
 @container (orientation:portrait) {
   .anGrid { grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:minmax(0,1fr) minmax(0,1.15fr) minmax(0,1fr) auto;
     grid-template-areas:"footage seat" "line dial" "graph graph" "stats stats"; }
-  .anGrid.noSeat { grid-template-areas:"footage footage" "line dial" "graph graph" "stats stats"; }
   .anStats { grid-template-columns:repeat(3,minmax(0,1fr)); grid-auto-rows:auto; height:auto; }
   /* The names of the lines and the places to go to share one narrow row. */
   .anKey { gap:5px; font-size:9px; }
@@ -853,6 +862,11 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
 .pitExtras .driveReplaySize { flex:1 1 100%; display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:10px; align-items:center; margin:0; }
 .pitExtras .driveReplaySize input { width:100%; accent-color:#ffca76; }
 .pitExtras .zoomOption { display:flex; align-items:center; gap:6px; min-height:36px; margin:0; }
+.pitExtras .engineChoice { flex:1 1 100%; }
+.engineChoice small { color:#ffca76; }
+.engineChoice small:empty { display:none; }
+.pitExtras .replayCarType { flex:1 1 100%; color:#e5e6e8; }
+.pitExtras .replayCarType select { flex:1; min-width:0; background:#262c33; color:#f1f1f1; border-color:#ffffff38; }
 .garageSetup[data-pit=true] .setupExit { display:none; }
 .carLineup { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:4px; }
 #replayStage .carLineup button {
@@ -862,9 +876,28 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
 #replayStage .carLineup button[aria-pressed=true] { background:#ffcf82; color:#1a1f24; }
 .carLineup canvas { display:block; width:100%; max-width:90px; margin:auto; }
 .carLineup span { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-#garageModelOld { width:100%; background:#30363b; color:white; border:1px solid #ffffff40; border-radius:9px; padding:0 10px; min-height:44px; font-size:16px; }
+.carKits { display:grid; grid-template-columns:1fr 1fr; gap:4px; margin-top:8px; }
+#replayStage .carKits button, #shiftKits label {
+  min-width:0; min-height:40px; padding:0 8px; border:0; border-radius:7px; background:#343e49; color:white; font:600 13px/1.4 system-ui,sans-serif; touch-action:manipulation;
+}
+#replayStage .carKits button[aria-pressed=true], #shiftKits label:has(:checked) { background:#ffcf82; color:#1a1f24; }
+#shiftKits, #shiftWings { padding:0; border:0; margin:0 0 12px; min-width:0; }
+#shiftKits label { position:relative; display:grid; place-items:center; cursor:pointer; }
+#shiftKits label:focus-within { outline:2px solid white; outline-offset:1px; }
+#shiftKits input { position:absolute; inset:0; margin:0; opacity:0; width:100%; height:100%; cursor:pointer; }
+.carWings { container-type:inline-size; display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:4px; margin-top:8px; }
+#replayStage .carWings button, #shiftWings label {
+  position:relative; display:flex; flex-direction:column; align-items:stretch; min-width:0; min-height:44px; padding:4px 0; border:0; border-radius:7px; background:#343e49; color:white;
+  font:600 clamp(9px,3.6cqw,12px)/1.4 system-ui,sans-serif; text-align:center; white-space:nowrap; cursor:pointer; touch-action:manipulation;
+}
+#replayStage .carWings button[hidden], #shiftWings label[hidden] { display:none; }
+#replayStage .carWings button[aria-pressed=true], #shiftWings label:has(:checked) { background:#ffcf82; color:#1a1f24; }
+.carWings canvas { display:block; width:100%; max-width:56px; margin:auto; }
+.carWings button[aria-pressed=true] canvas, .carWings label:has(:checked) canvas { filter:invert(1); }
+#shiftWings label:focus-within { outline:2px solid white; outline-offset:1px; }
+#shiftWings input { position:absolute; inset:0; margin:0; opacity:0; width:100%; height:100%; cursor:pointer; }
 .paintName {margin-top:14px;font-size:14px;color:#e5e6e8}
-.garageSwatches {display:grid;grid-template-columns:repeat(7,1fr);margin:4px 0 14px}
+.garageSwatches {display:grid;grid-template-columns:repeat(9,1fr);margin:4px 0 14px}
 #replayStage .garageSwatches button {display:grid;place-items:center;min-width:0;min-height:44px;padding:0;background:none;border:none;touch-action:manipulation}
 .garageSwatches button::before {content:"";width:clamp(23px,3.5vw,34px);aspect-ratio:1;border-radius:50%;background:var(--body-color);box-shadow:inset 0 2px 3px #ffffff50,inset 0 -3px 4px #0004;border:1px solid #ffffff36}
 .garageSwatches button[aria-pressed=true]::before {outline:2px solid #ffc274;outline-offset:2px}
@@ -1004,6 +1037,10 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
 
 #shiftSettings { padding:12px; border-radius:8px; background:#222932; color:white; }
 #shiftSettings strong { color:#ffcf82; }
+.shiftPreview { position:relative; margin:-12px -12px 12px; border-radius:8px 8px 0 0; overflow:hidden; background:radial-gradient(ellipse at 50% 45%,#4a4038,#1b2026 68%); }
+.shiftPreview[hidden], .shiftPreview [hidden] { display:none; }
+.shiftPreview canvas { display:block; width:100%; max-width:440px; margin:auto; }
+.shiftPreview small { position:absolute; inset:8px 0 auto; text-align:center; font-size:12px; color:#e5e6e8; text-shadow:0 1px 3px #000; }
 #shiftSettings p { margin:6px 0 0; font-size:14px; line-height:1.55; color:#f3f3f3; }
 #shiftSettings .setting { color:white; }
 #shiftSettings .setting .value { color:#ffcf82; }
@@ -1012,11 +1049,13 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
 #shiftCars { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:3px; padding:0; border:0; margin:8px 0; min-width:0; }
 #shiftCars label { position:relative; cursor:pointer; min-width:0; border-radius:6px; background:#343e49; padding:5px 0; text-align:center; font:600 clamp(10px,2.8vw,14px)/1.4 system-ui,sans-serif; }
 #shiftCars input { position:absolute; inset:0; margin:0; opacity:0; width:100%; height:100%; cursor:pointer; }
+/* The longest name keeps to one line on a phone. */
+#shiftCars [data-i18n=carTab_sileighty] { font-size:.84em; white-space:nowrap; }
 #shiftCars label:has(:checked) { background:#ffcf82; color:#1a1f24; }
 #shiftCars label:focus-within { outline:2px solid white; outline-offset:1px; }
 #shiftPaintLabel { display:flex; align-items:center; gap:8px; }
 #shiftPaintName { color:#c9ced4; }
-#shiftPaints { display:grid; grid-template-columns:auto repeat(7,minmax(0,1fr)); align-items:center; padding:0; border:0; margin:6px 0 10px; min-width:0; }
+#shiftPaints { display:grid; grid-template-columns:auto repeat(9,minmax(0,1fr)); align-items:center; padding:0; border:0; margin:6px 0 10px; min-width:0; }
 #shiftPaints button { display:grid; place-items:center; min-width:0; min-height:40px; padding:0; background:none; border:none; color:inherit; cursor:pointer; touch-action:manipulation; -webkit-tap-highlight-color:transparent; }
 #shiftPaints button::before { content:""; width:clamp(22px,6vw,28px); aspect-ratio:1; border-radius:50%; background:var(--body-color); box-shadow:inset 0 2px 3px #ffffff50,inset 0 -3px 4px #0004; border:1px solid #ffffff36; }
 #shiftPaints button[data-paint=original] { padding:0 12px; margin-right:4px; white-space:nowrap; border-radius:6px; background:#343e49; font:600 13px/1.4 system-ui,sans-serif; }
@@ -1026,3 +1065,56 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
 #shiftPaints button:focus-visible { outline:2px solid white; outline-offset:1px; }
 #shiftPaints:disabled button { opacity:.5; cursor:default; }
 #shiftCars canvas { display:block; width:100%; max-width:90px; margin:auto; }
+
+/* Somebody's own cars, among the paints. */
+.ownBodies { display:flex; gap:6px; overflow-x:auto; padding:3px; margin:0 0 10px; }
+.ownBodies[hidden], .ownTools [hidden] { display:none; }
+:is(#replayStage,#shiftSettings) .ownBodies button { display:block; flex:none; width:92px; height:auto; min-height:0; padding:4px 4px 5px; border:0; border-radius:7px; background:#343e49; color:white; font:600 12px/1.4 system-ui,sans-serif; touch-action:manipulation; cursor:pointer; }
+:is(#replayStage,#shiftSettings) .ownBodies button[aria-pressed=true] { background:#ffcf82; color:#1a1f24; }
+.ownBodies img { display:block; width:100%; aspect-ratio:19/10.5; object-fit:cover; border-radius:4px; background:#1b2127; }
+.ownBodies span { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.ownTools { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 12px; }
+#replayStage .ownTools button { flex:1 1 auto; min-height:44px; padding:0 12px; border-radius:10px; border:1px solid #ffffff45; background:#ffffff09; color:white; font-weight:600; }
+#replayStage .ownTools .makeOwn { flex-basis:100%; }
+
+/* Taking the photos of one's own car. */
+.captureScreen { width:100%; height:100dvh; max-width:none; max-height:none; margin:0; padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); box-sizing:border-box; border:0; background:#11161a; color:#f1f3f4; font:15px/1.5 system-ui,sans-serif; }
+.captureScreen[open] { display:grid; grid-template:auto minmax(0,1fr) auto / minmax(0,1fr); }
+.captureScreen [hidden] { display:none !important; }
+.captureHead { display:flex; align-items:center; gap:10px; padding:10px 14px; }
+.captureHead h2 { flex:1; margin:0; font-size:17px; line-height:1.35; }
+.captureStep { color:#ffcf82; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.captureScreen :is(button,.captureChoose) { display:grid; place-items:center; min-height:44px; padding:0 14px; box-sizing:border-box; border:1px solid #ffffff45; border-radius:10px; background:#ffffff0d; color:white; font:600 14px/1.3 system-ui,sans-serif; white-space:nowrap; cursor:pointer; touch-action:manipulation; }
+.captureScreen button:disabled { opacity:.4; cursor:default; }
+.captureScreen :is(button:focus-visible,.captureChoose:focus-within) { outline:2px solid white; outline-offset:2px; }
+.capturePlace { position:relative; min-height:0; overflow:hidden; background:#0b0e11; }
+.captureCanvas { display:block; width:100%; height:100%; touch-action:none; }
+.captureScreen[data-mode=fit] .captureCanvas { cursor:grab; }
+.captureVideo { position:absolute; width:1px; height:1px; opacity:0; pointer-events:none; }
+.captureCar { display:block; width:100%; height:100%; object-fit:contain; touch-action:none; cursor:grab; }
+.captureNote { position:absolute; left:50%; top:12px; transform:translateX(-50%); width:max-content; max-width:88%; margin:0; padding:7px 13px; border-radius:9px; background:#0d1115ed; color:white; font-size:14px; }
+.capturePanel { padding:10px 14px 14px; max-height:56dvh; overflow:auto; }
+.captureHint { margin:0 0 8px; color:#d5dade; font-size:14px; }
+.captureSlider { display:grid; grid-template-columns:5em minmax(0,1fr); align-items:center; min-height:36px; }
+.captureSlider input { width:100%; margin:0; accent-color:#ffca76; }
+.captureButtons { display:grid; grid-template-columns:1fr auto 1fr; gap:8px; align-items:center; margin-top:8px; }
+.captureFitting .captureButtons { grid-template-columns:auto auto 1fr; }
+.captureChoose { position:relative; }
+.captureChoose input { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; }
+.captureScreen .captureShutter { width:66px; height:66px; padding:0; border:4px solid white; border-radius:50%; background:radial-gradient(#fff 62%,#0000 64%); }
+.captureScreen :is(.captureGo,.captureGo:hover) { border:0; background:#ffbf68; color:#161919; font-size:16px; }
+.captureFinishing > .captureGo { width:100%; margin-top:8px; }
+.captureShots { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:5px; margin-bottom:6px; }
+.captureScreen .captureShots button { min-width:0; padding:4px 2px; font-size:11px; }
+.captureShots canvas { width:100%; border-radius:4px; background:#0b0e11; }
+.captureName { display:grid; grid-template-columns:5em minmax(0,1fr); align-items:center; }
+.captureName input { min-width:0; height:42px; padding:0 10px; box-sizing:border-box; border:1px solid #ffffff45; border-radius:8px; background:#20272d; color:white; font:16px system-ui,sans-serif; }
+@media (orientation:landscape) and (max-height:560px) {
+  .captureScreen[open] { grid-template:auto minmax(0,1fr) / minmax(0,1fr) minmax(250px,36%); }
+  .captureHead { grid-column:1/3; padding:6px 14px; }
+  .capturePanel { max-height:none; }
+  .captureScreen .captureButtons { grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); }
+  .captureScreen .captureFitting .captureButtons { grid-template-columns:1fr 1fr; }
+  .captureFitting .captureGo { grid-column:1/-1; }
+  .captureTaking :is(button,.captureChoose) { padding:0 6px; }
+}

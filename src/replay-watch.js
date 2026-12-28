@@ -24,6 +24,24 @@ function replayPlacesNear(room, x, z, reach) {
     .filter(({ distance }) => distance <= reach).sort((a, b) => a.distance - b.distance);
 }
 
+// How much of the picture a screen in the room takes, from 0 to 1. `glass` holds its corners from the upper left on, as it is
+// read. From behind it, or with all of it outside the picture, there is nothing of it to see.
+function replayGlassSeen(glass, camera, focal, width, height) {
+  const clip = (corners, inside) => corners.flatMap((to, i) => {
+    const from = corners.at(i - 1), a = inside(from), b = inside(to), cut = () => from.map((value, n) => value + (to[n] - value) * a / (a - b));
+    return b >= 0 ? a < 0 ? [cut(), to] : [to] : a >= 0 ? [cut()] : [];
+  });
+  let seen = clip(glass.map(corner => camera(...corner)), ([, , ahead]) => ahead - .12);
+  seen = seen.map(([across, up, ahead]) => [across * focal / ahead / width * 2, up * focal / ahead / height * 2]);
+  for (const inside of [([x]) => 1 - x, ([x]) => 1 + x, ([, y]) => 1 - y, ([, y]) => 1 + y]) seen = clip(seen, inside);
+  let turned = 0;
+  seen.forEach(([x, y], i) => {
+    const [px, py] = seen.at(i - 1);
+    turned += x * py - px * y;
+  });
+  return Math.max(0, turned / 8);
+}
+
 // A drone hangs over the car and is turned around it. `chase` from 0 to 1 brings it down behind the car,
 // to look along the way the car travels. `rise` from 0 to 1 is its take-off `from` where it stood on the floor:
 // up first and then out to its place, with its eye on the car all the way. Run back to 0, it comes in and lands.
@@ -47,6 +65,22 @@ function replayDroneAt(course, time, room, { yaw, pitch, distance, chase, rise =
   const smooth = t => t * t * (3 - 2 * t), up = smooth(Math.min(1, rise * 1.35)), out = smooth(Math.max(0, (rise - .2) / .8)), low = .3;
   return aimReplayCamera([from[0] + (flying.eye[0] - from[0]) * out, low + (flying.eye[1] - low) * up,
     from[2] + (flying.eye[2] - from[2]) * out], [subject.x, .17, subject.z], .78);
+}
+
+// The whole of a drive in one picture, with as much of the place around it as shows over it: from the near side, as far
+// off as the place allows. `shape` is the height of the picture for its width.
+function replayWholeAt(course, room, shape) {
+  const xs = course.points.map(({ x }) => x), zs = course.points.map(({ z }) => z), middle = list => (Math.min(...list) + Math.max(...list)) / 2;
+  const target = [middle(xs), 0, middle(zs)], span = Math.max(Math.max(...xs) - Math.min(...xs), (Math.max(...zs) - Math.min(...zs)) * 1.3, 2);
+  const [x, z] = keepInReplayRoom(room, target[0] - span * .12, target[2] + span * .95);
+  const view = aimReplayCamera([x, Math.hypot(x - target[0], z - target[2]) * .72, z], target, 1);
+  const { camera } = aimedReplayCamera(null, ...view.eye, view.yaw, view.pitch, 0, 1);
+  // The lens is as long as keeps the car inside the frame everywhere.
+  const lens = Math.min(1.6, ...course.points.map(point => {
+    const [across, up, deep] = camera(point.x, 0, point.z);
+    return deep > .1 ? Math.min(.44 / Math.max(.001, Math.abs(across / deep)), .40 * shape / Math.max(.001, Math.abs(up / deep))) : 1.6;
+  }));
+  return { ...view, lens };
 }
 
 function keepInReplayRoom(room, x, z, margin = .7) {

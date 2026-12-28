@@ -77,11 +77,12 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
   const sceneLine = node('label', controls, 'shiftRow shiftScene');
   node('span', sceneLine, '', 'shiftScene');
   const scene = node('select', sceneLine, '');
-  const scenes = { loft: 'replayGarageLoft', mono: 'replayGarageMono', day: 'replayGarageDay', wood: 'replayGarageWood', video: 'replayBackdropVideo' };
-  for (const [name, key] of Object.entries(scenes)) node('option', scene, '', key).value = name;
+  // The same places as the garage offers, by the same names.
+  for (const place of backdropInput.options ?? []) node('option', scene, '', place.dataset.i18n).value = place.value;
   scene.onchange = () => {
     backdropInput.value = scene.value;
     backdropInput.onchange?.({ target: backdropInput });
+    followGarageSmoke();
     refresh();
   };
   const transport = node('div', root, 'shiftTransport');
@@ -148,7 +149,7 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
     else refresh();
   });
   node('p', controls, 'shiftHint', 'shiftCamerasHint');
-  let source, offset, comparing, smoky, frame, last, resume, kind = 'solid', making = false, cameras = ['orbit'];
+  let source, offset, comparing, smoky, garageSmoke, frame, last, resume, engine, kind = 'solid', making = false, cameras = ['orbit'];
   // While a movie is made the picture rests on its last frame, and nothing here can be changed.
   function busy(on) {
     making = on;
@@ -197,6 +198,12 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
     screen.style?.setProperty('--shape', String(width / height));
   }
   const time = () => Math.max(0, Math.min(viewer.duration, video.currentTime - offset));
+  // The smoke the garage shows is the one a movie starts with, and the one it takes when the place is changed:
+  // dust on a track of earth. What is chosen here after that is kept.
+  function followGarageSmoke() {
+    const shown = viewer.smokeKind ?? 'white';
+    if (shown !== garageSmoke) smoky = garageSmoke = shown;
+  }
   // Between the footage, every camera keeps the floor the video filmed. Alone, the 3D is in the garage.
   const options = () => ({ scale: Number(size.value)/100, smoke: smoky !== 'none' && smoky, compare: comparing && footage(),
     cameras: [...cameras], footage: footage(), surroundings: footage() ? 'video' : undefined });
@@ -222,6 +229,7 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
   function tick() {
     if (root.hidden || video.paused) return;
     if (Math.abs(time() - last) >= .028) refresh();
+    if (!video.seeking) hum();
     frame = requestAnimationFrame(tick);
   }
   function jump(at) {
@@ -233,16 +241,23 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
     video.pause();
     jump(viewer.shiftTime(i, cameras.length, footage()));
   }
+  // The engine of the garage, where there is one, is heard in place of the footage's own sound and keeps to its time.
+  function hum() {
+    if (!engine) return;
+    if (Math.abs(engine.currentTime - video.currentTime) > .08) engine.currentTime = video.currentTime;
+    if (engine.paused) engine.play().catch(() => {});
+  }
   function toggle() {
     if (!video.paused) return video.pause();
     refresh();
+    hum();
     video.play().catch(() => { if (!root.hidden) { note.hidden=false; setUiText(note,'replayPlayFailed'); } });
   }
   video.onloadedmetadata = arrange;
   video.onloadeddata = video.onseeked = refresh;
-  video.onerror = () => { if (!root.hidden) { note.hidden = false; setUiText(note,'replayShiftFailed'); } };
+  video.onerror = () => { if (!root.hidden) { note.hidden = false; setUiText(note,'replayShiftFailedAt',`preview / ${video.error?.code ?? '?'} ${video.error?.message ?? ''}`.trim()); } };
   video.onplay = () => { setUiText(play,'replayPause'); cancelAnimationFrame(frame); tick(); };
-  video.onpause = () => { setUiText(play,'replayPlay'); cancelAnimationFrame(frame); refresh(); };
+  video.onpause = () => { engine?.pause(); setUiText(play,'replayPlay'); cancelAnimationFrame(frame); refresh(); };
   seek.oninput = () => { video.pause(); jump(Number(seek.value)); };
   size.oninput = () => {
     if (footage() && !comparing && viewer.shiftShot(time(), cameras.length, true) < 0) {
@@ -256,6 +271,8 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
     root.hidden = true;
     cancelAnimationFrame(frame);
     video.pause();
+    engine?.pause();
+    engine = null;
     video.removeAttribute('src');
     video.load();
     canvas.width = canvas.height = 0;
@@ -267,14 +284,16 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
     done,
     // `filmed` tells whether `url` is the footage. A drive shown without its video has its sound alone to keep the
     // time by, and only the movie of 3D alone can be made of it.
-    open(url, start, playing, filmed = true) {
+    // `sound` is the engine to hear with it, or null for the sound it has.
+    open(url, start, playing, filmed = true, sound = null) {
       if (!url || !viewer.duration) return;
       if (url !== source) {
         source = url;
         size.value = sizeInput.value;
-        smoky = 'white';
+        smoky = garageSmoke = undefined;
         cameras = ['orbit'];
       }
+      followGarageSmoke();
       tabs.hidden = !filmed;
       if (!filmed) kind = 'solid';
       offset = start;
@@ -287,6 +306,8 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
       arrange();
       note.hidden = true;
       delete note.dataset.key;
+      video.muted = Boolean(sound);
+      engine = sound && Object.assign(new Audio(sound), { loop: true });
       video.src = url;
       video.load();
       refresh();

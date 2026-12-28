@@ -659,6 +659,9 @@ function addReplayFollow(points) {
   return points.map((point, i) => ({ ...point, follow: follow[i] * replayRadians }));
 }
 
+// How many times a second the body swings on its springs, and how soon it settles: 1 would not swing at all.
+const replayChassisBeat = 1.9, replayChassisDamping = .26;
+
 function addReplayChassis(points) {
   const course = { points };
   const window = .15;
@@ -669,15 +672,35 @@ function addReplayChassis(points) {
     const cos = Math.cos(point.heading), sin = Math.sin(point.heading);
     return [az * cos - ax * sin, ax * cos + az * sin];
   });
-  // The body leans away from the acceleration measured along the path, and the suspension softens sudden changes.
-  const lean = (axis, limit) => fitAngularSeries(points,
-    loads.map(load => ({ angle: limit * Math.tanh(load[axis] / 9) })), { key: 'angle', stiffnessTime: .08 });
-  const roll = lean(0, 5), pitch = lean(1, 2.2);
+  // The body leans away from the acceleration measured along the path, far enough for the weight to be seen going
+  // from one side to the other. It rides on springs: thrown over, it swings past where it comes to rest and settles
+  // back, so a quick change of direction rocks the car as its weight follows.
+  const lean = (axis, limit) => {
+    const wanted = fitAngularSeries(points,
+      loads.map(load => ({ angle: limit * Math.tanh(load[axis] / 9) })), { key: 'angle', stiffnessTime: .05 });
+    const pull = (2 * Math.PI * replayChassisBeat) ** 2, hold = 2 * replayChassisDamping * 2 * Math.PI * replayChassisBeat;
+    let angle = wanted[0] ?? 0, speed = 0;
+    return wanted.map((target, i) => {
+      const elapsed = i ? points[i].t - points[i - 1].t : 0;
+      // After a silence the car is found again at rest on its springs.
+      if (elapsed > replayGap || points[i].stopped) { angle = target; speed = 0; return angle; }
+      const steps = Math.max(1, Math.ceil(elapsed * 240)), step = elapsed / steps, from = i ? wanted[i - 1] : target;
+      for (let k = 1; k <= steps; k++) {
+        speed += (pull * (from + (target - from) * k / steps - angle) - hold * speed) * step;
+        angle += speed * step;
+      }
+      return angle;
+    });
+  };
+  const roll = lean(0, 9), pitch = lean(1, 5);
+  // The push itself, to the side and ahead, evened out a little: what a meter of it shows.
+  const push = axis => fitAngularSeries(points, loads.map(load => ({ angle: load[axis] })), { key: 'angle', stiffnessTime: .06 });
+  const aside = push(0), ahead = push(1);
   let distance = 0;
   return points.map((point, i) => {
     const from = points[i - 1];
     if (from && point.t - from.t <= replayGap) distance += Math.hypot(point.x - from.x, point.z - from.z);
-    return { ...point, distance, roll: roll[i] * replayRadians, pitch: pitch[i] * replayRadians };
+    return { ...point, distance, roll: roll[i] * replayRadians, pitch: pitch[i] * replayRadians, aside: aside[i], ahead: ahead[i] };
   });
 }
 
@@ -707,18 +730,31 @@ function measureReplayCarScale(samples, carLength, projection) {
   return Math.max(.5, Math.min(1.5, Math.round(lengths[Math.floor(lengths.length / 2)] * 20) / 20));
 }
 
+// How much narrower than its model the car is drawn, from the breadth that was read of it. Kept near one: a reading far
+// off it is a bad reading, not another car. Never wider: the reading holds the car's height and its shade as well, and
+// on every drive tried it said wider where the car itself was not.
+function replayBreadthScale(course) {
+  return Math.max(.92, Math.min(1, course.breadth / .43));
+}
+
 // The size at which the 3D car is as long in the picture as the car in the footage, over the whole drive: what a
 // person finds by laying one over the other. The length of a box fitted on the floor is not that size. It came out
 // at 65 to 90 percent where 80 to 135 looked right, and this within 7 of the right one on three drives of five, and
 // 20 to 25 short on the two with the steepest tilt. Null where the car's outline in the picture was not read.
-function fitReplayCarScale(course, samples) {
-  const seen = samples.filter(sample => sample.outline?.aspectRatio >= 1.25 && sample.outline.length > 0);
-  if (seen.length < 15 || !course.projection?.imagePlane) return null;
+//
+// The outline holds the shade around the car too, so the car's body is measured wherever it could be told from it, and
+// the outline only for a drive where it could not, or that was kept before bodies were measured.
+function fitReplayCarScale(course, samples, model = replayCarModel) {
+  const read = pick => samples.map(sample => ({ t: sample.t, ...pick(sample) }))
+    .filter(({ aspectRatio, length }) => aspectRatio >= 1.25 && length > 0);
+  const bodies = read(({ outline }) => outline?.body && { ...outline.body, aspectRatio: outline.body.length / outline.body.breadth });
+  const seen = bodies.length >= 15 ? bodies : read(({ outline }) => outline);
+  if (seen.length < 15 || (course.projection && !course.projection.imagePlane)) return null;
   const { sourceWidth: width, sourceHeight: height } = course;
   const camera = replaySourceCamera(course, width, height), focal = groundFocalLength(width, height);
-  const breadth = Math.max(.92, Math.min(1.1, course.breadth / .43));
+  const breadth = replayBreadthScale(course);
   const known = new Set(), corners = [];
-  for (const face of readLiveryMesh(replayCarModel)) {
+  for (const face of readLiveryMesh(model)) {
     for (const corner of face.corners) {
       const name = corner.join();
       if (!known.has(name)) { known.add(name); corners.push(corner); }
@@ -726,10 +762,10 @@ function fitReplayCarScale(course, samples) {
   }
   const sizes = [], every = Math.max(1, Math.floor(seen.length / 160));
   for (let i = 0; i < seen.length; i += every) {
-    const { t, outline } = seen[i], pose = replayPoseAt(course, t);
+    const { t, axis, length } = seen[i], pose = replayPoseAt(course, t);
     if (pose.gap || !Number.isFinite(pose.heading)) continue;
     const cos = Math.cos(pose.heading), sin = Math.sin(pose.heading);
-    const alongX = Math.cos(outline.axis * replayRadians), alongY = Math.sin(outline.axis * replayRadians);
+    const alongX = Math.cos(axis * replayRadians), alongY = Math.sin(axis * replayRadians);
     let size = 1;
     // Twice more, since a car of another size has its nearest and farthest points at other depths.
     for (let pass = 0; pass < 3 && size > 0; pass++) {
@@ -742,13 +778,13 @@ function fitReplayCarScale(course, samples) {
         min = Math.min(min, pixel);
         max = Math.max(max, pixel);
       }
-      size *= outline.length / (max - min);
+      size *= length / (max - min);
     }
     if (size > 0 && Number.isFinite(size)) sizes.push(size);
   }
   if (sizes.length < 15) return null;
   sizes.sort((a, b) => a - b);
-  return Math.max(.5, Math.min(1.5, Math.round(sizes[sizes.length >> 1] * 20) / 20));
+  return Math.max(.5, Math.min(1.5, Math.round(sizes[sizes.length >> 1] * 100) / 100));
 }
 
 function createReplayCourse(samples, projection, car, width, height, duration) {
@@ -828,6 +864,13 @@ function createReplayCourse(samples, projection, car, width, height, duration) {
     paint: replayPaintPalette(car.sprite?.canvas),
     breadth: Math.max(.29, Math.min(.68, shape.breadth / shape.length || .46)) };
   course.carScale = fitReplayCarScale(course, samples) ?? measureReplayCarScale(samples, carLength, projection);
+  // Cars of one length differ in how far their wings and corners reach in the picture, so each shape has its own size.
+  // The speed and the pushes of the drive stay with `carScale`, whichever car is shown.
+  const sizes = new Map();
+  course.carScaleOf = model => {
+    if (!sizes.has(model)) sizes.set(model, fitReplayCarScale(course, samples, model) ?? course.carScale);
+    return sizes.get(model);
+  };
   return course;
 }
 
@@ -983,7 +1026,18 @@ function replayPoseAt(course, time) {
     distance: from.distance + (to.distance - from.distance) * weight,
     roll: from.roll + (to.roll - from.roll) * weight,
     pitch: from.pitch + (to.pitch - from.pitch) * weight,
+    aside: (from.aside ?? 0) + ((to.aside ?? 0) - (from.aside ?? 0)) * weight,
+    ahead: (from.ahead ?? 0) + ((to.ahead ?? 0) - (from.ahead ?? 0)) * weight,
     heading: mixReplayAngle(from.heading, to.heading, weight), stopped: from.stopped && to.stopped, gap: false };
+}
+
+// How hard the car is pushed at a moment, in g as the model itself is: `aside` toward its right, `ahead` toward its
+// nose. A model that slides on hard tyres is pushed far less than a car of full size, a tenth of a g or two.
+function replayLoadAt(course, time) {
+  const pose = replayPoseAt(course, time);
+  if (pose.gap) return { aside: 0, ahead: 0 };
+  const g = (course.lengthMm ?? 155) / 1000 / 9.81 / (course.carScale || 1);
+  return { aside: (pose.aside ?? 0) * g, ahead: (pose.ahead ?? 0) * g };
 }
 
 // Scale speed for a 1:28 RC car. Convert millimetres per second to km/h.
@@ -991,18 +1045,59 @@ function replayScaleKmh(lengthsPerSecond, lengthMm = 155) {
   return lengthsPerSecond * lengthMm * 28 * .0036;
 }
 
-function replaySteerAt(course, time) {
+// The angle at which the front wheels would roll straight on: where the front axle is actually moving, against the nose. In a
+// slide this is countersteer.
+function replayRollAt(course, time) {
   const window = .1;
   const before = replayPoseAt(course, time - window), pose = replayPoseAt(course, time), after = replayPoseAt(course, time + window);
-  if (before.gap || pose.gap || after.gap) return 0;
+  if (before.gap || pose.gap || after.gap) return { angle: 0, speed: 0, slip: 0 };
   const vx = (after.x - before.x) / (2 * window), vz = (after.z - before.z) / (2 * window);
   const turn = (mixReplayAngle(before.heading, after.heading, 1) - before.heading) / (2 * window);
   const cos = Math.cos(pose.heading), sin = Math.sin(pose.heading);
-  // Point the front wheels where the front axle is actually moving. In a slide this becomes countersteer.
-  const axle = .3;
-  const forward = vx * cos + vz * sin, sideways = vz * cos - vx * sin + turn * axle;
-  // A drift car's front wheels turn about this far, with the knuckles made for it.
-  const limit = 60 * replayRadians;
-  const angle = Math.atan2(sideways, Math.max(.05, forward));
-  return Math.max(-limit, Math.min(limit, angle)) * Math.min(1, Math.hypot(vx, vz) / .6);
+  const axle = .3, speed = Math.hypot(vx, vz);
+  const forward = vx * cos + vz * sin, aside = vz * cos - vx * sin;
+  const slip = speed > .3 ? Math.abs(Math.atan2(aside, forward)) / replayRadians : 0;
+  return { angle: Math.atan2(aside + turn * axle, Math.max(.05, forward)) * Math.min(1, speed / .6), speed, slip };
+}
+// How hard the nose starts to turn, or stops turning, a moment from now.
+function replaySwingAt(course, time) {
+  const w = .1, [a, b, c] = [-w, 0, w].map(by => replayPoseAt(course, time + by));
+  if (a.gap || b.gap || c.gap || a.stopped || c.stopped) return 0;
+  const turned = (from, to) => mixReplayAngle(from.heading, to.heading, 1) - from.heading;
+  return Math.max(-7, Math.min(7, (turned(b, c) - turned(a, b)) / (w * w)));
+}
+
+// How the front wheels of an MRD stand, the same outside as for the driver in the cockpit. Nothing of this is seen in the
+// film, where the wheels are small and under the body: it is how such a car is driven. The driver turns into the corner,
+// which starts the slide, and then holds the wheel. The gyro does the rest: it feels the car come around and turns the
+// wheels against it at once, before the slide is deep. `early` is how far it is ahead of the slide itself. Both wheels
+// stand parallel, as the maker has them set for full countersteer, and the gyro's tremble is left out: a good one has none.
+// `fastest` is how many degrees the servo turns the wheels in a second.
+const replaySteering = { early: .1, enter: .2, into: 3.6, bends: 45, most: 58, fastest: 380, step: .02 };
+function planReplaySteer(course) {
+  const { early, enter, into, bends, most, fastest, step } = replaySteering, from = course.points[0].t, last = course.points[course.points.length - 1].t;
+  const ease = value => { const share = Math.min(1, Math.max(0, value)); return share * share * (3 - 2 * share); };
+  // Towards its stops the steering gives way more and more slowly, and never hits them.
+  const within = angle => { const size = Math.abs(angle); return Math.sign(angle) * (size < bends ? size : bends + (most - bends) * (1 - Math.exp((bends - size) / (most - bends)))); };
+  const wanted = moment => {
+    const now = replayRollAt(course, moment), ahead = Math.min(Math.max(moment, last - .1), moment + early), soon = replayRollAt(course, ahead);
+    const roll = soon.speed ? soon : now;
+    if (!now.speed) return 0;
+    const sliding = ease((roll.slip - 4) / 16), moving = ease((now.speed / (course.carScale || 1) - .5) / 1.5);
+    return within(roll.angle / replayRadians + moving * (1 - sliding) * into * replaySwingAt(course, moment + enter));
+  };
+  // The servo follows no faster than it can. Half of what it misses is made up for ahead of time, so that it is not late.
+  const asked = Array.from({ length: Math.max(1, Math.ceil((last - from) / step) + 1) }, (_, i) => wanted(from + i * step));
+  const chase = values => { let at = values[0]; return values.map(value => at += Math.max(-fastest * step, Math.min(fastest * step, value - at))); };
+  const late = chase(asked), soon = chase([...asked].reverse()).reverse();
+  const turned = late.map((value, i) => (value + soon[i]) / 2);
+  return { from, angles: turned.map((value, i) => ((turned[i - 1] ?? value) + 2 * value + (turned[i + 1] ?? value)) / 4 * replayRadians) };
+}
+// Worked out once for a drive, since the car, the driver's hands and the gauges all ask for it at every moment.
+const replaySteers = new WeakMap();
+function replaySteerAt(course, time) {
+  if (!replaySteers.has(course.points)) replaySteers.set(course.points, planReplaySteer(course));
+  const { from, angles } = replaySteers.get(course.points), at = Math.min(angles.length - 1, Math.max(0, (time - from) / replaySteering.step));
+  const i = Math.floor(at), next = angles[Math.min(angles.length - 1, i + 1)];
+  return angles[i] + (next - angles[i]) * (at - i);
 }

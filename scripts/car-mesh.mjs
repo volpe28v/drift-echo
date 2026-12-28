@@ -1,7 +1,10 @@
 // Shared by the scripts that make the car models of the 3D replay.
-export const materials = { paint: 0, trim: 1, glass: 2, plate: 3, headlight: 4, taillight: 5, tire: 6, rim: 7 };
+export const materials = { paint: 0, trim: 1, glass: 2, plate: 3, headlight: 4, taillight: 5, tire: 6, rim: 7, amber: 8, reflector: 9, bare: 10,
+  // Black by its own paint, not by shade: panels of the body, and what is bolted on to them.
+  dark: 11, gear: 12 };
 const crease = Math.cos(38 * Math.PI / 180);
 export const positionScale = 40000;
+// Faces of two groups do not share their light, so that a crease shows between them however gentle the bend.
 export function pack(faces) {
   const around = new Map();
   const key = point => point.map(value => Math.round(value * positionScale)).join();
@@ -20,6 +23,7 @@ export function pack(faces) {
     for (const point of face.corners) {
       const normal = [0, 0, 0];
       for (const other of around.get(key(point))) {
+        if ((other.group ?? 0) !== (face.group ?? 0)) continue;
         // Round gentle bends, but keep the panel edges and the glass outline crisp.
         if (other.normal.reduce((sum, value, i) => sum + value * face.normal[i], 0) < crease) continue;
         for (let i = 0; i < 3; i++) normal[i] += other.area[i];
@@ -44,6 +48,23 @@ export function pack(faces) {
     buffer.writeUInt8(vertex[6], i * 10 + 9);
   }
   return { vertices: buffer.toString('base64'), indices: Buffer.from(new Uint16Array(indices).buffer).toString('base64') };
+}
+
+// One mesh out of two, the faces of the second after those of the first.
+export function joinMeshes(first, second) {
+  const [a, b] = [first, second].map(({ vertices, indices }) => ({ vertices: Buffer.from(vertices, 'base64'), indices: Buffer.from(indices, 'base64') }));
+  const from = a.vertices.length / 10, more = Buffer.alloc(b.indices.length);
+  for (let i = 0; i < more.length; i += 2) more.writeUInt16LE(b.indices.readUInt16LE(i) + from, i);
+  return { vertices: Buffer.concat([a.vertices, b.vertices]).toString('base64'), indices: Buffer.concat([a.indices, more]).toString('base64') };
+}
+// The faces of the body of a model, each with its corners in car lengths and the stuff it is of.
+export function readFaces({ body }) {
+  const vertices = Buffer.from(body.vertices, 'base64'), indices = Buffer.from(body.indices, 'base64');
+  const point = at => [0, 2, 4].map(offset => vertices.readInt16LE(at * 10 + offset) / positionScale);
+  return Array.from({ length: indices.length / 6 }, (_, i) => {
+    const order = [0, 2, 4].map(offset => indices.readUInt16LE(i * 6 + offset));
+    return { corners: order.map(point), id: vertices[order[0] * 10 + 9] };
+  });
 }
 
 export function curve(...points) {

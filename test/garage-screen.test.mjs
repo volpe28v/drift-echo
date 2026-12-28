@@ -25,11 +25,12 @@ function createNode(made = []) {
 function openGarage(options = {}) {
   const made = [], found = {}, acts = [], saved = [], paints = [], calls = [];
   let studio, reader;
+  const capture = { open: false, asked: [], start(asked) { this.asked.push(asked); return Promise.resolve(this.made ?? null); } };
   const find = id => found[id] ??= createNode(made);
   const viewer = {
     act: name => acts.push(name), attach(garage) { this.garage = garage; },
     setPaint: palette => paints.push(palette), setRealColor: on => calls.push(['real', on]),
-    setCarType: type => calls.push(['type', type]), previewCar() {}, sync: () => calls.push(['sync']),
+    setDroneReadings: on => calls.push(['readings', on]), setCarType: type => calls.push(['type', type]), setCarKit: kit => { find('replayCarKit').value = kit; calls.push(['kit', kit]); }, setCarWing: wing => { find('replayCarWing').value = wing; calls.push(['wing', wing]); }, previewCar() {}, sync: () => calls.push(['sync']),
   };
   const clock = { paused: true, playbackRate: 1, pause() { this.paused = true; calls.push(['pause']); }, play: async () => {} };
   const fullscreen = { open: false, staying: false, enter() { this.open = true; }, leave() { this.open = false; },
@@ -38,11 +39,14 @@ function openGarage(options = {}) {
     setUiText(element, key) { element.textContent = key; }, bindUiText(_element, render) { render(); }, uiText: key => key,
     createAnalysisScreen: given => reader = { open: false, show() { this.open = true; calls.push(['analysis']); }, close() { if (this.open) given.closed(); this.open = false; } },
     createShiftEditor: given => studio = { ...given, done: createNode(made), open() { calls.push(['studio']); }, dismiss() { calls.push(['dismiss']); } },
-    getComputedStyle: () => ({ transform: 'none' }), setTimeout: () => 1, clearTimeout() {}, replayCarTypes: {}, uiLanguage: 'en', console,
+    createCaptureScreen: () => capture, getComputedStyle: () => ({ transform: 'none' }), setTimeout: () => 1, clearTimeout() {}, replayCarTypes: {}, replayCarOf() {}, readLiveryMesh: () => [], findReplayWing: () => [],
+    replayCarWings: ['own', 'none', 'gt3d', 'flat', 'hoop', 'duck'], replayWingsFor: type => type === 'yaris' ? ['own', 'none'] : ['own', 'none', 'gt3d', 'flat', 'hoop', 'duck'], uiLanguage: 'en', console,
   };
-  const api = runInNewContext(readPageScripts('drive-collection.js', 'garage-screen.js') +
-    '\n({ createGarageScreen, garagePalette, knownGaragePaint, garageSwipe })', context);
+  const api = runInNewContext(readPageScripts('drive-collection.js', 'car-capture.js', 'garage-screen.js') +
+    '\n({ createGarageScreen, garagePalette, knownGaragePaint, garageSwipe, ownBodies })', context);
   Object.assign(find('replayCarType'), { value: 'supra' });
+  Object.assign(find('replayCarKit'), { value: 'aero' });
+  Object.assign(find('replayCarWing'), { value: 'own' });
   Object.assign(find('replayRealColor'), { checked: false });
   find('driveReplay').ontoggle = () => {};
   const garage = api.createGarageScreen({
@@ -51,7 +55,7 @@ function openGarage(options = {}) {
     sheet: { createElement: () => createNode(made) }, ...options,
   });
   const named = name => made.find(node => node.className.split(' ').includes(name));
-  return { api, garage, find, viewer, clock, fullscreen, acts, saved, paints, calls, named, made, studio, reader };
+  return { capture, api, garage, find, viewer, clock, fullscreen, acts, saved, paints, calls, named, made, studio, reader };
 }
 
 test('a paint is five shades of one color, and only known paints are restored', () => {
@@ -110,8 +114,9 @@ test('the first visit chooses a car before the drive starts, and later visits st
   assert.equal(viewer.garage.choosing(), false);
   assert.equal(named('garageSetup').hidden, true);
   assert.equal(garage.paintId, 'auto');
-  assert.deepEqual(saved.at(-1), { replayCarType: 'supra', replayPaintId: 'auto', replayRealColor: false });
-  assert.deepEqual(acts, ['walk']);
+  assert.deepEqual(saved.at(-1), { replayCarType: 'supra', replayCarKit: 'aero', replayCarWing: 'own', replayPaintId: 'auto', replayRealColor: false });
+  // The drive starts on the sofa, with the whole of it in view.
+  assert.deepEqual(acts, ['sofa']);
   assert.equal(find('replayPlay').clicks, 1);
 
   // The way back is out of the seat while riding, and out of the garage on foot.
@@ -125,6 +130,23 @@ test('the first visit chooses a car before the drive starts, and later visits st
   back.onclick();
   assert.equal(acts.at(-1), 'back');
 
+  // The readings of the drone are shown at first, and only in the air is there a button to put them away.
+  const readings = named('gReadings');
+  assert.equal(readings.hidden, true);
+  viewer.garage.viewChanged('drone', 'walk');
+  assert.equal(readings.hidden, false);
+  assert.equal(readings.textContent, 'garageReadingsOn');
+  readings.onclick();
+  assert.deepEqual(calls.at(-1), ['readings', false]);
+  assert.equal(readings.textContent, 'garageReadingsOff');
+  readings.onclick();
+  assert.deepEqual(calls.at(-1), ['readings', true]);
+  viewer.garage.viewChanged('watch', 'walk');
+  assert.equal(readings.hidden, true);
+  // Over the bare road the readings are always there, and no button stands in the way of the view.
+  viewer.garage.viewChanged('onboard', 'walk', false, true);
+  assert.equal(readings.hidden, true);
+
   // The button to look at the car again shows only once the walker looked away from it.
   const focusCar = named('gFocusCar');
   assert.equal(focusCar.hidden, true);
@@ -134,14 +156,12 @@ test('the first visit chooses a car before the drive starts, and later visits st
   // Making a movie is offered under the picture, and from the tray while that is open.
   const dock = find('replayDock'), saving = panel.querySelector('.replaySaving'), tray = made.find(node => node.className === 'gPage save');
   assert.equal(dock.children.at(-1), saving);
+  // Recording on the map goes straight to the studio, which shows how the movie is going and the button to save it
+  // until it is closed.
+  const status = find('replaySaveStatus');
   named('gMap').onclick();
   made.find(node => node.dataset.place === 'save').onclick();
-  assert.equal(tray.children.at(-1), saving);
-  named('garageClose').onclick();
-  assert.equal(dock.children.at(-1), saving);
-  // The one button opens the studio, which shows how the movie is going and the button to save it until it is closed.
-  const status = find('replaySaveStatus');
-  find('replayShift').onclick();
+  assert.equal(made.find(node => node.className === 'gPage map').hidden, true);
   assert.deepEqual(calls.at(-1), ['studio']);
   assert.deepEqual(studio.done.children, [find('replaySave'), status]);
   studio.close(false);
@@ -156,7 +176,7 @@ test('the first visit chooses a car before the drive starts, and later visits st
 
   await summary.onclick(pressed);
   assert.equal(viewer.garage.choosing(), false);
-  assert.deepEqual(acts.slice(-1), ['walk']);
+  assert.deepEqual(acts.slice(-1), ['sofa']);
   assert.equal(find('replayPlay').clicks, 2);
 });
 
@@ -171,6 +191,68 @@ test('leaving while a car is being chosen puts back the car that was there', asy
   assert.equal(viewer.garage.choosing(), false);
   assert.deepEqual(calls.filter(([name]) => name === 'type').at(-1), ['type', 'supra']);
   assert.equal(garage.paintId, null);
+});
+
+test('a car is chosen with its aero or without it, and leaving puts back what was there', async () => {
+  const { find, viewer, saved, made, named } = openGarage();
+  const kits = () => named('carKits').children.map(node => node.attributes['aria-pressed']);
+  const choose = kit => made.find(node => node.dataset.kit === kit && node.type === 'button').onclick();
+  const enter = () => find('driveReplay').querySelector('summary').onclick({ preventDefault() {} });
+  await enter();
+  assert.deepEqual(kits(), ['true', 'false']);
+  choose('stock');
+  assert.deepEqual(kits(), ['false', 'true']);
+  assert.equal(find('replayCarKit').value, 'stock');
+  viewer.garage.leave();
+  assert.equal(find('replayCarKit').value, 'aero');
+
+  await enter();
+  viewer.garage.liveryChanged('failed');
+  choose('stock');
+  named('startDrive').onclick();
+  assert.equal(saved.at(-1).replayCarKit, 'stock');
+});
+
+test('a wing is chosen among those that fit the car, and leaving puts back what was there', async () => {
+  const { find, viewer, saved, made, named } = openGarage();
+  const wings = () => named('carWings').children, chosen = () => wings().filter(node => node.attributes['aria-pressed'] === 'true').map(node => node.dataset.wing);
+  const choose = wing => wings().find(node => node.dataset.wing === wing).onclick();
+  const enter = () => find('driveReplay').querySelector('summary').onclick({ preventDefault() {} });
+  const drive = type => { const model = made.find(node => node.id === 'garageModel'); model.value = type; model.onchange(); };
+  await enter();
+  assert.deepEqual(chosen(), ['own']);
+  choose('duck');
+  assert.deepEqual(chosen(), ['duck']);
+  assert.equal(find('replayCarWing').value, 'duck');
+  // A car that it does not fit has its own, and the next one has it again.
+  drive('yaris');
+  assert.deepEqual(chosen(), ['own']);
+  assert.deepEqual(wings().filter(node => !node.hidden).map(node => node.dataset.wing), ['own', 'none']);
+  drive('supra');
+  assert.deepEqual(chosen(), ['duck']);
+  viewer.garage.leave();
+  assert.equal(find('replayCarWing').value, 'own');
+
+  await enter();
+  viewer.garage.liveryChanged('failed');
+  choose('none');
+  named('startDrive').onclick();
+  assert.equal(saved.at(-1).replayCarWing, 'none');
+});
+
+test('photos of a car are taken to the outline with the wing it has on, and bring that wing back', async () => {
+  const { api, capture, find, made, named } = openGarage();
+  await find('driveReplay').querySelector('summary').onclick({ preventDefault() {} });
+  const wing = name => named('carWings').children.find(node => node.dataset.wing === name);
+  wing('hoop').onclick();
+  await named('makeOwn').onclick();
+  assert.equal(capture.asked.at(-1).carWing, 'hoop');
+  // One that was kept before there was a choice of wings has the car's own.
+  for (const [carWing, worn] of [['flat', 'flat'], [undefined, 'own']]) {
+    const id = await api.ownBodies.save({ name: '', carType: 'supra', carKit: 'aero', carWing, color: [180, 30, 40], photo: '', views: {} });
+    find('shiftOwn').children[0].children.find(child => child.dataset.paint === id).onclick();
+    assert.equal(find('replayCarWing').value, worn);
+  }
 });
 
 test('an edit brings its paint back, and the video\'s own picture is one of the paints', () => {
@@ -196,6 +278,10 @@ test('how to walk is told to someone on foot, and the time bar lies under the pi
   await find('driveReplay').querySelector('summary').onclick({ preventDefault() {} });
   named('startDrive').onclick();
   const tip = named('gTip');
+  // The visit starts on the sofa, where there is nothing to walk with. The tip comes when the person stands up.
+  viewer.garage.viewChanged('watch', 'sofa');
+  assert.equal(tip.hidden, true);
+  viewer.garage.viewChanged('watch', 'walk');
   assert.equal(tip.hidden, false);
   // Still on foot, the tip stays. On the sofa, at the monitor, in the air or in a car there is nothing to walk with.
   viewer.garage.viewChanged('watch', 'walk');
@@ -221,6 +307,43 @@ test('how to walk is told to someone on foot, and the time bar lies under the pi
   // Filling the window is asked for from above the picture, with the button that is over the picture afterwards.
   find('garageFull').onclick();
   assert.equal(find('replayFull').clicks, 1);
+});
+
+test('a racing livery is a paint that names what goes over it, in the garage and in the 3D effect alike', () => {
+  const { api, garage, find } = openGarage();
+  for (const id of ['mrdBlade', 'mrdStripe']) {
+    assert.equal(api.knownGaragePaint(id), id);
+    assert.equal(api.garagePalette(id).length, 5);
+    assert.equal(api.garagePalette(id).racing, id);
+    find('shiftPaints').children.find(child => child.dataset.paint === id).onclick();
+    assert.equal(garage.shiftPaintSettings().paint.racing, id);
+    assert.equal(garage.shiftPaintSettings().plain, true);
+  }
+  assert.equal(api.garagePalette('red').racing, undefined);
+});
+
+test('a car of one\'s own is chosen like a paint, brings its shape, and leaves the automatic paint when it is taken down', async () => {
+  const { api, garage, find, viewer, named, calls, paints, saved } = openGarage();
+  viewer.garage.liveryChanged?.('failed');
+  const id = await api.ownBodies.save({ name: 'ミツバ号', carType: 'silvia', carKit: 'stock', color: [180, 30, 40], photo: '', views: {} });
+  assert.equal(api.knownGaragePaint(id), id);
+  assert.equal(api.garagePalette(id).racing, id);
+  // In the 3D effect it is one of the paints, and the car takes the shape it was made for.
+  find('shiftOwn').children[0].children.find(child => child.dataset.paint === id).onclick();
+  assert.equal(garage.shiftPaintSettings().paint.racing, id);
+  assert.equal(find('shiftPaintName').textContent, 'ミツバ号');
+  assert.deepEqual(calls.filter(([what]) => what === 'type' || what === 'kit').slice(-2), [['type', 'silvia'], ['kit', 'stock']]);
+  // An edit remembers it, also before the kept cars are read.
+  garage.restorePaint(id);
+  assert.equal(garage.paintId, id);
+  assert.equal(paints.at(-1).racing, id);
+  await garage.readyPaints();
+  await api.ownBodies.load();
+  await api.ownBodies.remove(id);
+  assert.deepEqual([garage.paintId, garage.shiftPaint, paints.at(-1)], ['auto', 'original', null]);
+  assert.equal(api.knownGaragePaint(id), null);
+  assert.ok(named('makeOwn'));
+  assert.equal(saved.length, 0);
 });
 
 test('the 3D effect paints its car as filmed until a paint is chosen, apart from the paint of the garage', () => {
@@ -263,13 +386,13 @@ test('the laptop opens the analysis over the garage, which is not painted under 
 
 test('the photos on the wall keep the drive shown, lead into a kept one, and come down only when asked twice', async () => {
   const kept = [{ id: 'a', photo: 'data:a', saved: 0, duration: 65.4, peak: 75.7 }], opened = [], removed = [];
-  let shown = null, left = 0;
+  let shown = null, left = 0, stuck = true;
   const { garage, viewer, named, acts } = openGarage({
     album: {
       available: true, cards: () => kept, shown: () => shown, keepable: () => true,
       keep: async () => { kept.unshift({ id: 'b', photo: 'data:b', saved: 1, duration: 12, peak: 40 }); return shown = 'b'; },
       open: id => opened.push(id),
-      remove: async id => { removed.push(id); kept.splice(kept.findIndex(card => card.id === id), 1); },
+      remove: async id => { if (stuck) throw new Error('The store is busy'); removed.push(id); kept.splice(kept.findIndex(card => card.id === id), 1); },
     },
     left: () => left++,
   });
@@ -303,12 +426,67 @@ test('the photos on the wall keep the drive shown, lead into a kept one, and com
   const drop = cards.children[0].children[1];
   await drop.onclick();
   assert.deepEqual([removed, drop.textContent], [[], 'garageDropSure']);
-  await drop.onclick();
+  // A photo that cannot be taken down stays on the wall, and can be asked for again.
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    await drop.onclick();
+  } finally {
+    console.warn = warn;
+  }
+  assert.deepEqual([removed, cards.children.length], [[], 2]);
+  const again = cards.children[0].children[1];
+  assert.notEqual(again.disabled, true);
+  stuck = false;
+  // Asked twice, as the first time.
+  await again.onclick();
+  assert.deepEqual([removed, again.textContent], [[], 'garageDropSure']);
+  await again.onclick();
   assert.deepEqual(removed, ['b']);
   assert.equal(cards.children.length, 1);
 
   garage.leave();
   assert.equal(left, 1);
+});
+
+test('the map tells the places apart by what they are for, and marks the one the person is at', () => {
+  const { viewer, named } = openGarage();
+  // Each kind is named before its places: where to watch from, which car to ride in, and what there is to do.
+  const laid = named('garageGrid').children.map(part => part.dataset.place ?? part.textContent);
+  assert.deepEqual(laid, ['garageMapWatch', 'walk', 'sofa', 'monitor', 'drone', 'garageMapRide', 'ride', 'tandem',
+    'garageMapDo', 'bench', 'laptop', 'save']);
+  const marked = () => named('garageGrid').children.filter(part => part.attributes['aria-pressed'] === 'true').map(part => part.dataset.place);
+  for (const [view, spot, chasing, place] of [['watch', 'sofa', false, 'sofa'], ['watch', 'walk', false, 'walk'], ['watch', 'broadcast', false, 'monitor'],
+    ['drone', 'walk', false, 'drone'], ['onboard', 'walk', false, 'ride'], ['onboard', 'walk', true, 'tandem']]) {
+    viewer.garage.viewChanged(view, spot, chasing);
+    assert.deepEqual(marked(), [place], `${view} ${spot}`);
+  }
+});
+
+test('the pit, the laptop and the wall of photos are left for where the person was before', () => {
+  const { viewer, named, acts, reader } = openGarage({
+    album: { available: true, cards: () => [], shown: () => null, keepable: () => false } });
+  viewer.garage.openBench();
+  assert.equal(viewer.garage.choosing(), true);
+  assert.deepEqual(acts, []);
+  named('startDrive').onclick();
+  assert.deepEqual(acts.splice(0), ['return']);
+  viewer.garage.openAnalysis();
+  reader.close();
+  assert.deepEqual(acts.splice(0), ['return']);
+  viewer.garage.openAlbum();
+  named('garageClose').onclick();
+  assert.deepEqual(acts.splice(0), ['return']);
+  // Another tray is closed with nowhere to go back to.
+  named('gMap').onclick();
+  named('garageClose').onclick();
+  assert.deepEqual(acts, []);
+});
+
+test('the map links to the page that tells how the garage is used, which opens apart from the garage', () => {
+  const { made } = openGarage();
+  const guide = made.find(node => node.className === 'garageGuide');
+  assert.deepEqual([guide.href, guide.target, guide.dataset.i18n], ['garage-help.html', '_blank', 'garageGuide']);
 });
 
 test('a garage with nowhere to keep drives has no wall of photos to go to', () => {
@@ -319,4 +497,54 @@ test('a garage with nowhere to keep drives has no wall of photos to go to', () =
   viewer.garage.openAlbum();
   assert.equal(named('album').hidden, true);
   assert.equal(named('map').hidden, false);
+});
+
+test('the 3D effect shows its car on the mat as it is chosen, in gray until the colors of the video are read', () => {
+  const drawn = [], { garage, find, viewer } = openGarage();
+  viewer.previewCar = (canvas, palette, _turn, size, plain) => { drawn.push({ canvas, palette, size, plain }); return true; };
+  find('visualMode').value = 'auto';
+  find('shiftSize').value = '100';
+  garage.setShiftPaint('red');
+  assert.equal(drawn.length, 0);
+  find('visualMode').value = 'shift';
+  garage.syncCarTabs();
+  assert.equal(drawn.at(-1).canvas, find('shiftPreviewCar'));
+  assert.equal(drawn.at(-1).palette[1], 'rgb(213, 36, 41)');
+  assert.equal(drawn.at(-1).plain, true);
+  assert.deepEqual([find('shiftPreview').hidden, find('shiftPreviewNote').hidden], [false, true]);
+  for (const id of ['original', 'auto']) {
+    garage.setShiftPaint(id);
+    assert.equal(drawn.at(-1).palette, undefined);
+    assert.equal(find('shiftPreviewNote').hidden, false);
+  }
+  find('shiftSize').value = '120';
+  find('shiftSize').listeners.input();
+  assert.equal(drawn.at(-1).size, 1.2);
+  // Without anything to draw it with, there is no empty stand.
+  viewer.previewCar = () => false;
+  garage.syncCarTabs();
+  assert.equal(find('shiftPreview').hidden, true);
+});
+
+test('the 3D effect shows the filmed colors before a movie is made, first of the chosen frame and then of the drive', () => {
+  const drawn = [], paint = ['a', 'b', 'c', 'd', 'e'], glimpse = { paint, picture: { from: 'frame' }, read: null };
+  const { garage, find, viewer } = openGarage({ filmedCar: model => { assert.equal(model, 'the model'); return glimpse; } });
+  viewer.shownModel = 'the model';
+  viewer.previewCar = (_canvas, palette, _turn, _size, _plain, picture) => { drawn.push({ palette, picture }); return true; };
+  find('visualMode').value = 'shift';
+  find('shiftSize').value = '100';
+  garage.setShiftPaint('original');
+  assert.deepEqual(drawn.at(-1), { palette: paint, picture: { from: 'frame' } });
+  assert.equal(find('shiftPreviewNote').hidden, false);
+  // Its main color alone is the very one of the movie, so nothing is to be told about it.
+  garage.setShiftPaint('auto');
+  assert.deepEqual(drawn.at(-1), { palette: paint, picture: null });
+  assert.equal(find('shiftPreviewNote').hidden, true);
+  Object.assign(glimpse, { picture: { from: 'drive' }, read: true });
+  garage.setShiftPaint('original');
+  assert.deepEqual(drawn.at(-1).picture, { from: 'drive' });
+  assert.equal(find('shiftPreviewNote').hidden, true);
+  // A color of the garage is no business of the filmed car.
+  garage.setShiftPaint('red');
+  assert.equal(drawn.at(-1).picture, null);
 });

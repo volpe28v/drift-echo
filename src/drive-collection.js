@@ -85,12 +85,18 @@ function drawDrivePhoto(canvas, background, course) {
   const sourceWidth = course.sourceWidth || background.W, sourceHeight = course.sourceHeight || background.H;
   const camera = replaySourceCamera(course, sourceWidth, sourceHeight), focal = groundFocalLength(sourceWidth, sourceHeight);
   const scale = background.W / sourceWidth * fit;
+  drawDrivePhotoLine(ctx, course, point => {
+    const [across, up, deep] = camera(point.x, 0, point.z);
+    return deep > 0 ? [left + (sourceWidth / 2 + across * focal / deep) * scale, top + (sourceHeight / 2 - up * focal / deep) * scale] : null;
+  });
+}
+
+// The line of a drive over its photo. `place` tells where a point of the floor falls on it, if it does.
+function drawDrivePhotoLine(ctx, course, place) {
   const line = [];
   for (const point of course.points) {
-    const [across, up, deep] = camera(point.x, 0, point.z);
-    if (!(deep > 0)) continue;
-    line.push({ t: point.t, x: left + (sourceWidth / 2 + across * focal / deep) * scale,
-      y: top + (sourceHeight / 2 - up * focal / deep) * scale });
+    const at = place(point);
+    if (at) line.push({ t: point.t, x: at[0], y: at[1] });
   }
   ctx.lineJoin = ctx.lineCap = 'round';
   for (const [color, wide] of [['rgba(10, 14, 18, .7)', 5], ['#ffc247', 2.2]]) {
@@ -103,7 +109,7 @@ function drawDrivePhoto(canvas, background, course) {
       last = point;
     }
     ctx.strokeStyle = color;
-    ctx.lineWidth = wide * width / 320;
+    ctx.lineWidth = wide * ctx.canvas.width / 320;
     ctx.stroke();
   }
 }
@@ -151,6 +157,13 @@ function createDriveCollection(platform) {
       transaction.onabort = transaction.onerror = () => reject(transaction.error);
     });
   }
+  // Reads a record and puts it back changed in one go, so that one taken down meanwhile does not come back.
+  function change(name, id, make) {
+    return run('readwrite', (drives, readings) => {
+      const store = name === 'drives' ? drives : readings, found = store.get(id);
+      found.onsuccess = () => { if (found.result) store.put(make(found.result)); };
+    });
+  }
 
   return {
     available: Boolean(storage),
@@ -181,9 +194,12 @@ function createDriveCollection(platform) {
     // The choices made in the garage of a kept drive stay with it.
     async choose(id, choice) {
       if (!storage) return;
-      const reading = await run('readonly', (_drives, readings) => readings.get(id));
-      if (!reading) return;
-      await run('readwrite', (_drives, readings) => readings.put({ ...reading, effects: { ...reading.effects, ...choice } }));
+      await change('readings', id, reading => ({ ...reading, effects: { ...reading.effects, ...choice } }));
+    },
+    // Another photo for a kept drive, which keeps its place on the wall.
+    async picture(id, photo) {
+      if (!storage) return;
+      await change('drives', id, card => ({ ...card, photo }));
     },
     async remove(id) {
       if (!storage) return;

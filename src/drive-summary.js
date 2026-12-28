@@ -1,9 +1,4 @@
-// What a drive amounted to, read from the 3D course: its numbers and the line it drove.
-
-// A slide counts as a drift from the angle at which the smoke starts unless the user moves it.
-const driveDriftAngle = 14;
-// The largest angle is one the car held for this long, so that a single misread frame is not the headline.
-const drivePeakHold = .2;
+// What a drive amounted to, read from the 3D course: how far the car slid along the line it drove.
 
 // How far the car slides at each point of the course, in degrees to either side. Null where it stands still or was lost.
 function driveSlides(course) {
@@ -17,37 +12,10 @@ function driveSlides(course) {
   });
 }
 
-// The largest slide the car held, in degrees, the share of the moving time spent drifting, the longest drift in seconds, and how
-// often the car went from a drift to one side straight into a drift to the other. Null for a car that never moved.
-function summarizeDrive(course) {
-  const { points } = course, slides = driveSlides(course);
-  const drifts = [];
-  let moving = 0, drifting = 0, peak = 0, held = [];
-  for (let i = 1; i < points.length; i++) {
-    const step = points[i].t - points[i - 1].t, slide = slides[i];
-    if (slide === null || step > replayGap) {
-      held = [];
-      continue;
-    }
-    moving += step;
-    // The smallest slide of the last moments is one the car held throughout them.
-    held.push({ t: points[i].t, size: Math.abs(slide) });
-    while (held.length > 1 && points[i].t - held[1].t >= drivePeakHold) held.shift();
-    if (points[i].t - held[0].t >= drivePeakHold - 1e-9) peak = Math.max(peak, Math.min(...held.map(entry => entry.size)));
-    if (Math.abs(slide) < driveDriftAngle) continue;
-    drifting += step;
-    const side = Math.sign(slide), last = drifts.at(-1);
-    // A slide that dips under the angle for a moment is still the same drift.
-    if (last?.side === side && points[i - 1].t - last.end <= .25) last.end = points[i].t;
-    else drifts.push({ side, start: points[i - 1].t, end: points[i].t });
-  }
-  if (!moving) return null;
-  // A flick shorter than this is a wobble, not a drift to count from or to.
-  const lasting = drifts.filter(drift => drift.end - drift.start >= .2);
-  let switches = 0;
-  for (let i = 1; i < lasting.length; i++) {
-    if (lasting[i].side !== lasting[i - 1].side && lasting[i].start - lasting[i - 1].end <= 1) switches++;
-  }
-  return { peak, share: drifting / moving, longest: drifts.reduce((most, drift) => Math.max(most, drift.end - drift.start), 0),
-    switches };
+// What the cards of a drive show of it: the line it drove, how far it slid along it, and the largest angle it held.
+// The angle is the one the analysis tells, so that the opening card, the photo on the wall and the laptop say the same
+// of one drive. Null for a car that never moved, which has no line and no angle to show.
+function driveOnCards(course) {
+  const slides = driveSlides(course);
+  return slides.some(slide => slide !== null) ? { course, slides, peak: analyzeDrive(course).stats.peak } : null;
 }
