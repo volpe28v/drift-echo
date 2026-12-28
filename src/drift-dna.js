@@ -134,7 +134,11 @@ const garage = createGarageScreen({
     open: id => openKeptDrive(id),
     remove: id => removeKeptDrive(id),
   },
-  left: () => leaveKeptDrive(),
+  left: () => {
+    // While the car still stands there as it was left.
+    renewDrivePhoto();
+    leaveKeptDrive();
+  },
 });
 const replayFilename = 'drift-echo-3d.mp4';
 let replayVideo = null, replayVideoSource = null, replayMaking = false, outputSourceStart = 0;
@@ -2319,6 +2323,7 @@ function saveFinishedEdit(edit) {
 
 function saveReplayChoice(choice) {
   // In the garage of a kept drive the choices belong to that drive, not to the video in the page.
+  askDrivePhoto();
   if (keptDrive) return driveCollection.choose(keptDrive.id, choice).catch(error => console.warn('Could not keep the choice:', error));
   // The photo of this video's drive on the wall leads to the garage as it is set now.
   const keptId = keptCourses.get(driveReplayViewer.course);
@@ -3301,16 +3306,7 @@ async function keepShownDrive() {
     const name = replayCarNameOf(model), image = await reading.catch(() => null);
     if (name && image) liveries[name] = image;
   }
-  const photo = Object.assign(document.createElement('canvas'), { width: 480, height: 270 });
-  drawDrivePhoto(photo, background, course);
-  {
-    // The car of the drive stands in the corner of its photo, on its mat, as it is in the garage: the car in the video
-    // is too small to tell one from another by.
-    const stand = Object.assign(document.createElement('canvas'), { width: 760, height: 420 });
-    driveReplayViewer.previewCar(stand, garagePalette(garage.paintId), .5, Number($('replayCarSize').value) / 100 || 1);
-    const wide = photo.width * .46, tall = wide * stand.height / stand.width;
-    photo.getContext('2d').drawImage(stand, photo.width - wide - 4, photo.height - tall + 6, wide, tall);
-  }
+  const photo = takeDrivePhoto(course, background);
   // The sound of the drive is kept with it, where the video has one that can be copied. Without it the drive is silent.
   let sound = null;
   try {
@@ -3332,7 +3328,7 @@ async function keepShownDrive() {
   const file = activeEdit?.file ?? $('file').files[0];
   const origin = file ? [file.name, file.size, file.lastModified].join('|') : null;
   const id = await driveCollection.save({
-    photo: photo.toDataURL('image/jpeg', .8), duration: course.duration, peak: driveOnCards(course)?.peak ?? null, origin,
+    photo, duration: course.duration, peak: driveOnCards(course)?.peak ?? null, origin,
   }, {
     cutout,
     projection: guide && { corners: guide.corners, ratio: guide.ratio, eye: guide.eye }, tilt: { degrees, direction },
@@ -3344,12 +3340,49 @@ async function keepShownDrive() {
   }, samples);
   if (id) {
     keptCourses.set(course, id);
+    // The car may have been chosen while all this was put away.
+    askDrivePhoto();
     for (const card of keptCards) {
       if (origin && card.origin === origin && card.id !== id) await driveCollection.remove(card.id);
     }
   }
   await readKeptCards();
   return id;
+}
+
+// The photo of a drive: the place around it as it was chosen, and in the corner the car on its mat, both as they are in the
+// garage. The car on its course is too small to tell one from another by.
+function takeDrivePhoto(course, background) {
+  const blank = (width, height) => Object.assign(document.createElement('canvas'), { width, height });
+  const photo = blank(480, 270), stand = blank(760, 420), ctx = photo.getContext('2d');
+  const placed = driveReplayViewer.drawPlaceTo(ctx);
+  if (placed) drawDrivePhotoLine(ctx, course, placed);
+  else drawDrivePhoto(photo, background, course);
+  driveReplayViewer.previewCar(stand, garagePalette(garage.paintId), .5, Number($('replayCarSize').value) / 100 || 1);
+  const wide = photo.width * .46, tall = wide * stand.height / stand.width;
+  ctx.drawImage(stand, photo.width - wide - 4, photo.height - tall + 6, wide, tall);
+  return photo.toDataURL('image/jpeg', .8);
+}
+
+// The photo follows what is chosen in the garage: a moment after the last choice, and on the way out at the latest.
+let photoDue = false, photoTimer;
+function askDrivePhoto() {
+  photoDue = true;
+  clearTimeout(photoTimer);
+  photoTimer = setTimeout(renewDrivePhoto, 900);
+}
+function renewDrivePhoto() {
+  clearTimeout(photoTimer);
+  // A car that is only being tried on in the pit is not in the photo. Leaving the pit asks again, or puts it back.
+  if (!photoDue || garage.choosing) return;
+  const course = keptDrive?.course ?? driveReplayViewer.course, id = keptDrive?.id ?? keptCourses.get(course);
+  const background = keptDrive?.background ?? cachedBackground?.frame;
+  photoDue = false;
+  if (!id || !background) return;
+  // The colors of the car are still being read, or the page is busy with a movie.
+  if (isExporting() || !driveReplayViewer.dressed || !garage.painted) return askDrivePhoto();
+  driveCollection.picture(id, takeDrivePhoto(course, background)).then(readKeptCards)
+    .catch(error => console.warn('Could not renew the photo of the drive:', error));
 }
 
 async function readKeptCards() {
@@ -3422,13 +3455,15 @@ async function showKeptDrive(id) {
   engineVoice.show(sound, replayClockUrl);
   replayReady = null;
   outputSourceStart = 0;
-  keptDrive = { id, restore, sound, car };
+  keptDrive = { id, restore, sound, car, course, background: reading.background };
   applyGarageChoices({ ...defaultEditEffects, ...reading.effects });
   const liveries = reading.liveries ?? {};
   driveReplayViewer.setCourse(() => course, reading.background, reading.smoke ?? null,
     model => Promise.resolve(liveries[replayCarNameOf(model)] ?? liveries.cutout ?? null),
     reading.roomSmoke ?? null);
   $('driveReplay').classList.add('keptDrive');
+  // Its photo may be older than what was chosen for it.
+  askDrivePhoto();
   setUiText($('garageLeave'), 'garageLeaveKept');
   ready();
   return true;
@@ -3460,6 +3495,7 @@ function leaveKeptDrive(always = false) {
   if (!keptDrive || (keptSwitching && !always)) return;
   const { restore, car } = keptDrive;
   keptDrive = null;
+  photoDue = false;
   forgetReplayVideo();
   releaseCanvas(car?.sprite.canvas);
   $('driveReplay').classList.remove('keptDrive');

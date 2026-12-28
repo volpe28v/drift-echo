@@ -15944,7 +15944,10 @@ function createReplaySmoke(course, { amount, startAngle, dust }) {
     const moving = tracked && speed > .45;
     const travel = Math.atan2(vz, vx);
     const drift = moving ? Math.abs(mixReplayAngle(travel, pose.heading, 1) - travel) / replayRadians : 0;
-    density = settleSmokeDensity(density, moving ? smokeDensityFor(drift, speed, startAngle, dust, shape.full) : 0, replaySmokeStep, shape.fall);
+    let target = moving ? smokeDensityFor(drift, speed, startAngle, dust, shape.full) : 0;
+    // On a track of loose earth a car trails a cloud down the straights too, the faster the thicker. A slide adds to it.
+    if (dust && moving) target = Math.max(target, Math.min(1, speed / 4) * .68 + target * .32);
+    density = settleSmokeDensity(density, target, replaySmokeStep, shape.fall);
     if (!moving || density < .03) continue;
     // Thin white smoke comes in fewer puffs, not only in fainter ones: a shallow slide leaves wisps.
     if (!dust && random() > density / .35) continue;
@@ -15959,11 +15962,11 @@ function createReplaySmoke(course, { amount, startAngle, dust }) {
         t, x: pose.x, z: pose.z,
         offsetX: -.34 * cos - .18 * side * sin, offsetZ: -.34 * sin + .18 * side * cos,
         vx: vx * .10 - back * cos - spread * sin, vz: vz * .10 - back * sin + spread * cos,
-        life: ((dust ? .85 : 1.25) + random() * .45) * (1 + (amount - 1) * .18),
+        life: ((dust ? 1.35 : 1.25) + random() * .45) * (1 + (amount - 1) * .18),
         size: .09 + random() * .05,
-        growth: ((dust ? .40 : .34) + random() * .16) * (1 + (amount - 1) * .24) * (.6 + .4 * density),
-        rise: (dust ? .10 : .16) + random() * .12,
-        alpha: Math.min(.9, (dust ? .48 : .72) * strength * amount * (.8 + random() * .2)),
+        growth: ((dust ? .62 : .34) + random() * .16) * (1 + (amount - 1) * .24) * (.6 + .4 * density),
+        rise: (dust ? .26 : .16) + random() * .12,
+        alpha: Math.min(.9, (dust ? .70 : .72) * strength * amount * (.8 + random() * .2)),
         seed: random(), dust: dust ? 1 : 0,
       });
     }
@@ -15971,8 +15974,8 @@ function createReplaySmoke(course, { amount, startAngle, dust }) {
       nextHazeAt = t + .18;
       puffs.push({
         t, x: pose.x, z: pose.z, offsetX: -.30 * cos, offsetZ: -.30 * sin, vx: vx * .02, vz: vz * .02,
-        life: 2.75 + random() * .5, size: .20, growth: .75 + random() * .2, rise: .22,
-        alpha: Math.min(.16, strength * amount * .13), seed: random(), dust: .7,
+        life: 3.3 + random() * .5, size: .24, growth: 1.05 + random() * .25, rise: .30,
+        alpha: Math.min(.26, strength * amount * .22), seed: random(), dust: .7,
       });
     }
   }
@@ -16067,6 +16070,22 @@ function replayDroneAt(course, time, room, { yaw, pitch, distance, chase, rise =
   const smooth = t => t * t * (3 - 2 * t), up = smooth(Math.min(1, rise * 1.35)), out = smooth(Math.max(0, (rise - .2) / .8)), low = .3;
   return aimReplayCamera([from[0] + (flying.eye[0] - from[0]) * out, low + (flying.eye[1] - low) * up,
     from[2] + (flying.eye[2] - from[2]) * out], [subject.x, .17, subject.z], .78);
+}
+
+// The whole of a drive in one picture, with as much of the place around it as shows over it: from the near side, as far
+// off as the place allows. `shape` is the height of the picture for its width.
+function replayWholeAt(course, room, shape) {
+  const xs = course.points.map(({ x }) => x), zs = course.points.map(({ z }) => z), middle = list => (Math.min(...list) + Math.max(...list)) / 2;
+  const target = [middle(xs), 0, middle(zs)], span = Math.max(Math.max(...xs) - Math.min(...xs), (Math.max(...zs) - Math.min(...zs)) * 1.3, 2);
+  const [x, z] = keepInReplayRoom(room, target[0] - span * .12, target[2] + span * .95);
+  const view = aimReplayCamera([x, Math.hypot(x - target[0], z - target[2]) * .72, z], target, 1);
+  const { camera } = aimedReplayCamera(null, ...view.eye, view.yaw, view.pitch, 0, 1);
+  // The lens is as long as keeps the car inside the frame everywhere.
+  const lens = Math.min(1.6, ...course.points.map(point => {
+    const [across, up, deep] = camera(point.x, 0, point.z);
+    return deep > .1 ? Math.min(.44 / Math.max(.001, Math.abs(across / deep)), .40 * shape / Math.max(.001, Math.abs(up / deep))) : 1.6;
+  }));
+  return { ...view, lens };
 }
 
 function keepInReplayRoom(room, x, z, margin = .7) {
@@ -20546,6 +20565,23 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       });
       return true;
     },
+    // The whole drive in the place that was chosen around it, for its photo, with the car at its widest slide. Answers how
+    // a point of the floor falls on the picture. Over the floor of the video there is nothing that the video does not
+    // show better.
+    drawPlaceTo(target) {
+      if (!course?.points.length || !car || !backdrop || backdropChoice.value === 'video') return null;
+      const { width, height } = target.canvas, whole = replayWholeAt(course, roomNow(), height / width), focal = width * whole.lens;
+      const widest = course.points.reduce((most, point) => Math.abs(point.drift ?? 0) > Math.abs(most.drift ?? 0) ? point : most);
+      drawDriveReplay(target, bodyPaint ? { ...course, paint: bodyPaint } : course, widest.t, 'placed', {
+        floor: backdrop.ground ?? floor, backdrop, car, carScale: Number(carSize.value) / 100, lights: carLights.checked,
+        parked: roomNow().park ?? null, orbit: whole, look: null, meter: false, flown: true,
+      });
+      const { camera } = aimedReplayCamera(null, ...whole.eye, whole.yaw, whole.pitch, 0, focal);
+      return point => {
+        const [across, up, deep] = camera(point.x, 0, point.z);
+        return deep > .1 ? [width / 2 + across * focal / deep, height / 2 - up * focal / deep] : null;
+      };
+    },
     setPaint(palette) {
       bodyPaint = palette;
       paint(true);
@@ -20611,7 +20647,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       const cos = Math.cos(turn) * size, sin = Math.sin(turn) * size;
       if (!car?.paint(ctx, ([x, y, z]) => camera.camera(x * cos - z * sin, y * size, x * sin + z * cos), {
         focal, near:.03, reach:10, heading:turn, paint:color[4], steer:-.18, distance:0,
-        open:false, hidden:false, roll:0, pitch:0, smoke:[], light:[1,1,1], lit:true, racing:color.racing,
+        open:false, hidden:false, roll:0, pitch:0, smoke:[], light:[1,1,1], lit:carLights.checked, racing:color.racing,
       })) {
         drawDriveReplay(ctx,{ ...course,points:[{t:0,x:0,z:0,heading:turn}],paint:color },0,'placed',{
           orbit:{eye:[camera.eyeX,camera.eyeHeight,camera.eyeZ],yaw,pitch,tilt:0,lens:1.38},
@@ -20624,6 +20660,8 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     setCarWing,
     showCarType,
     setRealColor,
+    // Whether the car has the colors it was filmed in, where it is to wear them.
+    get dressed() { return !realColor.checked || livery?.image !== undefined; },
     setBackdrop,
     // The mat on the garage's floor and under the car in the pit. The places outdoors have none.
     setPitMat(name) {
@@ -22469,12 +22507,18 @@ function drawDrivePhoto(canvas, background, course) {
   const sourceWidth = course.sourceWidth || background.W, sourceHeight = course.sourceHeight || background.H;
   const camera = replaySourceCamera(course, sourceWidth, sourceHeight), focal = groundFocalLength(sourceWidth, sourceHeight);
   const scale = background.W / sourceWidth * fit;
+  drawDrivePhotoLine(ctx, course, point => {
+    const [across, up, deep] = camera(point.x, 0, point.z);
+    return deep > 0 ? [left + (sourceWidth / 2 + across * focal / deep) * scale, top + (sourceHeight / 2 - up * focal / deep) * scale] : null;
+  });
+}
+
+// The line of a drive over its photo. `place` tells where a point of the floor falls on it, if it does.
+function drawDrivePhotoLine(ctx, course, place) {
   const line = [];
   for (const point of course.points) {
-    const [across, up, deep] = camera(point.x, 0, point.z);
-    if (!(deep > 0)) continue;
-    line.push({ t: point.t, x: left + (sourceWidth / 2 + across * focal / deep) * scale,
-      y: top + (sourceHeight / 2 - up * focal / deep) * scale });
+    const at = place(point);
+    if (at) line.push({ t: point.t, x: at[0], y: at[1] });
   }
   ctx.lineJoin = ctx.lineCap = 'round';
   for (const [color, wide] of [['rgba(10, 14, 18, .7)', 5], ['#ffc247', 2.2]]) {
@@ -22487,7 +22531,7 @@ function drawDrivePhoto(canvas, background, course) {
       last = point;
     }
     ctx.strokeStyle = color;
-    ctx.lineWidth = wide * width / 320;
+    ctx.lineWidth = wide * ctx.canvas.width / 320;
     ctx.stroke();
   }
 }
@@ -22535,6 +22579,13 @@ function createDriveCollection(platform) {
       transaction.onabort = transaction.onerror = () => reject(transaction.error);
     });
   }
+  // Reads a record and puts it back changed in one go, so that one taken down meanwhile does not come back.
+  function change(name, id, make) {
+    return run('readwrite', (drives, readings) => {
+      const store = name === 'drives' ? drives : readings, found = store.get(id);
+      found.onsuccess = () => { if (found.result) store.put(make(found.result)); };
+    });
+  }
 
   return {
     available: Boolean(storage),
@@ -22565,9 +22616,12 @@ function createDriveCollection(platform) {
     // The choices made in the garage of a kept drive stay with it.
     async choose(id, choice) {
       if (!storage) return;
-      const reading = await run('readonly', (_drives, readings) => readings.get(id));
-      if (!reading) return;
-      await run('readwrite', (_drives, readings) => readings.put({ ...reading, effects: { ...reading.effects, ...choice } }));
+      await change('readings', id, reading => ({ ...reading, effects: { ...reading.effects, ...choice } }));
+    },
+    // Another photo for a kept drive, which keeps its place on the wall.
+    async picture(id, photo) {
+      if (!storage) return;
+      await change('drives', id, card => ({ ...card, photo }));
     },
     async remove(id) {
       if (!storage) return;
@@ -23939,6 +23993,9 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     enter,
     leave,
     get paintId() { return paintId; },
+    // Whether a car is being tried on in the pit, and whether the chosen one has all the pictures it wears.
+    get choosing() { return choosing; },
+    get painted() { return !isOwnBody(paintId) || ownBodies.worn(paintId); },
     // What the direct 3D effect paints its car with: nothing for the filmed car's own picture, the video's own
     // color for `auto`, or the five shades of a chosen paint.
     get shiftPaint() { return shiftPaint; },
@@ -24463,7 +24520,11 @@ const garage = createGarageScreen({
     open: id => openKeptDrive(id),
     remove: id => removeKeptDrive(id),
   },
-  left: () => leaveKeptDrive(),
+  left: () => {
+    // While the car still stands there as it was left.
+    renewDrivePhoto();
+    leaveKeptDrive();
+  },
 });
 const replayFilename = 'drift-echo-3d.mp4';
 let replayVideo = null, replayVideoSource = null, replayMaking = false, outputSourceStart = 0;
@@ -26648,6 +26709,7 @@ function saveFinishedEdit(edit) {
 
 function saveReplayChoice(choice) {
   // In the garage of a kept drive the choices belong to that drive, not to the video in the page.
+  askDrivePhoto();
   if (keptDrive) return driveCollection.choose(keptDrive.id, choice).catch(error => console.warn('Could not keep the choice:', error));
   // The photo of this video's drive on the wall leads to the garage as it is set now.
   const keptId = keptCourses.get(driveReplayViewer.course);
@@ -27630,16 +27692,7 @@ async function keepShownDrive() {
     const name = replayCarNameOf(model), image = await reading.catch(() => null);
     if (name && image) liveries[name] = image;
   }
-  const photo = Object.assign(document.createElement('canvas'), { width: 480, height: 270 });
-  drawDrivePhoto(photo, background, course);
-  {
-    // The car of the drive stands in the corner of its photo, on its mat, as it is in the garage: the car in the video
-    // is too small to tell one from another by.
-    const stand = Object.assign(document.createElement('canvas'), { width: 760, height: 420 });
-    driveReplayViewer.previewCar(stand, garagePalette(garage.paintId), .5, Number($('replayCarSize').value) / 100 || 1);
-    const wide = photo.width * .46, tall = wide * stand.height / stand.width;
-    photo.getContext('2d').drawImage(stand, photo.width - wide - 4, photo.height - tall + 6, wide, tall);
-  }
+  const photo = takeDrivePhoto(course, background);
   // The sound of the drive is kept with it, where the video has one that can be copied. Without it the drive is silent.
   let sound = null;
   try {
@@ -27661,7 +27714,7 @@ async function keepShownDrive() {
   const file = activeEdit?.file ?? $('file').files[0];
   const origin = file ? [file.name, file.size, file.lastModified].join('|') : null;
   const id = await driveCollection.save({
-    photo: photo.toDataURL('image/jpeg', .8), duration: course.duration, peak: driveOnCards(course)?.peak ?? null, origin,
+    photo, duration: course.duration, peak: driveOnCards(course)?.peak ?? null, origin,
   }, {
     cutout,
     projection: guide && { corners: guide.corners, ratio: guide.ratio, eye: guide.eye }, tilt: { degrees, direction },
@@ -27673,12 +27726,49 @@ async function keepShownDrive() {
   }, samples);
   if (id) {
     keptCourses.set(course, id);
+    // The car may have been chosen while all this was put away.
+    askDrivePhoto();
     for (const card of keptCards) {
       if (origin && card.origin === origin && card.id !== id) await driveCollection.remove(card.id);
     }
   }
   await readKeptCards();
   return id;
+}
+
+// The photo of a drive: the place around it as it was chosen, and in the corner the car on its mat, both as they are in the
+// garage. The car on its course is too small to tell one from another by.
+function takeDrivePhoto(course, background) {
+  const blank = (width, height) => Object.assign(document.createElement('canvas'), { width, height });
+  const photo = blank(480, 270), stand = blank(760, 420), ctx = photo.getContext('2d');
+  const placed = driveReplayViewer.drawPlaceTo(ctx);
+  if (placed) drawDrivePhotoLine(ctx, course, placed);
+  else drawDrivePhoto(photo, background, course);
+  driveReplayViewer.previewCar(stand, garagePalette(garage.paintId), .5, Number($('replayCarSize').value) / 100 || 1);
+  const wide = photo.width * .46, tall = wide * stand.height / stand.width;
+  ctx.drawImage(stand, photo.width - wide - 4, photo.height - tall + 6, wide, tall);
+  return photo.toDataURL('image/jpeg', .8);
+}
+
+// The photo follows what is chosen in the garage: a moment after the last choice, and on the way out at the latest.
+let photoDue = false, photoTimer;
+function askDrivePhoto() {
+  photoDue = true;
+  clearTimeout(photoTimer);
+  photoTimer = setTimeout(renewDrivePhoto, 900);
+}
+function renewDrivePhoto() {
+  clearTimeout(photoTimer);
+  // A car that is only being tried on in the pit is not in the photo. Leaving the pit asks again, or puts it back.
+  if (!photoDue || garage.choosing) return;
+  const course = keptDrive?.course ?? driveReplayViewer.course, id = keptDrive?.id ?? keptCourses.get(course);
+  const background = keptDrive?.background ?? cachedBackground?.frame;
+  photoDue = false;
+  if (!id || !background) return;
+  // The colors of the car are still being read, or the page is busy with a movie.
+  if (isExporting() || !driveReplayViewer.dressed || !garage.painted) return askDrivePhoto();
+  driveCollection.picture(id, takeDrivePhoto(course, background)).then(readKeptCards)
+    .catch(error => console.warn('Could not renew the photo of the drive:', error));
 }
 
 async function readKeptCards() {
@@ -27751,13 +27841,15 @@ async function showKeptDrive(id) {
   engineVoice.show(sound, replayClockUrl);
   replayReady = null;
   outputSourceStart = 0;
-  keptDrive = { id, restore, sound, car };
+  keptDrive = { id, restore, sound, car, course, background: reading.background };
   applyGarageChoices({ ...defaultEditEffects, ...reading.effects });
   const liveries = reading.liveries ?? {};
   driveReplayViewer.setCourse(() => course, reading.background, reading.smoke ?? null,
     model => Promise.resolve(liveries[replayCarNameOf(model)] ?? liveries.cutout ?? null),
     reading.roomSmoke ?? null);
   $('driveReplay').classList.add('keptDrive');
+  // Its photo may be older than what was chosen for it.
+  askDrivePhoto();
   setUiText($('garageLeave'), 'garageLeaveKept');
   ready();
   return true;
@@ -27789,6 +27881,7 @@ function leaveKeptDrive(always = false) {
   if (!keptDrive || (keptSwitching && !always)) return;
   const { restore, car } = keptDrive;
   keptDrive = null;
+  photoDue = false;
   forgetReplayVideo();
   releaseCanvas(car?.sprite.canvas);
   $('driveReplay').classList.remove('keptDrive');

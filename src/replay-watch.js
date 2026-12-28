@@ -67,6 +67,22 @@ function replayDroneAt(course, time, room, { yaw, pitch, distance, chase, rise =
     from[2] + (flying.eye[2] - from[2]) * out], [subject.x, .17, subject.z], .78);
 }
 
+// The whole of a drive in one picture, with as much of the place around it as shows over it: from the near side, as far
+// off as the place allows. `shape` is the height of the picture for its width.
+function replayWholeAt(course, room, shape) {
+  const xs = course.points.map(({ x }) => x), zs = course.points.map(({ z }) => z), middle = list => (Math.min(...list) + Math.max(...list)) / 2;
+  const target = [middle(xs), 0, middle(zs)], span = Math.max(Math.max(...xs) - Math.min(...xs), (Math.max(...zs) - Math.min(...zs)) * 1.3, 2);
+  const [x, z] = keepInReplayRoom(room, target[0] - span * .12, target[2] + span * .95);
+  const view = aimReplayCamera([x, Math.hypot(x - target[0], z - target[2]) * .72, z], target, 1);
+  const { camera } = aimedReplayCamera(null, ...view.eye, view.yaw, view.pitch, 0, 1);
+  // The lens is as long as keeps the car inside the frame everywhere.
+  const lens = Math.min(1.6, ...course.points.map(point => {
+    const [across, up, deep] = camera(point.x, 0, point.z);
+    return deep > .1 ? Math.min(.44 / Math.max(.001, Math.abs(across / deep)), .40 * shape / Math.max(.001, Math.abs(up / deep))) : 1.6;
+  }));
+  return { ...view, lens };
+}
+
 function keepInReplayRoom(room, x, z, margin = .7) {
   return [Math.max(room.left + margin, Math.min(room.right - margin, x)), Math.max(room.far + margin, Math.min(room.close - margin, z))];
 }

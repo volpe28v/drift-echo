@@ -20,7 +20,10 @@ function createReplaySmoke(course, { amount, startAngle, dust }) {
     const moving = tracked && speed > .45;
     const travel = Math.atan2(vz, vx);
     const drift = moving ? Math.abs(mixReplayAngle(travel, pose.heading, 1) - travel) / replayRadians : 0;
-    density = settleSmokeDensity(density, moving ? smokeDensityFor(drift, speed, startAngle, dust, shape.full) : 0, replaySmokeStep, shape.fall);
+    let target = moving ? smokeDensityFor(drift, speed, startAngle, dust, shape.full) : 0;
+    // On a track of loose earth a car trails a cloud down the straights too, the faster the thicker. A slide adds to it.
+    if (dust && moving) target = Math.max(target, Math.min(1, speed / 4) * .68 + target * .32);
+    density = settleSmokeDensity(density, target, replaySmokeStep, shape.fall);
     if (!moving || density < .03) continue;
     // Thin white smoke comes in fewer puffs, not only in fainter ones: a shallow slide leaves wisps.
     if (!dust && random() > density / .35) continue;
@@ -35,11 +38,11 @@ function createReplaySmoke(course, { amount, startAngle, dust }) {
         t, x: pose.x, z: pose.z,
         offsetX: -.34 * cos - .18 * side * sin, offsetZ: -.34 * sin + .18 * side * cos,
         vx: vx * .10 - back * cos - spread * sin, vz: vz * .10 - back * sin + spread * cos,
-        life: ((dust ? .85 : 1.25) + random() * .45) * (1 + (amount - 1) * .18),
+        life: ((dust ? 1.35 : 1.25) + random() * .45) * (1 + (amount - 1) * .18),
         size: .09 + random() * .05,
-        growth: ((dust ? .40 : .34) + random() * .16) * (1 + (amount - 1) * .24) * (.6 + .4 * density),
-        rise: (dust ? .10 : .16) + random() * .12,
-        alpha: Math.min(.9, (dust ? .48 : .72) * strength * amount * (.8 + random() * .2)),
+        growth: ((dust ? .62 : .34) + random() * .16) * (1 + (amount - 1) * .24) * (.6 + .4 * density),
+        rise: (dust ? .26 : .16) + random() * .12,
+        alpha: Math.min(.9, (dust ? .70 : .72) * strength * amount * (.8 + random() * .2)),
         seed: random(), dust: dust ? 1 : 0,
       });
     }
@@ -47,8 +50,8 @@ function createReplaySmoke(course, { amount, startAngle, dust }) {
       nextHazeAt = t + .18;
       puffs.push({
         t, x: pose.x, z: pose.z, offsetX: -.30 * cos, offsetZ: -.30 * sin, vx: vx * .02, vz: vz * .02,
-        life: 2.75 + random() * .5, size: .20, growth: .75 + random() * .2, rise: .22,
-        alpha: Math.min(.16, strength * amount * .13), seed: random(), dust: .7,
+        life: 3.3 + random() * .5, size: .24, growth: 1.05 + random() * .25, rise: .30,
+        alpha: Math.min(.26, strength * amount * .22), seed: random(), dust: .7,
       });
     }
   }

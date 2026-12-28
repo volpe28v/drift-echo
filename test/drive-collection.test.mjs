@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
-import { readPageScripts } from '../test-support/page-scripts.mjs';
+import { pageScripts, readPageScripts } from '../test-support/page-scripts.mjs';
 
 const source = readPageScripts('drive-collection.js') +
   '\n({ createDriveCollection, savedDriveText, packSavedText, unpackSavedText, silentDriveSound, savedDriveCourse, savedDriveVersion })';
@@ -11,6 +11,7 @@ function fakeStorage() {
   const kept = new Map();
   const later = (request, result) => {
     request.result = result;
+    queueMicrotask(() => request.onsuccess?.());
     return request;
   };
   return {
@@ -127,7 +128,15 @@ test('drives are kept, listed the newest first, read back, changed and removed',
   // The reading itself is untouched by a choice.
   assert.equal(JSON.stringify((await collection.read(first)).samples), JSON.stringify(samples));
 
+  // A new photo takes the place of the old one, and nothing else about the drive changes.
+  await collection.picture(first, 'data:later');
+  assert.deepEqual((await collection.list()).map(card => [card.id, card.photo, card.saved, card.duration]),
+    [[second, 'data:two', 2000, 20], [first, 'data:later', 1000, 10]]);
+
   await collection.remove(first);
+  // What is written about a drive that was just taken down does not bring it back.
+  await collection.picture(first, 'data:late');
+  await collection.choose(first, { replayCarType: 'r34' });
   assert.deepEqual((await collection.list()).map(card => card.id), [second]);
   assert.equal(await collection.read(first), null);
   assert.equal(await collection.read('never kept'), null);
@@ -147,4 +156,21 @@ test('a drive kept by a later version of the page is left alone, and no storage 
   assert.equal(await none.read('any'), null);
   // A browser that refuses to hand out its storage at all is the same as one without.
   assert.equal(page.createDriveCollection({ get indexedDB() { throw new Error('denied'); } }).available, false);
+});
+
+test('the photo of a drive holds all of it, whichever way the course lies and however close the walls are', () => {
+  const { replayWholeAt, aimedReplayCamera, replayRoomAround } = runInNewContext(readPageScripts(...pageScripts.filter(name => !['i18n.js', 'drift-dna.js'].includes(name))) +
+    '\n({ replayWholeAt, aimedReplayCamera, replayRoomAround })', { atob, btoa, console, setTimeout });
+  for (const [wide, deep] of [[20, 8], [8, 20], [3, 3], [30, 30], [.5, .5]]) {
+    const course = { points: Array.from({ length: 60 }, (_, i) => ({ t: i / 30, x: 5 + Math.cos(i / 9) * wide / 2, z: -4 + Math.sin(i / 7) * deep / 2 })) };
+    const around = replayRoomAround(course);
+    for (const room of [around, { ...around, close: Math.max(...course.points.map(({ z }) => z)) + 4 }]) {
+      const { eye, yaw, pitch, lens } = replayWholeAt(course, room, 270 / 480), { camera } = aimedReplayCamera(null, ...eye, yaw, pitch, 0, lens);
+      assert.ok(eye[2] < room.close && eye[2] > room.far && eye[1] > 0, `${wide} x ${deep}`);
+      for (const { x, z } of course.points) {
+        const [across, up, ahead] = camera(x, 0, z);
+        assert.ok(ahead > .1 && Math.abs(across / ahead * lens) < .45 && Math.abs(up / ahead * lens) < .41 * 270 / 480, `${wide} x ${deep} at ${x}, ${z}`);
+      }
+    }
+  }
 });

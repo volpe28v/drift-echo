@@ -918,6 +918,9 @@ function createGarageScreen({ find, viewer, clock, fullscreen, save, makeMovie, 
     enter,
     leave,
     get paintId() { return paintId; },
+    // Whether a car is being tried on in the pit, and whether the chosen one has all the pictures it wears.
+    get choosing() { return choosing; },
+    get painted() { return !isOwnBody(paintId) || ownBodies.worn(paintId); },
     // What the direct 3D effect paints its car with: nothing for the filmed car's own picture, the video's own
     // color for `auto`, or the five shades of a chosen paint.
     get shiftPaint() { return shiftPaint; },

@@ -1013,7 +1013,12 @@ test('white smoke is wisps on a shallow slide and gone soon on the straight, and
   assert.ok(strength(middling) > strength(shallow) * 3 && strength(middling) < strength(deep) * .8, `${strength(middling)} of ${strength(deep)}`);
   // Dust comes off the earth under any wheel, and more of it in a slide.
   const dusty = smokeOf(0, true), thrown = smokeOf(40, true);
-  assert.ok(dusty.length > 0 && strength(thrown) > strength(dusty) * 1.5, `${strength(thrown)} of ${strength(dusty)}`);
+  assert.ok(strength(thrown) > strength(dusty) * 1.3, `${strength(thrown)} of ${strength(dusty)}`);
+  // On a straight at speed it is a cloud to be seen: a good part of what a deep slide throws up at that speed.
+  const fast = angle => strength(createReplaySmoke({ ...drive(4, () => angle), points: drive(4, () => angle).points.map(point => ({ ...point, x: point.x * 2.5 })) },
+    { amount: 1, startAngle: 14, dust: true }));
+  assert.ok(fast(0) > fast(65) * .5 && fast(0) < fast(65) * .9, `${fast(0)} of ${fast(65)}`);
+  assert.ok(fast(0) > strength(dusty) * 1.3, `${fast(0)} of ${strength(dusty)}`);
   // Straightened after a deep slide, the tires smoke for well under a second more. The dust keeps coming.
   const after = dust => createReplaySmoke(drive(5, t => t < 2 ? 65 : 0), { amount: 1, startAngle: 14, dust }).filter(puff => !puff.haze).at(-1).t;
   assert.ok(after(false) > 2.2 && after(false) < 2.9, `white until ${after(false)}`);

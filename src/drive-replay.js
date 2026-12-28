@@ -1397,6 +1397,23 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       });
       return true;
     },
+    // The whole drive in the place that was chosen around it, for its photo, with the car at its widest slide. Answers how
+    // a point of the floor falls on the picture. Over the floor of the video there is nothing that the video does not
+    // show better.
+    drawPlaceTo(target) {
+      if (!course?.points.length || !car || !backdrop || backdropChoice.value === 'video') return null;
+      const { width, height } = target.canvas, whole = replayWholeAt(course, roomNow(), height / width), focal = width * whole.lens;
+      const widest = course.points.reduce((most, point) => Math.abs(point.drift ?? 0) > Math.abs(most.drift ?? 0) ? point : most);
+      drawDriveReplay(target, bodyPaint ? { ...course, paint: bodyPaint } : course, widest.t, 'placed', {
+        floor: backdrop.ground ?? floor, backdrop, car, carScale: Number(carSize.value) / 100, lights: carLights.checked,
+        parked: roomNow().park ?? null, orbit: whole, look: null, meter: false, flown: true,
+      });
+      const { camera } = aimedReplayCamera(null, ...whole.eye, whole.yaw, whole.pitch, 0, focal);
+      return point => {
+        const [across, up, deep] = camera(point.x, 0, point.z);
+        return deep > .1 ? [width / 2 + across * focal / deep, height / 2 - up * focal / deep] : null;
+      };
+    },
     setPaint(palette) {
       bodyPaint = palette;
       paint(true);
@@ -1462,7 +1479,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       const cos = Math.cos(turn) * size, sin = Math.sin(turn) * size;
       if (!car?.paint(ctx, ([x, y, z]) => camera.camera(x * cos - z * sin, y * size, x * sin + z * cos), {
         focal, near:.03, reach:10, heading:turn, paint:color[4], steer:-.18, distance:0,
-        open:false, hidden:false, roll:0, pitch:0, smoke:[], light:[1,1,1], lit:true, racing:color.racing,
+        open:false, hidden:false, roll:0, pitch:0, smoke:[], light:[1,1,1], lit:carLights.checked, racing:color.racing,
       })) {
         drawDriveReplay(ctx,{ ...course,points:[{t:0,x:0,z:0,heading:turn}],paint:color },0,'placed',{
           orbit:{eye:[camera.eyeX,camera.eyeHeight,camera.eyeZ],yaw,pitch,tilt:0,lens:1.38},
@@ -1475,6 +1492,8 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     setCarWing,
     showCarType,
     setRealColor,
+    // Whether the car has the colors it was filmed in, where it is to wear them.
+    get dressed() { return !realColor.checked || livery?.image !== undefined; },
     setBackdrop,
     // The mat on the garage's floor and under the car in the pit. The places outdoors have none.
     setPitMat(name) {
