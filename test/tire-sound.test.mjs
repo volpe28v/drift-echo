@@ -44,6 +44,55 @@ test('a drive that hardly moves, and a very short one, hurt no ear', () => {
   }
 });
 
+// A motor that is worked hard all the way through.
+function motor(length) {
+  let seed = 7;
+  return Float32Array.from({ length: rate * length }, (_, i) => { seed = seed * 16807 % 2147483647; return .15 * Math.sin(2 * Math.PI * 3300 * i / rate) + .1 * (seed / 2147483647 - .5); });
+}
+
+test('the six steps back while its tires scream on asphalt, and nothing clips', () => {
+  const { engineSoundWorks, tireSoundWorks } = page(), works = engineSoundWorks(), tires = tireSoundWorks(works);
+  // Below 160 Hz there is the engine alone: how loud it is while the car slides, against while it does not.
+  const stepped = () => {
+    const ears = tires.make(motor(seconds), rate, 'six', { ground: 'asphalt', slide }), low = [works.biquad('low', rate, 160), works.biquad('low', rate, 160)];
+    for (const ear of ears) assert.ok(ear.every(value => Number.isFinite(value) && Math.abs(value) < .99));
+    const deep = ears[0].map(v => low[1](low[0](v)));
+    return power(deep, 2.4, 3.8) / power(deep, .6, 1.8);
+  };
+  const back = stepped();
+  works.kinds.six.asphalt = { ...works.kinds.six.asphalt, duck: 0 };
+  const stays = stepped();
+  assert.ok(back < .93 * stays && back > .8 * stays, `${back} ${stays}`);
+});
+
+test('how the six sits with tires on asphalt is nothing to loose earth, nor to a rally car', () => {
+  const { engineSoundWorks, tireSoundWorks } = page(), short = 1.5, sliding = slide.slice(600, 900);
+  const walls = [];
+  const made = change => {
+    const works = engineSoundWorks(), { echoes } = works;
+    // How many far walls each ear of the tires is given.
+    works.echoes = (x, rate, side, far) => { walls.push(far?.length ?? 0); return echoes(x, rate, side, far); };
+    const tires = tireSoundWorks(works);
+    change(works.kinds);
+    return [['six', 'gravel'], ['rally', 'asphalt'], ['six', 'asphalt']].map(([kind, ground]) => tires.make(motor(short), rate, kind, { ground, slide: sliding })[1]);
+  };
+  const [gravel, rally, asphalt] = made(() => {}), [gravelWithout, rallyWithout, asphaltWithout] = made(kinds => { delete kinds.six.asphalt; });
+  // Only over asphalt are the tires in the wide yard of the six.
+  assert.deepEqual(walls, [0, 0, 0, 0, 3, 3, 0, 0, 0, 0, 0, 0]);
+  const same = (a, b) => a.every((v, i) => v === b[i]);
+  assert.deepEqual([same(gravelWithout, gravel), same(rallyWithout, rally), same(asphaltWithout, asphalt)], [true, true, false]);
+});
+
+// The file a sound is written to, as one number.
+const print = file => new Uint8Array(file).reduce((sum, byte) => Math.imul(sum ^ byte, 16777619) >>> 0, 2166136261);
+
+// The car slides for a second and is caught.
+test('loose earth sounds as it did before the scream on asphalt was made anew, under a rally car and alone', () => {
+  const { engineSoundWorks, tireSoundWorks } = page(), works = engineSoundWorks(), tires = tireSoundWorks(works), short = 1.5, sliding = slide.slice(600, 900);
+  assert.equal(print(works.wav(tires.make(motor(short), rate, 'rally', { ground: 'gravel', slide: sliding }), rate)), 316102675);
+  assert.equal(print(works.wav(tires.make(new Float32Array(rate * short), rate, 'off', { ground: 'gravel', slide: sliding }), rate)), 3232275772);
+});
+
 test('the tires need nothing from the page, so that a worker can have them as text', () => {
   const { engineSoundWorks, tireSoundWorks } = page();
   const alone = runInNewContext(`(${tireSoundWorks})((${engineSoundWorks})())`, {});

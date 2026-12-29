@@ -2,7 +2,7 @@
 // `works` are the ones of the engine, whose filters, yard and loudness are shared. Both are handed to a worker as text,
 // so nothing from outside is used in here.
 function tireSoundWorks(works) {
-  const { biquad, place, mix, master, loudness } = works;
+  const { biquad, place, echoes, mix, master, loudness } = works;
   const HOP_SECONDS = .01, TAU = 2 * Math.PI;
   // How loud each is at its own strength, to be set against the engine: a drive that hardly slides stays quiet.
   const grounds = { asphalt: { loud: -14.5, sound: scream }, gravel: { loud: 1, sound: dig } };
@@ -20,30 +20,34 @@ function tireSoundWorks(works) {
   }
 
   // `slide` holds degrees and km/h by turns, every 10 ms. `pull` is how much the tires slide, `pace` how fast the car goes,
-  // and `hard` how fast the rubber is dragged sideways. They bite at once and let go a little slower.
+  // and `hard` how fast the rubber is dragged sideways. They bite at once and let go a little slower. `fall` is how fast
+  // the slide is let go, from 0 to 1, as the rubber grips again.
   function follow(slide) {
-    const frames = slide.length / 2, pull = new Float32Array(frames), pace = new Float32Array(frames), hard = new Float32Array(frames);
-    let p = 0, v = 0, h = 0;
+    const frames = slide.length / 2, pull = new Float32Array(frames), pace = new Float32Array(frames), hard = new Float32Array(frames), fall = new Float32Array(frames);
+    let p = 0, v = 0, h = 0, d = 0;
     for (let f = 0; f < frames; f++) {
       const slip = Math.min(90, slide[f * 2]), kmh = slide[f * 2 + 1], drag = kmh * Math.sin(slip * Math.PI / 180) / 58;
-      const want = ease((drag - .16) / .62) * ease((slip - 7) / 14);
+      const want = ease((drag - .16) / .62) * ease((slip - 7) / 14), before = p;
       p += (want - p) * (want > p ? .16 : .085);
       v += (Math.min(1.3, kmh / 75) - v) * .12;
       h += (Math.min(1.25, drag) - h) * .1;
-      pull[f] = p; pace[f] = v; hard[f] = h;
+      d += (clamp((before - p) * 28) - d) * .2;
+      pull[f] = p; pace[f] = v; hard[f] = h; fall[f] = d;
     }
-    return { pull, pace, hard };
+    return { pull, pace, hard, fall };
   }
   const reader = rate => (row, i) => {
     const x = Math.max(0, i) / (rate * HOP_SECONDS), f = Math.min(row.length - 1, x | 0);
     return row[f] + (row[Math.min(row.length - 1, f + 1)] - row[f]) * Math.min(1, x - f);
   };
 
-  // Rubber on asphalt. Each tire grips and slips several hundred times a second at a pitch of its own, which the rough
-  // ground tears at. What is rubbed off sounds with every grip, and the road under it all, low enough not to rustle.
-  function scream({ pull, pace, hard }, rate, count) {
-    const ears = [new Float32Array(count), new Float32Array(count)], at = reader(rate), rnd = random(4711), torn = .7;
-    [[690, .72, 1, 0], [815, .28, .85, .012], [1040, .5, .5, .045]].forEach(([note, pan, power, late], tire) => {
+  // Rubber on asphalt. Each of four tires grips and slips several hundred times a second at a pitch of its own, which the
+  // rough ground tears at; the two nearest are close enough to beat. The pitch goes with how hard the rubber is dragged,
+  // and up for a moment as it grips again. What is rubbed off sounds with every grip, and more than the scream where a
+  // slide begins and ends, which leaves it hoarse there. The road lies under it all, low enough not to rustle.
+  function scream({ pull, pace, hard, fall }, rate, count) {
+    const ears = [new Float32Array(count), new Float32Array(count)], at = reader(rate), rnd = random(4711), torn = .7, hop = rate * HOP_SECONDS, last = pull.length - 1;
+    [[690, .72, 1, 0], [716, .3, .9, .009], [840, .4, .7, .02], [1040, .55, .45, .045]].forEach(([note, pan, power, late], tire) => {
       const slow = wander(rnd, 2.3 + tire * .7, rate), quick = wander(rnd, 17 + tire * 5, rate), swell = wander(rnd, 6 + tire * 2.1, rate);
       const burr = wander(rnd, 55 + tire * 9, rate), tear = wander(rnd, 9 + tire * 3, rate), grit = wander(rnd, 85 + tire * 21, rate);
       const body = [biquad('peak', rate, note * 1.02, 2.2, 7), biquad('peak', rate, 1720 + tire * 160, 1.6, 6), biquad('peak', rate, 2900, 1.2, 3), biquad('high', rate, 420), biquad('low', rate, 6200, .6)];
@@ -51,9 +55,10 @@ function tireSoundWorks(works) {
       const delay = Math.round(late * rate), left = Math.sqrt(1 - pan) * .34, right = Math.sqrt(pan) * .34;
       let phase = rnd(), uneven = 1, strength = 1, even = 1, odd = 1, wild = 0;
       for (let i = 0; i < count; i++) {
-        const force = at(pull, i - delay);
+        // Where in the rows this moment lies, once for all four of them: the same as `at` finds.
+        const x = Math.max(0, i - delay) / hop, f = Math.min(last, x | 0), g = Math.min(last, f + 1), t = Math.min(1, x - f), force = pull[f] + (pull[g] - pull[f]) * t;
         if (force < .002) { for (const filter of body) filter(0); continue; }
-        phase += note * (.90 + .16 * at(hard, i - delay) + .06 * at(pace, i - delay)) * (1 + .045 * slow() + .018 * quick() + torn * .022 * grit()) * uneven / rate;
+        phase += note * (.80 + .32 * (hard[f] + (hard[g] - hard[f]) * t) + .10 * (pace[f] + (pace[g] - pace[f]) * t)) * (1 + .2 * (fall[f] + (fall[g] - fall[f]) * t)) * (1 + .045 * slow() + .018 * quick() + torn * .022 * grit()) * uneven / rate;
         if (phase >= 1) {
           phase -= 1; odd = -odd; wild = torn * clamp(.35 + .6 * tear());
           uneven = (1 + (rnd() - .5) * .012) * (1 + (rnd() - .5) * .11 * wild);
@@ -62,8 +67,8 @@ function tireSoundWorks(works) {
         even += (strength - even) * .01;
         // The rubber is dragged along and snaps back.
         const snap = phase < .72 ? phase / .72 * 2 - 1 : 1 - (phase - .72) / .28 * 2;
-        const rub = soft(rubbed(rnd() * 2 - 1)) * (.35 + .65 * phase) * (.6 + .8 * wild) * .9;
-        let y = (snap * .55 + Math.sin(TAU * phase) * .45) * even * Math.max(.12, .72 + .34 * swell() + .03 * burr()) * force ** 1.25 * power + rub * force * power;
+        const rub = soft(rubbed(rnd() * 2 - 1)) * (.35 + .65 * phase) * (.6 + .8 * wild);
+        let y = (snap * .55 + Math.sin(TAU * phase) * .45) * even * Math.max(.12, .72 + .34 * swell() + .03 * burr()) * force ** 1.7 * power + rub * force ** .75 * power;
         for (const filter of body) y = filter(y);
         ears[0][i] += y * left; ears[1][i] += y * right;
       }
@@ -99,13 +104,15 @@ function tireSoundWorks(works) {
   }
 
   // Both ears of the finished sound, as long as what was filmed: the tires over the engine of `kind`, or over the filmed
-  // sound alone where `kind` is no engine.
+  // sound alone where `kind` is no engine. An engine may have its own way with a ground: how far the tires stand `under`
+  // it in dB, and by what share it steps back while they slide (`duck`). They are then heard in the same yard as it.
   function make(filmed, rate, kind, { ground, slide }) {
-    const { loud, sound } = grounds[ground], own = sound(follow(slide), rate, filmed.length), tires = own.map((ear, side) => place(ear, rate)[side]);
-    const over = (ears, level) => { const gain = 10 ** ((level - 4 - loud) / 20); return ears.map((ear, side) => ear.map((v, i) => v + tires[side][i] * gain)); };
-    const p = works.kinds[kind];
+    const { loud, sound } = grounds[ground], p = works.kinds[kind], sits = p?.[ground], how = follow(slide), at = reader(rate);
+    const own = sound(how, rate, filmed.length), tires = own.map((ear, side) => echoes(ear, rate, side, sits ? p.far : undefined));
+    const over = (ears, level) => { const gain = 10 ** ((level - (sits?.under ?? 4) - loud) / 20), duck = sits?.duck;
+      return ears.map((ear, side) => ear.map((v, i) => (duck ? v * (1 - duck * Math.min(1, at(how.pull, i))) : v) + tires[side][i] * gain)); };
     if (p) {
-      const heard = works.analyse(filmed, rate), engine = place(works.synthesise(works.drive(heard, p), p, rate, filmed.length), rate);
+      const heard = works.analyse(filmed, rate), engine = place(works.synthesise(works.drive(heard, p), p, rate, filmed.length), rate, p.far);
       return master(mix(over(engine, loudness(engine, rate)), filmed, heard.load, p, rate), rate);
     }
     // The filmed sound stands a little under the tires. Silence is left as silent as it is.

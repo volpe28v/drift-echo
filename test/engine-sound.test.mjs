@@ -47,6 +47,37 @@ test('a rally car fires shots into its exhaust when the driver lifts, and not wh
   assert.ok(lifted(rally) > 1.4 * lifted(quiet), `${lifted(rally)} with shots, ${lifted(quiet)} without`);
 });
 
+// The pedal held to the floor, as `analyse` would tell it.
+const floored = frames => ({ load: new Float32Array(frames).fill(1.1), line: new Float32Array(frames).fill(3000), weight: new Float32Array(frames), parked: new Float32Array(frames) });
+
+test('the six is held at its top, where the spark is cut again and again and the revs bounce', () => {
+  const works = page().engineSoundWorks(), { six, rally } = works.kinds, frames = 400, control = works.drive(floored(frames), six);
+  const cuts = []; for (let f = 1; f < frames; f++) if (control.cut[f] === 2 && control.cut[f - 1] !== 2) cuts.push(f);
+  assert.ok(cuts.length >= 15, `${cuts.length} cuts`);
+  // One gear is changed, three seconds in, and the next would be twelve seconds on. Until it the revs stay within a few
+  // hundred of the top, and each cut sends them down.
+  assert.deepEqual([...control.shifts], [300]);
+  const top = [...control.revs.slice(120, 300)];
+  assert.ok(Math.max(...top) < six.high + 100 && Math.min(...top) > six.high - 500, `${Math.min(...top)} ${Math.max(...top)}`);
+  for (const f of cuts.filter(f => f > 120 && f + 3 < 300)) assert.ok(control.revs[f + 3] < control.revs[f - 1], `cut at ${f}`);
+  // A rally car changes up instead.
+  const other = works.drive(floored(frames), rally);
+  assert.ok(!other.cut.includes(2) && other.shifts.length > 1);
+  // What is heard is chopped: a cylinder without its spark is weaker than one that is only left to itself.
+  const heard = p => { const dry = works.synthesise(control, p, rate, frames * 480); let sum = 0, count = 0; for (let i = 120 * 480; i < dry.length; i++) if (control.cut[i / 480 | 0] === 2) { sum += dry[i] ** 2; count++; } return Math.sqrt(sum / count); };
+  const chopped = heard(six), left = heard({ ...six, limiter: { ...six.limiter, push: .3 } });
+  assert.ok(chopped < .9 * left, `${chopped} ${left}`);
+});
+
+// The file a sound is written to, as one number.
+const print = file => new Uint8Array(file).reduce((sum, byte) => Math.imul(sum ^ byte, 16777619) >>> 0, 2166136261);
+
+test('the rally car sounds as it did before the six was made a drift car', () => {
+  const works = page().engineSoundWorks();
+  const filmed = Float32Array.from({ length: rate * 2.2 }, (_, i) => { const t = i / rate; return (t > .3 && t < 1.2 ? 1 : .08) * (.15 * Math.sin(2 * Math.PI * 3300 * t) + .1 * Math.sin(i * i % 977)); });
+  assert.equal(print(works.wav(works.make(filmed, rate, 'rally'), rate)), 2267298202);
+});
+
 test('silence and a very short sound make no noise that hurts', () => {
   const works = page().engineSoundWorks();
   for (const kind of page().engineSounds) for (const length of [rate / 5, rate * 2]) for (const ear of works.make(new Float32Array(length), rate, kind)) {
