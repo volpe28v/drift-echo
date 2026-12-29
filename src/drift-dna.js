@@ -11,7 +11,7 @@ function selectionPoint(event) {
 function screen(p){let r=ov.getBoundingClientRect();return{x:p.x/v.videoWidth*r.width,y:p.y/v.videoHeight*r.height}}
 const videoSource = createVideoSource(v);
 const editHistory = createEditHistory(window);
-const historyAnalysisVersion = 4;
+const historyAnalysisVersion = 5;
 const historyBackgroundVersion = 1;
 let activeEdit;
 const pendingEditSaves = new Map();

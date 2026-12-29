@@ -431,6 +431,43 @@ test('a short tracking jump is replaced before the replay tangent and drift are 
   }
 });
 
+test('one rough reading off to the side does not turn a car that is about to stop', () => {
+  // It rolls to a stop, and the frame before the last one is found half a length to the side.
+  const at = t => 20 + 60 * (t - t * t / 6);
+  const clean = sampleDrive(t => ({ x: at(t), y: 100, dx: 60, dy: 0, drift: 0 }), 88);
+  const stray = axis => clean.map((sample, i) => i === 86 ? { ...sample, y: sample.y + 11,
+    angleObservation: { ...sample.angleObservation, aspectRatio: axis ? 1.6 : undefined } } : sample);
+  const course = createReplayCourse(stray(false), null, car, 250, 220, 3);
+  for (let i = 60; i < 88; i++) {
+    const { x, z, heading } = replayPoseAt(course, i / 30);
+    assert.ok(headingAgreement(heading, 0) > .94, `it points ${(heading * 180 / Math.PI).toFixed(0)} degrees off at frame ${i}`);
+    assert.ok(Math.abs(z * 20 + 5 - 100) < 2 && x * 20 + 10 < 112, `it stays on its line at frame ${i}`);
+  }
+});
+
+test('a car that hardly moves points one way throughout, though one frame of it was read off to the side', () => {
+  const drive = Array.from({ length: 40 }, (_, i) => ({ t: i / 30, x: 100, y: i === 20 ? 112 : 100, trackingValid: true,
+    replayHeading: i === 20 ? null : 90, angleObservation: { axis: i === 20 ? null : 90, aspectRatio: i === 20 ? undefined : 1.6 } }));
+  const course = createReplayCourse(drive, null, car, 250, 220, 2);
+  for (const point of course.points) {
+    assert.ok(point.heading !== null && headingAgreement(point.heading, Math.PI / 2) > .99, `it points to ${point.heading} at ${point.t}`);
+  }
+});
+
+test('a car that spins far past sideways keeps its readings, and one read back to front does not', () => {
+  const rejectRearFacingReplayRuns = runInNewContext(source + '\nrejectRearFacingReplayRuns', {});
+  // It goes along 0 degrees and drifts by 30, but for the readings in the middle.
+  const kept = turned => {
+    const points = Array.from({ length: 40 }, (_, i) => ({ t: i / 30 })), reference = points.map(() => ({ travel: 0, drift: 30 }));
+    const headings = points.map((_, i) => i >= 15 && i < 25 ? turned : 30);
+    rejectRearFacingReplayRuns(points, reference, headings);
+    return headings.filter(heading => heading === turned).length;
+  };
+  assert.equal(kept(131), 10);
+  assert.equal(kept(-131), 10);
+  assert.equal(kept(170), 0);
+});
+
 test('a prolonged tracking jump leaves a break in the path and no computed drift in the gap', () => {
   const drive = sampleDrive(circle).map((sample, i) => i >= 28 && i <= 45 ? { ...sample, x: sample.x + 60 } : sample);
   const course = createReplayCourse(drive, null, car, 250, 220, 3);
@@ -2629,7 +2666,7 @@ test('a car that stood gathers speed from rest, though it was hardly read while 
 
 test('the heading goes by the car without its shade only where that looks more like a car', () => {
   const page = runInNewContext(source + `
-    ;let fits = {}; fitCarBox = (sprite, mask) => fits[mask] ?? null;
+    ;let fits = {}; fitCarBox = (sprite, mask, floor, length, uncertain = false) => fits[mask]?.usable || uncertain ? fits[mask] ?? null : null;
     ({ createGroundOrientation, say(told) { fits = told; } })`, {});
   const flat = { toGround: (x, y) => ({ x, y }), toImage: (x, y) => ({ x, y }) };
   const fit = (degrees, score, usable = true) => {
@@ -2658,6 +2695,20 @@ test('the heading goes by the car without its shade only where that looks more l
   assert.equal(read({ whole: fit(40, .6), bare: fit(5, .8, false) }), null);
   assert.equal(read({ whole: fit(40, .6) }), 40);
   assert.equal(read({ whole: fit(40, .6), bare: fit(5, .8) }, 'whole'), 40);
+
+  // Where no heading can be told the car still stands where its box does, not behind it where the middle of its picture
+  // lies on the floor. A box that does not fit is not on the car, and says nothing of its place.
+  const place = (score, body) => {
+    page.say({ whole: { ...fit(40, score, false), x: 58, y: 71 } });
+    const { x, y, axis } = page.createGroundOrientation(flat, { box: { x: 30, y: 40, w: 40, h: 20 }, shape: { length: 40, breadth: 18 }, heading: 0,
+      groundRectangle: { usable: true, box: true, length: 40, heading: 0 } })({}, 'whole', { x: 50, y: 50 }, 0, body).angleGeometry;
+    assert.equal(axis, undefined);
+    return [x, y];
+  };
+  for (const body of ['bare', 'whole']) {
+    assert.deepEqual(place(.6, body), [58, 71]);
+    assert.deepEqual(place(.3, body), [50, 50]);
+  }
 });
 
 test('the length of the car leaves out the shade around it, and goes on past the edge of its crop', () => {

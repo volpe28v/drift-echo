@@ -86,6 +86,20 @@ function dropReplayLeaps(points) {
   return kept;
 }
 
+// A single frame in which the car lies well off a place it is back at in the next one, where its body was not made out
+// and its place is a rough one: no car goes out and comes back within two frames. Left there, one such reading of a car
+// that is about to stop turns it right around.
+function mendReplayBlips(points) {
+  return points.map((point, i) => {
+    const before = points[i - 1], after = points[i + 1];
+    if (point.axis !== null || !before || !after || after.t - before.t > .14) return point;
+    const out = Math.hypot(point.x - before.x, point.z - before.z), back = Math.hypot(after.x - point.x, after.z - point.z);
+    if (Math.min(out, back) < .3 || Math.hypot(after.x - before.x, after.z - before.z) > .25 * Math.min(out, back)) return point;
+    const u = (point.t - before.t) / (after.t - before.t);
+    return { ...point, x: before.x + (after.x - before.x) * u, z: before.z + (after.z - before.z) * u };
+  });
+}
+
 function repairReplayPositions(points) {
   const steps = points.map((point, i) => {
     const previous = points[i - 1];
@@ -398,7 +412,7 @@ function rejectRearFacingReplayRuns(points, reference, headings) {
       }
       start = !model || reliable ? i + 1 : i;
     }
-    if (slip !== null && Math.abs(slip) >= 125) {
+    if (slip !== null && Math.abs(slip) >= 140) {
       if (firstRear < 0) firstRear = i;
       lastRear = i;
     }
@@ -832,7 +846,7 @@ function createReplayCourse(samples, projection, car, width, height, duration) {
   const before = priorHeadings.size ? sourcePoints.map(point => ({
     ...point, heading: priorHeadings.has(point) ? priorHeadings.get(point) : point.heading,
   })) : null;
-  const points = dropReplayLeaps(repairReplayPositions(sourcePoints));
+  const points = dropReplayLeaps(repairReplayPositions(mendReplayBlips(sourcePoints)));
   const reference = fitReplayReference(points, carLength);
   if (replayLineTime) easeReplayLine(points, reference);
   const ideal = points.map((point, i) => {
@@ -845,7 +859,11 @@ function createReplayCourse(samples, projection, car, width, height, duration) {
   const hasDetectedHeading = sourcePoints.some(point => Number.isFinite(point.heading));
   if (!hasDetectedHeading && !hasIdeal) return null;
   const matched = hasIdeal ? alignReplayToReference(points, ideal, reference) : null;
-  if (hasDetectedHeading) fillReplayHeadings(sourcePoints);
+  if (hasDetectedHeading) {
+    fillReplayHeadings(sourcePoints);
+    // A point whose place was mended is another one than was read.
+    fillReplayHeadings(points);
+  }
   const replayPoints = evenReplayPace(smoothReplayPositions(matched?.aligned ?? points));
   for (const point of matched ? replayPoints : []) {
     const reading = matched.readings.get(point.t);
