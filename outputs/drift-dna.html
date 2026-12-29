@@ -311,9 +311,10 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
   font-size: 14px;
   cursor: pointer;
 }
+/* The marks of the tires can be had under a camera that stands still as well. The sounds are for one that moves. */
 .tireMarksOption { display: none; }
-.cameraMoves .tireMarksOption { display: flex; align-items: center; width: fit-content; min-height: 40px; gap: 8px; margin-bottom: 10px; font-size: 14px; cursor: pointer; }
-.tireMarksOption input { margin: 0; accent-color: var(--ink); }
+.rubberOption, .cameraMoves .tireMarksOption { display: flex; align-items: center; width: fit-content; min-height: 40px; gap: 8px; margin-bottom: 10px; font-size: 14px; cursor: pointer; }
+.tireMarksOption input, .rubberOption input { margin: 0; accent-color: var(--ink); }
 
 .zoomOption input { margin: 0; accent-color: var(--ink); }
 .zoomOption:has(input:disabled) { color: #8f897c; cursor: not-allowed; }
@@ -1067,7 +1068,7 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
 #shiftSettings .setting { color:white; }
 #shiftSettings .setting .value { color:#ffcf82; }
 #shiftSettings .setting select { grid-column: 2 / -1; min-height:40px; padding:0 10px; border-radius:8px; border:1px solid #4a5563; background:#161b22; color:white; font:inherit; }
-#shiftSettings:not(.hidden) ~ .zoomOption {display:none}
+#shiftSettings:not(.hidden) ~ :is(.zoomOption, .rubberOption) {display:none}
 #shiftCars { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:3px; padding:0; border:0; margin:8px 0; min-width:0; }
 #shiftCars label { position:relative; cursor:pointer; min-width:0; border-radius:6px; background:#343e49; padding:5px 0; text-align:center; font:600 clamp(10px,2.8vw,14px)/1.4 system-ui,sans-serif; }
 #shiftCars input { position:absolute; inset:0; margin:0; opacity:0; width:100%; height:100%; cursor:pointer; }
@@ -1283,7 +1284,7 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
   <div class="setting"><label for="smokeAmount" data-i18n="smokeVolume">煙の量</label><input id="smokeAmount" type="range" min="1" max="6" value="3" step="1" aria-valuetext="標準" data-i18n-aria-valuetext="normal"><span id="smokeAmountVal" class="value" data-i18n="normal">標準</span></div>
   <div class="setting"><label for="smokeSensitivity" data-i18n="smokeSensitivity">煙の出やすさ</label><input id="smokeSensitivity" type="range" min="1" max="5" value="3" step="1" aria-valuetext="標準" data-i18n-aria-valuetext="normal"><span id="smokeSensitivityVal" class="value" data-i18n="normal">標準</span></div>
 </div>
-<label class="tireMarksOption"><input id="tireMarks" type="checkbox" checked><span data-i18n="tireMarks">タイヤ痕</span></label>
+<label class="rubberOption"><input id="tireMarks" type="checkbox"><span data-i18n="tireMarks">タイヤ痕</span></label>
 <label class="tireMarksOption"><input id="movingTires" type="checkbox"><span data-i18n="replayTires">タイヤの音</span></label>
 <label class="tireMarksOption"><span data-i18n="replayEngine">エンジン音</span><select id="movingEngine"><option value="off" selected data-i18n="engine_off">なし</option><option value="six" data-i18n="engine_six">直6ターボ</option><option value="rally" data-i18n="engine_rally">ラリー（3気筒ターボ）</option></select></label>
 <label class="zoomOption"><input id="autoZoom" type="checkbox" checked><span data-i18n="autoZoom">自動拡大</span></label>
@@ -5659,30 +5660,68 @@ const movingCamera = (() => {
   }
 
   // The marks are kept faint: they are to be seen on the floor, and not to draw the eye from the car.
-  const faint = .34, stays = 40;
+  const faint = .34;
+  // They stay to the end of the video. So that a long slide is not drawn piece for piece in every picture, an old part of
+  // a mark is drawn in longer pieces, and of each wheel no more than `most` pieces are shown, the latest ones.
+  const most = 1200, coarser = [10, 20, 40];
+  // For each place of a track, how many places before it and itself lie in one mark, and when the last place up to it was.
+  const lines = new WeakMap();
+  function lineOf(track) {
+    let line = lines.get(track);
+    if (!line) {
+      line = { run: new Uint32Array(track.length), times: new Float64Array(track.length) };
+      track.forEach((at, i) => {
+        line.run[i] = at ? (i ? line.run[i - 1] : 0) + 1 : 0;
+        line.times[i] = at ? at.t : i ? line.times[i - 1] : -Infinity;
+      });
+      lines.set(track, line);
+    }
+    return line;
+  }
   // What has been laid of it by a moment, as it lies in its picture: the four corners of each piece, `narrow` for the
-  // mark and `wide` for its soft edge. A piece lies over the next, so that no gap shows between them. It pales after a
-  // while, and is gone long after, so that a long drive is not drawn whole in every picture. `clear` is a place on the floor that is left out, as wide as the car.
+  // mark and `wide` for its soft edge, the latest piece first. A piece lies over the next, so that no gap shows between
+  // them. It pales after a while and stays so. `clear` is a place on the floor that is left out, as wide as the car.
   function rubberInPicture(tracks, time, floor, length, width, height, clear = null) {
     const toPicture = fromFloor(floor), pieces = [];
     const inPicture = ({ x, y }, dx, dy, half) => [...apply(toPicture, x - dy * half, y + dx * half), ...apply(toPicture, x + dy * half, y - dx * half)];
-    for (const track of tracks) for (let i = 1; i < track.length; i++) {
-      const from = track[i - 1], at = track[i];
-      if (at && at.t > time) break;
-      if (!from || !at || Math.max(from.dark, at.dark) < .05 || time - at.t >= stays) continue;
-      if (clear && Math.hypot(at.x - clear.x, at.y - clear.y) < length * .75) continue;
-      const next = track[i + 1] && track[i + 1].t <= time ? track[i + 1] : null, before = track[i - 2] ?? from, to = next ?? at;
-      const [ax, ay, an] = apply(toPicture, from.x, from.y), [bx, by, bn] = apply(toPicture, to.x, to.y);
-      if (!(an > 0 && bn > 0) || Math.max(ax, bx) < -width * .3 || Math.min(ax, bx) > width * 1.3 || Math.max(ay, by) < -height * .3 || Math.min(ay, by) > height * 1.3) continue;
-      const turn = (a, b) => { const far = Math.hypot(b.x - a.x, b.y - a.y) || 1; return [(b.x - a.x) / far, (b.y - a.y) / far]; };
-      const start = turn(before, at), end = turn(next ? at : from, track[i + 2] && next && track[i + 2].t <= time ? track[i + 2] : to);
-      // A corner behind the camera would be seen on the other side of the picture, and one right at it anywhere.
-      const deep = [...inPicture(from, ...start, length * .05), ...inPicture(to, ...end, length * .05)].filter((_, k) => k % 3 === 2);
-      if (!(Math.min(...deep) > Math.max(...deep) * .3)) continue;
-      const band = half => { const a = inPicture(from, ...start, half), b = inPicture(to, ...end, half); return [a[0], a[1], b[0], b[1], b[3], b[4], a[3], a[4]]; };
-      const wide = band(length * .05), xs = [wide[0], wide[2], wide[4], wide[6]], ys = [wide[1], wide[3], wide[5], wide[7]];
-      if (Math.max(...xs) < 0 || Math.max(...ys) < 0 || Math.min(...xs) > width || Math.min(...ys) > height) continue;
-      pieces.push({ wide, narrow: band(length * .028), dark: faint * at.dark * Math.min(1, Math.max(.35, 1 - (time - at.t - 4) / 6)) * Math.min(1, (stays - time + at.t) / 8) });
+    const turn = (a, b) => { const far = Math.hypot(b.x - a.x, b.y - a.y) || 1; return [(b.x - a.x) / far, (b.y - a.y) / far]; };
+    for (const track of tracks) {
+      const { run, times } = lineOf(track);
+      let low = -1, high = track.length - 1;
+      while (low < high) { const middle = (low + high + 1) >> 1; if (times[middle] <= time) low = middle; else high = middle - 1; }
+      // How many places a piece that ends at `i` reaches back over: more the older it is, where the mark is whole so
+      // far. Pieces begin at the same places whenever they are asked for, so that an old mark does not creep.
+      const reach = i => {
+        const age = time - track[i].t;
+        let over = 1 << coarser.filter(old => age >= old).length;
+        while (over > 1 && (i % over || run[i] <= over)) over >>= 1;
+        return over;
+      };
+      // `next` and `after` are the ends of the two pieces laid before this one, which come after it on the floor.
+      for (let i = low, shown = 0, next = null, after = null; i > 0 && shown < most;) {
+        const at = track[i];
+        if (!at || run[i] < 2) { i--; next = after = null; continue; }
+        const over = reach(i), start = i - over, from = track[start], before = run[start] > 1 ? track[start - reach(start)] : from;
+        const ends = [next, after];
+        after = next; next = at; i = start;
+        let dark = 0, darkest = from.dark;
+        for (let k = start + 1; k <= start + over; k++) { dark += track[k].dark / over; darkest = Math.max(darkest, track[k].dark); }
+        if (darkest < .05) continue;
+        if (clear && Math.hypot(at.x - clear.x, at.y - clear.y) < length * .75) continue;
+        const to = ends[0] ?? at;
+        const [ax, ay, an] = apply(toPicture, from.x, from.y), [bx, by, bn] = apply(toPicture, to.x, to.y);
+        if (!(an > 0 && bn > 0) || Math.max(ax, bx) < -width * .3 || Math.min(ax, bx) > width * 1.3 || Math.max(ay, by) < -height * .3 || Math.min(ay, by) > height * 1.3) continue;
+        const first = turn(before, at), last = turn(ends[0] ? at : from, ends[1] ?? to);
+        // A corner behind the camera would be seen on the other side of the picture, and one right at it anywhere.
+        const deep = [...inPicture(from, ...first, length * .05), ...inPicture(to, ...last, length * .05)].filter((_, k) => k % 3 === 2);
+        if (!(Math.min(...deep) > Math.max(...deep) * .3)) continue;
+        const band = half => { const a = inPicture(from, ...first, half), b = inPicture(to, ...last, half); return [a[0], a[1], b[0], b[1], b[3], b[4], a[3], a[4]]; };
+        const wide = band(length * .05), xs = [wide[0], wide[2], wide[4], wide[6]], ys = [wide[1], wide[3], wide[5], wide[7]];
+        if (Math.max(...xs) < 0 || Math.max(...ys) < 0 || Math.min(...xs) > width || Math.min(...ys) > height) continue;
+        // The oldest of those shown go out softly, where there are more than are shown.
+        pieces.push({ wide, narrow: band(length * .028), dark: faint * dark * Math.min(1, Math.max(.35, 1 - (time - at.t - 4) / 6)) * Math.min(1, (most - shown) / 100) });
+        shown++;
+      }
     }
     return pieces;
   }
@@ -20077,6 +20116,80 @@ function driveOnCards(course) {
   return slides.some(slide => slide !== null) ? { course, slides, peak: analyzeDrive(course).stats.peak } : null;
 }
 
+// The rubber that the rear wheels leave in a video whose camera stands still, where the car slides.
+
+// It is laid along the course the 3D replay drives, which is the smooth line through where the car was found: a mark
+// drawn through every place the car was read at would shake as the readings do. For each rear wheel its places one
+// after another, as they lie in the picture: where the two edges of the mark are there, `narrow` for the mark and
+// `wide` for its soft edge, and how dark it is. Null parts one mark from the next. It is as faint as under a camera
+// that moves: it is to be seen on the floor, and not to draw the eye from the car.
+function layStillRubber(course) {
+  const { points, projection, origin, carLength } = course, size = course.carScale || 1, slides = driveSlides(course), faint = .34;
+  const inPicture = (x, z) => {
+    const across = origin.x + x * carLength, along = origin.y + z * carLength;
+    return projection ? projection.toImage(across, along) : { x: across, y: along };
+  };
+  return [-.18, .18].map(aside => {
+    const laid = [];
+    let dark = 0, last = null;
+    points.forEach((point, i) => {
+      const before = points[i - 1], after = points[i + 1] ?? point;
+      const parted = !before || point.t - before.t > .2 || Math.hypot(point.x - before.x, point.z - before.z) > 1.2;
+      const from = parted ? point : before;
+      if (parted || !Number.isFinite(point.heading)) {
+        dark = 0;
+        last = null;
+        if (laid.length && laid.at(-1)) laid.push(null);
+        if (!Number.isFinite(point.heading)) return;
+      }
+      const passed = point.t - from.t, span = after.t - from.t;
+      const fast = span > 0 && Math.hypot(after.x - from.x, after.z - from.z) / span > .8;
+      const slid = fast && slides[i] !== null ? Math.min(1, Math.max(0, (Math.abs(slides[i]) - 12) / 22)) : 0;
+      dark += (slid - dark) * Math.min(1, 7.5 * passed);
+      const cos = Math.cos(point.heading), sin = Math.sin(point.heading);
+      const x = point.x + (-cos * .31 - sin * aside) * size, z = point.z + (-sin * .31 + cos * aside) * size;
+      // A wheel that has hardly gone on lays no new piece.
+      if (last && Math.hypot(x - last.x, z - last.z) < .06 * size) return;
+      laid.push(last = { x, z, t: point.t, dark: dark * faint });
+    });
+    // The edges lie across the way the wheel goes on, which is read from the places on either side of each.
+    return laid.map((at, i) => {
+      if (!at) return null;
+      const a = laid[i - 1] ?? at, b = laid[i + 1] ?? at, far = Math.hypot(b.x - a.x, b.z - a.z);
+      if (!far) return null;
+      const dx = (b.x - a.x) / far, dz = (b.z - a.z) / far;
+      const edge = half => {
+        const left = inPicture(at.x - dz * half * size, at.z + dx * half * size), right = inPicture(at.x + dz * half * size, at.z - dx * half * size);
+        return left && right ? [left.x, left.y, right.x, right.y] : null;
+      };
+      const wide = edge(.05), narrow = edge(.028);
+      return wide && narrow ? { t: at.t, dark: at.dark, wide, narrow } : null;
+    });
+  });
+}
+
+// The pieces of the marks that are laid from one moment to the next, each of them once: `next` holds how far each
+// track has been laid, and is moved on. A piece reaches over two places of its track, so that it lies over the piece
+// before it and no gap shows between them. Each is given as the corners around it, with how dark it is.
+function stillRubberUntil(tracks, next, time, width, height) {
+  const pieces = [];
+  tracks.forEach((track, k) => {
+    for (; next[k] < track.length && !(track[next[k]]?.t > time); next[k]++) {
+      const i = next[k], at = track[i], middle = track[i - 1];
+      if (!at || !middle) continue;
+      const from = track[i - 2] ?? null, dark = from ? middle.dark : Math.max(middle.dark, at.dark);
+      if (dark < .017) continue;
+      const edges = from ? [from, middle, at] : [middle, at], xs = [], ys = [];
+      for (const { wide } of edges) { xs.push(wide[0], wide[2]); ys.push(wide[1], wide[3]); }
+      if (Math.max(...xs) < 0 || Math.max(...ys) < 0 || Math.min(...xs) > width || Math.min(...ys) > height) continue;
+      const around = band => [...edges.map(edge => [edge[band][0], edge[band][1]]), ...edges.map(edge => [edge[band][2], edge[band][3]]).reverse()];
+      pieces.push({ wide: around('wide'), narrow: around('narrow'), dark,
+        left: Math.min(...xs), top: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) });
+    }
+  });
+  return pieces;
+}
+
 // A car whose color is not read from the video yet: a gray that no one takes for the color of theirs.
 const replayUnreadPaint = [.84, .96, .70, .90, 1.08].map(shade => `rgb(${[158, 164, 171].map(value => Math.round(value * shade)).join(', ')})`);
 
@@ -25973,7 +26086,10 @@ function paintDriveFrame(ctx, time, { source = v, opacity = 1, preview = false, 
     ctx.scale(crop.zoom, crop.zoom);
     ctx.translate(-crop.x, -crop.y);
   }
-  if (!preview || crop) ctx.drawImage(source, 0, 0);
+  if (!preview || crop) {
+    ctx.drawImage(source, 0, 0);
+    driveTrack?.rubber?.paint(ctx, time, source);
+  }
   if (isAutoSelected()) {
     paintDriftSmoke(ctx, time, opacity);
   } else {
@@ -27415,7 +27531,7 @@ function readEditEffects() {
     replayEngine: engineVoice.kind,
     replayTires: $('replayTires').checked,
     movingCamera: $('movingCamera').checked,
-    tireMarks: $('tireMarks').checked,
+    rubber: $('tireMarks').checked,
     movingEngine: $('movingEngine').value,
     movingTires: $('movingTires').checked,
     shiftCamera: $('shiftCamera').value,
@@ -27439,8 +27555,10 @@ function applyEditEffects(effects) {
   $('shiftCamera').value = effects.shiftCamera ?? 'cuts';
   garage.setShiftPaint(effects.shiftPaintId);
   $('autoZoom').checked = effects.autoZoom;
-  // A video whose camera moves was made without them before there were any.
-  $('tireMarks').checked = effects.tireMarks ?? !effects.movingCamera;
+  // The marks of the tires are asked for. An edit saved while they were laid without asking, as `tireMarks`, had them
+  // only under a camera that moves: of a still one it said so too, though there were none in its video.
+  $('tireMarks').checked = 'rubber' in effects && effects.rubber !== undefined ? effects.rubber === true
+    : effects.movingCamera === true && effects.tireMarks === true;
   $('movingEngine').value = engineSounds.includes(effects.movingEngine) ? effects.movingEngine : 'off';
   $('movingTires').checked = effects.movingTires === true;
   $('onboardCuts').checked = effects.onboardCuts ?? true;
@@ -28245,6 +28363,9 @@ async function exportFrameByFrame(originalFile) {
     const progress = $('progress');
     const analysis = await getDriveAnalysis(originalFile, session, frameCount, rate);
     let trackDriveFrame = createAnalyzedDriveReplay(analysis);
+    if ($('tireMarks').checked && driveTrack?.replayCourse) {
+      driveTrack.rubber = createStillRubber(layStillRubber(driveTrack.replayCourse), canvas.width, canvas.height);
+    }
     bringPreviewIntoView();
     // The cuts are decided here, so a later change would not reach this video.
     $('onboardCuts').disabled = $('onboardWipe').disabled = true;
@@ -28331,6 +28452,8 @@ async function exportFrameByFrame(originalFile) {
   } finally {
     frameExportInProgress = false;
     cutaway?.dispose();
+    driveTrack?.rubber?.release();
+    if (driveTrack) driveTrack.rubber = null;
     releaseIntroOverlay();
     try {
       await session?.close();
@@ -28443,6 +28566,63 @@ function createRubberPainter({ drive, found, floors, length, share, bodies }, ra
     ctx.drawImage(sheet, 0, 0, width, height);
     ctx.restore();
     if (body) ctx.drawImage(car, left, top);
+  };
+}
+
+// The marks of the tires in a video whose camera stands still. The floor does not move in it, so every piece of a mark is
+// laid once, on a sheet that is kept to the end of the video and laid over each picture: however long the car slides,
+// a picture takes no longer than the one before. The car drives over what it laid before, so it is drawn again on top.
+function createStillRubber(tracks, width, height) {
+  const [sheet, car] = Array.from({ length: 2 }, () => document.createElement('canvas'));
+  const ink = sheet.getContext('2d'), piece = car.getContext('2d'), next = tracks.map(() => 0);
+  // A small sheet, which softens the marks as it is laid over the picture. On white, where the darker of two pieces
+  // stays, they lie over each other without a seam.
+  const scale = Math.min(1, 960 / Math.max(width, height));
+  sheet.width = Math.round(width * scale); sheet.height = Math.round(height * scale);
+  const across = sheet.width / width, down = sheet.height / height;
+  ink.fillStyle = '#fff';
+  ink.fillRect(0, 0, sheet.width, sheet.height);
+  ink.globalCompositeOperation = 'darken';
+  ink.scale(across, down);
+  // The part of the sheet that holds marks, in its own pixels.
+  let held = null;
+  function lay(time) {
+    const pieces = stillRubberUntil(tracks, next, time, width, height);
+    for (const [band, part] of [['wide', .45], ['narrow', 1]]) for (const { [band]: around, dark } of pieces) {
+      const light = Math.round(255 * (1 - dark * part));
+      ink.fillStyle = `rgb(${light},${light},${light})`;
+      ink.beginPath();
+      around.forEach(([x, y], i) => i ? ink.lineTo(x, y) : ink.moveTo(x, y));
+      ink.fill();
+    }
+    for (const { left, top, right, bottom } of pieces) {
+      const reach = [Math.max(0, Math.floor(left * across) - 1), Math.max(0, Math.floor(top * down) - 1),
+        Math.min(sheet.width, Math.ceil(right * across) + 1), Math.min(sheet.height, Math.ceil(bottom * down) + 1)];
+      held = held ? [Math.min(held[0], reach[0]), Math.min(held[1], reach[1]), Math.max(held[2], reach[2]), Math.max(held[3], reach[3])] : reach;
+    }
+  }
+  return {
+    // Over the picture of a moment that was just drawn to `ctx` from `source`, in the places of the video.
+    paint(ctx, time, source) {
+      lay(time);
+      if (!held || !sheet.width) return;
+      const [left, top, right, bottom] = held, wide = right - left, tall = bottom - top;
+      ctx.save();
+      ctx.globalCompositeOperation = 'multiply';
+      ctx.drawImage(sheet, left, top, wide, tall, left / across, top / down, wide / across, tall / down);
+      ctx.restore();
+      // The car as it was cut out of this picture. One that was not found in it is left under the marks.
+      const seen = driveTrack?.samples.at(-1), sprite = seen && Math.abs(seen.t - time) < .1 ? seen.sprite : null;
+      if (!sprite?.canvas.width) return;
+      const x = Math.round(sprite.x - sprite.w / 2), y = Math.round(sprite.y - sprite.h / 2);
+      if (x > right / across || y > bottom / down || x + sprite.w < left / across || y + sprite.h < top / down) return;
+      car.width = Math.round(sprite.w); car.height = Math.round(sprite.h);
+      piece.drawImage(sprite.canvas, 0, 0, car.width, car.height);
+      piece.globalCompositeOperation = 'source-in';
+      piece.drawImage(source, x, y, car.width, car.height, 0, 0, car.width, car.height);
+      ctx.drawImage(car, x, y);
+    },
+    release() { releaseCanvas(sheet); releaseCanvas(car); },
   };
 }
 
@@ -28929,6 +29109,7 @@ async function fadeTrailOut(canvas, rate, { source = v, animate = animateFrames,
     const duration = isStrobeSelected() ? strobeFinishDuration() : 1320;
     await animate(duration, rate, elapsed => {
       ctx.drawImage(lead, 0, 0);
+      driveTrack?.rubber?.paint(ctx, v.duration, lead);
       if (isStrobeSelected()) {
         const opacity = strobeFinishOpacity(elapsed);
         paintAfterimages(ctx, v.duration, opacity);

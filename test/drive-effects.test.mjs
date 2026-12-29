@@ -67,6 +67,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
       transform(...matrix) { this.lastTransform = matrix; },
       clearRect() {}, fillRect() {}, strokeRect() {}, setLineDash() {}, fillText() {},
       beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, ellipse() {}, stroke() {}, arc() {}, fill() {},
+      createPattern: () => ({}), measureText: () => ({ width: 20 }), clip() {}, rect() {}, quadraticCurveTo() {}, bezierCurveTo() {}, arcTo() {}, roundRect() {}, strokeText() {},
     };
     canvas.getContext = () => context;
     return canvas;
@@ -91,7 +92,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
     querySelector: () => createNode(), querySelectorAll: () => [], cloneNode: () => createNode(),
     ...(id === 'video' ? video : id === 'overlay' || id === 'groundPad' ? createCanvas() :
       {}),
-    checked: id === 'autoZoom' ? autoZoom : !['replayRealColor', 'replayTires', 'movingCamera'].includes(id), value: values[id], max: limits[id],
+    checked: id === 'autoZoom' ? autoZoom : !['replayRealColor', 'replayTires', 'movingCamera', 'tireMarks'].includes(id), value: values[id], max: limits[id],
     selectedOptions: [{ label: '煙' }],
     dataset: {},
     style: { setProperty(name, value) { this[name] = value; } },
@@ -190,6 +191,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
         return createDriveTracker(1 / 30);
       },
       track: () => driveTrack,
+      frameExport: file => exportFrameByFrame(file),
       analyzeSourceFrames, getDriveAnalysis, createAnalyzedDriveReplay, showWorkProgress, draw,
       readEditEffects, applyEditEffects, smokeVolume: () => smokeAmount,
       analysisBackground: () => backgroundFrame,
@@ -220,7 +222,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
           exportInRealTime = previousFallback;
         }
       },
-      updateCameraWork, zoomCropAt, createDriveFrameRenderer, drawFollowers, drawStrobe,
+      updateCameraWork, zoomCropAt, createDriveFrameRenderer, createStillRubber, fadeTrailOut, drawFollowers, drawStrobe,
       bringPreviewIntoView, replayUnlocked, shiftEffectSettings,
       groundTilt: () => ({ key: groundTiltKey(), direction: groundDirection }),
       appendIntro, appendEndCard,
@@ -554,6 +556,9 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   assert.equal(backgrounds, 1);
   assert.ok(saved.analysis && saved.background);
   assert.equal(saved.effects.replayCarSizeChosen, false);
+  // The marks are kept under a name of their own, and no longer under the one that was written without asking.
+  assert.equal(saved.effects.rubber, true);
+  assert.equal('tireMarks' in saved.effects, false);
   const size = first.element('replayCarSize');
   size.value = '100';
   size.oninput();
@@ -641,6 +646,8 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
 
   await load(replay, 'renamed.mp4');
   await replay.element('startFreshEdit').onclick();
+  // Started fresh, the video is made as a new one is: without the marks of the tires, though the edit had them.
+  assert.equal(replay.element('tireMarks').checked, false);
   assert.equal(replay.phase(), 'ready');
   assert.equal(replay.selectionBox(), null);
   assert.equal(replay.element('visualMode').value, 'auto');
@@ -688,16 +695,24 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   assert.equal(replay.element('replayCarWing').value, 'own');
   // An edit saved before the cuts existed gets them, as a new video does.
   assert.equal(replay.element('onboardCuts').checked, true);
-  // Tire marks were never to be had for a still camera, so such an edit leaves them on for the next video.
-  assert.equal(replay.element('tireMarks').checked, true);
+  // An edit saved before there were marks of the tires was made without them, and is made so again.
+  assert.equal(replay.element('tireMarks').checked, false);
   assert.equal(replay.element('movingEngine').value, 'off');
   assert.equal(replay.element('movingTires').checked, false);
-  // One of a moving camera from before there were any is made again without them.
-  saved.effects.movingCamera = true;
-  await load(replay, 'renamed.mp4');
-  await replay.element('restoreEdit').onclick();
-  assert.equal(replay.element('tireMarks').checked, false);
+  // What an edit says of them under `rubber` is kept, whichever camera it was made with. One saved while they were
+  // laid without asking says so under `tireMarks`, and had them only where the camera moves: its video of a still
+  // camera, which said the same, had none.
+  for (const rubber of [true, false, undefined]) for (const tireMarks of [true, false, undefined]) for (const movingCamera of [true, false]) {
+    Object.assign(saved.effects, { movingCamera, tireMarks, rubber });
+    if (rubber === undefined) delete saved.effects.rubber;
+    await load(replay, 'renamed.mp4');
+    await replay.element('restoreEdit').onclick();
+    const marked = rubber ?? (movingCamera && tireMarks === true);
+    assert.equal(replay.element('tireMarks').checked, marked, `${rubber} ${tireMarks} ${movingCamera}`);
+  }
+  delete saved.effects.rubber;
   delete saved.effects.movingCamera;
+  delete saved.effects.tireMarks;
   await load(replay, 'renamed.mp4');
   await replay.element('restoreEdit').onclick();
   assert.equal(replay.element('replayRealColor').checked, false);
@@ -722,6 +737,136 @@ test('an onboard cut replaces the source picture only while it lasts', () => {
   const renderer = app.createDriveFrameRenderer(cutaway);
   for (const time of [.5, 1.5, 2.5]) renderer.paintRecording(ctx, renderer.prepare(time), { source });
   assert.deepEqual(painted, ['source', 'corner', 'onboard', 'source', 'source', 'corner']);
+});
+
+test('the marks of the tires lie on the floor of a still camera: over the video, under the effect, and to the end of the fade', async () => {
+  for (const mode of ['auto', 'trail']) {
+    const app = createApp({ autoZoom: false });
+    start(app);
+    app.element(mode + 'Tab').onclick();
+    const source = {}, painted = [];
+    const ctx = { canvas: { width, height }, save() {}, restore() {}, measureText: () => ({ width: 20 }), fillRect() {}, fillText() {},
+      drawImage(image) { painted.push(image === source ? 'source' : 'other'); } };
+    ctx.canvas.getContext = () => ctx;
+    app.track().rubber = { paint(target, time, from) { painted.push(target === ctx && from ? 'marks' : 'astray'); } };
+    const renderer = app.createDriveFrameRenderer();
+    renderer.paintRecording(ctx, renderer.prepare(.5), { source });
+    assert.deepEqual(painted.slice(0, 2), ['source', 'marks'], mode);
+    // The last picture stands while the effect goes, and the marks stay in it.
+    painted.length = 0;
+    const animate = async (duration, rate, paint) => { paint(0); paint(duration); };
+    await app.fadeTrailOut(ctx.canvas, 30, { source, animate, preview: false });
+    assert.equal(painted.filter(what => what === 'marks').length, 2, mode);
+    assert.equal(painted.includes('astray'), false, mode);
+    // Without them nothing is asked of them.
+    app.track().rubber = null;
+    painted.length = 0;
+    renderer.paintRecording(ctx, renderer.prepare(.6), { source });
+    assert.equal(painted.includes('marks'), false);
+  }
+});
+
+test('the marks of a still camera are laid once on a sheet, so that a long slide costs each picture no more than a short one', () => {
+  const app = createApp({ autoZoom: false });
+  start(app);
+  // A car that slides around a ring for three minutes, thirty pictures a second.
+  const rate = 30, seconds = 180, ring = i => [width / 2 + Math.cos(i / 40) * 60, height / 2 + Math.sin(i / 40) * 40];
+  const track = Array.from({ length: seconds * rate }, (_, i) => {
+    const [x, y] = ring(i);
+    return { t: i / rate, dark: .3, wide: [x, y - 3, x, y + 3], narrow: [x, y - 2, x, y + 2] };
+  });
+  const rubber = app.createStillRubber([track], width, height);
+  const source = {}, drawn = [];
+  const ctx = { canvas: { width, height }, globalCompositeOperation: 'source-over', save() {}, restore() { this.globalCompositeOperation = 'source-over'; },
+    drawImage(image, ...at) { drawn.push({ image, at, how: this.globalCompositeOperation }); } };
+  // Nothing is laid over the picture before the car has slid.
+  rubber.paint(ctx, -1, source);
+  assert.equal(drawn.length, 0);
+  rubber.paint(ctx, 0.5, source);
+  assert.equal(drawn.length, 1);
+  assert.equal(drawn[0].how, 'multiply');
+  // Only the part of the sheet that holds marks is laid over, at its own place of the picture.
+  const [sheet, sx, sy, sw, sh, x, y, w, h] = [drawn[0].image, ...drawn[0].at];
+  assert.ok(sw < sheet.width / 2 && sh < sheet.height / 2 && sw > 0 && sh > 0, `${sw} ${sh}`);
+  assert.deepEqual([x, y, w, h], [sx, sy, sw, sh].map(value => value * width / sheet.width));
+  assert.ok(x <= ring(15)[0] && x + w >= ring(0)[0] && y <= ring(0)[1] - 3 && y + h >= ring(15)[1] + 3, `${x} ${y} ${w} ${h}`);
+  // From there on every picture lays the piece or two that are new, and the sheet once: as many in the third minute as in the first.
+  const ink = sheet.getContext('2d');
+  let fills = 0;
+  ink.fill = () => { fills++; };
+  const most = { early: 0, late: 0 };
+  for (let i = 16; i < seconds * rate; i++) {
+    fills = drawn.length = 0;
+    rubber.paint(ctx, i / rate, source);
+    assert.equal(drawn.length, 1);
+    const when = i < 60 * rate ? 'early' : i >= 120 * rate ? 'late' : null;
+    if (when) most[when] = Math.max(most[when], fills);
+  }
+  assert.ok(most.early > 0 && most.early <= 4, String(most.early));
+  assert.equal(most.late, most.early);
+  // A picture that is drawn twice, as for the view in the corner, lays nothing anew.
+  fills = 0;
+  rubber.paint(ctx, seconds, source);
+  assert.equal(fills, 0);
+  // The car that was cut out of the picture is drawn over the marks it drives across.
+  const sprite = { canvas: { width: 20, height: 12 }, x: ring(0)[0], y: ring(0)[1], w: 40, h: 24 };
+  app.track().samples.push({ t: seconds, sprite });
+  drawn.length = 0;
+  rubber.paint(ctx, seconds, source);
+  assert.equal(drawn.length, 2);
+  assert.deepEqual(drawn[1].at, [Math.round(sprite.x - 20), Math.round(sprite.y - 12)]);
+  assert.deepEqual([drawn[1].image.width, drawn[1].image.height, drawn[1].how], [40, 24, 'source-over']);
+  // One that was found a while ago is not where it was.
+  drawn.length = 0;
+  rubber.paint(ctx, seconds + 1, source);
+  assert.equal(drawn.length, 1);
+  rubber.release();
+  assert.equal(sheet.width, 0);
+});
+
+test('a video of a still camera gets the marks of the tires only where they are asked for, and lets go of them when it ends', async () => {
+  const frameCount = 24;
+  const make = async (marks, broken = false) => {
+    let added = 0;
+    const session = {
+      sourceStart: 0,
+      async *frames(count) { for (let i = 0; i < count; i++) yield { timestamp: i / 30, canvas: { ...scene(i), width, height } }; },
+      async addFrame() { if (broken && ++added > 40) throw new Error('writing failed'); },
+      async finish() { return new Blob(['video']); }, async close() {},
+    };
+    const app = createApp({ autoZoom: false, DriftAudio: { openFrameExport: async () => session, addOriginalAudio: async () => null } });
+    start(app);
+    app.video.duration = frameCount / 30;
+    for (const id of ['onboardCuts', 'onboardWipe']) app.element(id).checked = false;
+    app.element('tireMarks').checked = marks;
+    let held = null, paints = 0;
+    const watch = setInterval(() => {
+      const rubber = app.track()?.rubber;
+      if (!rubber || rubber === held) return;
+      held = rubber;
+      const paint = rubber.paint;
+      rubber.paint = (...given) => { paints++; return paint(...given); };
+    }, 0);
+    try {
+      const done = app.frameExport(new File(['video'], 'drive.mp4'));
+      if (broken) await assert.rejects(done, /writing failed/);
+      else assert.equal(await done, true);
+    } finally { clearInterval(watch); }
+    return { app, held, paints };
+  };
+  const marked = await make(true);
+  assert.ok(marked.app.track().replayCourse);
+  // The pictures of the drive are given to them.
+  assert.ok(marked.held && marked.paints > 0, String(marked.paints));
+  assert.equal(marked.app.track().rubber, null);
+  const plain = await make(false);
+  assert.ok(plain.app.track().replayCourse);
+  assert.equal(plain.held, null);
+  assert.equal(plain.app.track().rubber ?? null, null);
+  // A video that fails on the way lets go of them as well.
+  const failed = await make(true, true);
+  assert.ok(failed.held);
+  assert.equal(failed.app.track().rubber, null);
 });
 
 test('fast analysis skips duplicate decoded frames and replays corrected observations without retaining sprites', async () => {
