@@ -15,19 +15,20 @@ const cabin = {
 
 // Length, breadth, height and wheelbase of the C8 are 4630, 1933, 1234 and 2723 mm. The engine is behind the seats: the
 // cabin stands far ahead, the nose is short and low, and a long window runs down to a broad flat tail.
+// The axles stand as on the Mini-Z body, 98 mm apart on a length of 173, which is closer together than on the real one.
 // Without its kit it is the plain one on forked spokes, with a pipe pair at each corner. The kit makes it the one for the track:
 // a black roof, a tall wing on two stands, and all four pipes in the middle.
 export default {
   stock: { arches: { front: .216, rear: .226 }, slim: .965, exhausts: pipes(.068, .158, .131), mirror: { at: [.135, .200, .200] },
     wheel: { ...hub, camber: { front: .02, rear: .015 },
       spokes: every(5, at => at).flatMap(at => [-1, 1].map(s => ({ at: at + s * .09, lean: s * .24, wide: [.20, .11, .10] }))) } },
-  axles: { front: .300, rear: -.290 }, track: .190, beltline: .205,
+  axles: { front: .288, rear: -.278 }, track: .190, beltline: .205,
   // Five blades, broad at the hub and drawn out to a point at the rim.
   wheel: { ...hub, spokes: every(5, at => at).flatMap(at => [-1, 1].map(s => ({ at: at + s * .16, lean: s * -.13, wide: [.27, .17, .10] }))) },
   arches: { front: .223, rear: .231, reach: .055, soft: true },
   top: { upper: .982, drop: .004, out: [.950, .86, .69, .50, .32, .16, 0], rise: [0, .45, .80, .93, .98, 1] },
   curves: {
-    half: [[-.42, .206], [-.36, .217], [-.29, .221], [-.20, .211], [-.10, .197], [0, .194], [.10, .196], [.20, .205], [.30, .211], [.36, .205], [.40, .193]],
+    half: [[-.42, .206], [-.36, .217], [-.278, .221], [-.19, .211], [-.10, .197], [0, .194], [.10, .196], [.20, .205], [.288, .211], [.35, .206], [.40, .193]],
     crest: [[-.42, .203], [-.34, .210], [-.26, .209], [-.15, .198], [0, .182], [.10, .177], [.20, .183], [.28, .183], [.34, .168], [.40, .140]],
     deck: [[-.42, .206], [-.34, .206], [-.2, .200], [0, .190], [.15, .181], [.24, .172], [.30, .164], [.36, .150], [.40, .138]],
     line: [[-.42, .150], [-.3, .146], [-.1, .136], [.05, .131], [.2, .128], [.32, .120], [.40, .106]],
@@ -69,7 +70,7 @@ export default {
     // The plain one has a painted blade across the opening at each corner.
     if (!kit) for (const k of [1, 2]) put(paint, [mouth(k, 0, .60), mouth(k, 1, .60), mouth(k, 1, .76), mouth(k, 0, .76)], [.3, .07, 0], 55);
     // The blade over the intake of the one for the track runs on along the wing to a point.
-    if (kit) addSide(dark, [[[-.066, .151], [-.108, .1535], [-.150, .1545], [-.198, .1555]], [[-.092, .136], [-.120, .1420], [-.156, .1480], [-.200, .1535]]], 1, .0018);
+    if (kit) addSide(dark, [[[-.066, .151], [-.108, .1535], [-.146, .1545], [-.187, .1553]], [[-.092, .136], [-.120, .1420], [-.152, .1480], [-.189, .1533]]], 1, .0018);
     // The lamps are long blades that point forward along the wings, with a line of light round their outside.
     addTop(trim, [[[.350, .1765], [.372, .181], [.398, .177], [.422, .164], [.445, .143], [.466, .113]], [[.347, .165], [.372, .156], [.398, .142], [.422, .129], [.445, .117], [.467, .107]]], 3, .0022);
     addTop(headlight, [[[.356, .1745], [.374, .1775], [.398, .1735], [.421, .1605], [.442, .1415], [.458, .121]], [[.357, .1685], [.374, .1715], [.396, .168], [.418, .156], [.438, .1375], [.456, .118]]], 1, .0032);
