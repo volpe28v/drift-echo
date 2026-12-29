@@ -249,6 +249,63 @@ function captureSpritePixels(frame, pos, time, capture, { backgroundFrame, maskO
 // A pixel of the floor in shade: the floor's own color at a part of its light, down to `carShade`, and off that color
 // by no more than `carShadeTint`. What is darker than that is taken for the car, its tyres and its wing.
 const carShade = .4, carShadeTint = 12;
+function tellCarFromFloor({ p }, { p: floor, noise }) {
+  return at => {
+    const k = at * 4, r = p[k], g = p[k + 1], b = p[k + 2], fr = floor[k], fg = floor[k + 1], fb = floor[k + 2];
+    const limit = Math.max(38, 30 + (noise?.[at] || 0) * 3);
+    if ((r - fr) ** 2 + (g - fg) ** 2 + (b - fb) ** 2 <= limit * limit) return false;
+    const light = (r * fr + g * fg + b * fb) / (fr * fr + fg * fg + fb * fb || 1);
+    return light <= carShade || light >= 1 ||
+      (r - light * fr) ** 2 + (g - light * fg) ** 2 + (b - light * fb) ** 2 >= carShadeTint * carShadeTint;
+  };
+}
+
+// The mask without the shade beside the car. Under a wide sky that shade is as broad as half the car and lies to one
+// side of it, so the car with it seems to point toward it. A part of the car with the color of the shade is kept where
+// the car surrounds it. The mask as it is where the empty floor is not known, or where little but shade is left: a car
+// of the floor's own color cannot be told from it.
+const carBodyShare = .4;
+function maskCarBody(frame, sprite, mask, backgroundFrame) {
+  if (!sprite || !mask || backgroundFrame?.W !== frame.W || backgroundFrame?.H !== frame.H) return mask;
+  const { W, H, scale } = frame, { w, h } = mask, area = w * h;
+  const left = Math.round(sprite.x * scale - w / 2), top = Math.round(sprite.y * scale - h / 2);
+  const isBody = tellCarFromFloor(frame, backgroundFrame), solid = new Uint8Array(area), p = new Uint8Array(area);
+  let whole = 0;
+  for (let i = 0; i < area; i++) {
+    const X = left + i % w, Y = top + Math.floor(i / w);
+    if (mask.p[i] !== 1) continue;
+    whole++;
+    if (X >= 0 && Y >= 0 && X < W && Y < H && isBody(Y * W + X)) solid[i] = 1;
+  }
+  // Single pixels at the rim of the shade are none of the car.
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    const i = y * w + x;
+    if (!solid[i]) continue;
+    let near = -1;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) near += solid[i + dy * w + dx];
+    if (near >= 4) p[i] = 1;
+  }
+  // What cannot be reached from outside is surrounded by the car.
+  const stack = [], open = new Uint8Array(area), visit = i => { if (!open[i] && !p[i]) { open[i] = 1; stack.push(i); } };
+  for (let x = 0; x < w; x++) { visit(x); visit((h - 1) * w + x); }
+  for (let y = 0; y < h; y++) { visit(y * w); visit(y * w + w - 1); }
+  while (stack.length) {
+    const i = stack.pop(), x = i % w;
+    if (x > 0) visit(i - 1);
+    if (x < w - 1) visit(i + 1);
+    if (i >= w) visit(i - w);
+    if (i < area - w) visit(i + w);
+  }
+  const body = { ...mask, p, count: 0, sumX: 0, sumY: 0, xx: 0, xy: 0, yy: 0 };
+  for (let i = 0; i < area; i++) {
+    p[i] = mask.p[i] === 1 && !open[i] ? 1 : 0;
+    if (!p[i]) continue;
+    const x = i % w, y = Math.floor(i / w);
+    body.count++; body.sumX += x; body.sumY += y; body.xx += x * x; body.xy += x * y; body.yy += y * y;
+  }
+  return body.count >= Math.max(16, whole * carBodyShare) ? body : mask;
+}
+
 // The car ends where fewer of its pixels lie side by side than this share of its usual width: a wisp of smoke or a line
 // on the floor that the car touches is no part of its length.
 const carEndShare = .15;
@@ -259,16 +316,9 @@ const carEndShare = .15;
 // empty floor to tell shade by, and where the car runs out of the picture.
 function measureCarBody(frame, sprite, mask, backgroundFrame) {
   if (!sprite || !mask || backgroundFrame?.W !== frame.W || backgroundFrame?.H !== frame.H) return null;
-  const { W, H, scale, p } = frame, { p: floor, noise } = backgroundFrame, { w, h } = mask;
+  const { W, H, scale } = frame, { w, h } = mask;
   const left = Math.round(sprite.x * scale - w / 2), top = Math.round(sprite.y * scale - h / 2);
-  const isBody = at => {
-    const k = at * 4, r = p[k], g = p[k + 1], b = p[k + 2], fr = floor[k], fg = floor[k + 1], fb = floor[k + 2];
-    const limit = Math.max(38, 30 + (noise?.[at] || 0) * 3);
-    if ((r - fr) ** 2 + (g - fg) ** 2 + (b - fb) ** 2 <= limit * limit) return false;
-    const light = (r * fr + g * fg + b * fb) / (fr * fr + fg * fg + fb * fb || 1);
-    return light <= carShade || light >= 1 ||
-      (r - light * fr) ** 2 + (g - light * fg) ** 2 + (b - light * fb) ** 2 >= carShadeTint * carShadeTint;
-  };
+  const isBody = tellCarFromFloor(frame, backgroundFrame);
   const xs = [], ys = [], edge = [];
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {

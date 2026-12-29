@@ -16,7 +16,8 @@ const eyes = seam => [{ pitch: radians(14), scale: .001, at: { picture: [0, -140
   ...seam ? [[trim, [-117.6, -116.2].map(y => [-90, -60, -30, 0].map(x => [x, y - (90 + x) * .012])), 1, .0014]] : [],
 ] }];
 
-const axles = { front: .288, rear: -.280 }, arches = { front: .223, rear: .229, reach: .014, kind: dark, own: true }, radius = .0726;
+// The axles stand as on the Mini-Z body, 90 mm apart on a length of 165, which is closer together than on the real one.
+const axles = { front: .279, rear: -.270 }, arches = { front: .223, rear: .229, reach: .014, kind: dark, own: true }, radius = .0726;
 const wing = { along: -.462, up: .274, breadth: .410, stand: .072, chord: .074, plates: 2.6, small: .62 };
 export default {
   stock: { arches: { front: .198, rear: .200, kind: paint, own: false },
@@ -92,7 +93,7 @@ export default {
       // The seams of the bumper and of the sill, and the indicator in the wing.
       addTail(trim, [.0008, -.0008].map(up => [.171, .163, .150, .130, .110, .085, .064].map(z => [z, .088 + up])), 1, .0022);
       addSide(trim, [[[-.180, .066], [-.09, .064], [.06, .064], [.180, .066]], [[-.180, .0645], [-.09, .0625], [.06, .0625], [.180, .0645]]], 1, .0014);
-      addSide(amber, [[[.196, .124], [.180, .124]], [[.196, .115], [.180, .115]]], 1, .0024);
+      addSide(amber, [[[.187, .124], [.171, .124]], [[.187, .115], [.171, .115]]], 1, .0024);
       return;
     }
     addBox(plate, [-.4955, .107, 0], [.004, .026, .066]);
@@ -132,7 +133,7 @@ export default {
     // A ring to pull the car out of the gravel by.
     addRod(plate, [[.478, .068, .093], ...Array.from({ length: 7 }, (_, i) => [.500, .068 + Math.sin(i * Math.PI / 3) * .0105, .104 - Math.cos(i * Math.PI / 3) * .0105])], .0021, 3);
     // The wings are cut open behind the front wheels, and the corners behind the rear ones have slats.
-    addMark([[[.170, .150], [.162, .118], [.160, .084], [.164, .060]], [[.150, .150], [.140, .118], [.138, .084], [.142, .060]]]);
+    addMark([[[.161, .150], [.153, .118], [.151, .084], [.155, .060]], [[.141, .150], [.131, .118], [.129, .084], [.133, .060]]]);
     for (const x of [-.402, -.413, -.424]) addMark([[[x + .005, .116], [x + .005, .092], [x + .005, .070]], [[x - .004, .116], [x - .004, .092], [x - .004, .070]]]);
   },
 };

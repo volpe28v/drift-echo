@@ -28,7 +28,7 @@ const appSource = readFileSync(new URL('../src/drift-dna.js', import.meta.url), 
 const pageSource = readPageScripts(...pageScripts.filter(name => name !== 'drift-dna.js'));
 
 function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSource, mockEditHistory, onCanvasDraw,
-  navigator = {}, localStorage, address = '?3d', clock = { performance, setTimeout } } = {}) {
+  navigator = {}, localStorage, address = '?3d', DriftAudio, clock = { performance, setTimeout } } = {}) {
   const video = {
     videoWidth: width, videoHeight: height, duration: 20, currentTime: 0, ended: false,
     addEventListener() {}, pause() {},
@@ -91,7 +91,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
     querySelector: () => createNode(), querySelectorAll: () => [], cloneNode: () => createNode(),
     ...(id === 'video' ? video : id === 'overlay' || id === 'groundPad' ? createCanvas() :
       {}),
-    checked: id === 'autoZoom' ? autoZoom : id !== 'replayRealColor', value: values[id], max: limits[id],
+    checked: id === 'autoZoom' ? autoZoom : !['replayRealColor', 'replayTires', 'movingCamera'].includes(id), value: values[id], max: limits[id],
     selectedOptions: [{ label: '煙' }],
     dataset: {},
     style: { setProperty(name, value) { this[name] = value; } },
@@ -141,7 +141,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
       constructor(data, width, height) { Object.assign(this, { data, width, height }); }
     },
     devicePixelRatio: 1, console: { ...console, warn, error: warn },
-    MediaRecorder: Recorder, Blob, File, navigator, ...clock, clearTimeout, AbortController, mockVideoSource, mockEditHistory,
+    MediaRecorder: Recorder, Blob, File, navigator, ...clock, clearTimeout, AbortController, mockVideoSource, mockEditHistory, ...DriftAudio && { DriftAudio },
     URL: {
       createObjectURL(blob) {
         const url = `blob:video-${nextVideoUrl++}`;
@@ -159,6 +159,29 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
         confirmCar(box, heading, shape.length, shape, sprite, undefined, mask, frame);
       },
       setTapDetector(detect) { detectCarAt = detect; },
+      readMovingDrive, findCarUnderMovingCamera, movingDoneText, setGroundAngle, tireGround: () => engineVoice.ground, phase: () => workspacePhase,
+      // What each part of the moving camera is asked for, without reading a video.
+      listenToMoving({ film, level, moves, make }) {
+        if (film) readMovingFilm = film;
+        if (level) levelMovingDrive = level;
+        if (moves) readCameraMoves = moves;
+        if (make) makeMovingSmoke = async file => { preparedMp4 = await make(file); };
+      },
+      // The sound of the moving camera, with \`filmed\` as what is read of the video and \`work\` in place of the worker.
+      makeMovingSound({ filmed, work }, ...asked) {
+        readFilmedSound = async () => filmed;
+        workEngineSound = work;
+        DriftAudio.encodeSound = async file => file;
+        return makeMovingSound(...asked);
+      },
+      listenToTilt(read) { readTiltFromMotion = read; },
+      // The car as it is after its box was measured where it was chosen, which needs its pixels.
+      layBox() {
+        const { x, y, w, h } = selectedCar.box, half = selectedCar.shape.length / 2, middle = [x + w / 2, y + h / 2];
+        const [nose, tail] = [half, -half].map(d => groundProjection.toGround(middle[0] + Math.cos(selectedCar.heading) * d, middle[1] + Math.sin(selectedCar.heading) * d));
+        selectedCar.groundRectangle = { usable: true, box: true, length: Math.hypot(nose.x - tail.x, nose.y - tail.y), heading: Math.atan2(nose.y - tail.y, nose.x - tail.x) };
+      },
+      tellTilt(advice, lines) { carTiltAdvice = () => advice; estimateLineTiltNear = () => lines; grabSelectionFrame = () => null; },
       selectionBox: () => roi,
       begin(frame, positions = []) {
         workspacePhase = 'exporting';
@@ -255,6 +278,213 @@ test('the edit fingerprint uses the whole video and ignores its filename', async
   assert.notEqual(await hash(changed, webcrypto.subtle), id);
 });
 
+test('the tilt is read from the drive once the car is chosen, under a camera that stands still', async () => {
+  const said = [], small = { width: Math.min(200, width) };
+  small.height = Math.round(height * small.width / width);
+  const shrink = ({ pixels }) => {
+    const p = new Uint8ClampedArray(small.width * small.height * 4);
+    for (let y = 0; y < small.height; y++) for (let x = 0; x < small.width; x++) {
+      const from = (Math.floor((y + .5) * height / small.height) * width + Math.floor((x + .5) * width / small.width)) * 4;
+      p.set(pixels.subarray(from, from + 4), (y * small.width + x) * 4);
+    }
+    return p;
+  };
+  const drive = Array.from({ length: 12 }, (_, i) => shrink(scene(i)));
+  let read = 0, closed = 0;
+  const DriftAudio = { async openFrameExport() {
+    return { async *frames(count) { for (; read < count; read++) yield { timestamp: read, picture: { p: drive[read % 12] } }; }, async close() { closed++; } };
+  } };
+  const app = createApp({ DriftAudio, warn: (...words) => said.push(words.join(' ')),
+    mockVideoSource: { async open() {}, async seek() {}, async withRestoredPosition() { return false; } },
+    mockEditHistory: { async find() {}, async save() {} } });
+  app.video.pixels = background;
+  const chooser = app.element('file');
+  chooser.files = [new File(['video'], 'drive.mp4')];
+  await chooser.onchange({ target: chooser });
+  app.addCar({ x: 62, y: 81, w: 66, h: 56 }, shape, heading, null);
+  for (let i = 0; i < 200 && !closed; i++) await new Promise(resolve => setTimeout(resolve, 5));
+  assert.equal(read, 300);
+  assert.equal(closed, 1);
+  // Whatever goes wrong in the reading is only said, as the video can be made without it.
+  assert.deepEqual(said.filter(words => /tilt/i.test(words)), []);
+});
+
+const openVideo = async (app, name) => {
+  const chooser = app.element('file'), file = new File([name], name);
+  chooser.files = [file];
+  await chooser.onchange({ target: chooser });
+  return file;
+};
+const quietSource = { async open() {}, async reset() {}, async seek() {}, async withRestoredPosition(action) { return action(async () => {}); } };
+const noHistory = { async find() {}, async save() {} };
+const tapped = [{ x: 62, y: 81, w: 66, h: 56 }, shape, heading, null];
+
+test('a video whose camera moves is made with smoke alone, and what was chosen before comes back without it', async () => {
+  const app = createApp({ mockVideoSource: quietSource, mockEditHistory: noHistory });
+  app.video.pixels = background;
+  let moves = true, tilts = 0, made = 0;
+  app.listenToMoving({ moves: async () => moves, make: async () => { made++; return new Blob(['result']); } });
+  app.listenToTilt(() => tilts++);
+  app.element('trailTab').onclick();
+  await openVideo(app, 'moving.mp4');
+  assert.equal(app.element('movingCamera').checked, true);
+  assert.equal(app.element('visualMode').value, 'auto');
+  app.addCar(...tapped);
+  assert.equal(tilts, 0);
+  await app.element('analyze').onclick();
+  assert.equal(made, 1);
+  app.element('adjustOutput').onclick();
+  // Said to stand still after all: the effect is as before, and the tilt is read for the car that is chosen already.
+  app.element('movingCamera').checked = false;
+  app.element('movingCamera').onchange({ target: app.element('movingCamera') });
+  assert.equal(app.element('visualMode').value, 'trail');
+  assert.equal(tilts, 1);
+  assert.equal(await app.findCarUnderMovingCamera({ x: 1, y: 1 }), null);
+  // The next video is asked anew, and one that stands still leaves the effect alone.
+  await openVideo(app, 'moving too.mp4');
+  assert.equal(app.element('movingCamera').checked, true);
+  moves = false;
+  await openVideo(app, 'still.mp4');
+  assert.equal(app.element('movingCamera').checked, false);
+  assert.equal(app.element('visualMode').value, 'trail');
+});
+
+test('under a camera said to move, the car is found where it is at the moment that was tapped', async () => {
+  const app = createApp({ mockVideoSource: { ...quietSource, async withRestoredPosition(action) {
+    const at = app.video.currentTime;
+    try { return await action(async time => { app.video.currentTime = time; }); } finally { app.video.currentTime = at; }
+  } }, mockEditHistory: noHistory });
+  // A floor with something on it to follow.
+  const floor = background.map((value, i) => i % 4 === 3 ? 255 : 90 + (Math.imul((i >> 4) % 160 * 7 + (Math.floor(i / width / 16)) * 1013, 2654435761) >>> 26));
+  app.video.pixelsForSize = () => {
+    const [cx, cy] = carPosition(app.video.currentTime * 30), pixels = floor.slice(), cos = Math.cos(heading), sin = Math.sin(heading);
+    for (let y = Math.floor(cy - 29); y <= cy + 29; y++) for (let x = Math.floor(cx - 33); x <= cx + 33; x++) {
+      const dx = x - cx, dy = y - cy;
+      if (Math.abs(dx * cos + dy * sin) < 27 && Math.abs(dy * cos - dx * sin) < 11) pixels.set(colors[0], (y * width + x) * 4);
+    }
+    return pixels;
+  };
+  app.listenToMoving({ moves: async () => false });
+  await openVideo(app, 'moving.mp4');
+  app.element('movingCamera').checked = true;
+  app.element('movingCamera').onchange({ target: app.element('movingCamera') });
+  for (const time of [0, 1]) {
+    app.video.currentTime = time;
+    const [x, y] = carPosition(time * 30), { car } = await app.findCarUnderMovingCamera({ x: x + 6, y: y - 4 });
+    assert.ok(car && Math.hypot(car.x - x, car.y - y) < 8, `${time}: ${JSON.stringify(car)}`);
+    assert.equal(app.video.currentTime, time);
+  }
+});
+
+test('a reopened edit keeps what was said of its camera, though it looks otherwise', async () => {
+  let saved;
+  const app = createApp({ mockVideoSource: quietSource,
+    mockEditHistory: { async find() { return saved && { id: 'same', record: structuredClone(saved) }; }, async save(file, id, record) { saved = structuredClone(record); return 'same'; } } });
+  app.video.pixels = background;
+  let asked = 0;
+  app.listenToMoving({ moves: async () => { asked++; return true; }, make: async () => new Blob(['result']) });
+  app.listenToTilt(() => {});
+  for (const said of [false, true]) {
+    saved = null;
+    await openVideo(app, 'drive.mp4');
+    app.element('movingCamera').checked = said;
+    app.element('movingCamera').onchange({ target: app.element('movingCamera') });
+    app.addCar(...tapped);
+    await app.analyzeWith(async () => new Blob(['result']));
+    assert.equal(saved.effects.movingCamera, said);
+    await openVideo(app, 'drive.mp4');
+    assert.equal(app.element('movingCamera').checked, false);
+    asked = 0;
+    await app.element('restoreEdit').onclick();
+    assert.equal(app.element('movingCamera').checked, said);
+    if (!said) assert.equal(await app.findCarUnderMovingCamera({ x: 1, y: 1 }), null);
+    assert.equal(asked, 0);
+  }
+});
+
+test('a video whose camera moves is read once, and followed once for each car', async () => {
+  const app = createApp({ mockVideoSource: quietSource, mockEditHistory: noHistory });
+  app.video.pixels = background;
+  let films = 0, levels = 0, fails = true;
+  app.listenToMoving({ moves: async () => true, film: async () => ({ film: ++films }), level: async film => {
+    levels++;
+    if (fails) throw new Error('lost');
+    return { film, level: levels };
+  } });
+  const file = await openVideo(app, 'moving.mp4');
+  app.addCar(...tapped);
+  await assert.rejects(app.readMovingDrive({}, file, 300, 30));
+  // Another car is chosen then, for which the video is not read again.
+  fails = false;
+  app.addCar(...tapped);
+  const first = await app.readMovingDrive({}, file, 300, 30);
+  assert.equal(await app.readMovingDrive({}, file, 300, 30), first);
+  assert.deepEqual([films, levels], [1, 2]);
+  app.addCar(...tapped);
+  assert.notEqual(await app.readMovingDrive({}, file, 300, 30), first);
+  assert.deepEqual([films, levels], [1, 3]);
+  await app.readMovingDrive({}, file, 600, 60);
+  assert.equal(films, 2);
+  const other = await openVideo(app, 'other.mp4');
+  app.addCar(...tapped);
+  await app.readMovingDrive({}, other, 600, 60);
+  assert.equal(films, 3);
+  // Of a long video only the drive stays in memory.
+  await app.readMovingDrive({}, other, 2400, 30);
+  await app.readMovingDrive({}, other, 2400, 30);
+  assert.equal(films, 4);
+  app.addCar(...tapped);
+  await app.readMovingDrive({}, other, 2400, 30);
+  assert.equal(films, 5);
+});
+
+test('a moving camera is heard with the engine and the tires that were asked for, and with neither unless asked', async () => {
+  const app = createApp({ DriftAudio: {} }), filmed = new Float32Array(4), asked = [];
+  const read = { length: 10, drive: Array.from({ length: 31 }, () => ({ slip: 30, speed: 20 })) };
+  const make = heard => app.makeMovingSound({ filmed: heard, work: async (...all) => { asked.push(all); return new ArrayBuffer(8); } }, {}, read, 30, 1.5, .5);
+  app.element('movingEngine').value = 'off';
+  app.element('movingTires').checked = false;
+  assert.equal(await make(filmed), null);
+  app.element('movingEngine').value = 'six';
+  assert.equal((await make(filmed)).silent, false);
+  assert.deepEqual([asked[0][0] === filmed, asked[0][1], asked[0][2]], [true, 'six', null]);
+  // A video without sound has no engine, and its tires are heard over silence.
+  assert.deepEqual({ ...await make(null) }, { silent: true, sound: null });
+  app.element('movingTires').checked = true;
+  app.element('smokeColor').value = 'dust';
+  assert.ok((await make(null)).sound);
+  const [silence, kind, { ground, slide }] = asked[1];
+  assert.deepEqual([asked.length, silence.length, kind, ground], [2, 72000, 'off', 'gravel']);
+  // The video's own sound starts half a second before its pictures.
+  assert.deepEqual([slide[98], slide[100], Math.round(slide[101])], [0, 30, 31]);
+});
+
+test('a moving camera tells of sound that could not be made, before anything else but a video without any', () => {
+  const app = createApp(), told = (made, done, followed = 1) => app.movingDoneText(made, done, followed);
+  // Nothing asked for: as it was before there was any sound to add.
+  assert.deepEqual([told(null, 'withAudio'), told(null, 'withAudio', .5), told(null, 'noSourceAudio', .5), told(null, 'audioFailed')],
+    ['withAudio', 'movingPartly', 'noSourceAudio', 'audioFailed']);
+  // Tires asked for over a video without sound, and they failed: it is not only that the video has no sound.
+  assert.deepEqual([told({ failed: true }, 'withAudio', .5), told({ failed: true }, 'noSourceAudio'), told({ failed: true }, 'audioFailed')],
+    ['movingSoundFailed', 'movingSoundFailed', 'audioFailed']);
+  assert.deepEqual([told({ silent: true, sound: null }, 'noSourceAudio'), told({ silent: true, sound: {} }, 'withAudio', .5), told({ silent: true }, 'audioFailed')],
+    ['movingNoEngine', 'movingNoEngine', 'audioFailed']);
+  assert.deepEqual([told({ silent: false, sound: {} }, 'withAudio'), told({ silent: false, sound: {} }, 'withAudio', .5)], ['withAudio', 'movingPartly']);
+});
+
+test('the tires are on asphalt again once another video is opened', async () => {
+  const app = createApp({ mockVideoSource: quietSource, mockEditHistory: noHistory });
+  app.video.pixels = background;
+  app.listenToMoving({ moves: async () => false });
+  await openVideo(app, 'one.mp4');
+  app.element('replayTires').checked = true;
+  app.element('replayBackdrop').value = 'dirt';
+  app.element('replayBackdrop').onchange({ target: app.element('replayBackdrop') });
+  assert.equal(app.tireGround(), 'gravel');
+  await openVideo(app, 'two.mp4');
+  assert.equal(app.tireGround(), 'asphalt');
+});
+
 test('a reopened edit restores car and effects, reuses matching analysis, and can start fresh', async () => {
   let saved;
   const history = {
@@ -263,8 +493,12 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   };
   function openApp() {
     const mockVideoSource = { async open() {}, async reset() { app.video.currentTime = 0; },
-      async seek(time) { app.video.currentTime = time; } };
-    const app = createApp({ mockVideoSource, mockEditHistory: history, warn() {} });
+      async seek(time) { app.video.currentTime = time; },
+      async withRestoredPosition(action) {
+        const at = app.video.currentTime;
+        try { return await action(async time => { app.video.currentTime = time; }); } finally { app.video.currentTime = at; }
+      } };
+    const app = createApp({ mockVideoSource, mockEditHistory: history, warn: (...words) => { if (/camera/.test(words[0])) assert.fail(words.join(' ')); } });
     app.video.pixels = background;
     return app;
   }
@@ -312,6 +546,9 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   first.element('trailLen').value = '4';
   first.element('autoZoom').checked = false;
   first.element('onboardCuts').checked = false;
+  first.element('tireMarks').checked = true;
+  first.element('movingEngine').value = 'rally';
+  first.element('movingTires').checked = true;
   const analyzed = await exportEdit(first, original);
   assert.equal(decodes, 1);
   assert.equal(backgrounds, 1);
@@ -377,6 +614,9 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   assert.equal(replay.element('trailLen').value, '4');
   assert.equal(replay.element('autoZoom').checked, false);
   assert.equal(replay.element('onboardCuts').checked, false);
+  assert.equal(replay.element('tireMarks').checked, true);
+  assert.equal(replay.element('movingEngine').value, 'rally');
+  assert.equal(replay.element('movingTires').checked, true);
   assert.equal(replay.element('replayCarSize').value, '75');
   assert.equal(replay.element('replayRealColor').checked, true);
   assert.equal(replay.element('replayCarLights').checked, false);
@@ -400,7 +640,8 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   assert.equal(backgrounds, 1);
 
   await load(replay, 'renamed.mp4');
-  replay.element('startFreshEdit').onclick();
+  await replay.element('startFreshEdit').onclick();
+  assert.equal(replay.phase(), 'ready');
   assert.equal(replay.selectionBox(), null);
   assert.equal(replay.element('visualMode').value, 'auto');
   assert.equal(replay.element('replayCarSize').value, '100');
@@ -429,6 +670,9 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
 
   delete saved.effects.replayCarSize;
   delete saved.effects.onboardCuts;
+  delete saved.effects.tireMarks;
+  delete saved.effects.movingEngine;
+  delete saved.effects.movingTires;
   delete saved.effects.replayRealColor;
   delete saved.effects.replayCarLights;
   delete saved.effects.replayCarType;
@@ -444,6 +688,18 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   assert.equal(replay.element('replayCarWing').value, 'own');
   // An edit saved before the cuts existed gets them, as a new video does.
   assert.equal(replay.element('onboardCuts').checked, true);
+  // Tire marks were never to be had for a still camera, so such an edit leaves them on for the next video.
+  assert.equal(replay.element('tireMarks').checked, true);
+  assert.equal(replay.element('movingEngine').value, 'off');
+  assert.equal(replay.element('movingTires').checked, false);
+  // One of a moving camera from before there were any is made again without them.
+  saved.effects.movingCamera = true;
+  await load(replay, 'renamed.mp4');
+  await replay.element('restoreEdit').onclick();
+  assert.equal(replay.element('tireMarks').checked, false);
+  delete saved.effects.movingCamera;
+  await load(replay, 'renamed.mp4');
+  await replay.element('restoreEdit').onclick();
   assert.equal(replay.element('replayRealColor').checked, false);
   assert.equal(replay.element('replayCarLights').checked, true);
   assert.equal(replay.element('replayBackdrop').value, 'loft');
@@ -542,6 +798,52 @@ test('fast analysis skips duplicate decoded frames and replays corrected observa
   };
   await assert.rejects(app.analyzeSourceFrames(brokenDecoder, frameCount, 30), /decode failed/);
   assert.equal(progress.hidden, false);
+});
+
+test('a drive is read the same with a broad shade beside the car', () => {
+  const read = shaded => {
+    const app = createApp();
+    const [x0, y0] = carPosition(0);
+    app.setGroundAngle(20, true, 0);
+    app.addCar({ x: x0 - 33, y: y0 - 28, w: 66, h: 56 }, shape, heading, null);
+    app.layBox();
+    const track = app.begin({ W: width, H: height, p: background, noise: new Uint8Array(width * height), scale: 1 });
+    for (let frame = 0; frame < 12; frame++) {
+      const { pixels } = scene(frame), [cx, cy] = carPosition(frame);
+      for (let y = cy - 26; shaded && y < cy + 26; y++) for (let x = cx - 30; x < cx; x++) {
+        const at = (y * width + x) * 4;
+        if (pixels[at] === background[at] && pixels[at + 1] === background[at + 1]) for (let i = 0; i < 3; i++) pixels[at + i] *= .6;
+      }
+      track(frame / 30, { pixels, width, height });
+    }
+    return app.track().samples.map(sample => sample.angleObservation?.axis);
+  };
+  const plain = read(false), shaded = read(true);
+  assert.ok(plain.filter(Number.isFinite).length >= 10, plain.join());
+  plain.forEach((axis, i) => {
+    if (Number.isFinite(axis)) assert.ok(Math.abs(axis - shaded[i]) <= 3, `frame ${i}: ${axis} and ${shaded[i]}`);
+  });
+});
+
+test('the lines of the floor settle the tilt that the whole drive points to, and it is read again only on another', async () => {
+  for (const [lines, expected, expectedPasses] of [
+    [{ angle: 42, direction: 5, exact: true }, [42, 5], 1],
+    [{ angle: 45, direction: 5, exact: true }, [45, 5], 2],
+    [null, [37, 0], 2],
+  ]) {
+    const app = createApp();
+    start(app);
+    app.setGroundAngle(42, true, 5);
+    app.tellTilt({ degrees: 37, direction: 0 }, lines);
+    let passes = 0;
+    const session = { sourceStart: 0, async *frames(count) {
+      passes++;
+      for (let i = 0; i < count; i++) yield { timestamp: i / 30, canvas: { ...scene(i), width, height } };
+    } };
+    await app.getDriveAnalysis({}, session, 12, 30);
+    assert.deepEqual([Number(app.element('groundAngle').value), app.groundTilt().direction], expected);
+    assert.equal(passes, expectedPasses);
+  }
 });
 
 test('a repeat export reuses completed analysis until a tracking input changes', async () => {
@@ -1362,7 +1664,9 @@ test('the largest usable floor circle sets the tilt and stays outlined during ma
   frame.p.fill(110);
   drawCircle(0, { x: 240, y: 83 }, [232, 232, 232, 255]);
   assert.equal(estimateGroundTilt(frame, car).angle, 0);
-  const app = createApp({ mockVideoSource: { async open() {} } });
+  const app = createApp({ mockVideoSource: quietSource });
+  // Only what is read for the tilt is counted.
+  app.listenToMoving({ moves: async () => false });
   app.video.videoHeight = Math.round(H / scale);
   app.video.pixels = frame.p;
   const outlines = [];
@@ -1459,7 +1763,9 @@ test('loading a video retries at higher resolution for a distant turf circle wit
     return pixels;
   };
   assert.equal(estimate({ W, H, scale: 1, p: pixelsForSize(W, H, false) }, undefined, true), null);
-  const app = createApp({ mockVideoSource: { async open() {} } });
+  const app = createApp({ mockVideoSource: quietSource });
+  // Only what is read for the tilt is counted.
+  app.listenToMoving({ moves: async () => false });
   Object.assign(app.video, { videoWidth: W, videoHeight: H, pixelsForSize });
   const file = app.element('file');
   file.files = [{ name: 'distant-marker.mp4', size: 20 }];
@@ -1497,7 +1803,9 @@ test('tile seams set an initial tilt when no floor circle is visible', async () 
   assert.ok(Math.abs(angle - 55) <= 2, String(angle));
   assert.equal(marker.segments.length, 3);
 
-  const app = createApp({ mockVideoSource: { async open() {} } });
+  const app = createApp({ mockVideoSource: quietSource });
+  // Only what is read for the tilt is counted.
+  app.listenToMoving({ moves: async () => false });
   Object.assign(app.video, { videoWidth: W, videoHeight: H, pixelsForSize: tiles });
   const strokes = [];
   const ctx = app.overlay.getContext();
@@ -2867,7 +3175,7 @@ test('the live preview can follow every drawn frame', () => {
 });
 
 test('the onboard shot option opens again once an export has finished or failed', async () => {
-  const app = createApp({ mockVideoSource: { async open() {}, async reset() {}, async seek() {} }, warn() {} });
+  const app = createApp({ mockVideoSource: quietSource, warn() {} });
   await app.element('file').onchange({ target: { files: [new File(['source'], 'drive.mov')] } });
   app.addCar({ x: 40, y: 40, w: 60, h: 30 }, shape, heading, null);
   const option = app.element('onboardCuts');
@@ -2932,7 +3240,7 @@ test('real-time recording captures the painted opening and returns its last chun
 });
 
 test('repeat exports reuse one background for the source video even after changing car and tilt', async () => {
-  const mockVideoSource = { async open() {}, async reset() {}, async seek() {} };
+  const mockVideoSource = quietSource;
   const app = createApp({ mockVideoSource, warn() {} });
   const file = app.element('file');
   const selectCar = () => app.addCar({ x: 40, y: 40, w: 60, h: 30 }, shape, heading, null);
@@ -2967,7 +3275,7 @@ test('repeat exports reuse one background for the source video even after changi
 });
 
 test('export controls recover after a failed repeat and a replacement clears the old result', async () => {
-  const mockVideoSource = { async open() {}, async reset() {}, async seek() {} };
+  const mockVideoSource = quietSource;
   const app = createApp({ mockVideoSource, warn() {} });
   const file = app.element('file');
   file.files = [{ name: 'first.mp4', size: 20 }];
@@ -3096,7 +3404,7 @@ test('mobile save opens the device menu for the finished MP4 and respects cancel
       canShare: ({ files }) => files[0].type === 'video/mp4',
       async share({ files }) { shared.push(files[0]); },
     };
-    const mockVideoSource = { async open() {}, async reset() {}, async seek() {} };
+    const mockVideoSource = quietSource;
     const app = createApp({ mockVideoSource, navigator });
     const file = app.element('file');
     file.files = [{ name: 'source.mp4', size: 20 }];
@@ -3125,27 +3433,32 @@ test('mobile save opens the device menu for the finished MP4 and respects cancel
   }
 });
 
-test('the 3D replay is shown only on a device that opened the page with ?3d, until ?3d=off', () => {
+test('the 3D replay is shown to everyone, but not on a device that opened the page with ?3d=off, until ?3d', () => {
   const stored = new Map();
   const localStorage = { getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value),
     removeItem: key => stored.delete(key) };
   const unlocked = address => createApp({ localStorage, address }).replayUnlocked;
+  assert.equal(unlocked(''), true);
+  assert.equal(unlocked('?3dx=off'), true);
+  assert.equal(unlocked('?lang=en&3d=off'), false);
+  // The device remembers, whatever address it comes back with.
   assert.equal(unlocked(''), false);
   assert.equal(unlocked('?3dx'), false);
-  assert.equal(unlocked('?lang=en&3d'), true);
-  // The device remembers, whatever address it comes back with.
+  assert.equal(unlocked('?3d'), true);
   assert.equal(unlocked(''), true);
-  assert.equal(unlocked('?3d=off'), false);
-  assert.equal(unlocked(''), false);
+  // One that opted in before the garage was for everyone still has it.
+  stored.set('drift-echo-3d', '1');
+  assert.equal(unlocked(''), true);
   // Without storage the address decides for the one visit.
   const broken = { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); },
     removeItem() { throw new Error('blocked'); } };
-  assert.equal(createApp({ localStorage: broken, address: '?3d' }).replayUnlocked, true);
-  assert.equal(createApp({ localStorage: broken, address: '' }).replayUnlocked, false);
-  assert.equal(createApp({ address: '?3d' }).replayUnlocked, true);
+  assert.equal(createApp({ localStorage: broken, address: '?3d=off' }).replayUnlocked, false);
+  assert.equal(createApp({ localStorage: broken, address: '' }).replayUnlocked, true);
+  assert.equal(createApp({ address: '' }).replayUnlocked, true);
+  assert.equal(createApp({ address: '?3d=off' }).replayUnlocked, false);
 });
 
-test('the 3D effect is offered to everyone, and the garage only where it has been opted into', () => {
+test('the 3D effect is offered to everyone, also where the garage has been turned off', () => {
   const app = createApp({ address: '?3d' });
   assert.notEqual(app.element('shiftTab').hidden, true);
   app.element('shiftTab').onclick();
@@ -3155,8 +3468,8 @@ test('the 3D effect is offered to everyone, and the garage only where it has bee
   assert.equal(app.element('visualMode').value, 'auto');
   assert.notEqual(app.element('analyzeLabel').textContent, '動画を作る');
 
-  // Without the opt-in the tab is there as well, and an edit saved with the effect opens with it.
-  for (const address of ['', '?3d=off']) {
+  // Without the garage the tab is there as well, and an edit saved with the effect opens with it.
+  for (const address of ['?3d=off']) {
     const plain = createApp({ address });
     assert.equal(plain.replayUnlocked, false);
     assert.notEqual(plain.element('shiftTab').hidden, true);

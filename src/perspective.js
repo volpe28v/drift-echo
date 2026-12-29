@@ -423,6 +423,8 @@ function carBoxOutline(projection, x, y, heading, length) {
   return { outline: [...chain(sorted), ...chain(sorted.reverse())], frame: points };
 }
 
+// The least share of the car and its box together that both cover, for the box to be on the car.
+const carBoxFit = .45;
 function fitCarBox(sprite, mask, projection, length, includeUncertain = false) {
   if (!sprite || !mask || !projection.eye || !(length > 0)) return null;
   const { w, h, p } = mask;
@@ -503,7 +505,7 @@ function fitCarBox(sprite, mask, projection, length, includeUncertain = false) {
   const scores = coarse.map(fit => fit.score).sort((a, b) => a - b);
   // A car lost in smoke, or one whose outline fits as well turned any way, tells nothing about its heading. Nor does
   // one seen as a round blob: end on, or with only part of its body found, a few stray pixels decide which way it leans.
-  const usable = long >= carBoxLong && best.score >= .45 && best.score - scores[scores.length >> 1] >= .05;
+  const usable = long >= carBoxLong && best.score >= carBoxFit && best.score - scores[scores.length >> 1] >= .05;
   if (!usable && !includeUncertain) return null;
   const heading = Math.atan2(Math.sin(2 * best.heading), Math.cos(2 * best.heading)) / 2;
   return { x: best.x, y: best.y, heading, length: best.size, breadth: best.size * carBoxBreadth, corners: best.frame.slice(0, 4), frame: best.frame, usable,
@@ -517,6 +519,19 @@ function measureCarBox(sprite, mask, projection, workspace) {
   return box ? { ...box, box: true } : flat;
 }
 
+// The box laid on the car with its shade, or on the car without it: whichever of the two looks more like a box. A car
+// beside a broad shade does without it, and a car with dark parts of its own, which are taken for shade and leave it in
+// pieces, does with it. Where the better of the two tells no heading, as its `usable` says, the other is no better
+// witness. The two boxes lie a little apart, so the one in use, noted in `choice`, stays until the other is clearly
+// better: changing between two that fit alike would shake the car.
+const carBoxLead = .06;
+function fitCarBoxToEither(sprite, mask, body, projection, length, choice) {
+  if (body === mask) return fitCarBox(sprite, mask, projection, length, true);
+  const whole = fitCarBox(sprite, mask, projection, length, true), bare = fitCarBox(sprite, body, projection, length, true);
+  if (whole && bare) choice.bare = bare.score - whole.score > (choice.bare ? -carBoxLead : carBoxLead);
+  return whole && bare ? (choice.bare ? bare : whole) : whole ?? bare;
+}
+
 function createGroundOrientation(projection, car, startFromObservedHeading = false) {
   const { box, shape, heading } = car;
   const x = box.x + box.w / 2, y = box.y + box.h / 2;
@@ -527,12 +542,16 @@ function createGroundOrientation(projection, car, startFromObservedHeading = fal
   const initialHeading = selected?.heading ?? (center && tip ? Math.atan2(tip.y - center.y, tip.x - center.x) : heading);
   const measureOrientation = createCarOrientation(startFromObservedHeading ? undefined : initialHeading);
   const history = [];
-  const workspace = {};
+  const workspace = {}, choice = { bare: false };
 
-  return (sprite, mask, center, time) => {
-    const rectangle = selected?.box ? fitCarBox(sprite, mask, projection, groundLength)
-      : fitGroundRectangle(sprite, mask, projection, workspace);
-    const point = rectangle ?? projection.toGround(center.x, center.y);
+  // `body` is the mask without the shade beside the car, where that could be told.
+  return (sprite, mask, center, time, body = mask) => {
+    const box = selected?.box ? fitCarBoxToEither(sprite, mask, body, projection, groundLength, choice) : null;
+    const rectangle = selected?.box ? (box?.usable ? box : null) : fitGroundRectangle(sprite, mask, projection, workspace);
+    // A car seen end on tells no heading, but its box still stands where the car does. The middle of the picture of it
+    // does not: the car is as high as it is, so that lies on the floor behind it, by half a car in a low view. A box that
+    // does not fit is not on the car.
+    const point = rectangle ?? (box?.score >= carBoxFit ? box : null) ?? projection.toGround(center.x, center.y);
     while (history.length && time - history[0].t > .25) history.shift();
     const travel = point ? measureTravel(history, time, point, groundLength) : undefined;
     if (point) history.push({ t: time, x: point.x, y: point.y });

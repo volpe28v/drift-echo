@@ -61,8 +61,10 @@ test('the shaped cars take fewer faces than the ones they replaced, with their w
 test('the shaped cars have no hole to look into from above, where the faces under the cabin are left out', () => {
   for (const name of Object.keys(page.replayCarTypes)) {
     const faces = page.readLiveryMesh(page.replayCarTypes[name]).map(({ corners }) => corners).filter(corners => corners.some(([, , z]) => z > 0));
+    // The last of the nose, over its splitter, falls away. It is not at the same place on every car.
+    const tip = Math.max(...faces.flat().filter(([, y]) => y > .10).map(([x]) => x)) - .04;
     // So fine that a crack beside a window is met too.
-    for (let x = -.46; x <= .46; x += .008) for (let z = .004; z < .15; z += .003) {
+    for (let x = -.46; x <= Math.min(.46, tip); x += .008) for (let z = .004; z < .15; z += .003) {
       let top = 0;
       for (const [a, b, c] of faces) {
         const area = (b[0] - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (b[2] - a[2]);

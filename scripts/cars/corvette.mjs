@@ -15,12 +15,15 @@ const cabin = {
 
 // Length, breadth, height and wheelbase of the C8 are 4630, 1933, 1234 and 2723 mm. The engine is behind the seats: the
 // cabin stands far ahead, the nose is short and low, and a long window runs down to a broad flat tail.
+// The Mini-Z body is measured from a photo of its side: from the rear axle to the tail it is far shorter than the real one,
+// and its splitter reaches farther. `fit` brings the car, described here as the real one, to that.
 // Without its kit it is the plain one on forked spokes, with a pipe pair at each corner. The kit makes it the one for the track:
 // a black roof, a tall wing on two stands, and all four pipes in the middle.
 export default {
   stock: { arches: { front: .216, rear: .226 }, slim: .965, exhausts: pipes(.068, .158, .131), mirror: { at: [.135, .200, .200] },
     wheel: { ...hub, camber: { front: .02, rear: .015 },
       spokes: every(5, at => at).flatMap(at => [-1, 1].map(s => ({ at: at + s * .09, lean: s * .24, wide: [.20, .11, .10] }))) } },
+  fit: { tail: [-.372, .63], back: -.0225, wing: -.0055 },
   axles: { front: .300, rear: -.290 }, track: .190, beltline: .205,
   // Five blades, broad at the hub and drawn out to a point at the rim.
   wheel: { ...hub, spokes: every(5, at => at).flatMap(at => [-1, 1].map(s => ({ at: at + s * .16, lean: s * -.13, wide: [.27, .17, .10] }))) },
@@ -35,7 +38,7 @@ export default {
     stations: [-.12, 0, .11],
   },
   // A broad trapeze in the middle, and an opening on either side of the painted struts.
-  nose: { from: .40, round: .78, lip: { reach: .012, fins: .026 }, turns: [0, .24, .45, .62, .69, .85, 1],
+  nose: { from: .40, round: .78, lip: { reach: .030, fins: .026 }, turns: [0, .24, .45, .62, .69, .85, 1],
     middles: [[.482, .030], [.494, .042], [.502, .084], [.503, .094], [.497, .105], [.482, .116]],
     openings: [
       { levels: [1, 2], columns: [4, 6], deep: .028, kind: trim },
@@ -51,7 +54,7 @@ export default {
   lensed: true, bulbs: [0, -1],
   mirror: { at: [.135, .200, .200], dark: true },
   exhausts: pipes(.062, .013, .039),
-  mount: { broad: .80 },
+  mount: { along: -.4535, broad: .80 },
   wing: { along: -.448, up: .253, breadth: .362, stand: .092, small: .64 },
   extras({ kit, asWing, addBox, addTop, addTail, addSide, put, front, skin }) {
     // The intake behind the door. Its dark throat climbs off the door to an edge that stands out from the side like a blade,
