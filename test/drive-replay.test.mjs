@@ -2024,7 +2024,7 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
   // The bonnet camera is not one of them: it shows each body's bonnet from too near.
   viewer.drawShiftTo({ canvas }, viewer.shiftTime(0), {}, { cameras: ['onboard'], smoke: false });
   assert.notEqual(eyes.at(-1)[0], 'onboard');
-  for (const camera of ['cockpit', 'road', 'rear']) {
+  for (const camera of ['cockpit', 'eyes', 'road', 'rear']) {
     for (let i = 0; i < 3; i++) {
       const cameras = ['orbit', 'orbit', 'orbit'];
       cameras[i] = camera;
