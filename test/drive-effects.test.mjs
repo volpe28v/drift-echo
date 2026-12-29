@@ -3433,27 +3433,32 @@ test('mobile save opens the device menu for the finished MP4 and respects cancel
   }
 });
 
-test('the 3D replay is shown only on a device that opened the page with ?3d, until ?3d=off', () => {
+test('the 3D replay is shown to everyone, but not on a device that opened the page with ?3d=off, until ?3d', () => {
   const stored = new Map();
   const localStorage = { getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value),
     removeItem: key => stored.delete(key) };
   const unlocked = address => createApp({ localStorage, address }).replayUnlocked;
+  assert.equal(unlocked(''), true);
+  assert.equal(unlocked('?3dx=off'), true);
+  assert.equal(unlocked('?lang=en&3d=off'), false);
+  // The device remembers, whatever address it comes back with.
   assert.equal(unlocked(''), false);
   assert.equal(unlocked('?3dx'), false);
-  assert.equal(unlocked('?lang=en&3d'), true);
-  // The device remembers, whatever address it comes back with.
+  assert.equal(unlocked('?3d'), true);
   assert.equal(unlocked(''), true);
-  assert.equal(unlocked('?3d=off'), false);
-  assert.equal(unlocked(''), false);
+  // One that opted in before the garage was for everyone still has it.
+  stored.set('drift-echo-3d', '1');
+  assert.equal(unlocked(''), true);
   // Without storage the address decides for the one visit.
   const broken = { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); },
     removeItem() { throw new Error('blocked'); } };
-  assert.equal(createApp({ localStorage: broken, address: '?3d' }).replayUnlocked, true);
-  assert.equal(createApp({ localStorage: broken, address: '' }).replayUnlocked, false);
-  assert.equal(createApp({ address: '?3d' }).replayUnlocked, true);
+  assert.equal(createApp({ localStorage: broken, address: '?3d=off' }).replayUnlocked, false);
+  assert.equal(createApp({ localStorage: broken, address: '' }).replayUnlocked, true);
+  assert.equal(createApp({ address: '' }).replayUnlocked, true);
+  assert.equal(createApp({ address: '?3d=off' }).replayUnlocked, false);
 });
 
-test('the 3D effect is offered to everyone, and the garage only where it has been opted into', () => {
+test('the 3D effect is offered to everyone, also where the garage has been turned off', () => {
   const app = createApp({ address: '?3d' });
   assert.notEqual(app.element('shiftTab').hidden, true);
   app.element('shiftTab').onclick();
@@ -3463,8 +3468,8 @@ test('the 3D effect is offered to everyone, and the garage only where it has bee
   assert.equal(app.element('visualMode').value, 'auto');
   assert.notEqual(app.element('analyzeLabel').textContent, '動画を作る');
 
-  // Without the opt-in the tab is there as well, and an edit saved with the effect opens with it.
-  for (const address of ['', '?3d=off']) {
+  // Without the garage the tab is there as well, and an edit saved with the effect opens with it.
+  for (const address of ['?3d=off']) {
     const plain = createApp({ address });
     assert.equal(plain.replayUnlocked, false);
     assert.notEqual(plain.element('shiftTab').hidden, true);

@@ -1439,7 +1439,7 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
 </section>
 </div>
 <div class="localNote">
-  <span class="version">v0.3.3</span>
+  <span class="version">v0.4.0</span>
   <select id="uiLanguage" aria-label="表示言語" data-i18n-aria-label="language">
     <option value="ja" lang="en">Japanese</option>
     <option value="en" lang="en">English</option>
@@ -1448,11 +1448,12 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
 <section class="releaseHistory" aria-labelledby="releaseHistoryTitle">
   <h2 id="releaseHistoryTitle" data-i18n="releases">更新履歴</h2>
   <ul role="list">
-    <li><strong>v0.3.3</strong> <span data-i18n="r033">3Dの車が大変身！AE86風やR34風など、ぜんぶで10車種が勢ぞろい。エアロ付きもノーマルも、ウイングも、MRDロゴ入りのレーシングカラーも選べちゃいます。選んだ車は目の前でくるくる回るので、動画を作る前にじっくり悩んでください！車体をタップすれば、実車の色もその場で着せて見せます。車の色も明るくなって、暗く写った車もしっかり見えるようになりました。</span></li>
+    <li><strong>v0.4.0</strong> <span data-i18n="r040">ついにガレージ、オープン！車体を選んだら「ガレージで見る」を押してみて。自分の走りが3Dになって、好きな場所から何度でも眺められます。ソファでくつろいで観戦するもよし、コーナーの外で待ちかまえるもよし、運転席に乗り込むもよし、ドローンを飛ばすのもアリ。エンジン音とタイヤの音も鳴らせます。自分の車を撮って3Dの車に着せたり、気に入った走りを保存してまた入ったりもできちゃいます。さらに、カメラが車を追いかける動画にも対応しはじめました（まだ試作）。煙とタイヤ痕、タイヤとエンジンの音が付きます！</span></li>
   </ul>
   <details>
     <summary data-i18n="olderReleases">過去の更新履歴</summary>
     <ul role="list">
+        <li><strong>v0.3.3</strong> <span data-i18n="r033">3Dの車が大変身！AE86風やR34風など、ぜんぶで10車種が勢ぞろい。エアロ付きもノーマルも、ウイングも、MRDロゴ入りのレーシングカラーも選べちゃいます。選んだ車は目の前でくるくる回るので、動画を作る前にじっくり悩んでください！車体をタップすれば、実車の色もその場で着せて見せます。車の色も明るくなって、暗く写った車もしっかり見えるようになりました。</span></li>
         <li><strong>v0.3.2</strong> <span data-i18n="r032">動画ができたら「走りを分析」を押してみて！走行ライン・ドリフト角・速度が、走りに合わせて動き出します。周回コースなら周を重ねて「いつもの自分の走り」まで見えちゃいます。傾き補正は、車体を選ぶだけでおまかせに。動画づくりもぐっと速くなって、途中でやり直すのもOK。できあがった動画はすぐに再生が始まります。3Dの演出では、車の色も選べるようになりました！</span></li>
         <li><strong>v0.3.1</strong> <span data-i18n="r031">3Dの演出で、車が振り始めの動きに追いつきやすくなりました。実写の動きとのずれが小さくなります。</span></li>
         <li><strong>v0.3.0</strong> <span data-i18n="r030">演出に「3D」を加えました。実写の走りが途中から3Dの車に入れ替わり、撮影していない角度から走りを見て、また実写に戻ります。車の形は選べて、色と大きさは動画に合わせます。カメラは1カットで回り込むか、中継のカット割りかを選べます。傾き補正は、丸いパッドでどの向きにも合わせられるようになりました。</span></li>
@@ -2057,6 +2058,7 @@ const uiStrings = {
   readjust: ["設定を調整して作り直す", "Adjust settings and remake"],
   releases: ["更新履歴", "What's new"],
   olderReleases: ["過去の更新履歴", "Earlier releases"],
+  r040: ["ついにガレージ、オープン！車体を選んだら「ガレージで見る」を押してみて。自分の走りが3Dになって、好きな場所から何度でも眺められます。ソファでくつろいで観戦するもよし、コーナーの外で待ちかまえるもよし、運転席に乗り込むもよし、ドローンを飛ばすのもアリ。エンジン音とタイヤの音も鳴らせます。自分の車を撮って3Dの車に着せたり、気に入った走りを保存してまた入ったりもできちゃいます。さらに、カメラが車を追いかける動画にも対応しはじめました（まだ試作）。煙とタイヤ痕、タイヤとエンジンの音が付きます！", "The garage is open at last! Choose your car, then tap “Watch in the garage”. Your drive turns into 3D, and you can watch it from wherever you like, as often as you like. Lean back on the sofa, wait outside a corner, climb into the driver's seat, or send up a drone. Turn on the engine and the tires to hear them, too. You can even shoot your own car to dress the 3D one in it, and keep the drives you love to come back to. And videos whose camera follows the car are starting to work (still a trial): they get smoke, tire marks, and the sound of tires and an engine!"],
   r033: ["3Dの車が大変身！AE86風やR34風など、ぜんぶで10車種が勢ぞろい。エアロ付きもノーマルも、ウイングも、MRDロゴ入りのレーシングカラーも選べちゃいます。選んだ車は目の前でくるくる回るので、動画を作る前にじっくり悩んでください！車体をタップすれば、実車の色もその場で着せて見せます。車の色も明るくなって、暗く写った車もしっかり見えるようになりました。", "The 3D cars got a makeover! Ten of them are lined up, from an AE86 style to an R34 style. Go aero or stock, swap the wing, or throw on racing colors with MRD logos. Your pick spins right in front of you, so take your time before making the video! Tap your car and the 3D one puts on its colors on the spot. The colors are brighter too, so even a car filmed in the dark shows up."],
   r032: ["動画ができたら「走りを分析」を押してみて！走行ライン・ドリフト角・速度が、走りに合わせて動き出します。周回コースなら周を重ねて「いつもの自分の走り」まで見えちゃいます。傾き補正は、車体を選ぶだけでおまかせに。動画づくりもぐっと速くなって、途中でやり直すのもOK。できあがった動画はすぐに再生が始まります。3Dの演出では、車の色も選べるようになりました！", "Made a video? Hit “Analyze the drive”! Your line, drift angle and speed come alive as the drive plays, and on a course with laps they stack up to show what your usual driving really looks like. Tilt correction now takes care of itself once you pick the car. Videos are made a lot faster, and you can bail out and start over any time. A finished video starts playing right away. And in the 3D effect you can now pick the car's color!"],
   r031: ["3Dの演出で、車が振り始めの動きに追いつきやすくなりました。実写の動きとのずれが小さくなります。", "In the 3D effect, the car now keeps up better with the start of a swing, so it stays closer to the footage."],
@@ -25582,21 +25584,18 @@ replayClock.loop = true;
 let replayClockUrl = null;
 // The video, car and tilt whose drive the garage is ready to show.
 let replayReady = null;
-// The garage is not announced yet: it is shown only on a device that once opened the page with `?3d` at the end of
-// its address, and `?3d=off` hides it there again. The 3D effect and the cuts from the car's cameras do not depend on it.
+// The garage is there for everyone. A device that opened the page with `?3d=off` at the end of its address is without
+// it until it opens the page with `?3d`. The 3D effect and the cuts from the car's cameras do not depend on it.
 const replayUnlocked = (() => {
   const key = 'drift-echo-3d';
   const asked = /[?&]3d(?:=([^&]*))?(?:&|$)/.exec(window.location?.search ?? '');
-  const wanted = asked && asked[1] !== 'off';
+  const wanted = !asked || asked[1] !== 'off';
   try {
-    if (asked) {
-      if (wanted) window.localStorage?.setItem(key, '1');
-      else window.localStorage?.removeItem(key);
-    }
-    return asked ? wanted : window.localStorage?.getItem(key) === '1';
+    if (asked) window.localStorage?.setItem(key, wanted ? '1' : 'off');
+    return asked ? wanted : window.localStorage?.getItem(key) !== 'off';
   } catch {
     // Without storage the address decides for this visit.
-    return Boolean(wanted);
+    return wanted;
   }
 })();
 const driveReplayViewer = createDriveReplayViewer({

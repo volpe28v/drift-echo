@@ -27,21 +27,18 @@ replayClock.loop = true;
 let replayClockUrl = null;
 // The video, car and tilt whose drive the garage is ready to show.
 let replayReady = null;
-// The garage is not announced yet: it is shown only on a device that once opened the page with `?3d` at the end of
-// its address, and `?3d=off` hides it there again. The 3D effect and the cuts from the car's cameras do not depend on it.
+// The garage is there for everyone. A device that opened the page with `?3d=off` at the end of its address is without
+// it until it opens the page with `?3d`. The 3D effect and the cuts from the car's cameras do not depend on it.
 const replayUnlocked = (() => {
   const key = 'drift-echo-3d';
   const asked = /[?&]3d(?:=([^&]*))?(?:&|$)/.exec(window.location?.search ?? '');
-  const wanted = asked && asked[1] !== 'off';
+  const wanted = !asked || asked[1] !== 'off';
   try {
-    if (asked) {
-      if (wanted) window.localStorage?.setItem(key, '1');
-      else window.localStorage?.removeItem(key);
-    }
-    return asked ? wanted : window.localStorage?.getItem(key) === '1';
+    if (asked) window.localStorage?.setItem(key, wanted ? '1' : 'off');
+    return asked ? wanted : window.localStorage?.getItem(key) !== 'off';
   } catch {
     // Without storage the address decides for this visit.
-    return Boolean(wanted);
+    return wanted;
   }
 })();
 const driveReplayViewer = createDriveReplayViewer({
