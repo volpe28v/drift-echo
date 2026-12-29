@@ -622,7 +622,7 @@ test('the body leans out of either bend and settles on a straight', () => {
     }), null, car, 250, 220, 3);
     const roll = side * replayPoseAt(bend, 1.5).roll * 180 / Math.PI;
     // A positive roll raises the right side, which is the inside of a right-hand bend.
-    assert.ok(roll > 3 && roll <= 9, `roll ${roll}`);
+    assert.ok(roll > 3 && roll <= 7, `roll ${roll}`);
   }
   const straight = createReplayCourse(sampleDrive(t => ({ x: 20 + 60 * t, y: 100, dx: 60, dy: 0, drift: 0 })), null, car, 250, 220, 3);
   const { roll, pitch } = replayPoseAt(straight, 1.5);

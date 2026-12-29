@@ -18015,7 +18015,7 @@ function addReplayChassis(points) {
       return angle;
     });
   };
-  const roll = lean(0, 9), pitch = lean(1, 5);
+  const roll = lean(0, 7), pitch = lean(1, 5);
   // The push itself, to the side and ahead, evened out a little: what a meter of it shows.
   const push = axis => fitAngularSeries(points, loads.map(load => ({ angle: load[axis] })), { key: 'angle', stiffnessTime: .06 });
   const aside = push(0), ahead = push(1);
