@@ -1070,7 +1070,8 @@ test('every car type stands on the ground with unit length and valid mesh data',
     };
     const body = read(model.body), wheel = read(model.wheel);
     const [back, front] = body.range(0);
-    assert.ok(back > -.52 && back < -.49 && front > .49 && front < .52);
+    // One brought to the overhangs of its Mini-Z body is a little shorter, most of all without its kit.
+    assert.ok(back > -.52 && back < -.47 && front > .47 && front < .52, `${back} ${front}`);
     assert.ok(body.range(1)[0] > 0 && body.range(1)[1] < .37);
     assert.ok(Math.abs(wheel.range(1)[1] - model.wheelRadius) < .001);
     // Indicators, reflectors, bare paint and black paint are on some cars only.

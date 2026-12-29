@@ -28,7 +28,7 @@ export function stockCoupe({ stock, ...spec }) {
     nose: { ...spec.nose, lip: { reach: .002 }, canards: [] }, wheel: { ...spec.wheel, camber: { front: .02, rear: .015 } }, arches: wide, ...own };
 }
 
-export function shapeCoupe({ axles, track, beltline, door, wheel, arches, curves, nose, tail, cabin, mirror, wing, exhausts, bulbs, skirt = 0, plain = false, kit = true, slim = 1, tone = () => paint, lamps = [], lensed, top: over = flatTop, extras }) {
+export function shapeCoupe({ axles, track, beltline, door, wheel, arches, curves, nose, tail, cabin, mirror, wing, exhausts, bulbs, skirt = 0, plain = false, kit = true, slim = 1, tone = () => paint, lamps = [], lensed, top: over = flatTop, fit, extras }) {
   const { body, addBox, addSlab, face } = createCarBody();
   // The bonnet runs on past the end of the body to the edge of the nose. Told where that is, its curves arrive there with the
   // right slope, and leave no dent at the seam.
@@ -381,6 +381,13 @@ export function shapeCoupe({ axles, track, beltline, door, wheel, arches, curves
 
   // Without its kit a car is as slim as it left the works.
   for (const part of body) part.corners = part.corners.map(([x, y, z]) => [x, y, z * slim]);
+  // Brings the finished car to other overhangs: what lies behind the first number of `tail` is drawn in to that share of its
+  // length, and everything moves `back` so that the car stays in the middle. The wing of the kit moves as a whole.
+  if (fit) {
+    const [from, share] = fit.tail, place = x => Math.max(x, from) + Math.min(0, x - from) * share + fit.back;
+    for (const part of body) part.corners = part.corners.map(([x, y, z]) => [part.wing && kit ? x + fit.wing : place(x), y, z]);
+    axles = { front: place(axles.front), rear: place(axles.rear) };
+  }
   // The wing comes after everything else, and `from` tells the first of its faces.
   const [rest, own] = [false, true].map(wanted => pack(body.filter(part => Boolean(part.wing) === wanted)));
   const from = Buffer.from(rest.indices, 'base64').length / 6;
