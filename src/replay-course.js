@@ -875,12 +875,12 @@ function createReplayCourse(samples, projection, car, width, height, duration) {
 }
 
 // The curve through a run of values that stays close to them while bending as little as it can: over a time much
-// shorter than `ease` it does not bend at all. The first and last values are kept as they are.
-function easeReplaySeries(time, values, ease) {
+// shorter than `ease` it does not bend at all. The first `held` values and the last one are kept as they are.
+function easeReplaySeries(time, values, ease, held = 1) {
   const n = values.length;
   const diagonal = Array(n).fill(0), first = Array(n).fill(0), second = Array(n).fill(0), right = Array(n).fill(0);
   for (let k = 0; k < n; k++) {
-    const trust = k === 0 || k === n - 1 ? 200 : 1;
+    const trust = k < held || k === n - 1 ? 200 : 1;
     const room = (time(Math.min(n - 1, k + 1)) - time(Math.max(0, k - 1))) / (Math.min(n - 1, k + 1) - Math.max(0, k - 1));
     diagonal[k] = trust * room;
     right[k] = trust * room * values[k];
@@ -939,7 +939,7 @@ function easeReplayLine(points, reference) {
 }
 
 // The time over which the car's speed along its path is evened out.
-const replayPaceTime = .16, replayPaceReach = .6;
+const replayPaceTime = .16, replayPaceReach = .6, replayRestReach = .15, replayRestPace = .5;
 
 // Where the car is found wavers a little from frame to frame, most of all far from the camera, and along the path that
 // reads as braking and darting forward. The line it drove stays as it is: only how far along it the car has come at
@@ -966,8 +966,14 @@ function evenReplayPace(points) {
         : Math.hypot(point.x - last.x, point.z - last.z);
       along.push(along[k - 1] + Math.max(0, step));
     }
-    const time = k => points[from + k].t;
-    const even = easeReplaySeries(time, along, replayPaceTime);
+    // A car that stood where it starts to move is known to have been at rest until then, though it was hardly read
+    // while it stood. With that it gathers speed from nothing, and is not at once as fast as it is a moment later.
+    // One that was still moving when it was last read before that only passed there.
+    const first = points[from], stood = points[from - 1], before = points[from - 2];
+    const slow = stood && (!before || Math.hypot(stood.x - before.x, stood.z - before.z) < replayRestPace * (stood.t - before.t));
+    const rest = slow && Math.hypot(first.x - stood.x, first.z - stood.z) < replayRestReach ? 12 : 0;
+    const time = k => k < rest ? first.t - (rest - k) / 30 : points[from + k - rest].t;
+    const even = easeReplaySeries(time, [...Array(rest).fill(0), ...along], replayPaceTime, rest + 1).slice(rest);
     for (let k = 1, at = 0; k < n - 1; k++) {
       // The car never rolls back along its path, and is never shown far from where it was found.
       const near = Math.max(along[k] - replayPaceReach, Math.min(along[k] + replayPaceReach, even[k]));

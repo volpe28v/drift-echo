@@ -3300,6 +3300,63 @@ function captureSpritePixels(frame, pos, time, capture, { backgroundFrame, maskO
 // A pixel of the floor in shade: the floor's own color at a part of its light, down to `carShade`, and off that color
 // by no more than `carShadeTint`. What is darker than that is taken for the car, its tyres and its wing.
 const carShade = .4, carShadeTint = 12;
+function tellCarFromFloor({ p }, { p: floor, noise }) {
+  return at => {
+    const k = at * 4, r = p[k], g = p[k + 1], b = p[k + 2], fr = floor[k], fg = floor[k + 1], fb = floor[k + 2];
+    const limit = Math.max(38, 30 + (noise?.[at] || 0) * 3);
+    if ((r - fr) ** 2 + (g - fg) ** 2 + (b - fb) ** 2 <= limit * limit) return false;
+    const light = (r * fr + g * fg + b * fb) / (fr * fr + fg * fg + fb * fb || 1);
+    return light <= carShade || light >= 1 ||
+      (r - light * fr) ** 2 + (g - light * fg) ** 2 + (b - light * fb) ** 2 >= carShadeTint * carShadeTint;
+  };
+}
+
+// The mask without the shade beside the car. Under a wide sky that shade is as broad as half the car and lies to one
+// side of it, so the car with it seems to point toward it. A part of the car with the color of the shade is kept where
+// the car surrounds it. The mask as it is where the empty floor is not known, or where little but shade is left: a car
+// of the floor's own color cannot be told from it.
+const carBodyShare = .4;
+function maskCarBody(frame, sprite, mask, backgroundFrame) {
+  if (!sprite || !mask || backgroundFrame?.W !== frame.W || backgroundFrame?.H !== frame.H) return mask;
+  const { W, H, scale } = frame, { w, h } = mask, area = w * h;
+  const left = Math.round(sprite.x * scale - w / 2), top = Math.round(sprite.y * scale - h / 2);
+  const isBody = tellCarFromFloor(frame, backgroundFrame), solid = new Uint8Array(area), p = new Uint8Array(area);
+  let whole = 0;
+  for (let i = 0; i < area; i++) {
+    const X = left + i % w, Y = top + Math.floor(i / w);
+    if (mask.p[i] !== 1) continue;
+    whole++;
+    if (X >= 0 && Y >= 0 && X < W && Y < H && isBody(Y * W + X)) solid[i] = 1;
+  }
+  // Single pixels at the rim of the shade are none of the car.
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    const i = y * w + x;
+    if (!solid[i]) continue;
+    let near = -1;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) near += solid[i + dy * w + dx];
+    if (near >= 4) p[i] = 1;
+  }
+  // What cannot be reached from outside is surrounded by the car.
+  const stack = [], open = new Uint8Array(area), visit = i => { if (!open[i] && !p[i]) { open[i] = 1; stack.push(i); } };
+  for (let x = 0; x < w; x++) { visit(x); visit((h - 1) * w + x); }
+  for (let y = 0; y < h; y++) { visit(y * w); visit(y * w + w - 1); }
+  while (stack.length) {
+    const i = stack.pop(), x = i % w;
+    if (x > 0) visit(i - 1);
+    if (x < w - 1) visit(i + 1);
+    if (i >= w) visit(i - w);
+    if (i < area - w) visit(i + w);
+  }
+  const body = { ...mask, p, count: 0, sumX: 0, sumY: 0, xx: 0, xy: 0, yy: 0 };
+  for (let i = 0; i < area; i++) {
+    p[i] = mask.p[i] === 1 && !open[i] ? 1 : 0;
+    if (!p[i]) continue;
+    const x = i % w, y = Math.floor(i / w);
+    body.count++; body.sumX += x; body.sumY += y; body.xx += x * x; body.xy += x * y; body.yy += y * y;
+  }
+  return body.count >= Math.max(16, whole * carBodyShare) ? body : mask;
+}
+
 // The car ends where fewer of its pixels lie side by side than this share of its usual width: a wisp of smoke or a line
 // on the floor that the car touches is no part of its length.
 const carEndShare = .15;
@@ -3310,16 +3367,9 @@ const carEndShare = .15;
 // empty floor to tell shade by, and where the car runs out of the picture.
 function measureCarBody(frame, sprite, mask, backgroundFrame) {
   if (!sprite || !mask || backgroundFrame?.W !== frame.W || backgroundFrame?.H !== frame.H) return null;
-  const { W, H, scale, p } = frame, { p: floor, noise } = backgroundFrame, { w, h } = mask;
+  const { W, H, scale } = frame, { w, h } = mask;
   const left = Math.round(sprite.x * scale - w / 2), top = Math.round(sprite.y * scale - h / 2);
-  const isBody = at => {
-    const k = at * 4, r = p[k], g = p[k + 1], b = p[k + 2], fr = floor[k], fg = floor[k + 1], fb = floor[k + 2];
-    const limit = Math.max(38, 30 + (noise?.[at] || 0) * 3);
-    if ((r - fr) ** 2 + (g - fg) ** 2 + (b - fb) ** 2 <= limit * limit) return false;
-    const light = (r * fr + g * fg + b * fb) / (fr * fr + fg * fg + fb * fb || 1);
-    return light <= carShade || light >= 1 ||
-      (r - light * fr) ** 2 + (g - light * fg) ** 2 + (b - light * fb) ** 2 >= carShadeTint * carShadeTint;
-  };
+  const isBody = tellCarFromFloor(frame, backgroundFrame);
   const xs = [], ys = [], edge = [];
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
@@ -3897,6 +3947,20 @@ function measureCarBox(sprite, mask, projection, workspace) {
   return box ? { ...box, box: true } : flat;
 }
 
+// The box laid on the car with its shade, or on the car without it: whichever of the two looks more like a box. A car
+// beside a broad shade does without it, and a car with dark parts of its own, which are taken for shade and leave it in
+// pieces, does with it. Where the better of the two tells no heading, the other is no better witness. The two boxes lie
+// a little apart, so the one in use, noted in `choice`, stays until the other is clearly better: changing between two
+// that fit alike would shake the car.
+const carBoxLead = .06;
+function fitCarBoxToEither(sprite, mask, body, projection, length, choice) {
+  if (body === mask) return fitCarBox(sprite, mask, projection, length);
+  const whole = fitCarBox(sprite, mask, projection, length, true), bare = fitCarBox(sprite, body, projection, length, true);
+  if (whole && bare) choice.bare = bare.score - whole.score > (choice.bare ? -carBoxLead : carBoxLead);
+  const best = whole && bare ? (choice.bare ? bare : whole) : whole ?? bare;
+  return best?.usable ? best : null;
+}
+
 function createGroundOrientation(projection, car, startFromObservedHeading = false) {
   const { box, shape, heading } = car;
   const x = box.x + box.w / 2, y = box.y + box.h / 2;
@@ -3907,10 +3971,11 @@ function createGroundOrientation(projection, car, startFromObservedHeading = fal
   const initialHeading = selected?.heading ?? (center && tip ? Math.atan2(tip.y - center.y, tip.x - center.x) : heading);
   const measureOrientation = createCarOrientation(startFromObservedHeading ? undefined : initialHeading);
   const history = [];
-  const workspace = {};
+  const workspace = {}, choice = { bare: false };
 
-  return (sprite, mask, center, time) => {
-    const rectangle = selected?.box ? fitCarBox(sprite, mask, projection, groundLength)
+  // `body` is the mask without the shade beside the car, where that could be told.
+  return (sprite, mask, center, time, body = mask) => {
+    const rectangle = selected?.box ? fitCarBoxToEither(sprite, mask, body, projection, groundLength, choice)
       : fitGroundRectangle(sprite, mask, projection, workspace);
     const point = rectangle ?? projection.toGround(center.x, center.y);
     while (history.length && time - history[0].t > .25) history.shift();
@@ -18115,12 +18180,12 @@ function createReplayCourse(samples, projection, car, width, height, duration) {
 }
 
 // The curve through a run of values that stays close to them while bending as little as it can: over a time much
-// shorter than `ease` it does not bend at all. The first and last values are kept as they are.
-function easeReplaySeries(time, values, ease) {
+// shorter than `ease` it does not bend at all. The first `held` values and the last one are kept as they are.
+function easeReplaySeries(time, values, ease, held = 1) {
   const n = values.length;
   const diagonal = Array(n).fill(0), first = Array(n).fill(0), second = Array(n).fill(0), right = Array(n).fill(0);
   for (let k = 0; k < n; k++) {
-    const trust = k === 0 || k === n - 1 ? 200 : 1;
+    const trust = k < held || k === n - 1 ? 200 : 1;
     const room = (time(Math.min(n - 1, k + 1)) - time(Math.max(0, k - 1))) / (Math.min(n - 1, k + 1) - Math.max(0, k - 1));
     diagonal[k] = trust * room;
     right[k] = trust * room * values[k];
@@ -18179,7 +18244,7 @@ function easeReplayLine(points, reference) {
 }
 
 // The time over which the car's speed along its path is evened out.
-const replayPaceTime = .16, replayPaceReach = .6;
+const replayPaceTime = .16, replayPaceReach = .6, replayRestReach = .15, replayRestPace = .5;
 
 // Where the car is found wavers a little from frame to frame, most of all far from the camera, and along the path that
 // reads as braking and darting forward. The line it drove stays as it is: only how far along it the car has come at
@@ -18206,8 +18271,14 @@ function evenReplayPace(points) {
         : Math.hypot(point.x - last.x, point.z - last.z);
       along.push(along[k - 1] + Math.max(0, step));
     }
-    const time = k => points[from + k].t;
-    const even = easeReplaySeries(time, along, replayPaceTime);
+    // A car that stood where it starts to move is known to have been at rest until then, though it was hardly read
+    // while it stood. With that it gathers speed from nothing, and is not at once as fast as it is a moment later.
+    // One that was still moving when it was last read before that only passed there.
+    const first = points[from], stood = points[from - 1], before = points[from - 2];
+    const slow = stood && (!before || Math.hypot(stood.x - before.x, stood.z - before.z) < replayRestPace * (stood.t - before.t));
+    const rest = slow && Math.hypot(first.x - stood.x, first.z - stood.z) < replayRestReach ? 12 : 0;
+    const time = k => k < rest ? first.t - (rest - k) / 30 : points[from + k - rest].t;
+    const even = easeReplaySeries(time, [...Array(rest).fill(0), ...along], replayPaceTime, rest + 1).slice(rest);
     for (let k = 1, at = 0; k < n - 1; k++) {
       // The car never rolls back along its path, and is never shown far from where it was found.
       const near = Math.max(along[k] - replayPaceReach, Math.min(along[k] + replayPaceReach, even[k]));
@@ -25331,7 +25402,7 @@ function selectionPoint(event) {
 function screen(p){let r=ov.getBoundingClientRect();return{x:p.x/v.videoWidth*r.width,y:p.y/v.videoHeight*r.height}}
 const videoSource = createVideoSource(v);
 const editHistory = createEditHistory(window);
-const historyAnalysisVersion = 3;
+const historyAnalysisVersion = 4;
 const historyBackgroundVersion = 1;
 let activeEdit;
 const pendingEditSaves = new Map();
@@ -26619,12 +26690,7 @@ async function readTiltFromMotion(car) {
     // As when the drive is read in full: a tilt nobody set by hand gives way, and one set by hand is only offered it.
     const advice = groundAngleEstimated || !groundAngleSet ? carTiltAdvice() : null;
     if (advice) {
-      // The car tells the tilt to within some degrees, and the lines of the floor near that tilt tell it exactly.
-      const lines = estimateLineTiltNear(grabSelectionFrame(960), advice.degrees, advice.direction);
-      if (lines) applyGroundEstimate(lines);
-      else setGroundAngle(advice.degrees, true, advice.direction);
-      tiltFromLines = lines && { degrees: lines.angle, direction: groundDirection };
-      refreshSelectedCarRectangle();
+      takeCarTilt(advice);
       draw();
     }
   } catch (error) {
@@ -27494,7 +27560,8 @@ function createDriveTracker(interval, { analysisOnly = false, measureImageRotati
     const center = rectangle ?? car;
     const elapsed = previous ? time - previous.t : interval;
     const measuredTravel = measureTravel(track.samples, time, center, carLength);
-    const corrected = measureGroundOrientation?.(sprite, track.mask, center, time);
+    const corrected = measureGroundOrientation?.(sprite, track.mask, center, time,
+      maskCarBody(frame, sprite, track.mask, backgroundFrame));
     const pose = corrected ?? measureOrientation(orientationRectangle, measuredTravel, time);
     const heading = pose.heading ?? priorHeading;
     const { frontValid } = pose;
@@ -27691,6 +27758,15 @@ function carTiltAdvice() {
     ? carTilt.found : null;
 }
 
+// The car tells the tilt to within some degrees, and the lines of the floor near that tilt tell it exactly.
+function takeCarTilt({ degrees, direction }) {
+  const lines = estimateLineTiltNear(grabSelectionFrame(960), degrees, direction);
+  if (lines) applyGroundEstimate(lines);
+  else setGroundAngle(degrees, true, direction);
+  tiltFromLines = lines && { degrees: lines.angle, direction: groundDirection };
+  refreshSelectedCarRectangle();
+}
+
 function showCarTiltAdvice() {
   const advice = canSelectCar() ? carTiltAdvice() : null;
   const offer = $('groundAngleFromCar');
@@ -27732,11 +27808,12 @@ async function getDriveAnalysis(file, session, frameCount, rate) {
     // every angle of it was measured on the floor of the tilt. A tilt set by hand is only offered the car's in its place.
     const advice = groundAngleEstimated || !groundAngleSet ? carTiltAdvice() : null;
     if (advice) {
-      setGroundAngle(advice.degrees, true, advice.direction);
-      refreshSelectedCarRectangle();
+      const before = tilt;
+      takeCarTilt(advice);
       tilt = groundTiltKey();
       workTiming.notes.tilt = `car ${tilt}`;
-      frames = await analyzeSourceFrames(session, frameCount, rate, 'trackingCarAgain');
+      // Where the lines say it is the tilt it was read on, it stands as it is.
+      if (tilt !== before) frames = await analyzeSourceFrames(session, frameCount, rate, 'trackingCarAgain');
     }
   }
   workTiming.add('analysis', began);

@@ -159,7 +159,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
         confirmCar(box, heading, shape.length, shape, sprite, undefined, mask, frame);
       },
       setTapDetector(detect) { detectCarAt = detect; },
-      readMovingDrive, findCarUnderMovingCamera, tireGround: () => engineVoice.ground, phase: () => workspacePhase,
+      readMovingDrive, findCarUnderMovingCamera, setGroundAngle, tireGround: () => engineVoice.ground, phase: () => workspacePhase,
       // What each part of the moving camera is asked for, without reading a video.
       listenToMoving({ film, level, moves, make }) {
         if (film) readMovingFilm = film;
@@ -168,6 +168,13 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
         if (make) makeMovingSmoke = async file => { preparedMp4 = await make(file); };
       },
       listenToTilt(read) { readTiltFromMotion = read; },
+      // The car as it is after its box was measured where it was chosen, which needs its pixels.
+      layBox() {
+        const { x, y, w, h } = selectedCar.box, half = selectedCar.shape.length / 2, middle = [x + w / 2, y + h / 2];
+        const [nose, tail] = [half, -half].map(d => groundProjection.toGround(middle[0] + Math.cos(selectedCar.heading) * d, middle[1] + Math.sin(selectedCar.heading) * d));
+        selectedCar.groundRectangle = { usable: true, box: true, length: Math.hypot(nose.x - tail.x, nose.y - tail.y), heading: Math.atan2(nose.y - tail.y, nose.x - tail.x) };
+      },
+      tellTilt(advice, lines) { carTiltAdvice = () => advice; estimateLineTiltNear = () => lines; grabSelectionFrame = () => null; },
       selectionBox: () => roi,
       begin(frame, positions = []) {
         workspacePhase = 'exporting';
@@ -729,6 +736,52 @@ test('fast analysis skips duplicate decoded frames and replays corrected observa
   };
   await assert.rejects(app.analyzeSourceFrames(brokenDecoder, frameCount, 30), /decode failed/);
   assert.equal(progress.hidden, false);
+});
+
+test('a drive is read the same with a broad shade beside the car', () => {
+  const read = shaded => {
+    const app = createApp();
+    const [x0, y0] = carPosition(0);
+    app.setGroundAngle(20, true, 0);
+    app.addCar({ x: x0 - 33, y: y0 - 28, w: 66, h: 56 }, shape, heading, null);
+    app.layBox();
+    const track = app.begin({ W: width, H: height, p: background, noise: new Uint8Array(width * height), scale: 1 });
+    for (let frame = 0; frame < 12; frame++) {
+      const { pixels } = scene(frame), [cx, cy] = carPosition(frame);
+      for (let y = cy - 26; shaded && y < cy + 26; y++) for (let x = cx - 30; x < cx; x++) {
+        const at = (y * width + x) * 4;
+        if (pixels[at] === background[at] && pixels[at + 1] === background[at + 1]) for (let i = 0; i < 3; i++) pixels[at + i] *= .6;
+      }
+      track(frame / 30, { pixels, width, height });
+    }
+    return app.track().samples.map(sample => sample.angleObservation?.axis);
+  };
+  const plain = read(false), shaded = read(true);
+  assert.ok(plain.filter(Number.isFinite).length >= 10, plain.join());
+  plain.forEach((axis, i) => {
+    if (Number.isFinite(axis)) assert.ok(Math.abs(axis - shaded[i]) <= 3, `frame ${i}: ${axis} and ${shaded[i]}`);
+  });
+});
+
+test('the lines of the floor settle the tilt that the whole drive points to, and it is read again only on another', async () => {
+  for (const [lines, expected, expectedPasses] of [
+    [{ angle: 42, direction: 5, exact: true }, [42, 5], 1],
+    [{ angle: 45, direction: 5, exact: true }, [45, 5], 2],
+    [null, [37, 0], 2],
+  ]) {
+    const app = createApp();
+    start(app);
+    app.setGroundAngle(42, true, 5);
+    app.tellTilt({ degrees: 37, direction: 0 }, lines);
+    let passes = 0;
+    const session = { sourceStart: 0, async *frames(count) {
+      passes++;
+      for (let i = 0; i < count; i++) yield { timestamp: i / 30, canvas: { ...scene(i), width, height } };
+    } };
+    await app.getDriveAnalysis({}, session, 12, 30);
+    assert.deepEqual([Number(app.element('groundAngle').value), app.groundTilt().direction], expected);
+    assert.equal(passes, expectedPasses);
+  }
 });
 
 test('a repeat export reuses completed analysis until a tracking input changes', async () => {

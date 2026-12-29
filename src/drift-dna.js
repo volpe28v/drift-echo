@@ -11,7 +11,7 @@ function selectionPoint(event) {
 function screen(p){let r=ov.getBoundingClientRect();return{x:p.x/v.videoWidth*r.width,y:p.y/v.videoHeight*r.height}}
 const videoSource = createVideoSource(v);
 const editHistory = createEditHistory(window);
-const historyAnalysisVersion = 3;
+const historyAnalysisVersion = 4;
 const historyBackgroundVersion = 1;
 let activeEdit;
 const pendingEditSaves = new Map();
@@ -1299,12 +1299,7 @@ async function readTiltFromMotion(car) {
     // As when the drive is read in full: a tilt nobody set by hand gives way, and one set by hand is only offered it.
     const advice = groundAngleEstimated || !groundAngleSet ? carTiltAdvice() : null;
     if (advice) {
-      // The car tells the tilt to within some degrees, and the lines of the floor near that tilt tell it exactly.
-      const lines = estimateLineTiltNear(grabSelectionFrame(960), advice.degrees, advice.direction);
-      if (lines) applyGroundEstimate(lines);
-      else setGroundAngle(advice.degrees, true, advice.direction);
-      tiltFromLines = lines && { degrees: lines.angle, direction: groundDirection };
-      refreshSelectedCarRectangle();
+      takeCarTilt(advice);
       draw();
     }
   } catch (error) {
@@ -2174,7 +2169,8 @@ function createDriveTracker(interval, { analysisOnly = false, measureImageRotati
     const center = rectangle ?? car;
     const elapsed = previous ? time - previous.t : interval;
     const measuredTravel = measureTravel(track.samples, time, center, carLength);
-    const corrected = measureGroundOrientation?.(sprite, track.mask, center, time);
+    const corrected = measureGroundOrientation?.(sprite, track.mask, center, time,
+      maskCarBody(frame, sprite, track.mask, backgroundFrame));
     const pose = corrected ?? measureOrientation(orientationRectangle, measuredTravel, time);
     const heading = pose.heading ?? priorHeading;
     const { frontValid } = pose;
@@ -2371,6 +2367,15 @@ function carTiltAdvice() {
     ? carTilt.found : null;
 }
 
+// The car tells the tilt to within some degrees, and the lines of the floor near that tilt tell it exactly.
+function takeCarTilt({ degrees, direction }) {
+  const lines = estimateLineTiltNear(grabSelectionFrame(960), degrees, direction);
+  if (lines) applyGroundEstimate(lines);
+  else setGroundAngle(degrees, true, direction);
+  tiltFromLines = lines && { degrees: lines.angle, direction: groundDirection };
+  refreshSelectedCarRectangle();
+}
+
 function showCarTiltAdvice() {
   const advice = canSelectCar() ? carTiltAdvice() : null;
   const offer = $('groundAngleFromCar');
@@ -2412,11 +2417,12 @@ async function getDriveAnalysis(file, session, frameCount, rate) {
     // every angle of it was measured on the floor of the tilt. A tilt set by hand is only offered the car's in its place.
     const advice = groundAngleEstimated || !groundAngleSet ? carTiltAdvice() : null;
     if (advice) {
-      setGroundAngle(advice.degrees, true, advice.direction);
-      refreshSelectedCarRectangle();
+      const before = tilt;
+      takeCarTilt(advice);
       tilt = groundTiltKey();
       workTiming.notes.tilt = `car ${tilt}`;
-      frames = await analyzeSourceFrames(session, frameCount, rate, 'trackingCarAgain');
+      // Where the lines say it is the tilt it was read on, it stands as it is.
+      if (tilt !== before) frames = await analyzeSourceFrames(session, frameCount, rate, 'trackingCarAgain');
     }
   }
   workTiming.add('analysis', began);

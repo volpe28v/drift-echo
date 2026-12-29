@@ -2609,6 +2609,57 @@ test('the 3D car takes the size at which it is as long in the picture as the car
   assert.ok(shaded.carScaleOf(longer) < .97);
 });
 
+test('a car that stood gathers speed from rest, though it was hardly read while it stood', () => {
+  const evenReplayPace = runInNewContext(source + '\nevenReplayPace', {});
+  // Read twice where it stands, then in every frame from when it goes, at a length a second at once as the readings have it.
+  const drive = stood => [{ t: .2, x: stood, z: 0 }, { t: .8, x: stood, z: 0 },
+    ...Array.from({ length: 40 }, (_, i) => ({ t: 1.4 + i / 30, x: i * i * .001 + i * .03, z: 0 }))];
+  const paced = evenReplayPace(drive(0));
+  const speeds = paced.slice(2).map((point, i, all) => i ? (point.x - all[i - 1].x) * 30 : 0).slice(1);
+  assert.ok(speeds[0] < .8, `it starts at ${speeds[0].toFixed(2)} lengths a second`);
+  assert.ok(speeds.slice(0, 8).every((speed, i) => !i || speed - speeds[i - 1] < .25), speeds.slice(0, 8).map(s => s.toFixed(2)).join());
+  assert.ok(paced.every((point, i) => !i || point.x >= paced[i - 1].x), 'it never rolls back');
+  // A car found again far from where it was last seen was moving all along.
+  const passing = evenReplayPace(drive(-3)), step = (passing[3].x - passing[2].x) * 30;
+  assert.ok(step > speeds[0] + .2, `it goes on at ${step.toFixed(2)}`);
+  // Nor did one stand that came by at speed just before, though it is found where it was last seen.
+  const [, stood, ...going] = drive(0), passed = evenReplayPace([{ t: .7, x: -.3, z: 0 }, stood, ...going]);
+  assert.ok((passed[3].x - passed[2].x) * 30 > speeds[0] + .2);
+});
+
+test('the heading goes by the car without its shade only where that looks more like a car', () => {
+  const page = runInNewContext(source + `
+    ;let fits = {}; fitCarBox = (sprite, mask) => fits[mask] ?? null;
+    ({ createGroundOrientation, say(told) { fits = told; } })`, {});
+  const flat = { toGround: (x, y) => ({ x, y }), toImage: (x, y) => ({ x, y }) };
+  const fit = (degrees, score, usable = true) => {
+    const heading = degrees * Math.PI / 180, x = Math.cos(heading) * 20, y = Math.sin(heading) * 20;
+    return { x: 50, y: 50, heading, length: 40, breadth: 18, score, usable, corners: [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) =>
+      ({ x: 50 + a * x - b * y * .45, y: 50 + a * y + b * x * .45 })) };
+  };
+  const read = (told, body = 'bare') => {
+    page.say(told);
+    const orient = page.createGroundOrientation(flat, { box: { x: 30, y: 40, w: 40, h: 20 }, shape: { length: 40, breadth: 18 }, heading: 0,
+      groundRectangle: { usable: true, box: true, length: 40, heading: 0 } });
+    const { axis } = orient({}, 'whole', { x: 50, y: 50 }, 0, body).angleGeometry;
+    return axis === undefined ? null : Math.round(axis * 180 / Math.PI);
+  };
+  // The one in use stays while the other fits only a little better.
+  const orient = page.createGroundOrientation(flat, { box: { x: 30, y: 40, w: 40, h: 20 }, shape: { length: 40, breadth: 18 }, heading: 0,
+    groundRectangle: { usable: true, box: true, length: 40, heading: 0 } });
+  const chosen = [[.6, .64], [.6, .7], [.64, .6], [.7, .6], [.6, .64]].map(([whole, bare], i) => {
+    page.say({ whole: fit(40, whole), bare: fit(5, bare) });
+    return Math.round(orient({}, 'whole', { x: 50, y: 50 }, i / 30, 'bare').angleGeometry.axis * 180 / Math.PI);
+  });
+  assert.deepEqual(chosen, [40, 5, 5, 40, 40]);
+  // A broad shade to one side, a car whose dark parts went with the shade, and one seen end on beside its shade.
+  assert.equal(read({ whole: fit(40, .6), bare: fit(5, .8) }), 5);
+  assert.equal(read({ whole: fit(40, .7), bare: fit(5, .5) }), 40);
+  assert.equal(read({ whole: fit(40, .6), bare: fit(5, .8, false) }), null);
+  assert.equal(read({ whole: fit(40, .6) }), 40);
+  assert.equal(read({ whole: fit(40, .6), bare: fit(5, .8) }, 'whole'), 40);
+});
+
 test('the length of the car leaves out the shade around it, and goes on past the edge of its crop', () => {
   const measureCarBody = runInNewContext(source + '\nmeasureCarBody', {});
   const W = 200, H = 120, blank = () => ({ W, H, scale: .5, p: new Uint8ClampedArray(W * H * 4).fill(150), noise: new Uint8Array(W * H) });
@@ -2636,6 +2687,44 @@ test('the length of the car leaves out the shade around it, and goes on past the
   assert.equal(measureCarBody(frame, ...crop(90, 60), null), null);
   paint(frame, 0, 47, 70, 26, [20, 60, 200]);
   assert.equal(measureCarBody(frame, ...crop(90, 60), floor), null);
+});
+
+test('the way the car points is read without the shade that lies to one side of it', () => {
+  const maskCarBody = runInNewContext(source + '\nmaskCarBody', {});
+  const W = 200, H = 120, w = 90, h = 80, left = 55, top = 20;
+  const blank = () => ({ W, H, scale: 1, p: new Uint8ClampedArray(W * H * 4).fill(150), noise: new Uint8Array(W * H) });
+  const paint = (picture, x0, y0, wide, tall, color) => {
+    for (let y = y0; y < y0 + tall; y++) for (let x = x0; x < x0 + wide; x++) picture.p.set(color, (y * W + x) * 4);
+  };
+  const cut = frame => {
+    const mask = { w, h, p: new Uint8Array(w * h), count: 0, sumX: 0, sumY: 0, xx: 0, xy: 0, yy: 0, time: 1 };
+    for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+      if (frame.p[((top + y) * W + left + x) * 4] === 150) continue;
+      mask.p[y * w + x] = 1;
+      mask.count++; mask.sumX += x; mask.sumY += y; mask.xx += x * x; mask.xy += x * y; mask.yy += y * y;
+    }
+    return mask;
+  };
+  const axis = ({ count, sumX, sumY, xx, xy, yy }) =>
+    .5 * Math.atan2(2 * (xy - sumX * sumY / count), xx - yy - (sumX ** 2 - sumY ** 2) / count) * 180 / Math.PI;
+  const sprite = { x: left + w / 2, y: top + h / 2, w, h }, floor = blank(), frame = blank(), shade = [90, 90, 90];
+  // A blue car of 24 by 44 pointing up the picture, with a grey patch on its roof, and its shade to the lower left.
+  paint(frame, 64, 62, 60, 26, shade);
+  paint(frame, 88, 38, 24, 44, [20, 60, 200]);
+  paint(frame, 95, 55, 8, 8, shade);
+  const whole = cut(frame), before = Array.from(whole.p), body = maskCarBody(frame, sprite, whole, floor);
+  assert.ok(Math.abs(Math.abs(axis(whole)) - 90) > 20, `with its shade ${axis(whole)}`);
+  assert.ok(Math.abs(Math.abs(axis(body)) - 90) < 3, `without it ${axis(body)}`);
+  assert.ok(Math.abs(body.count - 24 * 44) <= 8, `the patch on the roof stays: ${body.count}`);
+  assert.equal(body.p.reduce((a, b) => a + b), body.count);
+  // The mask that the next frame goes by is left as it was.
+  assert.deepEqual(Array.from(whole.p), before);
+  // Without the empty floor, and for a car that is all of the color of shade, there is nothing to tell the two apart by.
+  assert.equal(maskCarBody(frame, sprite, whole, null), whole);
+  const grey = blank();
+  paint(grey, 88, 38, 24, 44, shade);
+  const plain = cut(grey);
+  assert.equal(maskCarBody(grey, sprite, plain, floor), plain);
 });
 
 test('the chosen car is followed through small pictures of the drive, past a larger thing that moves elsewhere', () => {
