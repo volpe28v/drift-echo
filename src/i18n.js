@@ -381,6 +381,7 @@ const uiStrings = {
   movingFound: ["カメラが動く動画として、車体を選択しました。", "Car selected, in a video whose camera moves."],
   movingReading: ["床の動きを読み取り中", "Following the floor"],
   movingLeveling: ["床の傾きを合わせています", "Leveling the floor"],
+  movingPartly: ["動画を保存できます。途中で車体を見失ったところには煙がありません。別の場面で車体を選び直すと、うまくいくことがあります。", "The video can be saved. There is no smoke where the car was lost. It may work better if you choose the car at another moment."],
   movingFailed: ["車体を追えませんでした。車体が大きく見える場面で選び直すと、うまくいくことがあります。", "The car could not be followed. It may work if you choose it where it looks larger."],
   carSelected: ["車体を選択しました。", "Car selected."],
   reselectCar: ["このコマの車体をタップすると、選び直せます。", "Tap the car in this frame to select it again."],

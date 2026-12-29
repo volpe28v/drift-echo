@@ -51,22 +51,26 @@ test('the floor is followed from picture to picture while the camera turns and a
   }
 });
 
-test('the car is followed from any moment of the video, and its smoke stays where it was raised', () => {
+test('the car is followed from any moment of the video, and its smoke stays where it was raised', async () => {
   for (const index of [12, 45, 75]) {
     const [x, y] = inPicture(index), start = movingCamera.findNear(read.maps[index], x, y, 40);
     assert.ok(start && Math.hypot(start.x - x, start.y - y) < 8);
-    const level = movingCamera.levelFloor(read, index, start, W, H);
+    const level = await movingCamera.levelFloor(read, index, start, W, H);
     assert.ok(level.count > count * .85, `${index}: ${level.count}`);
     level.found.forEach((at, i) => {
       const [cx, cy] = inPicture(i);
       assert.ok(Math.hypot(at.picture.x - cx, at.picture.y - cy) < 16, `${index} ${i}`);
     });
     const drive = movingCamera.smoothDrive(level.found, count, rate, level.length);
+    // It is turned 46 degrees off its way all along.
+    const slips = drive.filter(Boolean).map(at => at.slip).sort((a, b) => a - b);
+    assert.ok(Math.abs(slips[slips.length >> 1] - 46) < 14, String(slips[slips.length >> 1]));
     const puffs = movingCamera.raiseSmoke(drive, level.length, { amount: 1, startAngle: 14, dust: false, variants: 8 });
     assert.ok(puffs.length > 20);
     // Between two moments the smoke goes with the floor in the picture, not with the car.
-    const puff = puffs.find(({ t }) => t > 1 && t < 1.5), toPicture = i => movingCamera.invert(level.floors[i]);
-    const a = Math.ceil(puff.t * rate) + 2, seen = i => movingCamera.smokeInPicture([puff], i / rate, toPicture(i), level.length)[0];
+    const puff = puffs.find(({ t }) => t > 1 && t < 1.5);
+    const a = Math.ceil(puff.t * rate) + 2, seen = i => movingCamera.smokeInPicture([puff], i / rate, level.floors[i], level.length)[0];
+    assert.ok(seen(a).alpha > .05);
     const back = i => { const s = seen(i); return movingCamera.apply(movingCamera.invert(floorAt(i, true)), s.x, s.y); };
     const p = back(a), q = back(a + 12);
     const drove = Math.hypot(carAt(a + 12).x - carAt(a).x, carAt(a + 12).y - carAt(a).y);
@@ -74,24 +78,131 @@ test('the car is followed from any moment of the video, and its smoke stays wher
   }
 });
 
-test('a tap tells a camera that moves from one that stands still, and finds the car', () => {
-  const look = moves => movingCamera.lookAround([38, 40, 42, 44, 46, 48, 50].map(i => moves ? moving[i] : film(i, false)), 3);
-  const still = look(false), went = look(true), [x, y] = inPicture(44);
-  assert.ok(still.went < .01, String(still.went));
-  assert.ok(went.went > .025, String(went.went));
-  const early = movingCamera.lookAround([0, 2, 4, 6, 8, 10, 12].map(i => moving[i]), 0), at = inPicture(0);
-  const first = movingCamera.findTapped(early.map, at[0], at[1]);
-  assert.ok(first && Math.hypot(first.x - at[0], first.y - at[1]) < 8);
-  const car = movingCamera.findTapped(went.map, x + 5, y - 4);
-  assert.ok(car && Math.hypot(car.x - x, car.y - y) < 8);
-  assert.equal(movingCamera.findTapped(went.map, W * .1, H * .95), null);
+// Cars of a known size on a floor of a known tilt, as the maps of a video would show them, without making its pictures.
+// `way` leads the camera over the floor, which is what the car does on it as well where it follows it.
+function drawn(tilt, count, carAt, eyeAt, others = () => []) {
+  const w = W / 2, h = H / 2, floorAt = i => {
+    const { x, y } = eyeAt(i);
+    return movingCamera.multiply(movingCamera.floorSeen(W, H, tilt, 0), [1, 0, -x, 0, 1, -y, 0, 0, 1]);
+  };
+  const steps = [], maps = [];
+  for (let i = 0; i < count; i++) {
+    steps.push(i ? movingCamera.multiply(floorAt(i), movingCamera.invert(floorAt(i - 1))) : movingCamera.identity);
+    const moving = new Uint8Array(w * h);
+    for (const { x, y, turn } of [carAt(i), ...others(i)]) {
+      // A car stands on the floor: it looks smaller with its distance, but not flatter as the floor does.
+      const [px, py, depth] = movingCamera.apply(movingCamera.floorSeen(W, H, tilt, 0), x - eyeAt(i).x, y - eyeAt(i).y), long = 34 / depth;
+      if (!(depth > 0)) continue;
+      for (let v = 0; v < h; v++) for (let u = 0; u < w; u++) {
+        const dx = u * 2 + 1 - px, dy = v * 2 + 1 - py, along = dx * Math.cos(turn) + dy * Math.sin(turn), across = dy * Math.cos(turn) - dx * Math.sin(turn);
+        if (Math.abs(along) < long / 2 && Math.abs(across) < long / 4) moving[v * w + u] = 60;
+      }
+    }
+    maps.push({ bits: movingCamera.pack(moving), w, h });
+  }
+  const at = i => movingCamera.apply(floorAt(i), carAt(i).x, carAt(i).y);
+  return { steps, maps, at };
+}
+const follow = async (film, index, size = 34) => {
+  const [x, y] = film.at(index);
+  return movingCamera.levelFloor(film, index, movingCamera.findNear(film.maps[index], x, y, size), W, H);
+};
+
+test('the floor is leveled by the size of the car alone, far from where the looking starts', async () => {
+  for (const tilt of [35, 68]) {
+    const film = drawn(tilt, 120, i => ({ x: Math.sin(i / 9) * .2, y: Math.cos(i / 13) * .3, turn: i / 7 }), () => ({ x: 0, y: 0 }));
+    const level = await follow(film, 40);
+    assert.ok(Math.abs(level.tilt - tilt) < 6 && Math.abs(level.direction) < 8, `${tilt}: ${level.tilt} ${level.direction}`);
+    // Where the camera looks at, the car is as long as its 34 dots are there.
+    const long = 34 / (Math.max(W, H) * .9);
+    assert.ok(level.length > long * .8 && level.length < long * 2.4, `${level.length} ${long}`);
+  }
 });
 
-test('pictures that cannot be read do not lose the car', () => {
+test('the car is followed on when the place it was chosen at has gone behind the camera', async () => {
+  // It comes nearer and goes farther on the way, which tells how the floor lies.
+  const drives = i => ({ x: Math.sin(i / 10) * .15, y: i * .035 + Math.sin(i / 8) * .22, turn: Math.PI / 2 + Math.sin(i / 10) * .5 });
+  const film = drawn(55, 120, drives, i => ({ x: 0, y: i * .035 }));
+  const level = await follow(film, 5);
+  assert.ok(level.count > 114, String(level.count));
+  const toPicture = movingCamera.fromFloor(level.floors[110]), { x, y } = level.found[110];
+  assert.ok(movingCamera.apply(toPicture, x, y)[2] > 0);
+  assert.ok(movingCamera.scaleAt(toPicture, x, y, level.length) > 0);
+  // The middle of that floor is where the camera looked at first, and lies behind it now.
+  assert.ok(toPicture[8] < 0);
+  const puff = { ...movingCamera.raiseSmoke(movingCamera.smoothDrive(level.found, 120, 30, level.length).map(at => at && { ...at, slip: 45 }), level.length,
+    { amount: 1, startAngle: 14, dust: false, variants: 8 }).find(({ t }) => t > 3.4) };
+  assert.ok(movingCamera.smokeInPicture([puff], puff.t + .1, level.floors[Math.round((puff.t + .1) * 30)], level.length)[0]?.alpha > .05);
+});
+
+test('something else that moves far from the car is not taken for it, and no smoke fills a leap', async () => {
+  // The car is hidden for a moment, and something moves beside it meanwhile, two lengths off.
+  const drives = i => i > 50 && i < 53 ? { x: 9, y: 9, turn: 0 } : { x: Math.sin(i / 20) * .1, y: .15, turn: i / 20 };
+  const film = drawn(50, 110, drives, () => ({ x: 0, y: 0 }), i => i > 50 && i < 53 ? [{ x: Math.sin(i / 20) * .1 + .24, y: .15, turn: 0 }] : []);
+  const level = await follow(film, 20);
+  level.found.forEach((at, i) => {
+    const [x, y] = film.at(i);
+    assert.ok(Math.hypot(at.picture.x - x, at.picture.y - y) < 24, String(i));
+  });
+  assert.ok(level.count > 95, String(level.count));
+  // Nor what moves right beside the place where it was a moment ago.
+  const stands = drawn(50, 80, i => i === 51 ? { x: 9, y: 9, turn: 0 } : { x: 0, y: .1, turn: .2 }, () => ({ x: 0, y: 0 }), i => i === 51 ? [{ x: .2, y: .1, turn: .2 }] : []);
+  const [sx, sy] = stands.at(20), floors = movingCamera.layFloor(stands.steps, 20, movingCamera.invert(movingCamera.floorSeen(W, H, 50, 0)));
+  const waited = movingCamera.followCar(stands.maps, floors, 20, movingCamera.findNear(stands.maps[20], sx, sy, 34), .157);
+  assert.equal(waited[51], undefined);
+  assert.equal(waited.filter(Boolean).length, 79);
+  const leap = Array.from({ length: 60 }, (_, i) => ({ x: i < 30 ? i * .3 : 100 + i * .3, y: 0, t: i / 30, vx: 9, vy: 0, speed: 9, slip: 45 }));
+  const puffs = movingCamera.raiseSmoke(leap, 1, { amount: 1, startAngle: 14, dust: false, variants: 8 });
+  assert.ok(puffs.length > 20 && puffs.every(({ x }) => x < 10 || x > 107), 'smoke on the way of the leap');
+});
+
+test('a car that runs straight raises no smoke, and one that slides does', () => {
+  const drive = slip => Array.from({ length: 60 }, (_, i) => ({ x: i * .3, y: 0, t: i / 30, vx: 9, vy: 0, speed: 9, slip }));
+  const smoke = slip => movingCamera.raiseSmoke(drive(slip), 1, { amount: 1, startAngle: 14, dust: false, variants: 8 }).length;
+  assert.equal(smoke(3), 0);
+  assert.ok(smoke(45) > 60);
+});
+
+test('a camera is said to move only where every place looks different and the floor is seen to go', () => {
+  const still = [5, 25, 45, 65, 85].map(i => film(i, false)), far = [0, 1, 2, 3, 4].map(k => {
+    // Other places of the floor, with nothing in common.
+    const picture = film(10, false), p = new Uint8ClampedArray(picture.p.length);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const light = 60 + 70 * speckle(x / 7 + k * 53, y / 7 + k * 31) + 50 * speckle(x / 3 + k * 17, y / 3 + k * 71), o = (y * W + x) * 4;
+      p[o] = p[o + 1] = p[o + 2] = light; p[o + 3] = 255;
+    }
+    return { W, H, p };
+  });
+  assert.equal(movingCamera.placesDiffer(still), false);
+  assert.equal(movingCamera.placesDiffer(far), true);
+  // Someone who stands before it once does not make it move.
+  assert.equal(movingCamera.placesDiffer([...still.slice(0, 4), far[0]]), false);
+  assert.equal(movingCamera.isGoing(film(40, false), film(43, false)), false);
+  assert.equal(movingCamera.isGoing(moving[40], moving[43]), true);
+  // A floor with nothing on it tells nothing, whatever its light.
+  const plain = shade => ({ W, H, p: new Uint8ClampedArray(W * H * 4).fill(shade) });
+  assert.equal(movingCamera.isGoing(plain(120), plain(150)), false);
+});
+
+test('a tap finds the car, also at the start of the video', () => {
+  const look = (at, middle) => {
+    const glance = movingCamera.createGlance();
+    for (const i of at) glance.add(moving[i]);
+    return glance.map(middle);
+  };
+  const near = [38, 40, 42, 44, 46, 48, 50], [x, y] = inPicture(44), at = inPicture(0);
+  const first = movingCamera.findTapped(look([0, 2, 4, 6, 8, 10, 12], 0), at[0], at[1]);
+  assert.ok(first && Math.hypot(first.x - at[0], first.y - at[1]) < 8);
+  const car = movingCamera.findTapped(look(near, 3), x + 5, y - 4);
+  assert.ok(car && Math.hypot(car.x - x, car.y - y) < 8);
+  assert.equal(movingCamera.findTapped(look(near, 3), W * .1, H * .95), null);
+});
+
+test('pictures that cannot be read do not lose the car', async () => {
   const gaps = movingCamera.createReader(rate);
   moving.forEach((picture, i) => gaps.add(i % 10 === 3 ? null : picture));
   const film = gaps.finish(), [x, y] = inPicture(45);
   assert.equal(film.steps.length, count);
-  const level = movingCamera.levelFloor(film, 45, movingCamera.findNear(film.maps[45], x, y, 40), W, H);
+  const level = await movingCamera.levelFloor(film, 45, movingCamera.findNear(film.maps[45], x, y, 40), W, H);
   assert.ok(level.count > count * .7, String(level.count));
 });

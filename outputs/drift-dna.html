@@ -2095,6 +2095,7 @@ const uiStrings = {
   movingFound: ["カメラが動く動画として、車体を選択しました。", "Car selected, in a video whose camera moves."],
   movingReading: ["床の動きを読み取り中", "Following the floor"],
   movingLeveling: ["床の傾きを合わせています", "Leveling the floor"],
+  movingPartly: ["動画を保存できます。途中で車体を見失ったところには煙がありません。別の場面で車体を選び直すと、うまくいくことがあります。", "The video can be saved. There is no smoke where the car was lost. It may work better if you choose the car at another moment."],
   movingFailed: ["車体を追えませんでした。車体が大きく見える場面で選び直すと、うまくいくことがあります。", "The car could not be followed. It may work if you choose it where it looks larger."],
   carSelected: ["車体を選択しました。", "Car selected."],
   reselectCar: ["このコマの車体をタップすると、選び直せます。", "Tap the car in this frame to select it again."],
@@ -4950,6 +4951,15 @@ const movingCamera = (() => {
     return m.map(value => value / m[8]);
   }
 
+  const solidOf = m => m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]);
+  // From a floor to the picture that shows it, so that `apply` gives a depth above zero for all that lies before the camera.
+  // A homography is the same turned to its negative, and dividing by the last number does so once the floor's own middle
+  // has gone behind the camera. A floor looked down on tells which of the two it is.
+  function fromFloor(toFloor) {
+    const m = invert(toFloor);
+    return solidOf(m) > 0 ? m.map(value => -value) : m;
+  }
+
   // The homography that brings the points nearest to where they went: rows of x, y and then where that is.
   function fit(matches) {
     if (matches.length < 4) return null;
@@ -5250,22 +5260,27 @@ const movingCamera = (() => {
 
   // The car through the whole video, both ways from the picture it was chosen on: where it is on the floor, and how its
   // body lies there. `length` is how long it is on the floor.
-  function followCar(maps, floors, index, start, length) {
-    const waits = 90, found = [], back = floors.map(invert);
+  const farthest = 1;
+  function followCar(maps, floors, index, start, length, reach = farthest) {
+    const waits = 90, found = [], back = floors.map(fromFloor);
     for (const way of [1, -1]) {
       let [x, y] = apply(floors[index], start.x, start.y), vx = 0, vy = 0, missed = 0, long = start.length;
       for (let i = index; i >= 0 && i < floors.length; i += way) {
         const guess = apply(back[i], x + vx, y + vy), scale = guess[2] > 0 ? scaleAt(back[i], x + vx, y + vy, length) : 0;
         // As long as the floor says, but never far from how long it was just now: the floor may be laid a little askew.
         const size = Math.max(long * .7, Math.min(long * 1.4, scale * length));
-        const car = scale > 0 && maps[i] ? findNear(maps[i], guess[0], guess[1], Math.max(9, Math.min(140, size))) : null;
+        const seen = scale > 0 && maps[i] ? findNear(maps[i], guess[0], guess[1], Math.max(9, Math.min(140, size))) : null;
+        const on = seen && apply(floors[i], seen.x, seen.y);
+        // No car goes farther than this between two pictures, or from where it was lost. What is found there is something
+        // else that moves.
+        const car = seen && (i === index || Math.hypot(on[0] - x, on[1] - y) < length * reach * (1 + missed * .3)) ? seen : null;
         if (!car) {
           // It is waited for where it was going, slower and slower.
           missed++; x += vx; y += vy; vx *= .8; vy *= .8;
           if (missed > waits) break;
           continue;
         }
-        const [nx, ny] = apply(floors[i], car.x, car.y);
+        const [nx, ny] = on;
         const share = i === index ? 0 : missed ? .7 : .4;
         long += (Math.max(size * .7, Math.min(size * 1.4, car.length)) - long) * .2;
         vx += (nx - x - vx) * share; vy += (ny - y - vy) * share;
@@ -5296,17 +5311,26 @@ const movingCamera = (() => {
   // The floor of a video, found with nothing but the car: it is as big in one place as in another, so the floor lies the
   // way that makes it so. Turning on the spot, as a camera does that follows a car, tells nothing of the floor by itself.
   // `start` is the car in picture `index`. Null where it cannot be followed.
-  function levelFloor(film, index, start, width, height) {
+  // `rest` is waited for between its turns, as it can take seconds on a phone.
+  async function levelFloor(film, index, start, width, height, rest) {
     // Of a car that hardly moves when it is chosen only a part shows, and of one that is lit from behind its shadow too.
     let best = null;
     for (const share of [1, 1.7, 2.8, .6]) {
-      const level = levelFloorFor(film, index, { ...start, length: start.length * share, breadth: start.breadth * share }, width, height);
+      const level = await levelFloorFor(film, index, { ...start, length: start.length * share, breadth: start.breadth * share }, width, height, rest);
       if (level && (!best || level.count > best.count)) best = level;
       if (best?.count > film.steps.length * .75) break;
     }
+    // Where it is lost on the way, it is followed again from other moments at which it was found: from some of them the
+    // floor is leveled better. It has to be the car that was chosen.
+    for (const share of [.5, .85, .15]) {
+      if (!best || best.count > film.steps.length * .93) break;
+      const known = best.found.flatMap((at, i) => at ? i : []), from = known[Math.floor(known.length * share)];
+      const level = await levelFloorFor(film, from, best.found[from].picture, width, height, rest), there = level?.found[index]?.picture;
+      if (level?.count > best.count && there && Math.hypot(there.x - start.x, there.y - start.y) < Math.max(12, start.length * .6)) best = level;
+    }
     return best;
   }
-  function levelFloorFor({ steps, maps }, index, start, width, height) {
+  async function levelFloorFor({ steps, maps }, index, start, width, height, rest) {
     const chain = [];
     chain[index] = identity;
     for (let i = index + 1; i < steps.length; i++) chain[i] = multiply(steps[i], chain[i - 1]);
@@ -5316,9 +5340,10 @@ const movingCamera = (() => {
       const a = apply(floor, start.x - dx, start.y - dy), b = apply(floor, start.x + dx, start.y + dy);
       return Math.hypot(a[0] - b[0], a[1] - b[1]);
     };
-    function follow(tilt, direction) {
+    // A floor that is not leveled yet tells no distances, so then the car may be found at any.
+    function follow(tilt, direction, reach) {
       const floors = layFloor(steps, index, invert(floorSeen(width, height, tilt, direction)));
-      const length = lengthOn(floors[index]), found = followCar(maps, floors, index, start, length);
+      const length = lengthOn(floors[index]), found = followCar(maps, floors, index, start, length, reach);
       return { tilt, direction, floors, found, length: usualLength(floors, found, length), count: found.reduce(sum => sum + 1, 0) };
     }
     // Across the picture a car shows another length than along it, so it is asked at every turn of the drive.
@@ -5339,7 +5364,7 @@ const movingCamera = (() => {
         const m = [];
         for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) m[i * 3 + j] = way[i * 3] * seen[j] + way[i * 3 + 1] * seen[3 + j] + way[i * 3 + 2] * seen[6 + j];
         const on = apply(invert(m), x, y);
-        const solid = m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]);
+        const solid = solidOf(m);
         // The floor is looked down on, which makes this negative wherever the car is before the camera.
         const away = -(m[6] * on[0] + m[7] * on[1] + m[8]) / Math.cbrt(solid);
         if (away > 0) sizes.push(size + Math.log(away));
@@ -5373,12 +5398,15 @@ const movingCamera = (() => {
     }
     let best = null;
     for (const first of [60, 45, 72]) {
-      let at = follow(first, 0), spread = Infinity;
+      await rest?.();
+      let at = follow(first, 0, Infinity), spread = Infinity;
       for (let turn = 0; turn < 3 && at.count > steps.length * .1; turn++) {
+        await rest?.();
         const next = better(at);
         if (!Number.isFinite(next.spread)) break;
         const moved = Math.abs(next.tilt - at.tilt) + Math.abs(next.direction - at.direction);
         spread = next.spread;
+        await rest?.();
         at = follow(next.tilt, next.direction);
         if (moved < 2) break;
       }
@@ -5437,6 +5465,7 @@ const movingCamera = (() => {
       const passed = to.t - from.t, lengths = to.speed / length;
       density = settleSmokeDensity(density, lengths > .8 ? smokeDensityFor(to.slip, lengths, startAngle, dust) : 0, passed, .3);
       const way = Math.hypot(to.x - from.x, to.y - from.y);
+      if (way > length * farthest) { density = since = 0; continue; }
       if (density < .03 || lengths < .5) { since = 0; continue; }
       const every = length * .13, ax = to.vx / to.speed, ay = to.vy / to.speed;
       const drag = Math.min(.075, .42 / lengths) * (dust ? .3 : 1);
@@ -5458,8 +5487,9 @@ const movingCamera = (() => {
     return puffs;
   }
 
-  // The puffs of a moment as they lie in its picture, the farthest first. `toPicture` leads there from the floor.
-  function smokeInPicture(puffs, time, toPicture, length) {
+  // The puffs of a moment as they lie in its picture, the farthest first. `floor` leads from it to the floor.
+  function smokeInPicture(puffs, time, floor, length) {
+    const toPicture = fromFloor(floor);
     const seen = [];
     for (const puff of puffs) {
       const age = time - puff.t;
@@ -5475,36 +5505,56 @@ const movingCamera = (() => {
     return seen.sort((a, b) => a.foot - b.foot);
   }
 
-  // Whether the camera moves around a moment, from pictures of it and of moments before and after, each with its time.
-  // Gives how far the floor went in shares of the picture's width, and what moves in the picture of that moment.
-  function lookAround(pictures, middleOne) {
-    const levels = pictures.map(shrink), { W, H } = pictures[middleOne], ways = [];
-    ways[middleOne] = identity;
-    let last = identity;
-    for (let i = middleOne + 1; i < pictures.length; i++) {
-      last = floorMotion(levels[i - 1], levels[i], last)?.h;
-      if (!last) break;
-      ways[i] = multiply(last, ways[i - 1]);
+  // How far the floor went between two pictures, in shares of their longer side. Null where it cannot be followed.
+  function wentBetween(a, b) {
+    const found = floorMotion(shrink(a), shrink(b));
+    if (!found) return null;
+    const [x, y] = apply(found.h, a.W / 2, a.H * .6);
+    return Math.hypot(x - a.W / 2, y - a.H * .6) / Math.max(a.W, a.H);
+  }
+  // Whether pictures from all over a video look at different places: next to every pair does. A hand that trembles or
+  // someone who walks through one of them does not make it so.
+  function placesDiffer(pictures) {
+    let same = 0, pairs = 0;
+    for (let i = 0; i < pictures.length; i++) for (let j = i + 1; j < pictures.length; j++) {
+      const went = wentBetween(pictures[i], pictures[j]);
+      pairs++;
+      if (went !== null && went < .12 && ++same > 2) return false;
     }
-    last = identity;
-    for (let i = middleOne - 1; i >= 0; i--) {
-      last = floorMotion(levels[i + 1], levels[i], last)?.h;
-      if (!last) break;
-      ways[i] = multiply(last, ways[i + 1]);
-    }
-    let went = 0;
-    const others = [];
-    // Near an end of the video there is one side only, of which two pictures are asked, as when it is read.
-    const end = pictures.length - 1, asked = middleOne > 0 && middleOne < end ? [0, end] : [middleOne ? 0 : end, end >> 1];
-    for (const i of asked) {
-      if (i === middleOne || !ways[i]) continue;
-      const at = apply(ways[i], W / 2, H * .6);
-      went = Math.max(went, Math.hypot(at[0] - W / 2, at[1] - H * .6) / W);
-      others.push({ half: halve(pictures[i]), to: ways[i] });
-    }
-    if (!others.length) return null;
-    const half = halve(pictures[middleOne]);
-    return { went, map: { bits: pack(findMoving(half, others)), w: half.w, h: half.h } };
+    return pairs > 2;
+  }
+  // Whether the floor is seen to go between two pictures of nearly one moment. A floor that cannot be followed does not.
+  const isGoing = (a, b) => wentBetween(a, b) > .006;
+
+  // What moves in the picture of a moment, from pictures of it and of moments before and after, given in turn. They are
+  // kept small, as there can be many.
+  function createGlance() {
+    const steps = [], halves = [];
+    let before = null, last = identity;
+    return {
+      add(picture) {
+        const levels = shrink(picture), step = before ? floorMotion(before, levels, last)?.h ?? null : null;
+        last = step ?? identity;
+        steps.push(step);
+        halves.push(halve(picture));
+        before = levels;
+      },
+      // The map of picture `index`. Null where the floor cannot be followed from it.
+      map(index) {
+        const end = halves.length - 1, others = [];
+        // Near an end of the video there is one side only, of which two pictures are asked, as when it is read.
+        for (const other of index > 0 && index < end ? [0, end] : [index ? 0 : end, end >> 1]) {
+          if (other === index || !halves[other]) continue;
+          const between = steps.slice(Math.min(index, other) + 1, Math.max(index, other) + 1);
+          if (between.includes(null)) continue;
+          const way = between.reduce((way, step) => multiply(step, way), identity);
+          others.push({ half: halves[other], to: other < index ? invert(way) : way });
+        }
+        if (!others.length) return null;
+        const { w, h } = halves[index];
+        return { bits: pack(findMoving(halves[index], others)), w, h };
+      },
+    };
   }
   // The car that was tapped, whose size nobody knows yet.
   function findTapped(map, x, y) {
@@ -5525,7 +5575,7 @@ const movingCamera = (() => {
   }
 
   return { apart, identity, apply, multiply, invert, fit, shrink, floorMotion, halve, findMoving, pack, findNear, createReader,
-    layFloor, scaleAt, followCar, floorSeen, levelFloor, smoothDrive, raiseSmoke, smokeInPicture, lookAround, findTapped, pictureSize };
+    layFloor, scaleAt, followCar, floorSeen, levelFloor, smoothDrive, raiseSmoke, smokeInPicture, fromFloor, placesDiffer, isGoing, createGlance, findTapped, pictureSize };
 })();
 
 // Angle analysis uses recorded observations without decoding or detecting the car again.
@@ -26097,7 +26147,7 @@ $('file').onchange = async event => {
   groundMarker = null;
   groundAngleSet = false;
   showCameraMoves(false);
-  cameraAsked = carMissed = false;
+  cameraAsked = false;
   movingRead = null;
   tiltMissed = tiltByHand = false;
   groundDirection = 0;
@@ -26113,6 +26163,7 @@ $('file').onchange = async event => {
   driveReplayViewer.setCarWing('own');
   driveReplayViewer.setRealColor(false);
   driveReplayViewer.setBackdrop('loft');
+  chooseTires($('replayTires').checked);
   showPitMat('echo');
   ready();
   setUiText($('saveStatus'), '');
@@ -26239,8 +26290,7 @@ function ready() {
   $('replaceVideo').hidden = workspacePhase === 'empty' || isExporting();
   $('returnToOutput').hidden = !outputUrl || showingOutput;
   $('sourceSeek').hidden = workspacePhase === 'empty' || workspacePhase === 'loading' || choosingHistory || isExporting();
-  // Found out by itself, so it is shown only where that can be wrong: to take it back, or for a car that was not found.
-  $('movingCameraOption').hidden = $('sourceSeek').hidden || !($('movingCamera').checked || cameraAsked || carMissed);
+  $('movingCameraOption').hidden = $('sourceSeek').hidden;
   $('movingCamera').disabled = !selectable;
   $('sourceTime').disabled = !canSelectCar();
   $('box').classList.toggle('calibrate', canSelectCar());
@@ -26390,6 +26440,8 @@ $('restoreEdit').onclick = async () => {
     groundAngleSet = tilt.confirmed;
     reusePreviousBackground(edit);
     showCameraMoves(effects.movingCamera === true);
+    // What was said by hand for this video, or found out then, holds.
+    cameraAsked = typeof effects.movingCamera === 'boolean';
     workspacePhase = 'ready';
     confirmCar(selection.box, selection.heading, selection.shape.length, selection.shape,
       sprite, selection.cropOrigin, selection.mask);
@@ -26560,7 +26612,7 @@ async function readTiltFromMotion(car) {
     const background = combineBackgroundFrames(pictures.filter((_, i) => i % step === 0));
     await new Promise(resolve => setTimeout(resolve, 0));
     const at = { x: (car.box.x + car.box.w / 2) * scale, y: (car.box.y + car.box.h / 2) * scale };
-    const ends = carSpreadsInPicture(levelMovingDrive(pictures, background, start, at, scale));
+    const ends = carSpreadsInPicture(followMovingCar(pictures, background, start, at, scale));
     const found = estimateTiltFromCar(ends, v.videoWidth, v.videoHeight);
     if (!current() || isExporting()) return;
     carTilt = { car, ends, found };
@@ -26591,61 +26643,81 @@ async function readTiltFromMotion(car) {
 
 // Whether the camera of this video moves. That is found out as it is opened, and again around the tap on the car, unless
 // it was said by hand.
-let cameraAsked = false, carMissed = false, cameraRead = null;
+let cameraAsked = false, cameraRead = null;
+// The effect that was chosen before only the smoke could be, for when it is not so after all.
+let effectBeforeMoving = null;
 function showCameraMoves(moves) {
   $('movingCamera').checked = moves;
   $('studio').classList.toggle('cameraMoves', moves);
-  if (moves) selectVisualMode('auto');
+  if (moves) {
+    effectBeforeMoving ??= $('visualMode').value;
+    selectVisualMode('auto');
+  } else if (effectBeforeMoving) {
+    selectVisualMode(effectBeforeMoving);
+    effectBeforeMoving = null;
+  }
   draw();
 }
 $('movingCamera').onchange = event => {
   cameraAsked = true;
   showCameraMoves(event.target.checked);
   ready();
+  // The car was chosen without it, as it says nothing under a camera that moves.
+  if (!event.target.checked && selectedCar) readTiltFromMotion(selectedCar);
 };
 
-// A camera that is held still in the hand trembles by less than this, in shares of the picture's width.
-const cameraWent = around => around?.went > .025;
-// What moves between pictures of these moments, seen from the one at `middle`.
-async function lookAroundAt(seek, times, middle) {
-  const seen = [], { width } = movingCamera.pictureSize(v.videoWidth, v.videoHeight);
-  for (const at of times) {
-    await seek(at);
-    seen.push(grab(width));
-  }
-  return movingCamera.lookAround(seen, middle);
-}
-// Asked once for a video, at four places of it: a camera that follows a car may stand still at one of them.
+// Asked once for a video, from places all over it. It is taken to move only where that is sure, as the other effects are
+// not to be had then: every place looks different, and the floor is seen to go within a moment.
 async function readCameraMoves(signal) {
-  const file = activeEdit.file;
+  const file = activeEdit.file, { width } = movingCamera.pictureSize(v.videoWidth, v.videoHeight);
   if (cameraRead?.file === file) return cameraRead.moves;
-  let count = 0;
+  const places = [.1, .3, .5, .7, .9].map(share => v.duration * share);
   try {
-    await videoSource.withRestoredPosition(async seek => {
-      for (const share of [.12, .37, .62, .87]) {
-        const from = v.duration * share;
-        if (cameraWent(await lookAroundAt(seek, [from, Math.min(v.duration - .001, from + movingCamera.apart)], 0)) && ++count > 1) break;
+    const moves = await videoSource.withRestoredPosition(async seek => {
+      const pictures = [];
+      for (const at of places) {
+        await seek(at);
+        pictures.push(grab(width));
       }
+      if (!movingCamera.placesDiffer(pictures)) return false;
+      let going = 0;
+      for (const [i, at] of places.entries()) {
+        await seek(Math.min(v.duration - .001, at + movingCamera.apart / 2));
+        if (movingCamera.isGoing(pictures[i], grab(width)) && ++going > 1) return true;
+      }
+      return false;
     }, signal);
+    cameraRead = { file, moves };
+    return moves;
   } catch (error) {
-    if (signal?.aborted) return false;
-    console.warn('Could not tell whether the camera moves:', error);
+    if (!signal?.aborted) console.warn('Could not tell whether the camera moves:', error);
+    return false;
   }
-  cameraRead = { file, moves: count > 1 };
-  return cameraRead.moves;
 }
 
-// The pictures around the shown one tell whether the camera moves, and then what moves over the floor where it was
-// tapped. Null for a camera that stands still, whose car is looked for in another way.
+// The pictures around the shown one tell what moves over the floor where it was tapped. Null for a camera that stands
+// still, whose car is looked for in another way.
 async function findCarUnderMovingCamera(tap, signal) {
   if (cameraAsked && !$('movingCamera').checked) return null;
-  const time = v.currentTime, { share } = movingCamera.pictureSize(v.videoWidth, v.videoHeight);
-  const step = movingCamera.apart / 3, first = time < step * 3 ? 0 : time > v.duration - step * 3 - .01 ? -6 : -3;
-  const times = Array.from({ length: 7 }, (_, i) => first + i ? time + (first + i) * step : time).filter(at => at >= 0 && at < v.duration);
-  const moves = $('movingCamera').checked || await readCameraMoves(signal);
-  const around = await videoSource.withRestoredPosition(seek => lookAroundAt(seek, times, times.indexOf(time)), signal);
-  if (!moves && !cameraWent(around)) return null;
-  const car = around && movingCamera.findTapped(around.map, tap.x * share, tap.y * share);
+  if (!$('movingCamera').checked && !await readCameraMoves(signal)) return null;
+  const time = v.currentTime, { width, share } = movingCamera.pictureSize(v.videoWidth, v.videoHeight);
+  const car = await videoSource.withRestoredPosition(async seek => {
+    // A car that waits for its start is told from the floor only by moments when it has left.
+    for (const [reach, step] of [[movingCamera.apart, movingCamera.apart / 3], [1, .1], [2.4, .1]]) {
+      const count = Math.round(reach / step), first = time < reach ? 0 : time > v.duration - reach - .01 ? -count * 2 : -count;
+      const times = Array.from({ length: count * 2 + 1 }, (_, i) => first + i ? time + (first + i) * step : time).filter(at => at >= 0 && at < v.duration);
+      if (reach > movingCamera.apart) state('widenSearch');
+      const glance = movingCamera.createGlance();
+      for (const at of times) {
+        await seek(at);
+        glance.add(grab(width));
+      }
+      const map = glance.map(times.indexOf(time));
+      const found = map && movingCamera.findTapped(map, tap.x * share, tap.y * share);
+      if (found) return found;
+    }
+    return null;
+  }, signal);
   return { car: car && { x: car.x / share, y: car.y / share, length: car.length / share, breadth: car.breadth / share, axis: car.axis } };
 }
 
@@ -26664,7 +26736,6 @@ async function detectCarAt(tap) {
       workspacePhase = priorPhase;
       showCameraMoves(true);
       if (!followed.car) {
-        carMissed = true;
         ready();
         state('carNotFound');
         return;
@@ -26672,9 +26743,10 @@ async function detectCarAt(tap) {
       const { x, y, length, breadth, axis } = followed.car, pad = length * .08;
       const w = Math.abs(Math.cos(axis)) * length + Math.abs(Math.sin(axis)) * breadth + pad * 2;
       const h = Math.abs(Math.sin(axis)) * length + Math.abs(Math.cos(axis)) * breadth + pad * 2;
-      const left = Math.max(0, x - w / 2), top = Math.max(0, y - h / 2);
+      const left = Math.max(0, x - w / 2), top = Math.max(0, y - h / 2), before = selectedCar;
       confirmDraggedCar({ x: left, y: top, w: Math.min(v.videoWidth, x + w / 2) - left, h: Math.min(v.videoHeight, y + h / 2) - top });
-      if (selectedCar) state('movingFound');
+      if (selectedCar && selectedCar !== before) state('movingFound');
+      else ready();
       return;
     }
     const reference = grabSelectionFrame();
@@ -26696,7 +26768,6 @@ async function detectCarAt(tap) {
     if (signal?.aborted) return;
     workspacePhase = priorPhase;
     if (!car) {
-      carMissed = true;
       ready();
       state('carNotFound');
       return;
@@ -28029,11 +28100,13 @@ async function exportFrameByFrame(originalFile) {
 let movingRead = null;
 async function readMovingDrive(session, file, frameCount, rate) {
   if (movingRead?.file !== file || movingRead.rate !== rate || movingRead.frameCount !== frameCount) movingRead = null;
-  if (movingRead?.car === selectedCar) return movingRead.level;
-  const film = movingRead?.film ?? await readMovingFilm(session, frameCount, rate);
-  const car = selectedCar, level = await levelMovingDrive(film, car, rate);
-  // About a minute of it stays in a phone's memory. Of a longer video only the drive does.
-  movingRead = { file, rate, frameCount, car, level, film: frameCount < 2400 ? film : null };
+  if (movingRead?.level && movingRead.car === selectedCar) return movingRead.level;
+  const car = selectedCar, film = movingRead?.film ?? await readMovingFilm(session, frameCount, rate);
+  // About a minute of it stays in a phone's memory. Of a longer video only the drive does. It is kept before the car is
+  // followed, as another one is chosen when that fails.
+  movingRead = { file, rate, frameCount, film: frameCount < 2400 ? film : null };
+  const level = await levelMovingDrive(film, car, rate);
+  Object.assign(movingRead, { car, level });
   return level;
 }
 
@@ -28058,16 +28131,21 @@ async function readMovingFilm(session, frameCount, rate) {
 
 async function levelMovingDrive(film, car, rate) {
   const { width, height, share } = movingCamera.pictureSize(v.videoWidth, v.videoHeight);
-  showWorkProgress('movingLeveling', null, 'prepare', 92, 100);
-  await new Promise(resolve => setTimeout(resolve, 0));
+  // The page is drawn meanwhile, and can stop it.
+  const rest = async () => {
+    showWorkProgress('movingLeveling', null, 'prepare', 92, 100);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    leaveIfStopped();
+  };
+  await rest();
   const { box, shape, heading, time } = car, index = Math.max(0, Math.min(film.steps.length - 1, Math.round(time * rate)));
   const x = (box.x + box.w / 2) * share, y = (box.y + box.h / 2) * share, length = shape.length * share;
   const start = (film.maps[index] && movingCamera.findNear(film.maps[index], x, y, length)) ?? { x, y, length, breadth: shape.breadth * share, axis: heading };
-  const began = performance.now(), level = movingCamera.levelFloor(film, index, start, width, height);
+  const began = performance.now(), level = await movingCamera.levelFloor(film, index, start, width, height, rest);
   workTiming.add('level', began);
   if (!level) throw Object.assign(new Error('The car could not be followed'), { movingReason: 'movingFailed' });
   workTiming.notes.floor = `${level.tilt}@${level.direction} car ${level.count}/${film.steps.length} lost ${film.lost}`;
-  return { ...level, share, drive: movingCamera.smoothDrive(level.found, film.steps.length, rate, level.length) };
+  return { ...level, share, known: level.count / film.steps.length, drive: movingCamera.smoothDrive(level.found, film.steps.length, rate, level.length) };
 }
 
 async function makeMovingSmoke(originalFile) {
@@ -28081,7 +28159,7 @@ async function makeMovingSmoke(originalFile) {
     v.pause();
     frameExportInProgress = true;
     const ctx = canvas.getContext('2d'), frameCount = Math.max(1, Math.ceil(v.duration * rate - .000001));
-    const { floors, drive, length, share } = await readMovingDrive(session, originalFile, frameCount, rate);
+    const { floors, drive, length, share, known: followed } = await readMovingDrive(session, originalFile, frameCount, rate);
     const puffs = movingCamera.raiseSmoke(drive, length, {
       amount: smokeAmount, startAngle: smokeStartAngle, dust: smokeColor.value === 'dust', variants: smokeVariants });
     const known = drive.filter((at, i) => at && i % 2 === 0);
@@ -28108,7 +28186,7 @@ async function makeMovingSmoke(originalFile) {
       ctx.save();
       ctx.scale(1 / share, 1 / share);
       const right = canvas.width * share, bottom = canvas.height * share;
-      for (const puff of movingCamera.smokeInPicture(puffs, time, movingCamera.invert(floors[index]), length)) {
+      for (const puff of movingCamera.smokeInPicture(puffs, time, floors[index], length)) {
         const { x, y, width, height, alpha } = puff;
         if (alpha <= .008 || width < .5 || x + width < 0 || y + height < 0 || x - width > right || y - height > bottom) continue;
         ctx.globalAlpha = alpha;
@@ -28151,7 +28229,8 @@ async function makeMovingSmoke(originalFile) {
     const sourceStart = outputSourceStart = session.sourceStart;
     await session.close();
     session = null;
-    setUiText($('progress'), await completeVideoExport(originalFile, driveStart, sourceStart));
+    const done = await completeVideoExport(originalFile, driveStart, sourceStart);
+    setUiText($('progress'), done === 'withAudio' && followed < .6 ? 'movingPartly' : done);
   } finally {
     frameExportInProgress = false;
     movingDrive = null;
