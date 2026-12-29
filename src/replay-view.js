@@ -230,10 +230,12 @@ function aimedReplayCamera(pose, eyeX, eyeHeight, eyeZ, yaw, pitch, tilt, focal)
 // `flown` leaves the garage's drone out of the picture, because the view is the drone's.
 function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, car = null, smoke = null, look = null, backdrop = null,
   shift = null, exposures = [0], lights = false, chased = false, parked = null, flown = false, meter = false, plain = false, dimmed = null, air = null,
-  loadMeter = Boolean(meter) } = {}) {
+  loadMeter = Boolean(meter), eye = null } = {}) {
   const { width, height } = ctx.canvas;
   const near = .12, reach = 34;
-  const cameraAt = moment => shift ? replayShiftCamera(course, moment, width, height, shift, carScale) : replayCameraAt(course, moment, view, orbit, carScale, look, width, height);
+  // `eye` is a lens on its way between two cameras: the picture is seen from there, whatever `view` the car is drawn as.
+  const cameraAt = moment => shift ? replayShiftCamera(course, moment, width, height, shift, carScale)
+    : replayCameraAt(course, moment, eye ? 'placed' : view, eye ?? orbit, carScale, look, width, height);
   const { camera, pose, eyeX, eyeHeight, eyeZ, yaw, tilt, tiltCos, tiltSin, pitch, focal, rider, riderMount } = cameraAt(time);
   // The mirror goes first, because it is drawn with the same tools as the picture it hangs in.
   const mirror = replayInCabin(view) || replayInCabin(riderMount) ? car?.mirror : null;

@@ -276,6 +276,7 @@ const uiStrings = {
   shiftAddCamera: ["＋ カメラを追加", "+ Add a camera"],
   shiftRemoveCamera: ["このカメラを外す", "Remove this camera"],
   shiftCameraNumber: ["{0}番目のカメラ", "Camera {0}"],
+  shiftGlide: ["カメラをなめらかにつなぐ", "Fly between cameras"],
   shiftCamerasHint: ["カメラが1つなら1カットです。足すと、3Dの区間を等分して切り替わります。", "One camera is a single take. Each one you add shares the 3D part evenly."],
   shiftMonitor: ["モニター放送", "Broadcast"],
   shiftAnalysis: ["分析画面", "Analysis screen"],

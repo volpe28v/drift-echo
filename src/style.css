@@ -1083,6 +1083,9 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
 .shiftShot select { flex:1; }
 #replayStage .shiftShot.current button:first-child { border-color:#ffca76; color:#ffca76; }
 #replayStage .shiftEditor .shiftAdd { width:100%; margin-top:4px; }
+#replayStage .shiftEditor .shiftGlide { display:flex; align-items:center; gap:8px; margin:8px 0 2px; color:#f1f3f5; font-weight:700; }
+#replayStage .shiftEditor .shiftGlide[hidden] { display:none; }
+#replayStage .shiftEditor .shiftGlide input { width:18px; height:18px; margin:0; accent-color:#ffca76; }
 #replayStage .shiftControls option { color:white; background:#30363e; }
 
 /* In the page the editor takes the garage's place, and is as tall as it needs: nothing has to fill the window. */

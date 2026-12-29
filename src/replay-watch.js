@@ -205,8 +205,9 @@ function planReplayShots(course) {
   return shots;
 }
 
-function replayBroadcastAt(course, shots, time, room) {
-  const shot = shots.findLast(({ start }) => start <= time) ?? shots[0];
+// The picture is of `time`, taken by the camera that has the broadcast at `chosen`.
+function replayBroadcastAt(course, shots, time, room, chosen = time) {
+  const shot = shots.findLast(({ start }) => start <= chosen) ?? shots[0];
   const progress = Math.max(0, Math.min(1, (time - shot.start) / shot.length));
   return replayShots[shot.kind](course, time, { ...shot, progress }, room);
 }

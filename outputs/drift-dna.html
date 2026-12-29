@@ -1102,6 +1102,9 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
 .shiftShot select { flex:1; }
 #replayStage .shiftShot.current button:first-child { border-color:#ffca76; color:#ffca76; }
 #replayStage .shiftEditor .shiftAdd { width:100%; margin-top:4px; }
+#replayStage .shiftEditor .shiftGlide { display:flex; align-items:center; gap:8px; margin:8px 0 2px; color:#f1f3f5; font-weight:700; }
+#replayStage .shiftEditor .shiftGlide[hidden] { display:none; }
+#replayStage .shiftEditor .shiftGlide input { width:18px; height:18px; margin:0; accent-color:#ffca76; }
 #replayStage .shiftControls option { color:white; background:#30363e; }
 
 /* In the page the editor takes the garage's place, and is as tall as it needs: nothing has to fill the window. */
@@ -2064,6 +2067,7 @@ const uiStrings = {
   shiftAddCamera: ["＋ カメラを追加", "+ Add a camera"],
   shiftRemoveCamera: ["このカメラを外す", "Remove this camera"],
   shiftCameraNumber: ["{0}番目のカメラ", "Camera {0}"],
+  shiftGlide: ["カメラをなめらかにつなぐ", "Fly between cameras"],
   shiftCamerasHint: ["カメラが1つなら1カットです。足すと、3Dの区間を等分して切り替わります。", "One camera is a single take. Each one you add shares the 3D part evenly."],
   shiftMonitor: ["モニター放送", "Broadcast"],
   shiftAnalysis: ["分析画面", "Analysis screen"],
@@ -17220,8 +17224,9 @@ function planReplayShots(course) {
   return shots;
 }
 
-function replayBroadcastAt(course, shots, time, room) {
-  const shot = shots.findLast(({ start }) => start <= time) ?? shots[0];
+// The picture is of `time`, taken by the camera that has the broadcast at `chosen`.
+function replayBroadcastAt(course, shots, time, room, chosen = time) {
+  const shot = shots.findLast(({ start }) => start <= chosen) ?? shots[0];
   const progress = Math.max(0, Math.min(1, (time - shot.start) / shot.length));
   return replayShots[shot.kind](course, time, { ...shot, progress }, room);
 }
@@ -18838,12 +18843,18 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
     if (video.paused) inspect(cameras.length - 1);
     else refresh();
   });
+  // With two cameras or more, the eye can fly from each to the next where it would cut.
+  const glideLine = node('label', controls, 'shiftGlide');
+  const glide = node('input', glideLine, '');
+  glide.type = 'checkbox';
+  node('span', glideLine, '', 'shiftGlide');
+  glide.onchange = () => { gliding = glide.checked; refresh(); };
   node('p', controls, 'shiftHint', 'shiftCamerasHint');
-  let source, offset, comparing, smoky, garageSmoke, frame, last, resume, engine, kind = 'solid', making = false, cameras = ['orbit'];
+  let source, offset, comparing, smoky, garageSmoke, frame, last, resume, engine, kind = 'solid', making = false, gliding = false, cameras = ['orbit'];
   // While a movie is made the picture rests on its last frame, and nothing here can be changed.
   function busy(on) {
     making = on;
-    for (const control of [make, play, seek, size, compare, smoke, add, scene, ...Object.values(kinds),
+    for (const control of [make, play, seek, size, compare, smoke, add, glide, scene, ...Object.values(kinds),
       ...lines.flatMap(({ menu, remove }) => [menu, remove])]) control.disabled = on;
   }
   const footage = () => kind === 'shift';
@@ -18879,6 +18890,8 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
       remove.hidden = cameras.length < 2;
     });
     add.hidden = cameras.length >= limit;
+    glideLine.hidden = cameras.length < 2;
+    glide.checked = gliding;
     const factor = Math.min(1, 768 / Math.max(video.videoWidth, video.videoHeight));
     const [width, height] = footage() ? [Math.round(video.videoWidth * factor), Math.round(video.videoHeight * factor)] : [768, 432];
     if (!(width > 0 && height > 0) || (canvas.width === width && canvas.height === height)) return;
@@ -18896,7 +18909,7 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
   }
   // Between the footage, every camera keeps the floor the video filmed. Alone, the 3D is in the garage.
   const options = () => ({ scale: Number(size.value)/100, smoke: smoky !== 'none' && smoky, compare: comparing && footage(),
-    cameras: [...cameras], footage: footage(), surroundings: footage() ? 'video' : undefined });
+    cameras: [...cameras], ...(gliding && cameras.length > 1 ? { glide: true } : {}), footage: footage(), surroundings: footage() ? 'video' : undefined });
 
   function refresh() {
     if (root.hidden) return;
@@ -18982,6 +18995,7 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
         size.value = sizeInput.value;
         smoky = garageSmoke = undefined;
         cameras = ['orbit'];
+        gliding = false;
       }
       followGarageSmoke();
       tabs.hidden = !filmed;
@@ -19208,6 +19222,89 @@ function replayShiftShotSpan(course, index, count = 3, footage = true) {
 function replayShiftShotTime(course, index, count = 3, footage = true) {
   const { start, span } = replayShiftShotSpan(course, index, count, footage);
   return start + span / 2;
+}
+
+// With `glide` a movie does not cut from one camera to the next: the lens flies there, for this many seconds around
+// the moment of the cut. A short shot gives up less than half of itself, so that every camera still has a while alone.
+const replayGlideTakes = 1.4;
+
+// The two shots the lens is between at `time`, and how far it has come: nothing while one camera has the picture.
+// Also when it leaves (`start`), when it would have cut (`middle`) and when it arrives (`end`).
+function replayGlideAt(course, time, count = 3, footage = true) {
+  const { from, part } = replayShiftShots(course, footage), span = part / count;
+  const half = Math.min(replayGlideTakes, span * .45) / 2, cut = Math.round((time - from) / span);
+  if (!(cut >= 1 && cut <= count - 1 && half > 0)) return null;
+  const middle = from + cut * span, passed = (time - middle + half) / (2 * half);
+  if (!(passed > 0 && passed < 1)) return null;
+  return { from: cut - 1, to: cut, weight: passed * passed * (3 - 2 * passed), start: middle - half, middle, end: middle + half };
+}
+
+// How far the lens turns between two cameras: `round` the car, `aside` from looking at it, and `ahead` as it looks
+// itself. Each is the short way, or goes on from the turns `kept` of a moment nearby: chosen anew at each moment, the short
+// way between two cameras on opposite sides of the car would change sides, and the lens would jump across the car.
+function replayGlideTurns(from, to, pose, kept = null) {
+  const side = ({ eye }) => Math.atan2(eye[2] - pose.z, eye[0] - pose.x);
+  const round = side(to) - side(from), ahead = to.yaw - from.yaw;
+  const turn = (angle, way = 0) => way + replayTurn(angle - way);
+  return { round: turn(round, kept?.round), aside: turn(ahead - round, kept?.aside), ahead: turn(ahead, kept?.ahead) };
+}
+
+// The moments through which the turns are followed from the cut at `middle` to `time`, the last of them near `time`: a car
+// can spin more than half round during a flight, but not from one of these to the next. They stand still as `time` goes
+// on. Where the tracking comes back after a gap the car is elsewhere at once, so on the far side of that they begin anew.
+function replayGlideMoments(course, middle, time) {
+  const step = time < middle ? -.1 : .1;
+  let moment = middle;
+  course.points.forEach(({ t }, i) => {
+    if (!(i && t - course.points[i - 1].t > replayGap)) return;
+    if (step > 0 && t > moment && t <= time) moment = t;
+    // On the way back the far side is the last moment before the return.
+    if (step < 0 && t <= moment && t > time) moment = Math.max(time, t - 1e-6);
+  });
+  return Array.from({ length: Math.floor((time - moment) / step) + 1 }, (_, i) => moment + i * step);
+}
+
+// The eye on its way between two cameras, both taken at the same moment so that each keeps up with the car meanwhile.
+// It goes round the car and not through it, and what the two had of the car in their pictures stays in the picture.
+// A camera with a `view` of its own is on the car, and one that is 'placed' is not, even right above it. The lens comes
+// round to its side of the car while it is still away from it, then goes in to it, and it leaves one the other way.
+// Between two of them it goes straight.
+function mixReplayEyes(from, to, weight, pose, turns = replayGlideTurns(from, to, pose)) {
+  const away = ({ eye }) => Math.hypot(eye[0] - pose.x, eye[2] - pose.z), near = away(from), far = away(to);
+  const mix = (a, b, share = weight) => a + (b - a) * share;
+  const [leaves, boards] = [from, to].map(({ view }) => view !== 'placed');
+  if (leaves && boards) {
+    return { eye: from.eye.map((value, i) => mix(value, to.eye[i])), yaw: from.yaw + turns.ahead * weight,
+      pitch: mix(from.pitch, to.pitch), tilt: mix(from.tilt, to.tilt), lens: mix(from.lens, to.lens) };
+  }
+  // Away from the car the lens looks at it: it turns to the view from the car late, and away from that view early.
+  const late = boards ? weight ** 2 : leaves ? 1 - (1 - weight) ** 2 : weight;
+  const radius = mix(near, far), angle = Math.atan2(from.eye[2] - pose.z, from.eye[0] - pose.x) + turns.round * late;
+  return {
+    eye: [pose.x + radius * Math.cos(angle), mix(from.eye[1], to.eye[1]), pose.z + radius * Math.sin(angle)],
+    yaw: from.yaw + (turns.round + turns.aside) * late,
+    pitch: mix(from.pitch, to.pitch, late), tilt: mix(from.tilt, to.tilt, late), lens: mix(from.lens, to.lens),
+  };
+}
+
+// How the car is drawn on the way. A camera on the car shows it opened with its cabin, or leaves it out, and it stays
+// so while the lens is still by that camera. Tells the view to draw it as, and the view that comes `over` that with
+// its `share` of the picture: the one dissolves into the other, where a cut would have changed the car at once.
+// Each of the `ends` has the `view` its own camera draws the car as.
+function replayGlideDress(ends, eye, weight, scale) {
+  const ease = value => {
+    const t = Math.max(0, Math.min(1, value));
+    return t * t * (3 - 2 * t);
+  };
+  const [first, second] = ends.map(end => end.view);
+  let share = 0;
+  if (first !== second && first !== 'placed' && second !== 'placed') share = ease((weight - .35) / .3);
+  else if (first !== second) {
+    const seat = ends[first === 'placed' ? 1 : 0].eye;
+    const left = ease((Math.hypot(...eye.eye.map((value, i) => value - seat[i])) / scale - .05) / .3);
+    share = first === 'placed' ? 1 - left : left;
+  }
+  return share <= 0 ? { view: first } : share >= 1 ? { view: second } : { view: first, over: second, share };
 }
 
 // A movie without the footage is in 3D from its first frame, and the lens circles the car once over the whole drive.
@@ -19508,10 +19605,12 @@ function aimedReplayCamera(pose, eyeX, eyeHeight, eyeZ, yaw, pitch, tilt, focal)
 // `flown` leaves the garage's drone out of the picture, because the view is the drone's.
 function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, car = null, smoke = null, look = null, backdrop = null,
   shift = null, exposures = [0], lights = false, chased = false, parked = null, flown = false, meter = false, plain = false, dimmed = null, air = null,
-  loadMeter = Boolean(meter) } = {}) {
+  loadMeter = Boolean(meter), eye = null } = {}) {
   const { width, height } = ctx.canvas;
   const near = .12, reach = 34;
-  const cameraAt = moment => shift ? replayShiftCamera(course, moment, width, height, shift, carScale) : replayCameraAt(course, moment, view, orbit, carScale, look, width, height);
+  // `eye` is a lens on its way between two cameras: the picture is seen from there, whatever `view` the car is drawn as.
+  const cameraAt = moment => shift ? replayShiftCamera(course, moment, width, height, shift, carScale)
+    : replayCameraAt(course, moment, eye ? 'placed' : view, eye ?? orbit, carScale, look, width, height);
   const { camera, pose, eyeX, eyeHeight, eyeZ, yaw, tilt, tiltCos, tiltSin, pitch, focal, rider, riderMount } = cameraAt(time);
   // The mirror goes first, because it is drawn with the same tools as the picture it hangs in.
   const mirror = replayInCabin(view) || replayInCabin(riderMount) ? car?.mirror : null;
@@ -20415,7 +20514,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   // Whether the pilot sees the readings over the picture.
   let droneReadings = true;
   // The camera that stands in the room, and the button drawn over the picture for what can be done from here.
-  let standing, prompt, destination, targets = [], glide, shownPlace, shownEye, feed, fedAt = 0, fedTime;
+  let standing, prompt, destination, targets = [], glide, shownPlace, shownEye, glideSheet, feed, fedAt = 0, fedTime;
   function goTo(x,z,place) {
     const w = walk.walker;
     const [tx,tz] = keepInReplayRoom(roomNow(),x,z);
@@ -21643,9 +21742,45 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
           { drone: (pen, at) => this.drawDroneTo(pen, at, scale), seat: (pen, at) => this.drawSeatTo(pen, at, scale) },
           globalThis.uiText ?? (key => key));
       } else if (shift.mix) {
-        const mounted = !options.compare && Object.hasOwn(replayShiftSeats, shot);
-        let placed;
-        if (mounted) {
+        const between = options.glide && !options.compare && !options.tour ? replayGlideAt(course, time, count, !solid) : null;
+        const room = between && roomNow();
+        // Where the lens of one of the cameras is at `moment`, and the view it draws the car as. The broadcast stays with
+        // the camera it has where the flight leaves it or reaches it, so that no cut of its own falls into the flight.
+        const eyeOf = (at, moment) => {
+          const name = options.cameras?.[at], size = Math.max(width, height * 1.1);
+          let lens, view = 'placed';
+          if (Object.hasOwn(replayShiftSeats, name)) view = name;
+          else if (name === 'monitor' || name === 'sofa') {
+            const set = name === 'sofa' ? replaySofaAt(course, moment, room, { yaw: 0, pitch: 0 })
+              : replayBroadcastAt(course, shots ??= planReplayShots(course), moment, room, at === between.from ? between.start : between.end);
+            if (!set.view) return { ...set, view };
+            view = set.view;
+          } else {
+            const circling = { ...(solid ? replaySolidAt(course, moment) : replayShiftAt(course, moment)), lift: 1 };
+            if (name === 'tour') {
+              // The drone's take ends with its shot, and the lens waits there.
+              const part = { ...replayShiftShotSpan(course, at, count, !solid), solid };
+              const plan = (tours ??= {})[`${part.start} ${part.span} ${solid}`] ??= planShiftTour(course, driveSlides(course), part);
+              circling.tour = replayTourAt(plan, Math.max(part.start, Math.min(part.start + part.span - 1e-6, moment)));
+            }
+            lens = replayShiftCamera(course, moment, width, height, circling, scale);
+          }
+          lens ??= replayCameraAt(course, moment, view, null, scale, { yaw: 0, pitch: 0 }, width, height);
+          return { view, eye: [lens.eyeX, lens.eyeHeight, lens.eyeZ], yaw: lens.yaw, pitch: lens.pitch, tilt: lens.tilt, lens: lens.focal / size };
+        };
+        const endsAt = moment => [eyeOf(between.from, moment), eyeOf(between.to, moment)];
+        // The screen of the analysis is no place a lens could fly to or from: it is cut to as ever.
+        const flying = between && [between.from, between.to].every(at => options.cameras?.[at] !== 'analysis');
+        const mounted = !flying && !options.compare && Object.hasOwn(replayShiftSeats, shot);
+        let placed, dress;
+        if (flying) {
+          // Which way round the lens goes is settled where it would have cut, and followed from there to this moment, so
+          // that a picture is the same whether the movie was played up to it or not.
+          const ends = endsAt(time), way = replayGlideMoments(course, between.middle, time).reduce((kept, moment) =>
+            replayGlideTurns(...endsAt(moment), replayPoseAt(course, moment), kept), null);
+          placed = mixReplayEyes(...ends, between.weight, pose, replayGlideTurns(...ends, pose, way));
+          dress = replayGlideDress(ends, placed, between.weight, scale);
+        } else if (mounted) {
           placed = { view: shot };
         } else if (!options.compare && shot === 'monitor') {
           placed = replayBroadcastAt(course, shots ??= planReplayShots(course), time, roomNow());
@@ -21655,21 +21790,36 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
         const filmed = !solid && (!placed || options.surroundings === 'video') && background?.p
           ? (shiftBackdrop ??= createReplayBackdrop(background)) : null;
         const paint = options.compare ? shiftComparePaint : 'paint' in options ? options.paint : bodyPaint;
-        drawDriveReplay(target, paint ? { ...course, paint } : course, time,
-          placed ? placed.view ?? 'placed' : 'shift', {
-            shift: placed ? null : shift, orbit: placed, floor: (!filmed && (placed || solid) ? backdrop?.ground : null) ?? floor, car, carScale: scale,
-            look: mounted ? { yaw: 0, pitch: 0 } : null,
-            // The lamps as they are set in the garage, in a video that is 3D alone. Where the footage leads into the
-            // 3D they stay off: the car that was filmed had none, and would seem another car as it changes.
-            smoke: shift.mix === 1 ? puffs : null, lights: carLights.checked && solid && !options.compare, flown: true,
-            meter: true,
-            // Laid over the footage, the car must not look like the car under it: its own color, without the filmed picture.
-            plain: Boolean(options.compare || options.plain),
-            dimmed: solid || options.compare || options.plain ? null : replayShiftDimmed(car?.filmed, shift.lift),
-            // Between the footage the car keeps the gloss it has there, under the lamps of a room.
-            air: filmed && !options.compare ? replayFilmedAir : null,
-            backdrop: filmed ?? (placed || solid ? backdrop : null),
-          });
+        const draw = (pen, view, eye) => drawDriveReplay(pen, paint ? { ...course, paint } : course, time, view, {
+          shift: placed ? null : shift, orbit: placed, floor: (!filmed && (placed || solid) ? backdrop?.ground : null) ?? floor, car, carScale: scale,
+          look: mounted ? { yaw: 0, pitch: 0 } : null,
+          // The lamps as they are set in the garage, in a video that is 3D alone. Where the footage leads into the
+          // 3D they stay off: the car that was filmed had none, and would seem another car as it changes.
+          smoke: shift.mix === 1 ? puffs : null, lights: carLights.checked && solid && !options.compare, flown: true,
+          meter: true,
+          // Laid over the footage, the car must not look like the car under it: its own color, without the filmed picture.
+          plain: Boolean(options.compare || options.plain),
+          dimmed: solid || options.compare || options.plain ? null : replayShiftDimmed(car?.filmed, shift.lift),
+          // Between the footage the car keeps the gloss it has there, under the lamps of a room.
+          air: filmed && !options.compare ? replayFilmedAir : null,
+          backdrop: filmed ?? (placed || solid ? backdrop : null),
+          ...eye,
+        });
+        if (!dress) draw(target, placed ? placed.view ?? 'placed' : 'shift');
+        else {
+          draw(target, dress.view, { eye: placed });
+          if (dress.over) {
+            // The car as the camera ahead shows it, from the same eye, comes over the car as the one behind showed it.
+            // Its picture covers the whole sheet, so nothing of the last one is left to wipe off.
+            glideSheet ??= document.createElement('canvas');
+            if (glideSheet.width !== width || glideSheet.height !== height) Object.assign(glideSheet, { width, height });
+            draw(glideSheet.getContext('2d'), dress.over, { eye: placed });
+            target.save();
+            target.globalAlpha = dress.share;
+            target.drawImage(glideSheet, 0, 0);
+            target.restore();
+          }
+        }
       }
       if (shift.mix < 1) {
         target.save();
@@ -21703,6 +21853,9 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       floor?.dispose();
       car?.dispose();
       backdrop?.dispose?.();
+      // A canvas of no size gives its memory back at once.
+      if (glideSheet) glideSheet.width = glideSheet.height = 0;
+      glideSheet = undefined;
       floor = backdrop = car = smoke = roomSmoke = kindSmoke = undefined;
       smokeSettings = smokeEffect;
       roomSmokeSettings = roomSmokeEffect;
