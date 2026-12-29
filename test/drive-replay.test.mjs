@@ -1765,6 +1765,20 @@ test('the viewer follows its clock from its own controls and from the clock itse
   assert.equal(carSizeValue.textContent, '90%');
 });
 
+test('a drive of any length gets its cuts, down to a fraction of a second', () => {
+  const course = { ...createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3) };
+  // Lengths that are no round number of frames, and those that once never ended for a hair of rounding.
+  const lengths = [.267, .3, .533, .9, 1.033, 1.3, 1.8, 1.833, 2, 2.5, 7.1, 13.37, ...Array.from({ length: 200 }, (_, i) => .05 + i * .0173)];
+  for (const duration of lengths) {
+    const points = course.points.filter(({ t }) => t <= duration);
+    // The watchdog stops a plan that would spin forever, so that it fails here and does not hang the run.
+    const shots = runInNewContext('plan(course)', { plan: planReplayShots, course: { ...course, points, duration } }, { timeout: 2000 });
+    const last = shots.at(-1);
+    assert.ok(shots.every(({ length }) => length > Math.min(duration, 2) - 1e-9), `flashes a shot in ${duration} s`);
+    assert.ok(Math.abs(last.start + last.length - duration) < 1e-9, `ends away from the end of ${duration} s`);
+  }
+});
+
 test('the broadcast covers the whole drive, keeps the car in the picture, and never hits it', () => {
   const course = { ...createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3) };
   const room = replayRoomAround(course), shots = planReplayShots(course);

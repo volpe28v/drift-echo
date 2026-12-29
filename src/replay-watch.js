@@ -199,7 +199,8 @@ function planReplayShots(course) {
     const turn = bearing(middle + .4) - bearing(middle - .4);
     shots.push({ kind, start, length, bearing, side: turn > 0 ? -1 : 1,
       anchor: { x: pose.x, z: pose.z, heading, across: [-Math.sin(heading), Math.cos(heading)] } });
-    start += length;
+    // The stretched shot is the last, though its length may not add up to the end by a hair.
+    start = rest < 2 ? end : start + length;
   }
   return shots;
 }
