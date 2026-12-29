@@ -32,7 +32,7 @@ test('all of the car, its cabin, the road and the track of earth is drawn, and e
   assert.ok(places.every(Boolean));
   // On the plain floor the lamps of the car light the ground themselves.
   for (const backdrop of [null, ...places]) {
-    for (const view of ['cockpit', 'onboard', 'orbit', 'rear', 'tandemCockpit']) for (const time of [2, 6]) {
+    for (const view of ['cockpit', 'eyes', 'onboard', 'orbit', 'rear', 'tandemCockpit', 'tandemEyes']) for (const time of [2, 6]) {
       app.drawDriveReplay(target, course, time, view, { car, backdrop, smoke, lights: true, meter: true, chased: true, look: { yaw: 0, pitch: 0 }, orbit: { yaw: .5, pitch: .3, distance: 3 } });
     }
   }

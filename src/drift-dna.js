@@ -46,7 +46,7 @@ const driveReplayViewer = createDriveReplayViewer({
   watchButton: $('replayWatch'), spots: $('replaySpots'), broadcastSpot: $('replayBroadcast'), sofaSpot: $('replaySofa'), walkSpot: $('replayWalk'),
   trackCar: $('replayTrackCar'),
   orbitButton: $('replayOrbit'), orbitHelp: $('replayOrbitHelp'),
-  seats: $('replaySeats'), driverSeat: $('replayDriverSeat'), roadSeat: $('replayRoadSeat'), wheelSeat: $('replayWheelSeat'), rearSeat: $('replayRearSeat'), tandemSeat: $('replayTandemSeat'),
+  seats: $('replaySeats'), driverSeat: $('replayDriverSeat'), eyesSeat: $('replayEyesSeat'), roadSeat: $('replayRoadSeat'), wheelSeat: $('replayWheelSeat'), rearSeat: $('replayRearSeat'), tandemSeat: $('replayTandemSeat'),
   original: $('replayBeforeRotation'), corrected: $('replayAfterRotation'), rotationComparison: $('replayRotationComparison'),
   play: $('replayPlay'), seek: $('replaySeek'), timeLabel: $('replayTime'), status: $('replayStatus'),
   carSize: $('replayCarSize'), carSizeValue: $('replayCarSizeValue'),

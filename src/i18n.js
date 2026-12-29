@@ -215,6 +215,7 @@ const uiStrings = {
   replayWalkHelp: ["1/28の人になって歩けます。左下の丸を動かすと歩き、ほかの場所をなぞると見回せます。矢印キーやWASDでも歩けます。車に歩いて触れると乗り込めます。", "Walk around at 1/28 scale. Move the circle at the lower left to walk and drag elsewhere to look around. The arrow keys or WASD also work. Walk into the car to get in."],
   replaySeats: ["車載カメラの位置", "Onboard camera position"],
   replayDriverSeat: ["運転席", "Driver"],
+  replayEyesSeat: ["ドライバーの目線", "Driver's eyes"],
   replayRoadSeat: ["車なし", "No car"],
   replayRearSeat: ["後ろ", "Rear"],
   replayTandemSeat: ["追走", "Chase car"],

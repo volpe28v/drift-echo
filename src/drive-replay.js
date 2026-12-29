@@ -13,7 +13,7 @@ const replayLaidPlaces = {
 const replayAfterimage = .1;
 
 function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, orbitButton, watchButton, spots, broadcastSpot, sofaSpot, walkSpot, trackCar,
-  orbitHelp, seats, driverSeat, roadSeat, wheelSeat, rearSeat, tandemSeat,
+  orbitHelp, seats, driverSeat, eyesSeat, roadSeat, wheelSeat, rearSeat, tandemSeat,
   original, corrected, rotationComparison, play, seek, timeLabel, carSize, carSizeValue, carType, carKit, carWing, realColor, realColorStatus, carLights, backdropChoice,
   status, video, driveStart, chaseCar, rallySmoke, getOut }) {
   let starting;
@@ -27,7 +27,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   let host = null;
   const views = { drone: droneButton, onboard, orbit: orbitButton, watch: watchButton };
   const spotButtons = { broadcast: broadcastSpot, sofa: sofaSpot, walk: walkSpot };
-  const seatButtons = { onboard: driverSeat, road: roadSeat, wheel: wheelSeat, rear: rearSeat, tandem: tandemSeat };
+  const seatButtons = { onboard: driverSeat, eyes: eyesSeat, road: roadSeat, wheel: wheelSeat, rear: rearSeat, tandem: tandemSeat };
   const headingModes = { before: original, points: corrected };
   let stage = { full: false, turned: false };
   let ghost, ghostFresh = false, ghostAt = 0;
@@ -932,8 +932,8 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       return;
     }
     // Each car has its own round of seats: the rider of the chasing car does not change over to the car ahead.
-    if(name==='next') return selectSeat(({onboard:'road',road:'wheel',wheel:'rear',rear:'onboard',
-      tandem:'tandemRoad',tandemRoad:'tandemWheel',tandemWheel:'tandemRear',tandemRear:'tandem'})[seat]||'onboard');
+    if(name==='next') return selectSeat(({onboard:'eyes',eyes:'road',road:'wheel',wheel:'rear',rear:'onboard',
+      tandem:'tandemEyes',tandemEyes:'tandemRoad',tandemRoad:'tandemWheel',tandemWheel:'tandemRear',tandemRear:'tandem'})[seat]||'onboard');
     // Out of a seat is down beside the car, not back where the walker stood before getting in.
     if ((name==='back' || name==='walk') && view==='onboard') return climbOut();
     if(name==='back') return isWalking() ? host?.leave() : view === 'drone' ? landDrone() : walkAgain();

@@ -1630,14 +1630,14 @@ test('the viewer follows its clock from its own controls and from the clock itse
   const orbitButton = control(), orbitHelp = { id: 'replayOrbitHelp' };
   const canvas = { ...control(), width: 800, height: 450 };
   let marks = [];
-  canvas.getContext = () => blankSurface({ canvas,
+  canvas.getContext = () => blankSurface({ canvas, createLinearGradient: () => ({ addColorStop() {} }),
     fillRect(x, y) { if (x === 0 && y === 0) marks = []; },
     moveTo(x, y) { marks.push(x, y); }, lineTo(x, y) { marks.push(x, y); } });
   const video = { currentTime: .2, duration: 4.1, paused: true, ended: false,
     async play() { this.paused = false; }, pause() { this.paused = true; } };
   const watchButton = control(), spots = control(), broadcastSpot = control(), sofaSpot = control(), walkSpot = control(), trackCar = control();
-  const seats = control(), driverSeat = control(), roadSeat = control(), wheelSeat = control(), rearSeat = control(), tandemSeat = control();
-  const viewer = viewerFactory({ panel, canvas, onboard, drone: chase, orbitButton, watchButton, spots, broadcastSpot, sofaSpot, walkSpot, trackCar, orbitHelp, seats, driverSeat, roadSeat, wheelSeat, rearSeat, tandemSeat,
+  const seats = control(), driverSeat = control(), eyesSeat = control(), roadSeat = control(), wheelSeat = control(), rearSeat = control(), tandemSeat = control();
+  const viewer = viewerFactory({ panel, canvas, onboard, drone: chase, orbitButton, watchButton, spots, broadcastSpot, sofaSpot, walkSpot, trackCar, orbitHelp, seats, driverSeat, eyesSeat, roadSeat, wheelSeat, rearSeat, tandemSeat,
     original: control(), corrected: control(), rotationComparison: control(), play, seek, timeLabel: control(), carSize, carSizeValue,
     carType: control(), carKit: control(), carWing: control(), realColor: control(), realColorStatus: control(), carLights: control(), backdropChoice: control(),
     status: control(), video, driveStart: () => .9 });
@@ -1683,6 +1683,11 @@ test('the viewer follows its clock from its own controls and from the clock itse
   wheelSeat.onclick();
   assert.equal(rearSeat['aria-pressed'], 'false');
   assert.notDeepEqual(marks, roadView);
+  // The driver's own eyes are a seat like the others, and not the same picture as the driver's seat.
+  eyesSeat.onclick();
+  assert.equal(eyesSeat['aria-pressed'], 'true');
+  assert.equal(wheelSeat['aria-pressed'], 'false');
+  assert.notDeepEqual(marks, driverView);
   driverSeat.onclick();
   assert.deepEqual(marks, driverView);
 
@@ -2075,8 +2080,8 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
   const fromCar = () => Math.hypot(place()[0] - carAt.x, place()[2] - carAt.z);
   const away = fromCar();
   viewer.act('ride');
-  // The seats come round in turn, without the camera on the bonnet.
-  for (const expected of ['cockpit', 'road', 'wheel', 'rear', 'cockpit']) {
+  // The seats come round in turn, without the camera on the bonnet. The driver's own eyes come right after the driver's seat.
+  for (const expected of ['cockpit', 'eyes', 'road', 'wheel', 'rear', 'cockpit']) {
     assert.equal(eyes.at(-1)[0], expected);
     viewer.act('next');
   }
@@ -2431,7 +2436,7 @@ test('the chasing car has its own round of seats, and its rider gets out beside 
   viewer.act('walk');
   run(40);
   viewer.act('tandem');
-  for (const seat of ['tandemCockpit', 'tandemRoad', 'tandemWheel', 'tandemRear', 'tandemCockpit']) {
+  for (const seat of ['tandemCockpit', 'tandemEyes', 'tandemRoad', 'tandemWheel', 'tandemRear', 'tandemCockpit']) {
     run(40);
     assert.equal(shown().view, seat);
     viewer.act('next');

@@ -324,7 +324,7 @@ function replayFeetAt({ from, step, count, ...plan }, time) {
 
 const replayDriverPlans = new WeakMap();
 // The driver of a course. The plan is kept for as long as its points are, which a copy of the course in another paint shares.
-function replayCourseDriverAt(course, time) {
+function replayCourseDriverPlan(course) {
   let plan = replayDriverPlans.get(course.points);
   if (!plan) {
     const { points } = course, pulls = replayBrakePulls(course);
@@ -334,8 +334,14 @@ function replayCourseDriverAt(course, time) {
     plan.headAt = planReplayHead(course);
     replayDriverPlans.set(course.points, plan);
   }
+  return plan;
+}
+function replayCourseDriverAt(course, time) {
+  const plan = replayCourseDriverPlan(course);
   return { ...replayDriverAt(plan, time), head: plan.headAt(time), feet: replayFeetAt(plan.feet, time) };
 }
+// The driver's head alone, of the same plan: for the eyes in it, which are asked for more often than the cabin is drawn.
+const replayCourseHeadAt = (course, time) => replayCourseDriverPlan(course).headAt(time);
 
 const replayVector = {
   add: (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k],
@@ -1603,7 +1609,8 @@ function createReplayCabin(gl) {
     mirror,
     triangles: (parts.cabin.count + parts.wheel.count + parts.handbrake.count + parts.shift.count + parts.head.count + parts.legs.count + parts.torso.count + parts.pedals.clutch.count * 3 + (parts.hand.count + parts.shoe.count) * 2) / 3,
     // `driver` is all that the driver does at the moment, as replayCourseDriverAt tells it. None of it may be missing.
-    draw({ projection, origin, axes, eye, driver: { turn, hands, feet, head }, dial, paint, light, air, place, heading, sun }) {
+    // Seen with the driver's `own` eyes, the helmet they are in is left out.
+    draw({ projection, origin, axes, eye, driver: { turn, hands, feet, head }, dial, paint, light, air, place, heading, sun, own = false }) {
       const left = replayCabinHandPart(-1, hands.left), right = replayCabinHandPart(1, hands.right), shoes = replayCabinFeet(feet);
       const cloth = buildReplayCabinLegs(shoes).values;
       for (let i = 0; i < legLight.length; i++) cloth[i * 10 + 9] = legLight[i];
@@ -1648,7 +1655,7 @@ function createReplayCabin(gl) {
       draw(arms, still);
       draw(parts.hand, left);
       draw(parts.hand, right);
-      draw(parts.head, replayCabinHeadPart(head));
+      if (!own) draw(parts.head, replayCabinHeadPart(head));
       draw(parts.legs, still);
       draw(parts.torso, still);
       draw(parts.wheel, wheelPart(turn));

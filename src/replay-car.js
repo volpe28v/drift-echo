@@ -847,8 +847,9 @@ function createReplayCar(model, antialias = true) {
       return cabin?.mirror ?? null;
     },
     // The inside of the car around a camera in it, laid over what is seen through its windows. `carPoint` takes places
-    // in the body as it leans. It is made when it is first looked at.
-    paintCabin(ctx, carPoint, { focal, scale, driver, dial, paint, light, air = replayOpenAir, place, heading, sun }) {
+    // in the body as it leans. It is made when it is first looked at. Seen with the driver's `own` eyes it has no helmet in it.
+    // What is nearer to the camera than `near` car lengths is not drawn.
+    paintCabin(ctx, carPoint, { focal, scale, driver, dial, paint, light, air = replayOpenAir, place, heading, sun, own = false, near = .012 }) {
       if (gl.isContextLost()) return false;
       if (cabin === undefined) cabin = createReplayCabin(gl);
       if (!cabin) return false;
@@ -856,8 +857,8 @@ function createReplayCar(model, antialias = true) {
       startPicture(ctx.canvas, false);
       const { origin, axes } = measure(carPoint);
       const eye = axes.map(axis => -axis.reduce((sum, value, i) => sum + value * origin[i], 0) / axis.reduce((sum, value) => sum + value * value, 0));
-      cabin.draw({ projection: lens({ focal, near: .012 * scale, reach: scale }, width, height), origin, axes, eye, driver, dial,
-        paint: replayPaintColor(paint), light, air, place, heading, sun });
+      cabin.draw({ projection: lens({ focal, near: near * scale, reach: scale }, width, height), origin, axes, eye, driver, dial,
+        paint: replayPaintColor(paint), light, air, place, heading, sun, own });
       // The camera is set for the dim cabin, so what is outside comes out brighter, and its lights burn out.
       ctx.save();
       ctx.globalCompositeOperation = 'color-dodge';
