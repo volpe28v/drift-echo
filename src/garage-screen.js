@@ -555,9 +555,9 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
     else drawCar();
   }
   model.onchange = refreshCar;
-  // Size, engine, lamps and the second car are set here once the garage is open.
+  // Size, engine, tires, lamps and the second car are set here once the garage is open.
   const extras = node('div', form, 'pitExtras');
-  extras.append(...pages.bench.querySelectorAll('.driveReplaySize, .engineChoice, .zoomOption:has(#replayCarLights), .zoomOption:has(#replayRallySmoke), .zoomOption:has(#replayChaseCar)'));
+  extras.append(...pages.bench.querySelectorAll('.driveReplaySize, .engineChoice, .zoomOption:has(#replayTires), .soundStatus, .zoomOption:has(#replayCarLights), .zoomOption:has(#replayRallySmoke), .zoomOption:has(#replayChaseCar)'));
   // And the place around the course, which is the garage unless another is chosen.
   extras.append(...pages.bench.querySelectorAll('.replayCarType:has(#replayPitMat), .replayCarType:has(#replayBackdrop)'));
   // The mat changes under the car at once, also where the car does not turn.

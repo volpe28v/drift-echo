@@ -882,8 +882,8 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
 .pitExtras .driveReplaySize input { width:100%; accent-color:#ffca76; }
 .pitExtras .zoomOption { display:flex; align-items:center; gap:6px; min-height:36px; margin:0; }
 .pitExtras .engineChoice { flex:1 1 100%; }
-.engineChoice small { color:#ffca76; }
-.engineChoice small:empty { display:none; }
+.soundStatus { color:#ffca76; }
+.soundStatus:empty { display:none; }
 .pitExtras .replayCarType { flex:1 1 100%; color:#e5e6e8; }
 .pitExtras .replayCarType select { flex:1; min-width:0; background:#262c33; color:#f1f1f1; border-color:#ffffff38; }
 .garageSetup[data-pit=true] .setupExit { display:none; }
@@ -1381,7 +1381,8 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
       <label class="zoomOption"><input id="replayRealColor" type="checkbox"><span data-i18n="replayRealColor">実車の色を使う</span></label>
       <label class="replayCarType"><span data-i18n="replayCarKit">エアロ</span><select id="replayCarKit"><option value="aero" selected data-i18n="carKit_aero">エアロ付き</option><option value="stock" data-i18n="carKit_stock">ノーマル</option></select></label>
       <label class="replayCarType"><span data-i18n="replayCarWing">ウイング</span><select id="replayCarWing"><option value="own" selected data-i18n="carWing_own">標準</option><option value="none" data-i18n="carWing_none">なし</option><option value="gt3d" data-i18n="carWing_gt3d">3D GT</option><option value="flat" data-i18n="carWing_flat">フラット</option><option value="hoop" data-i18n="carWing_hoop">アーチ</option><option value="duck" data-i18n="carWing_duck">ダック</option></select></label>
-      <label class="replayCarType engineChoice"><span data-i18n="replayEngine">エンジン音</span><select id="replayEngine"><option value="off" selected data-i18n="engine_off">なし</option><option value="six" data-i18n="engine_six">直6ターボ</option><option value="rally" data-i18n="engine_rally">ラリー（3気筒ターボ）</option></select><small id="replayEngineStatus" role="status"></small></label>
+      <label class="replayCarType engineChoice"><span data-i18n="replayEngine">エンジン音</span><select id="replayEngine"><option value="off" selected data-i18n="engine_off">なし</option><option value="six" data-i18n="engine_six">直6ターボ</option><option value="rally" data-i18n="engine_rally">ラリー（3気筒ターボ）</option></select></label>
+      <label class="zoomOption"><input id="replayTires" type="checkbox"><span data-i18n="replayTires">タイヤの音</span></label><small id="replayEngineStatus" class="soundStatus" role="status"></small>
       <label class="zoomOption"><input id="replayCarLights" type="checkbox" checked><span data-i18n="replayCarLights">ライト</span></label>
       <label class="zoomOption"><input id="replayRallySmoke" type="checkbox"><span data-i18n="replayRallySmoke">ラリーの煙</span></label>
       <label class="zoomOption"><input id="replayChaseCar" type="checkbox"><span data-i18n="replayChaseCar">追走の車</span></label>
@@ -2008,13 +2009,14 @@ const uiStrings = {
   replayBackdrop: ["背景", "Background"],
   replayPitMat: ["ピットマット", "Pit mat"],
   replayEngine: ["エンジン音", "Engine sound"],
+  replayTires: ["タイヤの音", "Tire sound"],
   engine_off: ["なし", "None"],
   engine_six: ["直6ターボ", "Straight-six turbo"],
   engine_rally: ["ラリー（3気筒ターボ）", "Rally (three-cylinder turbo)"],
   replayEngineMaking: ["作っています…", "Being made…"],
-  replayEngineNone: ["この動画には音がないので作れません", "This video has no sound to make it from"],
+  replayEngineNone: ["この動画には音がないので、エンジン音は作れません", "This video has no sound to make an engine from"],
   replayEngineFailed: ["作れませんでした。元の音で再生します", "It could not be made. The original sound plays"],
-  replayMadeNoEngine: ["3D動画ができました（エンジン音は入れられず、元の音です）。", "The 3D video is ready (with the original sound: the engine's could not be added)."],
+  replayMadeNoEngine: ["3D動画ができました（エンジン音・タイヤの音は入れられず、元の音です）。", "The 3D video is ready (with the original sound: the engine and tires could not be added)."],
   replayGarageLoft: ["コンクリートのガレージ", "Concrete garage"],
   replayGarageWood: ["木造のガレージ", "Timber garage"],
   replayBackdropVideo: ["動画の色", "Colors from the video"],
@@ -23663,9 +23665,9 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
     else drawCar();
   }
   model.onchange = refreshCar;
-  // Size, engine, lamps and the second car are set here once the garage is open.
+  // Size, engine, tires, lamps and the second car are set here once the garage is open.
   const extras = node('div', form, 'pitExtras');
-  extras.append(...pages.bench.querySelectorAll('.driveReplaySize, .engineChoice, .zoomOption:has(#replayCarLights), .zoomOption:has(#replayRallySmoke), .zoomOption:has(#replayChaseCar)'));
+  extras.append(...pages.bench.querySelectorAll('.driveReplaySize, .engineChoice, .zoomOption:has(#replayTires), .soundStatus, .zoomOption:has(#replayCarLights), .zoomOption:has(#replayRallySmoke), .zoomOption:has(#replayChaseCar)'));
   // And the place around the course, which is the garage unless another is chosen.
   extras.append(...pages.bench.querySelectorAll('.replayCarType:has(#replayPitMat), .replayCarType:has(#replayBackdrop)'));
   // The mat changes under the car at once, also where the car does not turn.
@@ -24374,23 +24376,25 @@ function engineSoundWorks() {
     for (let i = 0; i < count; i++) for (let ear = 0; ear < 2; ear++) samples[i * 2 + ear] = Math.max(-1, Math.min(1, ears[ear][i])) * 32767;
     return bytes.buffer;
   }
-  return { kinds, analyse, drive, make, wav };
+  return { kinds, analyse, drive, synthesise, place, mix, master, loudness, biquad, make, wav };
 }
 
 // The engines to choose from, by the names an edit keeps. Any other name is no engine at all.
 const engineSounds = ['six', 'rally'];
 const engineRate = 48000;
+const tireGrounds = ['asphalt', 'gravel'];
 
 // Makes the sound away from the page, which keeps moving meanwhile. `cancel` stops the work.
-function workEngineSound(filmed, kind) {
+// `tires` are the ground they slide on and how, or null for none.
+function workEngineSound(filmed, kind, tires) {
   let worker, url;
   const done = new Promise((resolve, reject) => {
-    url = URL.createObjectURL(new Blob([`const works = (${engineSoundWorks})();
-      onmessage = ({ data: { filmed, rate, kind } }) => { const file = works.wav(works.make(filmed, rate, kind), rate); postMessage(file, [file]); };`], { type: 'text/javascript' }));
+    url = URL.createObjectURL(new Blob([`const works = (${engineSoundWorks})(), sliding = (${tireSoundWorks})(works);
+      onmessage = ({ data: { filmed, rate, kind, tires } }) => { const file = works.wav(tires ? sliding.make(filmed, rate, kind, tires) : works.make(filmed, rate, kind), rate); postMessage(file, [file]); };`], { type: 'text/javascript' }));
     worker = new Worker(url);
     worker.onmessage = ({ data }) => resolve(data);
     worker.onerror = event => { event.preventDefault?.(); reject(new Error(event.message || 'The engine sound stopped')); };
-    worker.postMessage({ filmed, rate: engineRate, kind }, [filmed.buffer]);
+    worker.postMessage({ filmed, rate: engineRate, kind, tires }, [filmed.buffer]);
   });
   const end = () => { worker?.terminate(); URL.revokeObjectURL(url); };
   done.then(end, end);
@@ -24411,11 +24415,11 @@ async function readFilmedSound(source, seconds) {
   return samples;
 }
 
-// The clock of the garage with an engine over its sound. `clock` plays the drive's own sound until the engine's is made,
-// and takes it up again when the engine is turned off: both are the same length, so only what is heard changes.
+// The clock of the garage with an engine, tires that slide, or both over its sound. `clock` plays the drive's own sound
+// until theirs is made, and takes it up again when they are turned off: both are the same length, so only what is heard changes.
 // `tell` is given the word on how it is going, or null.
 function createEngineVoice({ clock, tell, read = readFilmedSound, work = workEngineSound }) {
-  let kind = 'off', drive = null, made = null, making = null, playing = null;
+  let kind = 'off', ground = 'off', drive = null, made = null, making = null, playing = null;
   function sound(url) {
     if (playing === url) return;
     playing = url;
@@ -24430,6 +24434,7 @@ function createEngineVoice({ clock, tell, read = readFilmedSound, work = workEng
     }, { once: true });
     if (resume) clock.play().catch(() => {});
   }
+  const asks = () => kind === 'off' && ground === 'off' ? 'off' : `${kind} ${ground}`;
   const seconds = () => clock.duration > 0 && Number.isFinite(clock.duration) ? Promise.resolve(clock.duration) :
     new Promise(resolve => clock.addEventListener('loadedmetadata', () => resolve(clock.duration), { once: true }));
   function forget() {
@@ -24437,39 +24442,43 @@ function createEngineVoice({ clock, tell, read = readFilmedSound, work = workEng
     made = making = null;
   }
   async function make(asked, wanted) {
-    if (!asked.source) return null;
-    const filmed = await read(asked.source, await seconds());
-    if (!filmed || drive !== asked) return null;
-    const file = await work(filmed, wanted);
-    if (drive !== asked || kind !== wanted) return null;
+    const still = () => drive === asked && asks() === wanted, engine = kind, under = ground, length = await seconds();
+    const filmed = asked.source ? await read(asked.source, length) : null;
+    const slide = still() && under !== 'off' ? await asked.slide?.(length) : null;
+    // An engine is made from what was filmed. Tires need only the drive, and sound over silence as well.
+    const silent = !filmed && engine !== 'off';
+    if (!still() || !filmed && !slide || engine === 'off' && !slide) return null;
+    const file = await work(filmed ?? new Float32Array(Math.max(1, Math.round(length * engineRate))), silent ? 'off' : engine, slide ? { ground: under, slide } : null);
+    if (!still()) return null;
     const blob = new Blob([file], { type: 'audio/wav' });
-    return made = { kind: wanted, blob, url: URL.createObjectURL(blob) };
+    return made = { wanted, silent, blob, url: URL.createObjectURL(blob) };
   }
-  // Resolves to the engine's sound for the drive that is shown, or to null where there is none.
+  // Resolves to the sound made for the drive that is shown, or to null where there is none.
   async function ready() {
-    if (kind === 'off' || !drive) return null;
-    if (made?.kind === kind) return made;
-    if (making?.kind !== kind) {
+    const wanted = asks();
+    if (wanted === 'off' || !drive) return null;
+    if (made?.wanted === wanted) return made;
+    if (making?.wanted !== wanted) {
       if (made) sound(drive.url);
       forget();
-      making = { kind, done: make(drive, kind) };
+      making = { wanted, done: make(drive, wanted) };
     }
     return making.done;
   }
   async function wear() {
-    const asked = drive, wanted = kind;
-    const still = () => drive === asked && kind === wanted;
+    const asked = drive, wanted = asks();
+    const still = () => drive === asked && asks() === wanted;
     if (!asked) return tell(null);
     if (wanted === 'off') {
       sound(asked.url);
       return tell(null);
     }
-    if (made?.kind !== wanted) tell('replayEngineMaking');
+    if (made?.wanted !== wanted) tell('replayEngineMaking');
     try {
-      const engine = await ready();
+      const heard = await ready();
       if (!still()) return;
-      if (engine) sound(engine.url);
-      tell(engine ? null : 'replayEngineNone');
+      sound(heard ? heard.url : asked.url);
+      tell(heard && !heard.silent ? null : 'replayEngineNone');
     } catch (error) {
       if (!still()) return;
       making = null;
@@ -24479,8 +24488,11 @@ function createEngineVoice({ clock, tell, read = readFilmedSound, work = workEng
   }
   return {
     get kind() { return kind; },
+    get ground() { return ground; },
+    // Whether anything is asked for over the filmed sound.
+    get on() { return asks() !== 'off'; },
     // What the garage is heard with now, for whatever plays the drive outside of the clock.
-    get url() { return kind !== 'off' && made?.kind === kind ? made.url : null; },
+    get url() { return made && made.wanted === asks() ? made.url : null; },
     ready,
     choose(name) {
       const next = engineSounds.includes(name) ? name : 'off';
@@ -24488,14 +24500,153 @@ function createEngineVoice({ clock, tell, read = readFilmedSound, work = workEng
       kind = next;
       return wear();
     },
-    // A drive with `url` as its own sound on the clock already, read from `source`. None is null.
-    show(source, url) {
+    // The ground the tires are heard on, by its name. Any other name leaves them silent.
+    chooseTires(name) {
+      const next = tireGrounds.includes(name) ? name : 'off';
+      if (next === ground) return;
+      ground = next;
+      return wear();
+    },
+    // A drive with `url` as its own sound on the clock already, read from `source`. None is null. `slide` tells, for a
+    // length in seconds, how the car slides through it.
+    show(source, url, slide) {
       forget();
-      drive = url ? { source, url } : null;
+      drive = url ? { source, url, slide } : null;
       playing = url;
       return wear();
     },
   };
+}
+
+// The sound of tires that slide over the ground, made from how far and how fast a car slides. No recording is used.
+// `works` are the ones of the engine, whose filters, yard and loudness are shared. Both are handed to a worker as text,
+// so nothing from outside is used in here.
+function tireSoundWorks(works) {
+  const { biquad, place, mix, master, loudness } = works;
+  const HOP_SECONDS = .01, TAU = 2 * Math.PI;
+  // How loud each is at its own strength, to be set against the engine: a drive that hardly slides stays quiet.
+  const grounds = { asphalt: { loud: -14.5, sound: scream }, gravel: { loud: 1, sound: dig } };
+  const clamp = (v, low = 0, high = 1) => Math.max(low, Math.min(high, v));
+  const ease = v => { v = clamp(v); return v * v * (3 - 2 * v); };
+  const random = seed => () => ((seed = Math.imul(seed ^ seed >>> 15, 0x2c1b3c6d) + 0x9e3779b9 | 0, seed ^= seed >>> 13) >>> 0) / 4294967296;
+  // Drifts about 0, turning `hz` times a second.
+  function wander(rnd, hz, rate) {
+    let a = 0, b = rnd() * 2 - 1, at = 0;
+    return () => {
+      at += hz / rate;
+      if (at >= 1) { at -= 1; a = b; b = rnd() * 2 - 1; }
+      return (a + (b - a) * at * at * (3 - 2 * at)) * 1.6;
+    };
+  }
+
+  // `slide` holds degrees and km/h by turns, every 10 ms. `pull` is how much the tires slide, `pace` how fast the car goes,
+  // and `hard` how fast the rubber is dragged sideways. They bite at once and let go a little slower.
+  function follow(slide) {
+    const frames = slide.length / 2, pull = new Float32Array(frames), pace = new Float32Array(frames), hard = new Float32Array(frames);
+    let p = 0, v = 0, h = 0;
+    for (let f = 0; f < frames; f++) {
+      const slip = Math.min(90, slide[f * 2]), kmh = slide[f * 2 + 1], drag = kmh * Math.sin(slip * Math.PI / 180) / 58;
+      const want = ease((drag - .16) / .62) * ease((slip - 7) / 14);
+      p += (want - p) * (want > p ? .16 : .085);
+      v += (Math.min(1.3, kmh / 75) - v) * .12;
+      h += (Math.min(1.25, drag) - h) * .1;
+      pull[f] = p; pace[f] = v; hard[f] = h;
+    }
+    return { pull, pace, hard };
+  }
+  const reader = rate => (row, i) => {
+    const x = Math.max(0, i) / (rate * HOP_SECONDS), f = Math.min(row.length - 1, x | 0);
+    return row[f] + (row[Math.min(row.length - 1, f + 1)] - row[f]) * Math.min(1, x - f);
+  };
+
+  // Rubber on asphalt. Each tire grips and slips several hundred times a second at a pitch of its own, which the rough
+  // ground tears at. What is rubbed off sounds with every grip, and the road under it all, low enough not to rustle.
+  function scream({ pull, pace, hard }, rate, count) {
+    const ears = [new Float32Array(count), new Float32Array(count)], at = reader(rate), rnd = random(4711), torn = .7;
+    [[690, .72, 1, 0], [815, .28, .85, .012], [1040, .5, .5, .045]].forEach(([note, pan, power, late], tire) => {
+      const slow = wander(rnd, 2.3 + tire * .7, rate), quick = wander(rnd, 17 + tire * 5, rate), swell = wander(rnd, 6 + tire * 2.1, rate);
+      const burr = wander(rnd, 55 + tire * 9, rate), tear = wander(rnd, 9 + tire * 3, rate), grit = wander(rnd, 85 + tire * 21, rate);
+      const body = [biquad('peak', rate, note * 1.02, 2.2, 7), biquad('peak', rate, 1720 + tire * 160, 1.6, 6), biquad('peak', rate, 2900, 1.2, 3), biquad('high', rate, 420), biquad('low', rate, 6200, .6)];
+      const rubbed = biquad('band', rate, note * 1.5, .8), soft = biquad('low', rate, 2800);
+      const delay = Math.round(late * rate), left = Math.sqrt(1 - pan) * .34, right = Math.sqrt(pan) * .34;
+      let phase = rnd(), uneven = 1, strength = 1, even = 1, odd = 1, wild = 0;
+      for (let i = 0; i < count; i++) {
+        const force = at(pull, i - delay);
+        if (force < .002) { for (const filter of body) filter(0); continue; }
+        phase += note * (.90 + .16 * at(hard, i - delay) + .06 * at(pace, i - delay)) * (1 + .045 * slow() + .018 * quick() + torn * .022 * grit()) * uneven / rate;
+        if (phase >= 1) {
+          phase -= 1; odd = -odd; wild = torn * clamp(.35 + .6 * tear());
+          uneven = (1 + (rnd() - .5) * .012) * (1 + (rnd() - .5) * .11 * wild);
+          strength = (.92 + rnd() * .10) * (1 + odd * .28 * wild + (rnd() - .5) * .5 * wild);
+        }
+        even += (strength - even) * .01;
+        // The rubber is dragged along and snaps back.
+        const snap = phase < .72 ? phase / .72 * 2 - 1 : 1 - (phase - .72) / .28 * 2;
+        const rub = soft(rubbed(rnd() * 2 - 1)) * (.35 + .65 * phase) * (.6 + .8 * wild) * .9;
+        let y = (snap * .55 + Math.sin(TAU * phase) * .45) * even * Math.max(.12, .72 + .34 * swell() + .03 * burr()) * force ** 1.25 * power + rub * force * power;
+        for (const filter of body) y = filter(y);
+        ears[0][i] += y * left; ears[1][i] += y * right;
+      }
+    });
+    for (const ear of ears) {
+      const road = [biquad('band', rate, 620, .6), biquad('low', rate, 1900), biquad('high', rate, 260)], stone = wander(rnd, 62, rate), patch = wander(rnd, 11, rate);
+      for (let i = 0; i < count; i++) {
+        let y = rnd() * 2 - 1;
+        for (const filter of road) y = filter(y);
+        ear[i] += y * at(pull, i) * (.5 + .5 * Math.min(1, at(hard, i))) * Math.max(.3, .85 + .28 * stone() + .25 * patch()) * .675;
+      }
+    }
+    return ears;
+  }
+
+  // Loose earth, where nothing screams: stones are dug up and thrown, a few of them on the straights too.
+  function dig({ pull, pace }, rate, count) {
+    const at = reader(rate), rnd = random(4711);
+    return [0, 1].map(() => {
+      const ear = new Float32Array(count), deep = biquad('low', rate, 210), floor = biquad('high', rate, 55), swell = wander(rnd, 5, rate);
+      const small = biquad('band', rate, 900, 1.4), smaller = biquad('band', rate, 2100, 1.6), dust = biquad('band', rate, 4300, 1.2);
+      let hit = 0, left = 0, spray = 0;
+      for (let i = 0; i < count; i++) {
+        const slides = at(pull, i), rolls = at(pace, i), much = rolls * .38 + slides * .85, white = rnd() * 2 - 1;
+        if (rnd() < much * 900 / rate) { hit = (.25 + rnd() ** 3 * 1.6) * (rnd() < .5 ? -1 : 1); left = 24 + rnd() * 60 | 0; }
+        const grain = left-- > 0 ? hit * (rnd() * .8 + .2) : 0;
+        spray += (much - spray) * .0006;
+        ear[i] = floor(deep(white)) * (rolls * .55 + slides * .75) + (small(grain * 1.5 + white * .20 * much) * 1.5 + smaller(grain * 1.3 + white * .24 * much) +
+          dust(grain + white * .20 * much) * .7) * Math.max(.25, .85 + .4 * swell()) * (.5 + spray) * 1.5;
+      }
+      return ear;
+    });
+  }
+
+  // Both ears of the finished sound, as long as what was filmed: the tires over the engine of `kind`, or over the filmed
+  // sound alone where `kind` is no engine.
+  function make(filmed, rate, kind, { ground, slide }) {
+    const { loud, sound } = grounds[ground], own = sound(follow(slide), rate, filmed.length), tires = own.map((ear, side) => place(ear, rate)[side]);
+    const over = (ears, level) => { const gain = 10 ** ((level - 4 - loud) / 20); return ears.map((ear, side) => ear.map((v, i) => v + tires[side][i] * gain)); };
+    const p = works.kinds[kind];
+    if (p) {
+      const heard = works.analyse(filmed, rate), engine = place(works.synthesise(works.drive(heard, p), p, rate, filmed.length), rate);
+      return master(mix(over(engine, loudness(engine, rate)), filmed, heard.load, p, rate), rate);
+    }
+    // The filmed sound stands a little under the tires. Silence is left as silent as it is.
+    const level = loudness([filmed, filmed], rate), gain = level > -65 ? 10 ** ((-27 - level) / 20) : 0;
+    return master(over([0, 1].map(() => filmed.map(v => v * gain)), -20), rate);
+  }
+  return { grounds: Object.keys(grounds), make };
+}
+
+// How far and how fast the car of a course slides, every 10 ms of its video: degrees and km/h by turns, as the dials
+// show them. `start` is when in the video the course begins.
+function readTireSlide(course, seconds, start) {
+  const slide = new Float32Array(2 * Math.max(1, Math.ceil(seconds * 100)));
+  for (let f = 0; f * 2 < slide.length; f++) {
+    const time = f / 100 - start;
+    if (time < 0 || time > course.duration) continue;
+    const { slip, kmh } = replayDialAt(course, time, course.carScale || 1);
+    slide[f * 2] = slip;
+    slide[f * 2 + 1] = kmh;
+  }
+  return slide;
 }
 
 (()=>{const $=id=>document.getElementById(id),v=$('video'),ov=$('overlay'),o=ov.getContext('2d'),cv=document.createElement('canvas'),cx=cv.getContext('2d',{willReadFrequently:true}),pendingVideoFrames=new Set(),nativeVideoFrameCallback=v.requestVideoFrameCallback?.bind(v);if(nativeVideoFrameCallback)v.requestVideoFrameCallback=callback=>{let id=nativeVideoFrameCallback((...args)=>{pendingVideoFrames.delete(id);callback(...args)});pendingVideoFrames.add(id);return id};const clearPendingVideoFrames=()=>{pendingVideoFrames.forEach(id=>v.cancelVideoFrameCallback?.(id));pendingVideoFrames.clear()};let roi=null,backgroundFrame=null,introOverlay=null;
@@ -24757,7 +24908,7 @@ async function makeReplayVideo(shift, previewCanvas = null, progress = null) {
     if (previewCanvas) return { video, driveStart };
     try {
       let heard = kept ? kept.sound : original;
-      if (engineVoice.kind !== 'off') try {
+      if (engineVoice.on) try {
         const engine = await engineVoice.ready();
         if (engine) heard = await DriftAudio.encodeSound(engine.blob);
       } catch (error) {
@@ -26239,6 +26390,7 @@ function readEditEffects() {
     replayBackdrop: $('replayBackdrop').value,
     replayPitMat: $('replayPitMat').value,
     replayEngine: engineVoice.kind,
+    replayTires: $('replayTires').checked,
     shiftCamera: $('shiftCamera').value,
     shiftPaintId: garage.shiftPaint,
     sliders: Object.fromEntries(editEffectSliders.map(id => [id, $(id).value])),
@@ -26283,6 +26435,7 @@ function applyGarageChoices(effects) {
   driveReplayViewer.setBackdrop(effects.replayBackdrop);
   showPitMat(effects.replayPitMat);
   chooseEngine(effects.replayEngine);
+  chooseTires(effects.replayTires === true);
 }
 $('png').onclick=()=>{let c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;let z=c.getContext('2d');z.drawImage(v,0,0);paintAfterimages(z,v.currentTime);download(new Promise(r=>c.toBlob(r,'image/png')),'drift-afterimage.png')};
 function resetOutput() {
@@ -26379,7 +26532,7 @@ function configureReplay(direct, clock = !direct) {
       if (clock) {
         replayClock.src = replayClockUrl = URL.createObjectURL(original);
         replayReady = { file: original, car, tilt: groundTiltKey() };
-        engineVoice.show(original, replayClockUrl);
+        engineVoice.show(original, replayClockUrl, tireSlideOf(loadCourse));
       }
       driveReplayViewer.setCourse(loadCourse, background, replaySmokeSettings(), loadLivery, garageSmokeSettings());
     }
@@ -26865,6 +27018,7 @@ $('replayCarType').onchange = $('replayCarKit').onchange = $('replayCarWing').on
 };
 $('replayBackdrop').onchange = event => {
   driveReplayViewer.showBackdrop();
+  chooseTires($('replayTires').checked);
   return saveReplayChoice({ replayBackdrop: event.target.value });
 };
 // A mat that is not known here, or none in an older edit, is the first one.
@@ -26884,6 +27038,19 @@ function chooseEngine(name) {
 $('replayEngine').onchange = event => {
   chooseEngine(event.target.value);
   return saveReplayChoice({ replayEngine: engineVoice.kind });
+};
+// The tires scream on asphalt and dig on a course of loose earth.
+function chooseTires(on) {
+  $('replayTires').checked = on;
+  engineVoice.chooseTires(!on ? 'off' : replayLaidPlaces[$('replayBackdrop').value]?.dusty ? 'gravel' : 'asphalt');
+}
+$('replayTires').onchange = event => {
+  chooseTires(event.target.checked);
+  return saveReplayChoice({ replayTires: event.target.checked });
+};
+const tireSlideOf = loadCourse => seconds => {
+  const course = loadCourse();
+  return course ? readTireSlide(course, seconds, outputSourceStart) : null;
 };
 $('replayCarLights').onchange = event => {
   driveReplayViewer.showLights();
@@ -27974,7 +28141,7 @@ async function showKeptDrive(id) {
   replayClock.pause();
   URL.revokeObjectURL(replayClockUrl);
   replayClock.src = replayClockUrl = URL.createObjectURL(sound ?? silentDriveSound(course.duration));
-  engineVoice.show(sound, replayClockUrl);
+  engineVoice.show(sound, replayClockUrl, tireSlideOf(() => course));
   replayReady = null;
   outputSourceStart = 0;
   keptDrive = { id, restore, sound, car, course, background: reading.background };

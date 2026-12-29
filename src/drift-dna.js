@@ -257,7 +257,7 @@ async function makeReplayVideo(shift, previewCanvas = null, progress = null) {
     if (previewCanvas) return { video, driveStart };
     try {
       let heard = kept ? kept.sound : original;
-      if (engineVoice.kind !== 'off') try {
+      if (engineVoice.on) try {
         const engine = await engineVoice.ready();
         if (engine) heard = await DriftAudio.encodeSound(engine.blob);
       } catch (error) {
@@ -1739,6 +1739,7 @@ function readEditEffects() {
     replayBackdrop: $('replayBackdrop').value,
     replayPitMat: $('replayPitMat').value,
     replayEngine: engineVoice.kind,
+    replayTires: $('replayTires').checked,
     shiftCamera: $('shiftCamera').value,
     shiftPaintId: garage.shiftPaint,
     sliders: Object.fromEntries(editEffectSliders.map(id => [id, $(id).value])),
@@ -1783,6 +1784,7 @@ function applyGarageChoices(effects) {
   driveReplayViewer.setBackdrop(effects.replayBackdrop);
   showPitMat(effects.replayPitMat);
   chooseEngine(effects.replayEngine);
+  chooseTires(effects.replayTires === true);
 }
 $('png').onclick=()=>{let c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;let z=c.getContext('2d');z.drawImage(v,0,0);paintAfterimages(z,v.currentTime);download(new Promise(r=>c.toBlob(r,'image/png')),'drift-afterimage.png')};
 function resetOutput() {
@@ -1879,7 +1881,7 @@ function configureReplay(direct, clock = !direct) {
       if (clock) {
         replayClock.src = replayClockUrl = URL.createObjectURL(original);
         replayReady = { file: original, car, tilt: groundTiltKey() };
-        engineVoice.show(original, replayClockUrl);
+        engineVoice.show(original, replayClockUrl, tireSlideOf(loadCourse));
       }
       driveReplayViewer.setCourse(loadCourse, background, replaySmokeSettings(), loadLivery, garageSmokeSettings());
     }
@@ -2365,6 +2367,7 @@ $('replayCarType').onchange = $('replayCarKit').onchange = $('replayCarWing').on
 };
 $('replayBackdrop').onchange = event => {
   driveReplayViewer.showBackdrop();
+  chooseTires($('replayTires').checked);
   return saveReplayChoice({ replayBackdrop: event.target.value });
 };
 // A mat that is not known here, or none in an older edit, is the first one.
@@ -2384,6 +2387,19 @@ function chooseEngine(name) {
 $('replayEngine').onchange = event => {
   chooseEngine(event.target.value);
   return saveReplayChoice({ replayEngine: engineVoice.kind });
+};
+// The tires scream on asphalt and dig on a course of loose earth.
+function chooseTires(on) {
+  $('replayTires').checked = on;
+  engineVoice.chooseTires(!on ? 'off' : replayLaidPlaces[$('replayBackdrop').value]?.dusty ? 'gravel' : 'asphalt');
+}
+$('replayTires').onchange = event => {
+  chooseTires(event.target.checked);
+  return saveReplayChoice({ replayTires: event.target.checked });
+};
+const tireSlideOf = loadCourse => seconds => {
+  const course = loadCourse();
+  return course ? readTireSlide(course, seconds, outputSourceStart) : null;
 };
 $('replayCarLights').onchange = event => {
   driveReplayViewer.showLights();
@@ -3474,7 +3490,7 @@ async function showKeptDrive(id) {
   replayClock.pause();
   URL.revokeObjectURL(replayClockUrl);
   replayClock.src = replayClockUrl = URL.createObjectURL(sound ?? silentDriveSound(course.duration));
-  engineVoice.show(sound, replayClockUrl);
+  engineVoice.show(sound, replayClockUrl, tireSlideOf(() => course));
   replayReady = null;
   outputSourceStart = 0;
   keptDrive = { id, restore, sound, car, course, background: reading.background };

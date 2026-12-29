@@ -273,23 +273,25 @@ function engineSoundWorks() {
     for (let i = 0; i < count; i++) for (let ear = 0; ear < 2; ear++) samples[i * 2 + ear] = Math.max(-1, Math.min(1, ears[ear][i])) * 32767;
     return bytes.buffer;
   }
-  return { kinds, analyse, drive, make, wav };
+  return { kinds, analyse, drive, synthesise, place, mix, master, loudness, biquad, make, wav };
 }
 
 // The engines to choose from, by the names an edit keeps. Any other name is no engine at all.
 const engineSounds = ['six', 'rally'];
 const engineRate = 48000;
+const tireGrounds = ['asphalt', 'gravel'];
 
 // Makes the sound away from the page, which keeps moving meanwhile. `cancel` stops the work.
-function workEngineSound(filmed, kind) {
+// `tires` are the ground they slide on and how, or null for none.
+function workEngineSound(filmed, kind, tires) {
   let worker, url;
   const done = new Promise((resolve, reject) => {
-    url = URL.createObjectURL(new Blob([`const works = (${engineSoundWorks})();
-      onmessage = ({ data: { filmed, rate, kind } }) => { const file = works.wav(works.make(filmed, rate, kind), rate); postMessage(file, [file]); };`], { type: 'text/javascript' }));
+    url = URL.createObjectURL(new Blob([`const works = (${engineSoundWorks})(), sliding = (${tireSoundWorks})(works);
+      onmessage = ({ data: { filmed, rate, kind, tires } }) => { const file = works.wav(tires ? sliding.make(filmed, rate, kind, tires) : works.make(filmed, rate, kind), rate); postMessage(file, [file]); };`], { type: 'text/javascript' }));
     worker = new Worker(url);
     worker.onmessage = ({ data }) => resolve(data);
     worker.onerror = event => { event.preventDefault?.(); reject(new Error(event.message || 'The engine sound stopped')); };
-    worker.postMessage({ filmed, rate: engineRate, kind }, [filmed.buffer]);
+    worker.postMessage({ filmed, rate: engineRate, kind, tires }, [filmed.buffer]);
   });
   const end = () => { worker?.terminate(); URL.revokeObjectURL(url); };
   done.then(end, end);
@@ -310,11 +312,11 @@ async function readFilmedSound(source, seconds) {
   return samples;
 }
 
-// The clock of the garage with an engine over its sound. `clock` plays the drive's own sound until the engine's is made,
-// and takes it up again when the engine is turned off: both are the same length, so only what is heard changes.
+// The clock of the garage with an engine, tires that slide, or both over its sound. `clock` plays the drive's own sound
+// until theirs is made, and takes it up again when they are turned off: both are the same length, so only what is heard changes.
 // `tell` is given the word on how it is going, or null.
 function createEngineVoice({ clock, tell, read = readFilmedSound, work = workEngineSound }) {
-  let kind = 'off', drive = null, made = null, making = null, playing = null;
+  let kind = 'off', ground = 'off', drive = null, made = null, making = null, playing = null;
   function sound(url) {
     if (playing === url) return;
     playing = url;
@@ -329,6 +331,7 @@ function createEngineVoice({ clock, tell, read = readFilmedSound, work = workEng
     }, { once: true });
     if (resume) clock.play().catch(() => {});
   }
+  const asks = () => kind === 'off' && ground === 'off' ? 'off' : `${kind} ${ground}`;
   const seconds = () => clock.duration > 0 && Number.isFinite(clock.duration) ? Promise.resolve(clock.duration) :
     new Promise(resolve => clock.addEventListener('loadedmetadata', () => resolve(clock.duration), { once: true }));
   function forget() {
@@ -336,39 +339,43 @@ function createEngineVoice({ clock, tell, read = readFilmedSound, work = workEng
     made = making = null;
   }
   async function make(asked, wanted) {
-    if (!asked.source) return null;
-    const filmed = await read(asked.source, await seconds());
-    if (!filmed || drive !== asked) return null;
-    const file = await work(filmed, wanted);
-    if (drive !== asked || kind !== wanted) return null;
+    const still = () => drive === asked && asks() === wanted, engine = kind, under = ground, length = await seconds();
+    const filmed = asked.source ? await read(asked.source, length) : null;
+    const slide = still() && under !== 'off' ? await asked.slide?.(length) : null;
+    // An engine is made from what was filmed. Tires need only the drive, and sound over silence as well.
+    const silent = !filmed && engine !== 'off';
+    if (!still() || !filmed && !slide || engine === 'off' && !slide) return null;
+    const file = await work(filmed ?? new Float32Array(Math.max(1, Math.round(length * engineRate))), silent ? 'off' : engine, slide ? { ground: under, slide } : null);
+    if (!still()) return null;
     const blob = new Blob([file], { type: 'audio/wav' });
-    return made = { kind: wanted, blob, url: URL.createObjectURL(blob) };
+    return made = { wanted, silent, blob, url: URL.createObjectURL(blob) };
   }
-  // Resolves to the engine's sound for the drive that is shown, or to null where there is none.
+  // Resolves to the sound made for the drive that is shown, or to null where there is none.
   async function ready() {
-    if (kind === 'off' || !drive) return null;
-    if (made?.kind === kind) return made;
-    if (making?.kind !== kind) {
+    const wanted = asks();
+    if (wanted === 'off' || !drive) return null;
+    if (made?.wanted === wanted) return made;
+    if (making?.wanted !== wanted) {
       if (made) sound(drive.url);
       forget();
-      making = { kind, done: make(drive, kind) };
+      making = { wanted, done: make(drive, wanted) };
     }
     return making.done;
   }
   async function wear() {
-    const asked = drive, wanted = kind;
-    const still = () => drive === asked && kind === wanted;
+    const asked = drive, wanted = asks();
+    const still = () => drive === asked && asks() === wanted;
     if (!asked) return tell(null);
     if (wanted === 'off') {
       sound(asked.url);
       return tell(null);
     }
-    if (made?.kind !== wanted) tell('replayEngineMaking');
+    if (made?.wanted !== wanted) tell('replayEngineMaking');
     try {
-      const engine = await ready();
+      const heard = await ready();
       if (!still()) return;
-      if (engine) sound(engine.url);
-      tell(engine ? null : 'replayEngineNone');
+      sound(heard ? heard.url : asked.url);
+      tell(heard && !heard.silent ? null : 'replayEngineNone');
     } catch (error) {
       if (!still()) return;
       making = null;
@@ -378,8 +385,11 @@ function createEngineVoice({ clock, tell, read = readFilmedSound, work = workEng
   }
   return {
     get kind() { return kind; },
+    get ground() { return ground; },
+    // Whether anything is asked for over the filmed sound.
+    get on() { return asks() !== 'off'; },
     // What the garage is heard with now, for whatever plays the drive outside of the clock.
-    get url() { return kind !== 'off' && made?.kind === kind ? made.url : null; },
+    get url() { return made && made.wanted === asks() ? made.url : null; },
     ready,
     choose(name) {
       const next = engineSounds.includes(name) ? name : 'off';
@@ -387,10 +397,18 @@ function createEngineVoice({ clock, tell, read = readFilmedSound, work = workEng
       kind = next;
       return wear();
     },
-    // A drive with `url` as its own sound on the clock already, read from `source`. None is null.
-    show(source, url) {
+    // The ground the tires are heard on, by its name. Any other name leaves them silent.
+    chooseTires(name) {
+      const next = tireGrounds.includes(name) ? name : 'off';
+      if (next === ground) return;
+      ground = next;
+      return wear();
+    },
+    // A drive with `url` as its own sound on the clock already, read from `source`. None is null. `slide` tells, for a
+    // length in seconds, how the car slides through it.
+    show(source, url, slide) {
       forget();
-      drive = url ? { source, url } : null;
+      drive = url ? { source, url, slide } : null;
       playing = url;
       return wear();
     },

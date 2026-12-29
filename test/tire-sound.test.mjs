@@ -1,0 +1,61 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { runInNewContext } from 'node:vm';
+import { readPageScripts } from '../test-support/page-scripts.mjs';
+
+const source = readPageScripts('engine-sound.js', 'tire-sound.js'), rate = 48000;
+const page = (more = {}) => runInNewContext(source + '\n({ engineSoundWorks, tireSoundWorks, tireGrounds, readTireSlide })', more);
+const power = (x, from, to) => Math.sqrt(x.slice(from * rate, to * rate).reduce((sum, v) => sum + v * v, 0) / ((to - from) * rate));
+// Straight on at 60 km/h, with a slide of 45 degrees from the second second to the fourth.
+const seconds = 5, slide = Float32Array.from({ length: seconds * 200 }, (_, i) => i % 2 ? 60 : i > 400 && i < 800 ? 45 : 2);
+const silence = () => new Float32Array(rate * seconds);
+
+test('tires are heard where the car slides, on every ground they can be chosen for', () => {
+  const { engineSoundWorks, tireSoundWorks, tireGrounds } = page();
+  const tires = tireSoundWorks(engineSoundWorks());
+  assert.deepEqual([...tires.grounds], [...tireGrounds]);
+  for (const ground of tireGrounds) {
+    const ears = tires.make(silence(), rate, 'off', { ground, slide });
+    assert.equal(ears.length, 2);
+    for (const ear of ears) {
+      assert.equal(ear.length, rate * seconds);
+      assert.ok(ear.every(value => Number.isFinite(value) && Math.abs(value) < .99));
+      const slid = power(ear, 2.3, 3.8), rolled = power(ear, .5, 1.8);
+      // Asphalt is silent under tires that grip. Loose earth is heard a little.
+      if (ground === 'asphalt') assert.ok(rolled < .001 * slid, `${rolled} ${slid}`);
+      else assert.ok(rolled < .75 * slid && rolled > .02 * slid, `${rolled} ${slid}`);
+    }
+  }
+});
+
+test('the scream does not rustle: next to nothing of it lies above 5 kHz', () => {
+  const { engineSoundWorks, tireSoundWorks } = page(), works = engineSoundWorks();
+  const [ear] = tireSoundWorks(works).make(silence(), rate, 'off', { ground: 'asphalt', slide });
+  const high = [works.biquad('high', rate, 5000), works.biquad('high', rate, 5000)];
+  assert.ok(power(ear.map(v => high[1](high[0](v))), 2.3, 3.8) < .05 * power(ear, 2.3, 3.8));
+});
+
+test('a drive that hardly moves, and a very short one, hurt no ear', () => {
+  const { engineSoundWorks, tireSoundWorks, tireGrounds } = page(), tires = tireSoundWorks(engineSoundWorks());
+  for (const ground of tireGrounds) for (const kind of ['off', 'six']) for (const length of [.2, 2]) {
+    for (const ear of tires.make(new Float32Array(rate * length), rate, kind, { ground, slide: new Float32Array(length * 200) })) {
+      assert.ok(ear.every(value => Number.isFinite(value) && Math.abs(value) < .99));
+    }
+  }
+});
+
+test('the tires need nothing from the page, so that a worker can have them as text', () => {
+  const { engineSoundWorks, tireSoundWorks } = page();
+  const alone = runInNewContext(`(${tireSoundWorks})((${engineSoundWorks})())`, {});
+  assert.equal(alone.make(silence(), rate, 'rally', { ground: 'gravel', slide }).length, 2);
+});
+
+test('the slide is told in the time of the video, and is none outside of the drive', () => {
+  const asked = [];
+  const { readTireSlide } = page({ replayDialAt: (_course, time, scale) => { asked.push([time, scale]); return { slip: 30, kmh: 50 }; } });
+  const told = readTireSlide({ duration: 1, carScale: 2 }, 3, 1.5);
+  assert.equal(told.length, 600);
+  assert.deepEqual([...told.slice(298, 302)], [0, 0, 30, 50]);
+  assert.deepEqual([...told.slice(500, 504)], [30, 50, 0, 0]);
+  assert.deepEqual(asked[0], [0, 2]);
+});

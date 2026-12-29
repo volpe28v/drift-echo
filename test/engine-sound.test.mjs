@@ -70,7 +70,7 @@ function garage({ read = async () => new Float32Array(9), work } = {}) {
     play() { this.plays++; this.paused = false; return Promise.resolve(); },
   };
   const voice = page().createEngineVoice({ clock, tell: word => told.push(word), read,
-    work: work ?? ((_filmed, kind) => new Promise((resolve, reject) => works.push({ kind, resolve: () => resolve(new ArrayBuffer(4)), reject }))) });
+    work: work ?? ((_filmed, kind, tires) => new Promise((resolve, reject) => works.push({ kind, tires, resolve: () => resolve(new ArrayBuffer(4)), reject }))) });
   return { clock, voice, told, works, loaded: () => listeners.splice(0).forEach(done => done()) };
 }
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -130,4 +130,41 @@ test('a drive without sound, or an engine that fails, is told and leaves the fil
   assert.equal(broken.clock.source, broken.voice.url);
   await broken.voice.choose('an engine of a later version');
   assert.equal(broken.voice.kind, 'off');
+});
+
+test('tires are chosen apart from the engine, and both are made as one sound', async () => {
+  const { clock, voice, works } = garage(), slide = new Float32Array(4);
+  voice.show({}, 'blob:filmed', () => slide);
+  // Both at once, as an edit brings them: only the sound that is wanted in the end is worked on.
+  const engine = voice.choose('six'), tires = voice.chooseTires('asphalt');
+  await settle();
+  assert.deepEqual(works.map(({ kind, tires: { ground } }) => [kind, ground]), [['six', 'asphalt']]);
+  assert.equal(works[0].tires.slide, slide);
+  works[0].resolve();
+  await Promise.all([engine, tires]);
+  assert.deepEqual([voice.on, clock.source], [true, voice.url]);
+  // On another ground it is another sound, and until then the filmed one.
+  const gravel = voice.chooseTires('gravel');
+  assert.equal(voice.url, null);
+  await settle();
+  works[1].resolve();
+  await gravel;
+  assert.equal(clock.source, voice.url);
+  await Promise.all([voice.choose('off'), voice.chooseTires('a ground of a later version')]);
+  assert.deepEqual([voice.ground, voice.on, clock.source], ['off', false, 'blob:filmed']);
+});
+
+test('a drive without sound has tires but no engine', async () => {
+  const { clock, voice, told, works } = garage({ read: async () => null });
+  voice.show(null, 'blob:silent', () => new Float32Array(4));
+  const alone = voice.chooseTires('asphalt');
+  await settle();
+  works[0].resolve();
+  await alone;
+  assert.deepEqual([works[0].kind, told.at(-1), clock.source], ['off', null, voice.url]);
+  const both = voice.choose('six');
+  await settle();
+  works[1].resolve();
+  await both;
+  assert.deepEqual([works[1].kind, told.at(-1), clock.source], ['off', 'replayEngineNone', voice.url]);
 });
