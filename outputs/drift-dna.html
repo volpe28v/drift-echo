@@ -311,6 +311,9 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
   font-size: 14px;
   cursor: pointer;
 }
+.tireMarksOption { display: none; }
+.cameraMoves .tireMarksOption { display: flex; align-items: center; width: fit-content; min-height: 40px; gap: 8px; margin-bottom: 10px; font-size: 14px; cursor: pointer; }
+.tireMarksOption input { margin: 0; accent-color: var(--ink); }
 
 .zoomOption input { margin: 0; accent-color: var(--ink); }
 .zoomOption:has(input:disabled) { color: #8f897c; cursor: not-allowed; }
@@ -1208,7 +1211,7 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
   <button id="groundAngleFromCar" type="button" class="tiltOffer" hidden></button>
   <p id="groundAnglePrompt" role="status" hidden data-i18n="tiltHint">斜めから撮った動画は、緑の枠が車体に沿うように調整できます。</p>
 </div>
-<label id="movingCameraOption" class="movingCameraOption" hidden><input id="movingCamera" type="checkbox"><span data-i18n="movingCamera">カメラが動く動画として作る（試作・煙のみ）</span></label>
+<label id="movingCameraOption" class="movingCameraOption" hidden><input id="movingCamera" type="checkbox"><span data-i18n="movingCamera">カメラが動く動画として作る（試作・煙とタイヤ痕のみ）</span></label>
 <div class="controlSheet">
 <ol id="setupSteps" class="setupSteps" aria-label="作り方の手順" data-i18n-aria-label="setupSteps">
   <li id="stepChoose" aria-current="step" data-i18n="chooseVideo">動画を選ぶ</li>
@@ -1280,6 +1283,7 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
   <div class="setting"><label for="smokeAmount" data-i18n="smokeVolume">煙の量</label><input id="smokeAmount" type="range" min="1" max="6" value="3" step="1" aria-valuetext="標準" data-i18n-aria-valuetext="normal"><span id="smokeAmountVal" class="value" data-i18n="normal">標準</span></div>
   <div class="setting"><label for="smokeSensitivity" data-i18n="smokeSensitivity">煙の出やすさ</label><input id="smokeSensitivity" type="range" min="1" max="5" value="3" step="1" aria-valuetext="標準" data-i18n-aria-valuetext="normal"><span id="smokeSensitivityVal" class="value" data-i18n="normal">標準</span></div>
 </div>
+<label class="tireMarksOption"><input id="tireMarks" type="checkbox" checked><span data-i18n="tireMarks">タイヤ痕</span></label>
 <label class="zoomOption"><input id="autoZoom" type="checkbox" checked><span data-i18n="autoZoom">自動拡大</span></label>
 <label class="zoomOption"><input id="onboardCuts" type="checkbox" checked><span data-i18n="onboardCuts">車載カットを差し込む</span></label>
 <label class="zoomOption"><input id="onboardWipe" type="checkbox" checked><span data-i18n="onboardWipe">車載の映像を隅に映す</span></label>
@@ -2089,7 +2093,8 @@ const uiStrings = {
   checkingHistory: ["前回の編集を確認中…", "Checking for a previous edit…"],
   unreadableVideo: ["動画を読み込めませんでした。動画ファイルを選び直してください。", "Could not load this video. Choose a different video file."],
   tapCar: ["車体の中央をタップしてください。", "Tap the center of the car."],
-  movingCamera: ["カメラが動く動画として作る（試作・煙のみ）", "Make it as a video whose camera moves (trial, smoke only)"],
+  movingCamera: ["カメラが動く動画として作る（試作・煙とタイヤ痕のみ）", "Make it as a video whose camera moves (trial, smoke and tire marks only)"],
+  tireMarks: ["タイヤ痕", "Tire marks"],
   movingChecking: ["カメラの動きを確認中…", "Checking whether the camera moves…"],
   tapMovingCar: ["カメラが動く動画です。車体の中央をタップしてください。", "The camera moves in this video. Tap the center of the car."],
   movingFound: ["カメラが動く動画として、車体を選択しました。", "Car selected, in a video whose camera moves."],
@@ -5574,6 +5579,120 @@ const movingCamera = (() => {
     return seen.sort((a, b) => a.foot - b.foot);
   }
 
+  // Which way the nose points at each picture, as an angle on the floor. A reading tells how the body lies but not which
+  // end is the front, and is good for little by itself, so it is evened out, and the front is the end that mostly goes
+  // ahead without the car being turned about from one picture to the next.
+  function noseOf(drive, found, length, rate) {
+    const wide = Math.round(rate * .4), noses = [], ways = [];
+    let costs = [0, 0], before = null;
+    const flat = drive.map((at, i) => {
+      if (!at) return null;
+      let c = 0, s = 0;
+      for (let k = -wide; k <= wide; k++) {
+        const seen = found[i + k];
+        if (!seen) continue;
+        const sure = Math.exp(-k * k / (2 * (rate * .16) ** 2)) * Math.min(1, Math.max(.05, seen.picture.length / Math.max(1, seen.picture.breadth) - 1));
+        c += Math.cos(2 * seen.axis) * sure; s += Math.sin(2 * seen.axis) * sure;
+      }
+      return c || s ? Math.atan2(s, c) / 2 : Math.atan2(at.vy, at.vx);
+    });
+    flat.forEach((angle, i) => {
+      if (angle === null) { before = null; return; }
+      const { vx, vy, speed } = drive[i], ahead = speed ? (Math.cos(angle) * vx + Math.sin(angle) * vy) / speed * Math.min(1, speed / length / 2) : 0;
+      const same = before === null ? 0 : Math.cos(angle - before) * 3, last = before === null ? [0, 0] : costs, from = [];
+      costs = [0, 1].map(turned => {
+        const stay = last[turned] - same, turn = last[1 - turned] + same;
+        from[turned] = before === null ? null : stay <= turn ? turned : 1 - turned;
+        return Math.min(stay, turn) + (turned ? ahead : -ahead);
+      });
+      ways[i] = { from, end: costs[1] < costs[0] ? 1 : 0 };
+      before = angle;
+    });
+    let turned = null;
+    for (let i = flat.length - 1; i >= 0; i--) {
+      if (flat[i] === null) { turned = null; continue; }
+      turned ??= ways[i].end;
+      noses[i] = flat[i] + turned * Math.PI;
+      turned = ways[i].from[turned];
+    }
+    return noses;
+  }
+
+  // The rubber that the rear wheels leave on the floor where the car slides: for each wheel its places one after another,
+  // with how dark it is there. Null parts one mark from the next.
+  function layRubber(drive, found, floors, length, rate) {
+    const noses = noseOf(drive, found, length, rate), wide = Math.round(rate * .3);
+    // The middle of a car is seen above the floor, so what lies under it shows a little lower in the picture.
+    const under = drive.map((at, i) => {
+      if (!at) return null;
+      const toPicture = fromFloor(floors[i]), size = scaleAt(toPicture, at.x, at.y, length), [x, y] = apply(toPicture, at.x, at.y);
+      return size ? apply(floors[i], x, y + .12 * length * size) : null;
+    });
+    return [-1, 1].map(side => {
+      const track = [];
+      let dark = 0, last = null;
+      drive.forEach((at, i) => {
+        if (!at || !under[i]) { dark = 0; last = null; track.push(null); return; }
+        dark += ((at.speed > length * .8 ? Math.min(1, Math.max(0, (at.slip - 12) / 22)) : 0) - dark) * Math.min(1, 7.5 / rate);
+        // Where the wheel is from the middle of the car, evened out so that it swings across.
+        let c = 0, s = 0, sum = 0;
+        for (let k = -wide; k <= wide; k++) {
+          if (noses[i + k] === undefined) continue;
+          const share = Math.exp(-k * k / (2 * (rate * .11) ** 2));
+          c += Math.cos(noses[i + k]) * share; s += Math.sin(noses[i + k]) * share; sum += share;
+        }
+        c *= length / sum; s *= length / sum;
+        const x = under[i][0] - c * .28 - s * .17 * side, y = under[i][1] - s * .28 + c * .17 * side;
+        const way = last ? Math.hypot(x - last.x, y - last.y) : 0;
+        if (way > length * 2.5) track.push(null);
+        else if (last && way < length * .06) return;
+        track.push(last = { x, y, t: at.t, dark });
+      });
+      return track;
+    });
+  }
+
+  // The marks are kept faint: they are to be seen on the floor, and not to draw the eye from the car.
+  const faint = .34;
+  // What has been laid of it by a moment, as it lies in its picture: the four corners of each piece, `narrow` for the
+  // mark and `wide` for its soft edge. A piece lies over the next, so that no gap shows between them. It pales after a
+  // while and never goes. `clear` is a place on the floor that is left out, as wide as the car.
+  function rubberInPicture(tracks, time, floor, length, width, height, clear = null) {
+    const toPicture = fromFloor(floor), pieces = [];
+    const inPicture = ({ x, y }, dx, dy, half) => [...apply(toPicture, x - dy * half, y + dx * half), ...apply(toPicture, x + dy * half, y - dx * half)];
+    for (const track of tracks) for (let i = 1; i < track.length; i++) {
+      const from = track[i - 1], at = track[i];
+      if (at && at.t > time) break;
+      if (!from || !at || Math.max(from.dark, at.dark) < .05) continue;
+      if (clear && Math.hypot(at.x - clear.x, at.y - clear.y) < length * .75) continue;
+      const next = track[i + 1] && track[i + 1].t <= time ? track[i + 1] : null, before = track[i - 2] ?? from, to = next ?? at;
+      if (!scaleAt(toPicture, from.x, from.y, length) || !scaleAt(toPicture, to.x, to.y, length)) continue;
+      const turn = (a, b) => { const far = Math.hypot(b.x - a.x, b.y - a.y) || 1; return [(b.x - a.x) / far, (b.y - a.y) / far]; };
+      const start = turn(before, at), end = turn(next ? at : from, track[i + 2] && next && track[i + 2].t <= time ? track[i + 2] : to);
+      const band = half => { const a = inPicture(from, ...start, half), b = inPicture(to, ...end, half); return [a[0], a[1], b[0], b[1], b[3], b[4], a[3], a[4]]; };
+      const wide = band(length * .05), xs = [wide[0], wide[2], wide[4], wide[6]], ys = [wide[1], wide[3], wide[5], wide[7]];
+      if (Math.max(...xs) < 0 || Math.max(...ys) < 0 || Math.min(...xs) > width || Math.min(...ys) > height) continue;
+      pieces.push({ wide, narrow: band(length * .028), dark: faint * at.dark * Math.min(1, Math.max(.35, 1 - (time - at.t - 4) / 6)) });
+    }
+    return pieces;
+  }
+
+  // The body of the car in the map of its picture, to lay it over what lies on the floor: one byte for each pixel of the
+  // halved picture from `left` and `top` on. What is closed in by the body belongs to it.
+  function cutOut({ bits, w, h }, { x, y, length }) {
+    const cx = (x - .5) / 2, cy = (y - .5) / 2, reach = length * .43, left = Math.max(0, Math.floor(cx - reach) - 1), top = Math.max(0, Math.floor(cy - reach) - 1);
+    const width = Math.min(w, Math.ceil(cx + reach) + 2) - left, height = Math.min(h, Math.ceil(cy + reach) + 2) - top;
+    if (!(width > 0 && height > 0)) return null;
+    const moves = (a, b) => a >= 0 && b >= 0 && a < w && b < h && Math.hypot(a - cx, b - cy) < reach && bits[(b * w + a) >> 2] >> ((b * w + a) & 3) * 2 & 3;
+    const body = new Uint8Array(width * height).fill(1), open = [];
+    const near = (a, b) => { let sum = 0; for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) if (moves(left + a + i, top + b + j)) sum++; return sum > 2; };
+    const leave = (a, b) => { if (a >= 0 && b >= 0 && a < width && b < height && body[b * width + a] && !near(a, b)) { body[b * width + a] = 0; open.push(a, b); } };
+    for (let a = 0; a < width; a++) { leave(a, 0); leave(a, height - 1); }
+    for (let b = 0; b < height; b++) { leave(0, b); leave(width - 1, b); }
+    while (open.length) { const b = open.pop(), a = open.pop(); leave(a - 1, b); leave(a + 1, b); leave(a, b - 1); leave(a, b + 1); }
+    return { left, top, width, height, body };
+  }
+
   // How far the floor went between two pictures, in shares of their longer side. Null where it cannot be followed.
   function wentBetween(a, b) {
     const found = floorMotion(shrink(a), shrink(b));
@@ -5644,7 +5763,7 @@ const movingCamera = (() => {
   }
 
   return { apart, identity, apply, multiply, invert, fit, shrink, floorMotion, halve, findMoving, pack, findNear, createReader,
-    layFloor, scaleAt, followCar, floorSeen, levelFloor, smoothDrive, raiseSmoke, smokeInPicture, fromFloor, placesDiffer, isGoing, createGlance, findTapped, pictureSize };
+    layFloor, scaleAt, followCar, floorSeen, levelFloor, smoothDrive, raiseSmoke, smokeInPicture, layRubber, rubberInPicture, cutOut, fromFloor, placesDiffer, isGoing, createGlance, findTapped, pictureSize };
 })();
 
 // Angle analysis uses recorded observations without decoding or detecting the car again.
@@ -27274,6 +27393,7 @@ function readEditEffects() {
     replayEngine: engineVoice.kind,
     replayTires: $('replayTires').checked,
     movingCamera: $('movingCamera').checked,
+    tireMarks: $('tireMarks').checked,
     shiftCamera: $('shiftCamera').value,
     shiftPaintId: garage.shiftPaint,
     sliders: Object.fromEntries(editEffectSliders.map(id => [id, $(id).value])),
@@ -27295,6 +27415,8 @@ function applyEditEffects(effects) {
   $('shiftCamera').value = effects.shiftCamera ?? 'cuts';
   garage.setShiftPaint(effects.shiftPaintId);
   $('autoZoom').checked = effects.autoZoom;
+  // An edit saved before there were any was made without them.
+  $('tireMarks').checked = effects.tireMarks ?? false;
   $('onboardCuts').checked = effects.onboardCuts ?? true;
   $('onboardWipe').checked = effects.onboardWipe ?? true;
   applyGarageChoices(effects);
@@ -28244,7 +28366,54 @@ async function levelMovingDrive(film, car, rate) {
   workTiming.add('level', began);
   if (!level) throw Object.assign(new Error('The car could not be followed'), { movingReason: 'movingFailed' });
   workTiming.notes.floor = `${level.tilt}@${level.direction} car ${level.count}/${film.steps.length} lost ${film.lost}`;
-  return { ...level, share, known: level.count / film.steps.length, drive: movingCamera.smoothDrive(level.found, film.steps.length, rate, level.length) };
+  // The maps may not be kept, and of them only the car is needed later.
+  const bodies = level.found.map((at, i) => at && film.maps[i] ? movingCamera.cutOut(film.maps[i], at.picture) : null);
+  return { ...level, share, bodies, known: level.count / film.steps.length, drive: movingCamera.smoothDrive(level.found, film.steps.length, rate, level.length) };
+}
+
+// The marks of the tires, laid on the floor of a video whose camera moves and under the car that drives there.
+function createRubberPainter({ drive, found, floors, length, share, bodies }, rate) {
+  const tracks = movingCamera.layRubber(drive, found, floors, length, rate);
+  const [sheet, small, car] = Array.from({ length: 3 }, () => document.createElement('canvas'));
+  const [ink, dots, piece] = [sheet, small, car].map(canvas => canvas.getContext('2d'));
+  return (ctx, time, index) => {
+    const { width, height } = ctx.canvas, body = bodies[index];
+    const pieces = movingCamera.rubberInPicture(tracks, time, floors[index], length, width * share, height * share, body ? null : drive[index]);
+    if (!pieces.length) return;
+    let left, top;
+    if (body) {
+      const image = dots.createImageData(body.width, body.height), size = 2 / share;
+      body.body.forEach((on, i) => { image.data[i * 4 + 3] = on * 255; });
+      small.width = body.width; small.height = body.height;
+      dots.putImageData(image, 0, 0);
+      left = Math.round(body.left * size); top = Math.round(body.top * size);
+      car.width = Math.round(body.width * size); car.height = Math.round(body.height * size);
+      piece.drawImage(small, 0, 0, car.width, car.height);
+      piece.globalCompositeOperation = 'source-in';
+      piece.drawImage(ctx.canvas, left, top, car.width, car.height, 0, 0, car.width, car.height);
+    }
+    // On a white sheet, where the darker of two pieces stays, they lie over each other without a seam. It is a small
+    // one, which softens the marks as it is laid over the picture.
+    const scale = Math.min(1, 960 / Math.max(width, height));
+    sheet.width = Math.round(width * scale); sheet.height = Math.round(height * scale);
+    ink.fillStyle = '#fff';
+    ink.fillRect(0, 0, sheet.width, sheet.height);
+    ink.globalCompositeOperation = 'darken';
+    ink.scale(sheet.width / (width * share), sheet.height / (height * share));
+    for (const [band, part] of [['wide', .45], ['narrow', 1]]) for (const { [band]: at, dark } of pieces) {
+      const light = Math.round(255 * (1 - dark * part));
+      ink.fillStyle = `rgb(${light},${light},${light})`;
+      ink.beginPath();
+      ink.moveTo(at[0], at[1]);
+      for (let i = 2; i < 8; i += 2) ink.lineTo(at[i], at[i + 1]);
+      ink.fill();
+    }
+    ctx.save();
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.drawImage(sheet, 0, 0, width, height);
+    ctx.restore();
+    if (body) ctx.drawImage(car, left, top);
+  };
 }
 
 async function makeMovingSmoke(originalFile) {
@@ -28258,7 +28427,8 @@ async function makeMovingSmoke(originalFile) {
     v.pause();
     frameExportInProgress = true;
     const ctx = canvas.getContext('2d'), frameCount = Math.max(1, Math.ceil(v.duration * rate - .000001));
-    const { floors, drive, length, share, known: followed } = await readMovingDrive(session, originalFile, frameCount, rate);
+    const read = await readMovingDrive(session, originalFile, frameCount, rate), { floors, drive, length, share, known: followed } = read;
+    const paintRubber = $('tireMarks').checked ? createRubberPainter(read, rate) : null;
     const puffs = movingCamera.raiseSmoke(drive, length, {
       amount: smokeAmount, startAngle: smokeStartAngle, dust: smokeColor.value === 'dust', variants: smokeVariants });
     const known = drive.filter((at, i) => at && i % 2 === 0);
@@ -28281,7 +28451,8 @@ async function makeMovingSmoke(originalFile) {
         await write();
       }
     };
-    const paintSmoke = (time, index) => {
+    const paintFloor = (time, index) => {
+      paintRubber?.(ctx, time, index);
       ctx.save();
       ctx.scale(1 / share, 1 / share);
       const right = canvas.width * share, bottom = canvas.height * share;
@@ -28302,7 +28473,7 @@ async function makeMovingSmoke(originalFile) {
       if (!last) throw new Error('No source video frame could be decoded');
       const time = index / rate;
       ctx.drawImage(last, 0, 0, canvas.width, canvas.height);
-      paintSmoke(time, index);
+      paintFloor(time, index);
       paintIntroOverlay(ctx, time * 1000);
       if (!introOverlay) paintModeLabel(ctx, labels);
       await write();
@@ -28321,7 +28492,7 @@ async function makeMovingSmoke(originalFile) {
     // The last picture stands while the smoke goes.
     await animate(900, rate, elapsed => {
       ctx.drawImage(last, 0, 0, canvas.width, canvas.height);
-      paintSmoke((frameCount - 1) / rate + elapsed / 1000, frameCount - 1);
+      paintFloor((frameCount - 1) / rate + elapsed / 1000, frameCount - 1);
     });
     await appendEndCard(canvas, animate, createEndLine(canvas));
     preparedMp4 = await session.finish();

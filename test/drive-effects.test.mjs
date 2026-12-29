@@ -505,6 +505,7 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   first.element('trailLen').value = '4';
   first.element('autoZoom').checked = false;
   first.element('onboardCuts').checked = false;
+  first.element('tireMarks').checked = true;
   const analyzed = await exportEdit(first, original);
   assert.equal(decodes, 1);
   assert.equal(backgrounds, 1);
@@ -570,6 +571,7 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   assert.equal(replay.element('trailLen').value, '4');
   assert.equal(replay.element('autoZoom').checked, false);
   assert.equal(replay.element('onboardCuts').checked, false);
+  assert.equal(replay.element('tireMarks').checked, true);
   assert.equal(replay.element('replayCarSize').value, '75');
   assert.equal(replay.element('replayRealColor').checked, true);
   assert.equal(replay.element('replayCarLights').checked, false);
@@ -623,6 +625,7 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
 
   delete saved.effects.replayCarSize;
   delete saved.effects.onboardCuts;
+  delete saved.effects.tireMarks;
   delete saved.effects.replayRealColor;
   delete saved.effects.replayCarLights;
   delete saved.effects.replayCarType;
@@ -638,6 +641,8 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   assert.equal(replay.element('replayCarWing').value, 'own');
   // An edit saved before the cuts existed gets them, as a new video does.
   assert.equal(replay.element('onboardCuts').checked, true);
+  // One saved before there were tire marks is made again without them.
+  assert.equal(replay.element('tireMarks').checked, false);
   assert.equal(replay.element('replayRealColor').checked, false);
   assert.equal(replay.element('replayCarLights').checked, true);
   assert.equal(replay.element('replayBackdrop').value, 'loft');

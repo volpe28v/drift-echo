@@ -1861,6 +1861,7 @@ function readEditEffects() {
     replayEngine: engineVoice.kind,
     replayTires: $('replayTires').checked,
     movingCamera: $('movingCamera').checked,
+    tireMarks: $('tireMarks').checked,
     shiftCamera: $('shiftCamera').value,
     shiftPaintId: garage.shiftPaint,
     sliders: Object.fromEntries(editEffectSliders.map(id => [id, $(id).value])),
@@ -1882,6 +1883,8 @@ function applyEditEffects(effects) {
   $('shiftCamera').value = effects.shiftCamera ?? 'cuts';
   garage.setShiftPaint(effects.shiftPaintId);
   $('autoZoom').checked = effects.autoZoom;
+  // An edit saved before there were any was made without them.
+  $('tireMarks').checked = effects.tireMarks ?? false;
   $('onboardCuts').checked = effects.onboardCuts ?? true;
   $('onboardWipe').checked = effects.onboardWipe ?? true;
   applyGarageChoices(effects);
@@ -2831,7 +2834,54 @@ async function levelMovingDrive(film, car, rate) {
   workTiming.add('level', began);
   if (!level) throw Object.assign(new Error('The car could not be followed'), { movingReason: 'movingFailed' });
   workTiming.notes.floor = `${level.tilt}@${level.direction} car ${level.count}/${film.steps.length} lost ${film.lost}`;
-  return { ...level, share, known: level.count / film.steps.length, drive: movingCamera.smoothDrive(level.found, film.steps.length, rate, level.length) };
+  // The maps may not be kept, and of them only the car is needed later.
+  const bodies = level.found.map((at, i) => at && film.maps[i] ? movingCamera.cutOut(film.maps[i], at.picture) : null);
+  return { ...level, share, bodies, known: level.count / film.steps.length, drive: movingCamera.smoothDrive(level.found, film.steps.length, rate, level.length) };
+}
+
+// The marks of the tires, laid on the floor of a video whose camera moves and under the car that drives there.
+function createRubberPainter({ drive, found, floors, length, share, bodies }, rate) {
+  const tracks = movingCamera.layRubber(drive, found, floors, length, rate);
+  const [sheet, small, car] = Array.from({ length: 3 }, () => document.createElement('canvas'));
+  const [ink, dots, piece] = [sheet, small, car].map(canvas => canvas.getContext('2d'));
+  return (ctx, time, index) => {
+    const { width, height } = ctx.canvas, body = bodies[index];
+    const pieces = movingCamera.rubberInPicture(tracks, time, floors[index], length, width * share, height * share, body ? null : drive[index]);
+    if (!pieces.length) return;
+    let left, top;
+    if (body) {
+      const image = dots.createImageData(body.width, body.height), size = 2 / share;
+      body.body.forEach((on, i) => { image.data[i * 4 + 3] = on * 255; });
+      small.width = body.width; small.height = body.height;
+      dots.putImageData(image, 0, 0);
+      left = Math.round(body.left * size); top = Math.round(body.top * size);
+      car.width = Math.round(body.width * size); car.height = Math.round(body.height * size);
+      piece.drawImage(small, 0, 0, car.width, car.height);
+      piece.globalCompositeOperation = 'source-in';
+      piece.drawImage(ctx.canvas, left, top, car.width, car.height, 0, 0, car.width, car.height);
+    }
+    // On a white sheet, where the darker of two pieces stays, they lie over each other without a seam. It is a small
+    // one, which softens the marks as it is laid over the picture.
+    const scale = Math.min(1, 960 / Math.max(width, height));
+    sheet.width = Math.round(width * scale); sheet.height = Math.round(height * scale);
+    ink.fillStyle = '#fff';
+    ink.fillRect(0, 0, sheet.width, sheet.height);
+    ink.globalCompositeOperation = 'darken';
+    ink.scale(sheet.width / (width * share), sheet.height / (height * share));
+    for (const [band, part] of [['wide', .45], ['narrow', 1]]) for (const { [band]: at, dark } of pieces) {
+      const light = Math.round(255 * (1 - dark * part));
+      ink.fillStyle = `rgb(${light},${light},${light})`;
+      ink.beginPath();
+      ink.moveTo(at[0], at[1]);
+      for (let i = 2; i < 8; i += 2) ink.lineTo(at[i], at[i + 1]);
+      ink.fill();
+    }
+    ctx.save();
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.drawImage(sheet, 0, 0, width, height);
+    ctx.restore();
+    if (body) ctx.drawImage(car, left, top);
+  };
 }
 
 async function makeMovingSmoke(originalFile) {
@@ -2845,7 +2895,8 @@ async function makeMovingSmoke(originalFile) {
     v.pause();
     frameExportInProgress = true;
     const ctx = canvas.getContext('2d'), frameCount = Math.max(1, Math.ceil(v.duration * rate - .000001));
-    const { floors, drive, length, share, known: followed } = await readMovingDrive(session, originalFile, frameCount, rate);
+    const read = await readMovingDrive(session, originalFile, frameCount, rate), { floors, drive, length, share, known: followed } = read;
+    const paintRubber = $('tireMarks').checked ? createRubberPainter(read, rate) : null;
     const puffs = movingCamera.raiseSmoke(drive, length, {
       amount: smokeAmount, startAngle: smokeStartAngle, dust: smokeColor.value === 'dust', variants: smokeVariants });
     const known = drive.filter((at, i) => at && i % 2 === 0);
@@ -2868,7 +2919,8 @@ async function makeMovingSmoke(originalFile) {
         await write();
       }
     };
-    const paintSmoke = (time, index) => {
+    const paintFloor = (time, index) => {
+      paintRubber?.(ctx, time, index);
       ctx.save();
       ctx.scale(1 / share, 1 / share);
       const right = canvas.width * share, bottom = canvas.height * share;
@@ -2889,7 +2941,7 @@ async function makeMovingSmoke(originalFile) {
       if (!last) throw new Error('No source video frame could be decoded');
       const time = index / rate;
       ctx.drawImage(last, 0, 0, canvas.width, canvas.height);
-      paintSmoke(time, index);
+      paintFloor(time, index);
       paintIntroOverlay(ctx, time * 1000);
       if (!introOverlay) paintModeLabel(ctx, labels);
       await write();
@@ -2908,7 +2960,7 @@ async function makeMovingSmoke(originalFile) {
     // The last picture stands while the smoke goes.
     await animate(900, rate, elapsed => {
       ctx.drawImage(last, 0, 0, canvas.width, canvas.height);
-      paintSmoke((frameCount - 1) / rate + elapsed / 1000, frameCount - 1);
+      paintFloor((frameCount - 1) / rate + elapsed / 1000, frameCount - 1);
     });
     await appendEndCard(canvas, animate, createEndLine(canvas));
     preparedMp4 = await session.finish();

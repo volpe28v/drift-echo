@@ -579,6 +579,120 @@ const movingCamera = (() => {
     return seen.sort((a, b) => a.foot - b.foot);
   }
 
+  // Which way the nose points at each picture, as an angle on the floor. A reading tells how the body lies but not which
+  // end is the front, and is good for little by itself, so it is evened out, and the front is the end that mostly goes
+  // ahead without the car being turned about from one picture to the next.
+  function noseOf(drive, found, length, rate) {
+    const wide = Math.round(rate * .4), noses = [], ways = [];
+    let costs = [0, 0], before = null;
+    const flat = drive.map((at, i) => {
+      if (!at) return null;
+      let c = 0, s = 0;
+      for (let k = -wide; k <= wide; k++) {
+        const seen = found[i + k];
+        if (!seen) continue;
+        const sure = Math.exp(-k * k / (2 * (rate * .16) ** 2)) * Math.min(1, Math.max(.05, seen.picture.length / Math.max(1, seen.picture.breadth) - 1));
+        c += Math.cos(2 * seen.axis) * sure; s += Math.sin(2 * seen.axis) * sure;
+      }
+      return c || s ? Math.atan2(s, c) / 2 : Math.atan2(at.vy, at.vx);
+    });
+    flat.forEach((angle, i) => {
+      if (angle === null) { before = null; return; }
+      const { vx, vy, speed } = drive[i], ahead = speed ? (Math.cos(angle) * vx + Math.sin(angle) * vy) / speed * Math.min(1, speed / length / 2) : 0;
+      const same = before === null ? 0 : Math.cos(angle - before) * 3, last = before === null ? [0, 0] : costs, from = [];
+      costs = [0, 1].map(turned => {
+        const stay = last[turned] - same, turn = last[1 - turned] + same;
+        from[turned] = before === null ? null : stay <= turn ? turned : 1 - turned;
+        return Math.min(stay, turn) + (turned ? ahead : -ahead);
+      });
+      ways[i] = { from, end: costs[1] < costs[0] ? 1 : 0 };
+      before = angle;
+    });
+    let turned = null;
+    for (let i = flat.length - 1; i >= 0; i--) {
+      if (flat[i] === null) { turned = null; continue; }
+      turned ??= ways[i].end;
+      noses[i] = flat[i] + turned * Math.PI;
+      turned = ways[i].from[turned];
+    }
+    return noses;
+  }
+
+  // The rubber that the rear wheels leave on the floor where the car slides: for each wheel its places one after another,
+  // with how dark it is there. Null parts one mark from the next.
+  function layRubber(drive, found, floors, length, rate) {
+    const noses = noseOf(drive, found, length, rate), wide = Math.round(rate * .3);
+    // The middle of a car is seen above the floor, so what lies under it shows a little lower in the picture.
+    const under = drive.map((at, i) => {
+      if (!at) return null;
+      const toPicture = fromFloor(floors[i]), size = scaleAt(toPicture, at.x, at.y, length), [x, y] = apply(toPicture, at.x, at.y);
+      return size ? apply(floors[i], x, y + .12 * length * size) : null;
+    });
+    return [-1, 1].map(side => {
+      const track = [];
+      let dark = 0, last = null;
+      drive.forEach((at, i) => {
+        if (!at || !under[i]) { dark = 0; last = null; track.push(null); return; }
+        dark += ((at.speed > length * .8 ? Math.min(1, Math.max(0, (at.slip - 12) / 22)) : 0) - dark) * Math.min(1, 7.5 / rate);
+        // Where the wheel is from the middle of the car, evened out so that it swings across.
+        let c = 0, s = 0, sum = 0;
+        for (let k = -wide; k <= wide; k++) {
+          if (noses[i + k] === undefined) continue;
+          const share = Math.exp(-k * k / (2 * (rate * .11) ** 2));
+          c += Math.cos(noses[i + k]) * share; s += Math.sin(noses[i + k]) * share; sum += share;
+        }
+        c *= length / sum; s *= length / sum;
+        const x = under[i][0] - c * .28 - s * .17 * side, y = under[i][1] - s * .28 + c * .17 * side;
+        const way = last ? Math.hypot(x - last.x, y - last.y) : 0;
+        if (way > length * 2.5) track.push(null);
+        else if (last && way < length * .06) return;
+        track.push(last = { x, y, t: at.t, dark });
+      });
+      return track;
+    });
+  }
+
+  // The marks are kept faint: they are to be seen on the floor, and not to draw the eye from the car.
+  const faint = .34;
+  // What has been laid of it by a moment, as it lies in its picture: the four corners of each piece, `narrow` for the
+  // mark and `wide` for its soft edge. A piece lies over the next, so that no gap shows between them. It pales after a
+  // while and never goes. `clear` is a place on the floor that is left out, as wide as the car.
+  function rubberInPicture(tracks, time, floor, length, width, height, clear = null) {
+    const toPicture = fromFloor(floor), pieces = [];
+    const inPicture = ({ x, y }, dx, dy, half) => [...apply(toPicture, x - dy * half, y + dx * half), ...apply(toPicture, x + dy * half, y - dx * half)];
+    for (const track of tracks) for (let i = 1; i < track.length; i++) {
+      const from = track[i - 1], at = track[i];
+      if (at && at.t > time) break;
+      if (!from || !at || Math.max(from.dark, at.dark) < .05) continue;
+      if (clear && Math.hypot(at.x - clear.x, at.y - clear.y) < length * .75) continue;
+      const next = track[i + 1] && track[i + 1].t <= time ? track[i + 1] : null, before = track[i - 2] ?? from, to = next ?? at;
+      if (!scaleAt(toPicture, from.x, from.y, length) || !scaleAt(toPicture, to.x, to.y, length)) continue;
+      const turn = (a, b) => { const far = Math.hypot(b.x - a.x, b.y - a.y) || 1; return [(b.x - a.x) / far, (b.y - a.y) / far]; };
+      const start = turn(before, at), end = turn(next ? at : from, track[i + 2] && next && track[i + 2].t <= time ? track[i + 2] : to);
+      const band = half => { const a = inPicture(from, ...start, half), b = inPicture(to, ...end, half); return [a[0], a[1], b[0], b[1], b[3], b[4], a[3], a[4]]; };
+      const wide = band(length * .05), xs = [wide[0], wide[2], wide[4], wide[6]], ys = [wide[1], wide[3], wide[5], wide[7]];
+      if (Math.max(...xs) < 0 || Math.max(...ys) < 0 || Math.min(...xs) > width || Math.min(...ys) > height) continue;
+      pieces.push({ wide, narrow: band(length * .028), dark: faint * at.dark * Math.min(1, Math.max(.35, 1 - (time - at.t - 4) / 6)) });
+    }
+    return pieces;
+  }
+
+  // The body of the car in the map of its picture, to lay it over what lies on the floor: one byte for each pixel of the
+  // halved picture from `left` and `top` on. What is closed in by the body belongs to it.
+  function cutOut({ bits, w, h }, { x, y, length }) {
+    const cx = (x - .5) / 2, cy = (y - .5) / 2, reach = length * .43, left = Math.max(0, Math.floor(cx - reach) - 1), top = Math.max(0, Math.floor(cy - reach) - 1);
+    const width = Math.min(w, Math.ceil(cx + reach) + 2) - left, height = Math.min(h, Math.ceil(cy + reach) + 2) - top;
+    if (!(width > 0 && height > 0)) return null;
+    const moves = (a, b) => a >= 0 && b >= 0 && a < w && b < h && Math.hypot(a - cx, b - cy) < reach && bits[(b * w + a) >> 2] >> ((b * w + a) & 3) * 2 & 3;
+    const body = new Uint8Array(width * height).fill(1), open = [];
+    const near = (a, b) => { let sum = 0; for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) if (moves(left + a + i, top + b + j)) sum++; return sum > 2; };
+    const leave = (a, b) => { if (a >= 0 && b >= 0 && a < width && b < height && body[b * width + a] && !near(a, b)) { body[b * width + a] = 0; open.push(a, b); } };
+    for (let a = 0; a < width; a++) { leave(a, 0); leave(a, height - 1); }
+    for (let b = 0; b < height; b++) { leave(0, b); leave(width - 1, b); }
+    while (open.length) { const b = open.pop(), a = open.pop(); leave(a - 1, b); leave(a + 1, b); leave(a, b - 1); leave(a, b + 1); }
+    return { left, top, width, height, body };
+  }
+
   // How far the floor went between two pictures, in shares of their longer side. Null where it cannot be followed.
   function wentBetween(a, b) {
     const found = floorMotion(shrink(a), shrink(b));
@@ -649,5 +763,5 @@ const movingCamera = (() => {
   }
 
   return { apart, identity, apply, multiply, invert, fit, shrink, floorMotion, halve, findMoving, pack, findNear, createReader,
-    layFloor, scaleAt, followCar, floorSeen, levelFloor, smoothDrive, raiseSmoke, smokeInPicture, fromFloor, placesDiffer, isGoing, createGlance, findTapped, pictureSize };
+    layFloor, scaleAt, followCar, floorSeen, levelFloor, smoothDrive, raiseSmoke, smokeInPicture, layRubber, rubberInPicture, cutOut, fromFloor, placesDiffer, isGoing, createGlance, findTapped, pictureSize };
 })();

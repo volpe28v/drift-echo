@@ -206,3 +206,62 @@ test('pictures that cannot be read do not lose the car', async () => {
   const level = await movingCamera.levelFloor(film, 45, movingCamera.findNear(film.maps[45], x, y, 40), W, H);
   assert.ok(level.count > count * .7, String(level.count));
 });
+
+test('rubber is laid by the rear wheels where the car slides, and stays on its place of the floor', async () => {
+  const [x, y] = inPicture(45), level = await movingCamera.levelFloor(read, 45, movingCamera.findNear(read.maps[45], x, y, 40), W, H);
+  const drive = movingCamera.smoothDrive(level.found, count, rate, level.length), size = level.length;
+  const tracks = movingCamera.layRubber(drive, level.found, level.floors, size, rate);
+  assert.equal(tracks.length, 2);
+  const behind = [];
+  for (const track of tracks) {
+    const laid = track.filter(at => at?.dark > .3);
+    assert.ok(laid.length > 20, String(laid.length));
+    for (const at of laid) {
+      const car = drive[Math.round(at.t * rate)];
+      behind.push(-((at.x - car.x) * car.vx + (at.y - car.y) * car.vy) / car.speed / size);
+      assert.ok(Math.hypot(at.x - car.x, at.y - car.y) < size * .6, String(at.t));
+    }
+  }
+  // The nose leads, so the two of them lie behind the middle of the car: one wheel may be beside it, never ahead of its nose.
+  assert.ok(behind.reduce((sum, back) => sum + back, 0) / behind.length > .1, String(behind));
+  assert.ok(Math.min(...behind) > -.25, String(Math.min(...behind)));
+  // Nothing is there before the car was. What is there goes with the floor, seen from wherever the camera has gone.
+  const show = (time, index) => movingCamera.rubberInPicture(tracks, time, level.floors[index], size, W, H);
+  assert.equal(show(-.1, 0).length, 0);
+  const early = show(1, 30), later = show(1, 50);
+  assert.ok(early.length > 8 && early.length === later.length, `${early.length} ${later.length}`);
+  const place = (piece, i) => movingCamera.apply(movingCamera.invert(floorAt(i, true)), piece.narrow[0], piece.narrow[1]);
+  early.forEach((piece, i) => {
+    const a = place(piece, 30), b = place(later[i], 50);
+    assert.ok(Math.hypot(a[0] - b[0], a[1] - b[1]) < carLength * .35, `${a} ${b}`);
+  });
+  const { x: cx, y: cy } = drive[30], clear = movingCamera.rubberInPicture(tracks, 1, level.floors[30], size, W, H, { x: cx, y: cy });
+  assert.ok(clear.length && clear.length < early.length);
+});
+
+test('no rubber is laid where the car runs straight, is not known, or leaps', () => {
+  const floors = Array.from({ length: 60 }, () => movingCamera.invert(movingCamera.floorSeen(W, H, 50, 0)));
+  const go = (slip, at = i => i * .004) => {
+    const drive = Array.from({ length: 60 }, (_, i) => i > 28 && i < 32 ? null : { x: at(i), y: .05, t: i / 30, vx: .12, vy: 0, speed: .12, slip });
+    const found = drive.map(seen => seen && { ...seen, axis: slip * Math.PI / 180, picture: { x: 0, y: 0, length: 30, breadth: 12 } });
+    return movingCamera.rubberInPicture(movingCamera.layRubber(drive, found, floors, .1, rate), 2, floors[0], .1, W, H);
+  };
+  assert.equal(go(4).length, 0);
+  const pieces = go(40);
+  assert.ok(pieces.length > 20);
+  // Every piece is short: none bridges the time it was not known, nor a leap.
+  const longest = pieces => Math.max(...pieces.map(({ narrow: [ax, ay, bx, by] }) => Math.hypot(ax - bx, ay - by)));
+  assert.ok(longest(go(40, i => i < 20 ? i * .004 : i * .004 + .3)) < longest(pieces) * 1.5);
+});
+
+test('the car is cut out whole, with what its body closes in', () => {
+  const w = 60, h = 50, moving = new Uint8Array(w * h);
+  for (let y = 15; y < 30; y++) for (let x = 20; x < 44; x++) if (!(x > 27 && x < 35 && y > 19 && y < 25)) moving[y * w + x] = 60;
+  moving[2 * w + 2] = 60;
+  const cut = movingCamera.cutOut({ bits: movingCamera.pack(moving), w, h }, { x: 64, y: 45, length: 50 });
+  const on = (x, y) => cut.body[(y - cut.top) * cut.width + x - cut.left];
+  assert.equal(on(31, 22), 1);
+  assert.equal(on(22, 17), 1);
+  assert.equal(on(31, 34), 0);
+  assert.equal(on(47, 22), 0);
+});
