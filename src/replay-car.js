@@ -806,7 +806,7 @@ function createReplayCar(model, antialias = true) {
       gl.uniform1f(car.at('lit'), lit ? 1 : 0);
       gl.uniform1f(car.at('liveried'), worn || (liveried && !plain) ? 1 : 0);
       gl.uniform1f(car.at('racing'), worn ? 1 : 0);
-      gl.uniform3fv(car.at('wheels'), worn?.rim ?? [1, 1, 1]);
+      gl.uniform3fv(car.at('wheels'), worn?.rim ?? model.rimColor ?? [1, 1, 1]);
       gl.uniform3fv(car.at('plates'), worn?.plates ?? [0, 0, 2]);
       gl.uniform3f(car.at('liveryReach'), liveryReach.along, liveryReach.across, liveryReach.up);
       gl.uniform2f(car.at('liverySplit'), ...liverySplit);

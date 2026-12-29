@@ -38,12 +38,13 @@ export function shapeCoupe({ axles, track, beltline, door, wheel, arches, curves
   const middle = shoulder + over.out.length - 1;
   const radius = wheel.radius, opening = radius * 1.13;
 
-  // Both sides of the car at once. `group` parts the light at a crease without another face for it.
-  function put(id, points, inside, group = 0) {
+  // Both sides of the car at once. `group` parts the light at a crease without another face for it, and `soft` faces of one
+  // group share it at every edge.
+  function put(id, points, inside, group = 0, soft = false) {
     for (const s of [1, -1]) {
       const from = body.length;
       face(id, points.map(([x, y, z]) => [x, y, z * s]), [inside[0], inside[1], inside[2] * s]);
-      for (let i = from; i < body.length; i++) body[i].group = group;
+      for (let i = from; i < body.length; i++) Object.assign(body[i], { group, soft });
     }
   }
 
@@ -147,8 +148,8 @@ export function shapeCoupe({ axles, track, beltline, door, wheel, arches, curves
 
   const rims = {};
   // Wide arches: a flat rim around the wheel, and a slope from it down to the body. A car with shells of its `own` over them
-  // needs no slope.
-  for (const [axle, wide] of [[axles.front, arches.front], [axles.rear, arches.rear]]) {
+  // needs no slope, and one whose fenders are `shaped` with its extras has no use for the rim either.
+  for (const [axle, wide] of arches.shaped ? [] : [[axles.front, arches.front], [axles.rear, arches.rear]]) {
     const count = arches.soft ? 13 : 16, ring = Array.from({ length: count + 1 }, (_, i) => {
       const angle = radians(-24 + 228 * i / count), at = (r, z) => [axle + Math.cos(angle) * r, radius + Math.sin(angle) * r, z];
       const foot = at(opening + arches.reach * (.55 + .45 * Math.max(0, Math.sin(angle))), 0);
@@ -391,13 +392,14 @@ export function shapeCoupe({ axles, track, beltline, door, wheel, arches, curves
   // The wing comes after everything else, and `from` tells the first of its faces.
   const [rest, own] = [false, true].map(wanted => pack(body.filter(part => Boolean(part.wing) === wanted)));
   const from = Buffer.from(rest.indices, 'base64').length / 6;
-  return { positionScale, wheelRadius: radius, rim: wheel.radius * wheel.rim, axles, track, beltline, camber: wheel.camber, shaped: true, ...(lensed && { lensed }), ...(bulbs && { bulbs }), ...(door !== undefined && { door }),
+  return { positionScale, wheelRadius: radius, rim: wheel.radius * wheel.rim, axles, track, beltline, camber: wheel.camber, shaped: true, ...(lensed && { lensed }), ...(bulbs && { bulbs }), ...(door !== undefined && { door }), ...(arches.shaped && { bolted: true }), ...(wheel.color && { rimColor: wheel.color }),
     ...(own.indices && { wing: { from } }), body: joinMeshes(rest, own), wheel: pack(shapeWheel(wheel)) };
 }
 
 // A wheel with its outside toward positive across: a tire with round shoulders, a deep barrel, a brake disc in the dark
 // behind, and spokes that fall in toward the hub.
-function shapeWheel({ radius, rim: share, breadth, spokes, hub = .30, dish }) {
+// `ring` is how far in a flat ring reaches that the spokes run out into, and `bolt` the size of a nut that stands on the hub.
+function shapeWheel({ radius, rim: share, breadth, spokes, hub = .30, dish, ring, bolt }) {
   const faces = [], out = breadth / 2, lip = radius * share, sides = 24;
   const turn = (i, r, z, count = sides) => [Math.cos(i * 2 * Math.PI / count) * r, Math.sin(i * 2 * Math.PI / count) * r, z];
   const add = (id, points, away, group) => {
@@ -417,10 +419,12 @@ function shapeWheel({ radius, rim: share, breadth, spokes, hub = .30, dish }) {
   revolve(tire, [[lip, out * .90], [lip + (radius - lip) * .55, out], [radius * .985, out * .84], [radius, out * .62], [radius, -out * .8]], 1, heart);
   // The lip of the rim, and the barrel behind it, whose inside is what shows.
   revolve(rim, [[lip + .0004, out * .91], [lip * .955, out * .93]], 2, heart);
-  revolve(rim, [[lip * .955, out * .93], [lip * .90, out * .55], [lip * .88, -out * .2]], 3, i => turn(i + .5, radius, 0));
+  if (ring) revolve(rim, [[lip * .955, out * .93], [lip * .94, out * .85], [lip * ring, out * .84]], 11, () => [0, 0, -9]);
+  revolve(rim, ring ? [[lip * ring, out * .84], [lip * .80, -out * .2]] : [[lip * .955, out * .93], [lip * .90, out * .55], [lip * .88, -out * .2]], 3, i => turn(i + .5, radius, 0));
   const floor = -out * .2, away = [0, 0, -9];
   for (let i = 0; i < sides; i++) add(tire, [[0, 0, floor], turn(i, lip * .88, floor), turn(i + 1, lip * .88, floor)], away, 4);
-  revolve(rim, [[lip * .34, out * .05], [lip * .78, out * .05]], 5, () => away);
+  // Between thick spokes it is dark, and the disc is not seen.
+  if (!ring) revolve(rim, [[lip * .34, out * .05], [lip * .78, out * .05]], 5, () => away);
   // Each spoke has a face and two flanks, and bends once on its way.
   const deep = out * .88 - dish, reach = [[hub * .8, deep], [.62, deep + dish * .42], [.965, out * .86]];
   for (const { at, wide, lean = 0 } of spokes) {
@@ -432,6 +436,12 @@ function shapeWheel({ radius, rim: share, breadth, spokes, hub = .30, dish }) {
       add(rim, [edge(k, -1), edge(k, 1), edge(k + 1, 1), edge(k + 1, -1)], away, 6);
       for (const s of [-1, 1]) add(rim, [edge(k, s), edge(k + 1, s), edge(k + 1, s * 1.25, .0065), edge(k, s * 1.25, .0065)], edge(k, 0), 7 + s);
     }
+  }
+  if (bolt) {
+    const at = (i, z) => turn(i, bolt * lip, z, 6), top = deep + .0072;
+    for (let i = 0; i < 6; i++) add(rim, [at(i, deep), at(i + 1, deep), at(i + 1, top), at(i, top)], [0, 0, (deep + top) / 2], 12 + i);
+    add(rim, [0, 1, 2, 3, 4, 5].map(i => at(i, top)), away, 18);
+    add(tire, [0, 1, 2, 3].map(i => turn(i, bolt * lip * .42, top + .0003, 4)), away, 19);
   }
   const nut = 10, cap = [[hub * lip, deep - .001], [hub * lip * .86, deep + .0022]];
   for (let i = 0; i < nut; i++) {

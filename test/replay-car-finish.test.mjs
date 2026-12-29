@@ -79,6 +79,25 @@ test('the shaped cars have no hole to look into from above, where the faces unde
   }
 });
 
+test('fenders bolted over the ends of the bumpers hide the gaps there, and no other car loses them', () => {
+  const lines = [], pen = new Proxy({ moveTo: (...at) => lines.push(at), createRadialGradient: () => ({ addColorStop() {} }), createLinearGradient: () => ({ addColorStop() {} }) },
+    { get: (own, name) => own[name] ?? (() => {}), set: () => true });
+  const { paint, sheet, reach } = runInNewContext(source + '\n({ paint: paintReplayCarDetails, sheet: replayDetailSheet, reach: liveryReach })', { atob, document: { createElement: () => ({ getContext: () => pen }) } });
+  // How often a line sets out from where a bumper meets the wing.
+  const gaps = model => {
+    lines.length = 0;
+    assert.ok(paint(model));
+    return [model.axles.front + model.wheelRadius * 1.16, model.axles.rear - model.wheelRadius * 1.16].map(along => {
+      const x = (along + reach.along / 2) * sheet.scale, y = sheet.side + (reach.up - .108) * sheet.scale;
+      return lines.filter(at => Math.hypot(at[0] - x, at[1] - y) < .01).length;
+    });
+  };
+  const bolted = ['yaris'];
+  assert.deepEqual(Object.keys(page.replayCarTypes).filter(name => page.replayCarTypes[name].bolted), bolted);
+  for (const [name, model] of Object.entries(page.replayCarTypes)) for (const count of gaps(model)) assert.equal(count > 0, !bolted.includes(name), name);
+  assert.ok(gaps({ ...page.replayCarTypes.yaris, bolted: false }).every(count => count > 0));
+});
+
 test('without a canvas the panels stay plain', () => {
   assert.equal(page.paintReplayCarDetails(page.replayCarTypes.sedan), null);
 });

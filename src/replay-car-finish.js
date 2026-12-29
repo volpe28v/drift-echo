@@ -240,9 +240,11 @@ function paintReplayCarDetails(model) {
       c.fillStyle = 'rgb(0,0,170)';
       c.fillRect(x, y + 6, 34, 3);
     }
-    // Where the bumpers meet the wings.
-    gap(beside, [[front + radius * 1.16, .108], [front + radius * 1.55, .118], [.47, .122]], .01);
-    gap(beside, [[rear - radius * 1.16, .108], [rear - radius * 1.5, .124], [-.47, .13]], .01);
+    // Where the bumpers meet the wings, unless fenders `bolted` over them hide it.
+    if (!model.bolted) {
+      gap(beside, [[front + radius * 1.16, .108], [front + radius * 1.55, .118], [.47, .122]], .01);
+      gap(beside, [[rear - radius * 1.16, .108], [rear - radius * 1.5, .124], [-.47, .13]], .01);
+    }
     // A crease along the doors, no gap but a turn of the light.
     c.strokeStyle = 'rgb(0,44,0)';
     c.lineWidth = 7;

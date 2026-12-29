@@ -25,7 +25,8 @@ export function pack(faces) {
       for (const other of around.get(key(point))) {
         if ((other.group ?? 0) !== (face.group ?? 0)) continue;
         // Round gentle bends, but keep the panel edges and the glass outline crisp.
-        if (other.normal.reduce((sum, value, i) => sum + value * face.normal[i], 0) < crease) continue;
+        // A `soft` face is part of a round, however far apart its neighbours look.
+        if (!face.soft && other.normal.reduce((sum, value, i) => sum + value * face.normal[i], 0) < crease) continue;
         for (let i = 0; i < 3; i++) normal[i] += other.area[i];
       }
       const size = Math.hypot(...normal);

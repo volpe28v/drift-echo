@@ -88,6 +88,31 @@ test('the feet of a wing go into the paint under them, on every car', () => {
   });
 });
 
+// How far a place is from a face.
+const farFrom = (p, [a, b, c]) => {
+  const less = (u, v) => u.map((value, k) => value - v[k]), dot = (u, v) => u.reduce((sum, value, k) => sum + value * v[k], 0);
+  const along = (from, to) => { const way = less(to, from), t = Math.max(0, Math.min(1, dot(less(p, from), way) / (dot(way, way) || 1))); return Math.hypot(...p.map((value, k) => value - from[k] - way[k] * t)); };
+  const u = less(b, a), v = less(c, a), w = less(p, a), [uu, uv, vv, wu, wv] = [dot(u, u), dot(u, v), dot(v, v), dot(w, u), dot(w, v)], area = uu * vv - uv * uv;
+  const s = (vv * wu - uv * wv) / area, t = (uu * wv - uv * wu) / area;
+  return area > 1e-16 && Math.min(s, t, 1 - s - t) >= 0 ? Math.hypot(...w.map((value, k) => value - u[k] * s - v[k] * t)) : Math.min(along(a, b), along(b, c), along(c, a));
+};
+
+test('the wing that came with a car stands on it, on both sides', () => {
+  every((model, name, { wing: kind }) => {
+    if (kind !== 'own' || !model.wing) return;
+    const { rest, wing } = split(model), body = rest.filter(({ corners }) => corners.some(([x]) => x < -.25));
+    const near = body.map(({ corners }) => ({ corners, low: [0, 1, 2].map(k => Math.min(...corners.map(at => at[k])) - .001), high: [0, 1, 2].map(k => Math.max(...corners.map(at => at[k])) + .001) }));
+    const touches = at => near.some(({ corners, low, high }) => at.every((value, k) => value >= low[k] && value <= high[k]) && farFrom(at, corners) <= .001);
+    for (const side of [-1, 1]) {
+      // Along every edge of the wing, for a foot that goes into the body has its corners inside.
+      assert.ok(wing.some(({ corners }) => corners.some((a, k) => {
+        const b = corners[(k + 1) % 3], steps = Math.ceil(Math.hypot(...a.map((value, n) => value - b[n])) / .001) || 1;
+        return Array.from({ length: steps + 1 }, (_, i) => a.map((value, n) => value + (b[n] - value) * i / steps)).some(at => at[2] * side > .02 && touches(at));
+      })), `${name} hangs in the air on side ${side}`);
+    }
+  });
+});
+
 test('from behind no wing hides a tail lamp', () => {
   every((model, name, { wing: kind }) => {
     if (!shaped.includes(kind)) return;

@@ -16,7 +16,7 @@ const createElement = () => {
   return canvas;
 };
 const app = runInNewContext(readPageScripts(...pageScripts.filter(name => !['i18n.js', 'drift-dna.js'].includes(name))) +
-  '\n({ createReplayCar, createReplayRoad, createReplayDirt, createReplaySmoke, drawDriveReplay, replayCarModel, replayCourseDriverAt })',
+  '\n({ createReplayCar, createReplayRoad, createReplayDirt, createReplaySmoke, drawDriveReplay, replayCarModel, replayCarTypes, replayRacingDesigns, replayCourseDriverAt })',
 { document: { createElement }, console, Path2D: class { addPath() {} }, performance, atob });
 
 // Round a circle, sliding, once in five seconds.
@@ -45,6 +45,23 @@ test('all of the car, its cabin, the road and the track of earth is drawn, and e
     assert.ok(shaders() > 5);
     assert.deepEqual(faults(), []);
   }
+});
+
+test('the rims take the color of the design, or else the one of the car, or else none of their own', () => {
+  const { yaris, yarisStock } = app.replayCarTypes, target = pen({ width: 960, height: 540 });
+  // White wheels are of the wide body alone.
+  assert.deepEqual(Object.keys(app.replayCarTypes).filter(name => app.replayCarTypes[name].rimColor), ['yaris']);
+  assert.ok(Math.min(...yaris.rimColor) > 1.3 && Math.max(...yaris.rimColor) - Math.min(...yaris.rimColor) < .05);
+  const rims = (model, racing) => {
+    const car = app.createReplayCar(model), { gl } = surfaces.at(-1), set = gl.uniform3fv, seen = [];
+    gl.uniform3fv = (at, value) => { if (at?.name === 'wheels') seen.push([...value]); set(at, value); };
+    app.drawDriveReplay(target, { ...course, paint: Object.assign([...course.paint], { racing }) }, 2, 'orbit', { car, orbit: { yaw: .5, pitch: .3, distance: 3 } });
+    assert.ok(seen.length);
+    return seen.at(-1);
+  };
+  assert.deepEqual(rims(yaris), [...yaris.rimColor]);
+  assert.deepEqual(rims(yarisStock), [1, 1, 1]);
+  for (const racing of ['mrdBlade', 'mrdStripe']) assert.deepEqual(rims(yaris, racing), [...app.replayRacingDesigns[racing].rim]);
 });
 
 test('a course in another paint keeps the driver it has, and does not have the whole drive worked out again', () => {
