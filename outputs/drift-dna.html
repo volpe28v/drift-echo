@@ -330,7 +330,7 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 
 .smokeColorSetting { display: flex; flex-wrap: wrap; }
 .smokeColorSetting label { min-width: 7em; }
-.smokeColorSetting select, .replayCarType select {
+.smokeColorSetting select, .replayCarType select, .tireMarksOption select {
   min-height: 36px;
   padding: 4px 8px;
   border: 1px solid #8a8273;
@@ -1211,7 +1211,7 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
   <button id="groundAngleFromCar" type="button" class="tiltOffer" hidden></button>
   <p id="groundAnglePrompt" role="status" hidden data-i18n="tiltHint">斜めから撮った動画は、緑の枠が車体に沿うように調整できます。</p>
 </div>
-<label id="movingCameraOption" class="movingCameraOption" hidden><input id="movingCamera" type="checkbox"><span data-i18n="movingCamera">カメラが動く動画として作る（試作・煙とタイヤ痕のみ）</span></label>
+<label id="movingCameraOption" class="movingCameraOption" hidden><input id="movingCamera" type="checkbox"><span data-i18n="movingCamera">カメラが動く動画として作る（試作・煙とタイヤ痕と音のみ）</span></label>
 <div class="controlSheet">
 <ol id="setupSteps" class="setupSteps" aria-label="作り方の手順" data-i18n-aria-label="setupSteps">
   <li id="stepChoose" aria-current="step" data-i18n="chooseVideo">動画を選ぶ</li>
@@ -1284,6 +1284,8 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
   <div class="setting"><label for="smokeSensitivity" data-i18n="smokeSensitivity">煙の出やすさ</label><input id="smokeSensitivity" type="range" min="1" max="5" value="3" step="1" aria-valuetext="標準" data-i18n-aria-valuetext="normal"><span id="smokeSensitivityVal" class="value" data-i18n="normal">標準</span></div>
 </div>
 <label class="tireMarksOption"><input id="tireMarks" type="checkbox" checked><span data-i18n="tireMarks">タイヤ痕</span></label>
+<label class="tireMarksOption"><input id="movingTires" type="checkbox"><span data-i18n="replayTires">タイヤの音</span></label>
+<label class="tireMarksOption"><span data-i18n="replayEngine">エンジン音</span><select id="movingEngine"><option value="off" selected data-i18n="engine_off">なし</option><option value="six" data-i18n="engine_six">直6ターボ</option><option value="rally" data-i18n="engine_rally">ラリー（3気筒ターボ）</option></select></label>
 <label class="zoomOption"><input id="autoZoom" type="checkbox" checked><span data-i18n="autoZoom">自動拡大</span></label>
 <label class="zoomOption"><input id="onboardCuts" type="checkbox" checked><span data-i18n="onboardCuts">車載カットを差し込む</span></label>
 <label class="zoomOption"><input id="onboardWipe" type="checkbox" checked><span data-i18n="onboardWipe">車載の映像を隅に映す</span></label>
@@ -2093,13 +2095,15 @@ const uiStrings = {
   checkingHistory: ["前回の編集を確認中…", "Checking for a previous edit…"],
   unreadableVideo: ["動画を読み込めませんでした。動画ファイルを選び直してください。", "Could not load this video. Choose a different video file."],
   tapCar: ["車体の中央をタップしてください。", "Tap the center of the car."],
-  movingCamera: ["カメラが動く動画として作る（試作・煙とタイヤ痕のみ）", "Make it as a video whose camera moves (trial, smoke and tire marks only)"],
+  movingCamera: ["カメラが動く動画として作る（試作・煙とタイヤ痕と音のみ）", "Make it as a video whose camera moves (trial, smoke, tire marks and sound only)"],
   tireMarks: ["タイヤ痕", "Tire marks"],
   movingChecking: ["カメラの動きを確認中…", "Checking whether the camera moves…"],
   tapMovingCar: ["カメラが動く動画です。車体の中央をタップしてください。", "The camera moves in this video. Tap the center of the car."],
   movingFound: ["カメラが動く動画として、車体を選択しました。", "Car selected, in a video whose camera moves."],
   movingReading: ["床の動きを読み取り中", "Following the floor"],
   movingLeveling: ["床の傾きを合わせています", "Leveling the floor"],
+  movingSoundFailed: ["エンジンやタイヤの音を作れませんでした。音を足していない動画を保存できます。", "The engine and tire sound could not be made. The video can be saved without them."],
+  movingNoEngine: ["動画を保存できます。元動画に音がないので、エンジン音は付いていません。", "The video can be saved. It has no engine sound, as the original has no sound to make it from."],
   movingPartly: ["動画を保存できます。途中で車体を見失ったところには煙がありません。別の場面で車体を選び直すと、うまくいくことがあります。", "The video can be saved. There is no smoke where the car was lost. It may work better if you choose the car at another moment."],
   movingFailed: ["車体を追えませんでした。車体が大きく見える場面で選び直すと、うまくいくことがあります。", "The car could not be followed. It may work if you choose it where it looks larger."],
   carSelected: ["車体を選択しました。", "Car selected."],
@@ -25520,6 +25524,20 @@ function tireSoundWorks(works) {
   return { grounds: Object.keys(grounds), make };
 }
 
+// The same of a car that a moving camera followed. `drive` has its place on the floor for each picture, `rate` of them a
+// second, or nothing where it was lost. `length` is that of the car on this floor.
+function readMovingSlide(drive, rate, length, lengthMm, seconds, start) {
+  const slide = new Float32Array(2 * Math.max(1, Math.ceil(seconds * 100)));
+  for (let f = 0; f * 2 < slide.length; f++) {
+    const at = (f / 100 - start) * rate, i = Math.floor(at + 1e-6), from = drive[i], to = drive[i + 1] ?? from;
+    if (!from) continue;
+    const part = Math.max(0, at - i), between = (a, b) => a + (b - a) * part;
+    slide[f * 2] = between(from.slip, to.slip);
+    slide[f * 2 + 1] = replayScaleKmh(between(from.speed, to.speed) / length, lengthMm);
+  }
+  return slide;
+}
+
 // How far and how fast the car of a course slides, every 10 ms of its video: degrees and km/h by turns, as the dials
 // show them. `start` is when in the video the course begins.
 function readTireSlide(course, seconds, start) {
@@ -27398,6 +27416,8 @@ function readEditEffects() {
     replayTires: $('replayTires').checked,
     movingCamera: $('movingCamera').checked,
     tireMarks: $('tireMarks').checked,
+    movingEngine: $('movingEngine').value,
+    movingTires: $('movingTires').checked,
     shiftCamera: $('shiftCamera').value,
     shiftPaintId: garage.shiftPaint,
     sliders: Object.fromEntries(editEffectSliders.map(id => [id, $(id).value])),
@@ -27421,6 +27441,8 @@ function applyEditEffects(effects) {
   $('autoZoom').checked = effects.autoZoom;
   // A video whose camera moves was made without them before there were any.
   $('tireMarks').checked = effects.tireMarks ?? !effects.movingCamera;
+  $('movingEngine').value = engineSounds.includes(effects.movingEngine) ? effects.movingEngine : 'off';
+  $('movingTires').checked = effects.movingTires === true;
   $('onboardCuts').checked = effects.onboardCuts ?? true;
   $('onboardWipe').checked = effects.onboardWipe ?? true;
   applyGarageChoices(effects);
@@ -28424,6 +28446,31 @@ function createRubberPainter({ drive, found, floors, length, share, bodies }, ra
   };
 }
 
+// The engine and the tires asked for over a video whose camera moves, as a file that lasts from the start of the video's
+// own on. Null where none are asked for. `silent` tells that there was no sound to make an engine from.
+async function makeMovingSound(originalFile, { drive, length }, rate, seconds, start) {
+  const engine = $('movingEngine').value, tires = $('movingTires').checked;
+  if (!engineSounds.includes(engine) && !tires) return null;
+  // Read before the wait, as the rest of what is asked for.
+  const ground = smokeColor.value === 'dust' ? 'gravel' : 'asphalt', lengthMm = Number($('carLen').value);
+  const filmed = await readFilmedSound(originalFile, seconds), silent = !filmed && engine !== 'off';
+  if (!filmed && !tires) return { silent, sound: null };
+  const wav = await workEngineSound(filmed ?? new Float32Array(Math.max(1, Math.round(seconds * engineRate))), filmed ? engine : 'off', tires ? {
+    ground,
+    slide: readMovingSlide(drive, rate, length, lengthMm, seconds, start),
+  } : null);
+  return { silent, sound: await DriftAudio.encodeSound(new Blob([wav], { type: 'audio/wav' })) };
+}
+
+// What to tell once a video whose camera moves is made. `made` is its sound as makeMovingSound gives it or that it failed,
+// `done` how the video was closed, `followed` the share of it in which the car was kept.
+function movingDoneText(made, done, followed) {
+  if (done === 'audioFailed') return done;
+  if (made?.failed) return 'movingSoundFailed';
+  if (made?.silent) return 'movingNoEngine';
+  return done === 'withAudio' && followed < .6 ? 'movingPartly' : done;
+}
+
 async function makeMovingSmoke(originalFile) {
   const rate = Number($('rate').value), canvas = document.createElement('canvas');
   canvas.width = v.videoWidth;
@@ -28437,6 +28484,11 @@ async function makeMovingSmoke(originalFile) {
     const ctx = canvas.getContext('2d'), frameCount = Math.max(1, Math.ceil(v.duration * rate - .000001));
     const read = await readMovingDrive(session, originalFile, frameCount, rate), { floors, drive, length, share, known: followed } = read;
     const paintRubber = $('tireMarks').checked ? createRubberPainter(read, rate) : null;
+    // It is made away from the page while the pictures are drawn. Without it the video keeps its own sound.
+    const making = makeMovingSound(originalFile, read, rate, session.sourceStart + v.duration, session.sourceStart).catch(error => {
+      console.warn('The sound of the moving camera could not be made:', error);
+      return { failed: true };
+    });
     const puffs = movingCamera.raiseSmoke(drive, length, {
       amount: smokeAmount, startAngle: smokeStartAngle, dust: smokeColor.value === 'dust', variants: smokeVariants });
     const known = drive.filter((at, i) => at && i % 2 === 0);
@@ -28507,8 +28559,11 @@ async function makeMovingSmoke(originalFile) {
     const sourceStart = outputSourceStart = session.sourceStart;
     await session.close();
     session = null;
-    const done = await completeVideoExport(originalFile, driveStart, sourceStart);
-    setUiText($('progress'), done === 'withAudio' && followed < .6 ? 'movingPartly' : done);
+    showWorkProgress('mixingAudio', null, 'finish');
+    const waited = performance.now(), made = await making;
+    workTiming.add('sound', waited);
+    const done = await completeVideoExport(made?.sound ?? originalFile, driveStart, sourceStart);
+    setUiText($('progress'), movingDoneText(made, done, followed));
   } finally {
     frameExportInProgress = false;
     movingDrive = null;

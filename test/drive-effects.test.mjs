@@ -159,13 +159,20 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
         confirmCar(box, heading, shape.length, shape, sprite, undefined, mask, frame);
       },
       setTapDetector(detect) { detectCarAt = detect; },
-      readMovingDrive, findCarUnderMovingCamera, setGroundAngle, tireGround: () => engineVoice.ground, phase: () => workspacePhase,
+      readMovingDrive, findCarUnderMovingCamera, movingDoneText, setGroundAngle, tireGround: () => engineVoice.ground, phase: () => workspacePhase,
       // What each part of the moving camera is asked for, without reading a video.
       listenToMoving({ film, level, moves, make }) {
         if (film) readMovingFilm = film;
         if (level) levelMovingDrive = level;
         if (moves) readCameraMoves = moves;
         if (make) makeMovingSmoke = async file => { preparedMp4 = await make(file); };
+      },
+      // The sound of the moving camera, with \`filmed\` as what is read of the video and \`work\` in place of the worker.
+      makeMovingSound({ filmed, work }, ...asked) {
+        readFilmedSound = async () => filmed;
+        workEngineSound = work;
+        DriftAudio.encodeSound = async file => file;
+        return makeMovingSound(...asked);
       },
       listenToTilt(read) { readTiltFromMotion = read; },
       // The car as it is after its box was measured where it was chosen, which needs its pixels.
@@ -431,6 +438,40 @@ test('a video whose camera moves is read once, and followed once for each car', 
   assert.equal(films, 5);
 });
 
+test('a moving camera is heard with the engine and the tires that were asked for, and with neither unless asked', async () => {
+  const app = createApp({ DriftAudio: {} }), filmed = new Float32Array(4), asked = [];
+  const read = { length: 10, drive: Array.from({ length: 31 }, () => ({ slip: 30, speed: 20 })) };
+  const make = heard => app.makeMovingSound({ filmed: heard, work: async (...all) => { asked.push(all); return new ArrayBuffer(8); } }, {}, read, 30, 1.5, .5);
+  app.element('movingEngine').value = 'off';
+  app.element('movingTires').checked = false;
+  assert.equal(await make(filmed), null);
+  app.element('movingEngine').value = 'six';
+  assert.equal((await make(filmed)).silent, false);
+  assert.deepEqual([asked[0][0] === filmed, asked[0][1], asked[0][2]], [true, 'six', null]);
+  // A video without sound has no engine, and its tires are heard over silence.
+  assert.deepEqual({ ...await make(null) }, { silent: true, sound: null });
+  app.element('movingTires').checked = true;
+  app.element('smokeColor').value = 'dust';
+  assert.ok((await make(null)).sound);
+  const [silence, kind, { ground, slide }] = asked[1];
+  assert.deepEqual([asked.length, silence.length, kind, ground], [2, 72000, 'off', 'gravel']);
+  // The video's own sound starts half a second before its pictures.
+  assert.deepEqual([slide[98], slide[100], Math.round(slide[101])], [0, 30, 31]);
+});
+
+test('a moving camera tells of sound that could not be made, before anything else but a video without any', () => {
+  const app = createApp(), told = (made, done, followed = 1) => app.movingDoneText(made, done, followed);
+  // Nothing asked for: as it was before there was any sound to add.
+  assert.deepEqual([told(null, 'withAudio'), told(null, 'withAudio', .5), told(null, 'noSourceAudio', .5), told(null, 'audioFailed')],
+    ['withAudio', 'movingPartly', 'noSourceAudio', 'audioFailed']);
+  // Tires asked for over a video without sound, and they failed: it is not only that the video has no sound.
+  assert.deepEqual([told({ failed: true }, 'withAudio', .5), told({ failed: true }, 'noSourceAudio'), told({ failed: true }, 'audioFailed')],
+    ['movingSoundFailed', 'movingSoundFailed', 'audioFailed']);
+  assert.deepEqual([told({ silent: true, sound: null }, 'noSourceAudio'), told({ silent: true, sound: {} }, 'withAudio', .5), told({ silent: true }, 'audioFailed')],
+    ['movingNoEngine', 'movingNoEngine', 'audioFailed']);
+  assert.deepEqual([told({ silent: false, sound: {} }, 'withAudio'), told({ silent: false, sound: {} }, 'withAudio', .5)], ['withAudio', 'movingPartly']);
+});
+
 test('the tires are on asphalt again once another video is opened', async () => {
   const app = createApp({ mockVideoSource: quietSource, mockEditHistory: noHistory });
   app.video.pixels = background;
@@ -506,6 +547,8 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   first.element('autoZoom').checked = false;
   first.element('onboardCuts').checked = false;
   first.element('tireMarks').checked = true;
+  first.element('movingEngine').value = 'rally';
+  first.element('movingTires').checked = true;
   const analyzed = await exportEdit(first, original);
   assert.equal(decodes, 1);
   assert.equal(backgrounds, 1);
@@ -572,6 +615,8 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   assert.equal(replay.element('autoZoom').checked, false);
   assert.equal(replay.element('onboardCuts').checked, false);
   assert.equal(replay.element('tireMarks').checked, true);
+  assert.equal(replay.element('movingEngine').value, 'rally');
+  assert.equal(replay.element('movingTires').checked, true);
   assert.equal(replay.element('replayCarSize').value, '75');
   assert.equal(replay.element('replayRealColor').checked, true);
   assert.equal(replay.element('replayCarLights').checked, false);
@@ -626,6 +671,8 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   delete saved.effects.replayCarSize;
   delete saved.effects.onboardCuts;
   delete saved.effects.tireMarks;
+  delete saved.effects.movingEngine;
+  delete saved.effects.movingTires;
   delete saved.effects.replayRealColor;
   delete saved.effects.replayCarLights;
   delete saved.effects.replayCarType;
@@ -643,6 +690,8 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   assert.equal(replay.element('onboardCuts').checked, true);
   // Tire marks were never to be had for a still camera, so such an edit leaves them on for the next video.
   assert.equal(replay.element('tireMarks').checked, true);
+  assert.equal(replay.element('movingEngine').value, 'off');
+  assert.equal(replay.element('movingTires').checked, false);
   // One of a moving camera from before there were any is made again without them.
   saved.effects.movingCamera = true;
   await load(replay, 'renamed.mp4');

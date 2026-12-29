@@ -115,6 +115,20 @@ function tireSoundWorks(works) {
   return { grounds: Object.keys(grounds), make };
 }
 
+// The same of a car that a moving camera followed. `drive` has its place on the floor for each picture, `rate` of them a
+// second, or nothing where it was lost. `length` is that of the car on this floor.
+function readMovingSlide(drive, rate, length, lengthMm, seconds, start) {
+  const slide = new Float32Array(2 * Math.max(1, Math.ceil(seconds * 100)));
+  for (let f = 0; f * 2 < slide.length; f++) {
+    const at = (f / 100 - start) * rate, i = Math.floor(at + 1e-6), from = drive[i], to = drive[i + 1] ?? from;
+    if (!from) continue;
+    const part = Math.max(0, at - i), between = (a, b) => a + (b - a) * part;
+    slide[f * 2] = between(from.slip, to.slip);
+    slide[f * 2 + 1] = replayScaleKmh(between(from.speed, to.speed) / length, lengthMm);
+  }
+  return slide;
+}
+
 // How far and how fast the car of a course slides, every 10 ms of its video: degrees and km/h by turns, as the dials
 // show them. `start` is when in the video the course begins.
 function readTireSlide(course, seconds, start) {

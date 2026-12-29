@@ -1862,6 +1862,8 @@ function readEditEffects() {
     replayTires: $('replayTires').checked,
     movingCamera: $('movingCamera').checked,
     tireMarks: $('tireMarks').checked,
+    movingEngine: $('movingEngine').value,
+    movingTires: $('movingTires').checked,
     shiftCamera: $('shiftCamera').value,
     shiftPaintId: garage.shiftPaint,
     sliders: Object.fromEntries(editEffectSliders.map(id => [id, $(id).value])),
@@ -1885,6 +1887,8 @@ function applyEditEffects(effects) {
   $('autoZoom').checked = effects.autoZoom;
   // A video whose camera moves was made without them before there were any.
   $('tireMarks').checked = effects.tireMarks ?? !effects.movingCamera;
+  $('movingEngine').value = engineSounds.includes(effects.movingEngine) ? effects.movingEngine : 'off';
+  $('movingTires').checked = effects.movingTires === true;
   $('onboardCuts').checked = effects.onboardCuts ?? true;
   $('onboardWipe').checked = effects.onboardWipe ?? true;
   applyGarageChoices(effects);
@@ -2888,6 +2892,31 @@ function createRubberPainter({ drive, found, floors, length, share, bodies }, ra
   };
 }
 
+// The engine and the tires asked for over a video whose camera moves, as a file that lasts from the start of the video's
+// own on. Null where none are asked for. `silent` tells that there was no sound to make an engine from.
+async function makeMovingSound(originalFile, { drive, length }, rate, seconds, start) {
+  const engine = $('movingEngine').value, tires = $('movingTires').checked;
+  if (!engineSounds.includes(engine) && !tires) return null;
+  // Read before the wait, as the rest of what is asked for.
+  const ground = smokeColor.value === 'dust' ? 'gravel' : 'asphalt', lengthMm = Number($('carLen').value);
+  const filmed = await readFilmedSound(originalFile, seconds), silent = !filmed && engine !== 'off';
+  if (!filmed && !tires) return { silent, sound: null };
+  const wav = await workEngineSound(filmed ?? new Float32Array(Math.max(1, Math.round(seconds * engineRate))), filmed ? engine : 'off', tires ? {
+    ground,
+    slide: readMovingSlide(drive, rate, length, lengthMm, seconds, start),
+  } : null);
+  return { silent, sound: await DriftAudio.encodeSound(new Blob([wav], { type: 'audio/wav' })) };
+}
+
+// What to tell once a video whose camera moves is made. `made` is its sound as makeMovingSound gives it or that it failed,
+// `done` how the video was closed, `followed` the share of it in which the car was kept.
+function movingDoneText(made, done, followed) {
+  if (done === 'audioFailed') return done;
+  if (made?.failed) return 'movingSoundFailed';
+  if (made?.silent) return 'movingNoEngine';
+  return done === 'withAudio' && followed < .6 ? 'movingPartly' : done;
+}
+
 async function makeMovingSmoke(originalFile) {
   const rate = Number($('rate').value), canvas = document.createElement('canvas');
   canvas.width = v.videoWidth;
@@ -2901,6 +2930,11 @@ async function makeMovingSmoke(originalFile) {
     const ctx = canvas.getContext('2d'), frameCount = Math.max(1, Math.ceil(v.duration * rate - .000001));
     const read = await readMovingDrive(session, originalFile, frameCount, rate), { floors, drive, length, share, known: followed } = read;
     const paintRubber = $('tireMarks').checked ? createRubberPainter(read, rate) : null;
+    // It is made away from the page while the pictures are drawn. Without it the video keeps its own sound.
+    const making = makeMovingSound(originalFile, read, rate, session.sourceStart + v.duration, session.sourceStart).catch(error => {
+      console.warn('The sound of the moving camera could not be made:', error);
+      return { failed: true };
+    });
     const puffs = movingCamera.raiseSmoke(drive, length, {
       amount: smokeAmount, startAngle: smokeStartAngle, dust: smokeColor.value === 'dust', variants: smokeVariants });
     const known = drive.filter((at, i) => at && i % 2 === 0);
@@ -2971,8 +3005,11 @@ async function makeMovingSmoke(originalFile) {
     const sourceStart = outputSourceStart = session.sourceStart;
     await session.close();
     session = null;
-    const done = await completeVideoExport(originalFile, driveStart, sourceStart);
-    setUiText($('progress'), done === 'withAudio' && followed < .6 ? 'movingPartly' : done);
+    showWorkProgress('mixingAudio', null, 'finish');
+    const waited = performance.now(), made = await making;
+    workTiming.add('sound', waited);
+    const done = await completeVideoExport(made?.sound ?? originalFile, driveStart, sourceStart);
+    setUiText($('progress'), movingDoneText(made, done, followed));
   } finally {
     frameExportInProgress = false;
     movingDrive = null;

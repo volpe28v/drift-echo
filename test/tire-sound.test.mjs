@@ -4,7 +4,7 @@ import { runInNewContext } from 'node:vm';
 import { readPageScripts } from '../test-support/page-scripts.mjs';
 
 const source = readPageScripts('engine-sound.js', 'tire-sound.js'), rate = 48000;
-const page = (more = {}) => runInNewContext(source + '\n({ engineSoundWorks, tireSoundWorks, tireGrounds, readTireSlide })', more);
+const page = (more = {}) => runInNewContext(source + '\n({ engineSoundWorks, tireSoundWorks, tireGrounds, readTireSlide, readMovingSlide })', more);
 const power = (x, from, to) => Math.sqrt(x.slice(from * rate, to * rate).reduce((sum, v) => sum + v * v, 0) / ((to - from) * rate));
 // Straight on at 60 km/h, with a slide of 45 degrees from the second second to the fourth.
 const seconds = 5, slide = Float32Array.from({ length: seconds * 200 }, (_, i) => i % 2 ? 60 : i > 400 && i < 800 ? 45 : 2);
@@ -58,4 +58,13 @@ test('the slide is told in the time of the video, and is none outside of the dri
   assert.deepEqual([...told.slice(298, 302)], [0, 0, 30, 50]);
   assert.deepEqual([...told.slice(500, 504)], [30, 50, 0, 0]);
   assert.deepEqual(asked[0], [0, 2]);
+});
+
+test('the slide under a moving camera is told between its pictures, and is none where the car was lost', () => {
+  const { readMovingSlide } = page({ replayScaleKmh: (speed, mm) => speed * mm });
+  const drive = [{ slip: 0, speed: 0 }, { slip: 20, speed: 40 }, null, { slip: 50, speed: 20 }];
+  const told = readMovingSlide(drive, 10, 20, 2, .5, .05), at = f => [...told.slice(f * 2, f * 2 + 2)].map(v => Math.round(v * 100) / 100);
+  assert.equal(told.length, 100);
+  // Before the first picture, on it, halfway to the next, where nothing was found, on the last, and after it.
+  assert.deepEqual([4, 5, 10, 25, 35, 46].map(at), [[0, 0], [0, 0], [10, 2], [0, 0], [50, 2], [0, 0]]);
 });
