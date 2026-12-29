@@ -15,6 +15,7 @@ function createNode(made = []) {
     after() {}, addEventListener(type, listener) { (this.listeners ??= {})[type] = listener; },
     focus() {}, click() { this.clicks = (this.clicks ?? 0) + 1; }, contains: () => false,
     setAttribute(name, value) { this.attributes[name] = value; },
+    removeAttribute(name) { delete this.attributes[name]; },
     querySelector(selector) { return this.parts?.[selector] ?? (this.parts ??= {}, this.parts[selector] = createNode(made)); },
     querySelectorAll: () => [], cloneNode: () => createNode(made), getContext: () => ({}),
   };
@@ -22,7 +23,8 @@ function createNode(made = []) {
   return node;
 }
 
-function openGarage(options = {}) {
+// `places` are the surroundings the page offers, where a test is about choosing among them.
+function openGarage({ places = [], ...options } = {}) {
   const made = [], found = {}, acts = [], saved = [], paints = [], calls = [];
   let studio, reader;
   const capture = { open: false, asked: [], start(asked) { this.asked.push(asked); return Promise.resolve(this.made ?? null); } };
@@ -49,6 +51,7 @@ function openGarage(options = {}) {
   Object.assign(find('replayCarWing'), { value: 'own' });
   Object.assign(find('replayRealColor'), { checked: false });
   find('driveReplay').ontoggle = () => {};
+  Object.assign(find('replayBackdrop'), { value: places[0], options: places.map(value => ({ value })) });
   const garage = api.createGarageScreen({
     find, viewer, clock, fullscreen, save: choice => saved.push({ ...choice }), makeMovie() {}, isExporting: () => false,
     source: () => ({ url: 'blob:drive', start: 0 }), pauseOutput: () => calls.push(['output paused']),
@@ -484,6 +487,115 @@ test('the pit, the laptop and the wall of photos are left for where the person w
   named('gMap').onclick();
   named('garageClose').onclick();
   assert.deepEqual(acts, []);
+});
+
+test('the pit lays what is set on two sheets under tabs, with the way back under both, and the first choice of a car has one sheet', async () => {
+  const { viewer, named, made } = openGarage();
+  const tabs = named('pitTabs'), tab = name => made.find(node => node.id === `pitTab_${name}`), sheet = name => made.find(node => node.id === `pitPanel_${name}`);
+  const state = () => ({ tabs: !tabs.hidden, chosen: ['body', 'drive'].filter(name => tab(name).attributes['aria-selected'] === 'true'),
+    shown: ['body', 'drive'].filter(name => !sheet(name).hidden), reached: ['body', 'drive'].filter(name => tab(name).tabIndex === 0) });
+  viewer.garage.openBench();
+  assert.deepEqual(state(), { tabs: true, chosen: ['body'], shown: ['body'], reached: ['body'] });
+  assert.deepEqual([tabs.attributes.role, tab('drive').attributes.role, tab('drive').attributes['aria-controls'], sheet('drive').attributes.role, sheet('drive').attributes['aria-labelledby']],
+    ['tablist', 'tab', 'pitPanel_drive', 'tabpanel', 'pitTab_drive']);
+  tab('drive').onclick();
+  assert.deepEqual(state(), { tabs: true, chosen: ['drive'], shown: ['drive'], reached: ['drive'] });
+  // The arrows go round the tabs, and take the focus with them.
+  let focused = 0, held = 0;
+  tab('body').focus = () => focused++;
+  tab('drive').onkeydown({ key: 'ArrowRight', preventDefault() { held++; } });
+  assert.deepEqual([state().chosen, focused, held], [['body'], 1, 1]);
+  tab('body').onkeydown({ key: 'End', preventDefault() {} });
+  assert.deepEqual(state().chosen, ['drive']);
+  tab('drive').onkeydown({ key: 'a', preventDefault() { held++; } });
+  assert.deepEqual([state().chosen, held], [['drive'], 1]);
+  // The way back to the drive is on neither sheet but under them, so it is there whichever is shown. It closes the pit.
+  const start = named('startDrive'), form = named('carForm');
+  assert.equal(form.children.at(-1), start);
+  assert.equal([sheet('body'), sheet('drive'), named('pitHead')].some(part => part.children.includes(start)), false);
+  assert.deepEqual([start.textContent, start.disabled], ['garagePitDone', false]);
+  start.onclick();
+  assert.deepEqual([named('garageSetup').hidden, viewer.garage.choosing()], [true, false]);
+  // The next visit to the mat starts on the first sheet again.
+  viewer.garage.openBench();
+  assert.deepEqual(state(), { tabs: true, chosen: ['body'], shown: ['body'], reached: ['body'] });
+  tab('drive').onclick();
+  viewer.garage.leave();
+
+  // Before the first drive there is the car to choose and nothing else: no tabs, and the one sheet as a plain part of the form.
+  const fresh = openGarage(), freshTabs = fresh.named('pitTabs'), freshSheet = name => fresh.made.find(node => node.id === `pitPanel_${name}`);
+  fresh.viewer.garage.openBench();
+  fresh.made.find(node => node.id === 'pitTab_drive').onclick();
+  fresh.viewer.garage.leave();
+  assert.equal(fresh.garage.paintId, null);
+  await fresh.find('driveReplay').querySelector('summary').onclick({ preventDefault() {} });
+  assert.equal(fresh.named('garageSetup').dataset.pit, 'false');
+  assert.deepEqual([freshTabs.hidden, freshSheet('body').hidden, freshSheet('drive').hidden], [true, false, true]);
+  assert.deepEqual([freshSheet('body').attributes.role, freshSheet('body').attributes['aria-labelledby']], [undefined, undefined]);
+  assert.equal(fresh.named('startDrive').textContent, 'garageStart');
+});
+
+test('the parts of the page that are set in the pit are the page\'s own, each on its sheet, and the mat over the picture', () => {
+  let drawn = 0;
+  const { find, viewer, named, made } = openGarage({ places: ['loft', 'wood'] });
+  viewer.previewCar = () => { drawn++; };
+  const body = made.find(node => node.id === 'pitPanel_body'), drive = made.find(node => node.id === 'pitPanel_drive');
+  // What listens to them and reads them finds them by their names, so they are moved and never copied.
+  assert.equal(body.children.at(-1), find('replayCarSize'));
+  assert.deepEqual(drive.children, [find('replayEngine'), find('replayEngineStatus'), named('pitToggles')]);
+  assert.deepEqual(named('pitToggles').children, ['replayTires', 'replayCarLights', 'replayRallySmoke', 'replayChaseCar'].map(find));
+  assert.ok(named('carDisplay').children.includes(find('replayPitMat')));
+  assert.ok(find('replayPitMat').classList.names.has('pitMat'));
+  // The surroundings are not set in the pit: they are on the map.
+  const inPit = part => part === find('replayBackdrop') || part.children.some(inPit);
+  assert.equal(inPit(named('garageSetup')), false);
+  // The car on the mat follows its size and its mat as they are changed, while the pit is open.
+  find('replayCarSize').listeners.input();
+  find('replayPitMat').listeners.change();
+  assert.equal(drawn, 0);
+  viewer.garage.openBench();
+  const before = drawn;
+  find('replayCarSize').listeners.input();
+  assert.equal(drawn, before + 1);
+  find('replayPitMat').listeners.change();
+  assert.equal(drawn, before + 2);
+});
+
+test('the surroundings are chosen on the map, which stays open, and the page shows and keeps the choice as it did', () => {
+  const { find, viewer, named, made, acts, saved } = openGarage({ places: ['loft', 'wood', 'dirt'] });
+  const backdrop = find('replayBackdrop'), asked = [];
+  // As the page does it: the place is shown, and the choice is kept with the edit.
+  backdrop.onchange = event => { asked.push(event.target); saved.push({ replayBackdrop: event.target.value }); };
+  // They are a kind of their own after the places and the things to do.
+  const laid = named('garageGrid').children.map(part => part.dataset.place ?? part.dataset.scene ?? part.textContent);
+  assert.deepEqual(laid.slice(-6), ['laptop', 'save', 'replayBackdrop', 'loft', 'wood', 'dirt']);
+  const scene = name => made.find(node => node.dataset.scene === name);
+  const marked = () => ['loft', 'wood', 'dirt'].filter(name => scene(name).attributes['aria-pressed'] === 'true');
+  assert.equal(scene('wood').textContent, 'garageScene_wood');
+  named('gMap').onclick();
+  assert.deepEqual(marked(), ['loft']);
+  scene('wood').onclick();
+  assert.deepEqual([backdrop.value, asked, saved], ['wood', [backdrop], [{ replayBackdrop: 'wood' }]]);
+  assert.deepEqual(marked(), ['wood']);
+  // Nobody is sent anywhere, and the map is still there to choose the next from.
+  assert.deepEqual([named('map').hidden, named('garageTray').hidden, acts], [false, false, []]);
+  scene('dirt').onclick();
+  assert.deepEqual([backdrop.value, saved.at(-1), marked()], ['dirt', { replayBackdrop: 'dirt' }, ['dirt']]);
+  // A choice made elsewhere, as in the studio, is the one marked the next time the map is opened.
+  named('garageClose').onclick();
+  backdrop.value = 'loft';
+  named('gMap').onclick();
+  assert.deepEqual(marked(), ['loft']);
+  // Where the page offers no choice of surroundings, the map offers none either.
+  named('garageClose').onclick();
+  backdrop.disabled = true;
+  named('gMap').onclick();
+  assert.deepEqual(['loft', 'wood', 'dirt'].map(name => scene(name).disabled), [true, true, true]);
+  scene('wood').onclick();
+  assert.deepEqual([backdrop.value, saved.length], ['loft', 2]);
+  // The places still close the map as they did.
+  made.find(node => node.dataset.place === 'sofa').onclick();
+  assert.deepEqual([named('map').hidden, acts], [true, ['sofa']]);
 });
 
 test('the map links to the page that tells how the garage is used, which opens apart from the garage', () => {
