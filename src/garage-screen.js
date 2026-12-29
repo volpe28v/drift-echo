@@ -613,8 +613,9 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
     prior = model.value = type.value;
     priorKit = draftKit = kit.value;
     priorWing = draftWing = wing.value;
-    // The car as it was filmed is the first offer, where the video can give it. In the pit it is the car as it drives.
-    draft = pit ? (paintId === 'original' && real.disabled ? 'auto' : paintId ?? 'auto') : real.disabled ? 'auto' : 'original';
+    // A painted car is the first offer, as reading the filmed one from the video takes long. In the pit it is the car as
+    // it drives.
+    draft = pit ? (paintId === 'original' && real.disabled ? 'auto' : paintId ?? 'auto') : 'auto';
     choosing = true;
     setup.hidden = false;
     stage.classList.add('choosingCar');
@@ -926,7 +927,7 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
     liveryChanged(state) {
       if (setup.hidden || draft !== 'original') return;
       if (state === 'failed') {
-        // Offered without being asked for, the filmed car must not hold up the drive: a painted one takes its place.
+        // The filmed car must not hold up the drive where the video cannot give it: a painted one takes its place.
         draft = 'auto';
         refreshCar();
         notice.hidden = false;
