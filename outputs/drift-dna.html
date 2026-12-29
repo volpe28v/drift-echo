@@ -1137,6 +1137,12 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
   .captureFitting .captureGo { grid-column:1/-1; }
   .captureTaking :is(button,.captureChoose) { padding:0 6px; }
 }
+
+/* A video whose camera moves: only the smoke is made, and its floor is leveled by itself. */
+.movingCameraOption { display:flex; align-items:center; gap:8px; min-height:36px; padding:0 14px 6px; color:var(--sheet); font-size:12px; }
+.movingCameraOption[hidden] { display:none; }
+.cameraMoves .sourceSeek > :is([for=groundAngle], #groundAngle, #groundAngleManual, #groundAngleProgress, #groundAngleValue, #groundPad, #groundAngleFromCar, #groundAnglePrompt),
+.cameraMoves .modeTabs, .cameraMoves .effectPick, .cameraMoves #effectDetails .zoomOption, .cameraMoves #pathSwitch, .cameraMoves #driveReplay { display:none; }
 </style>
 </head>
 <body>
@@ -1202,6 +1208,7 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
   <button id="groundAngleFromCar" type="button" class="tiltOffer" hidden></button>
   <p id="groundAnglePrompt" role="status" hidden data-i18n="tiltHint">斜めから撮った動画は、緑の枠が車体に沿うように調整できます。</p>
 </div>
+<label id="movingCameraOption" class="movingCameraOption" hidden><input id="movingCamera" type="checkbox"><span data-i18n="movingCamera">カメラが車を追う動画（試作・煙のみ）</span></label>
 <div class="controlSheet">
 <ol id="setupSteps" class="setupSteps" aria-label="作り方の手順" data-i18n-aria-label="setupSteps">
   <li id="stepChoose" aria-current="step" data-i18n="chooseVideo">動画を選ぶ</li>
@@ -2082,6 +2089,11 @@ const uiStrings = {
   checkingHistory: ["前回の編集を確認中…", "Checking for a previous edit…"],
   unreadableVideo: ["動画を読み込めませんでした。動画ファイルを選び直してください。", "Could not load this video. Choose a different video file."],
   tapCar: ["車体の中央をタップしてください。", "Tap the center of the car."],
+  movingCamera: ["カメラが車を追う動画（試作・煙のみ）", "The camera follows the car (trial, smoke only)"],
+  movingFound: ["カメラが動く動画として、車体を選択しました。", "Car selected, in a video whose camera moves."],
+  movingReading: ["床の動きを読み取り中", "Following the floor"],
+  movingLeveling: ["床の傾きを合わせています", "Leveling the floor"],
+  movingFailed: ["車体を追えませんでした。車体が大きく見える場面で選び直すと、うまくいくことがあります。", "The car could not be followed. It may work if you choose it where it looks larger."],
   carSelected: ["車体を選択しました。", "Car selected."],
   reselectCar: ["このコマの車体をタップすると、選び直せます。", "Tap the car in this frame to select it again."],
   autoDegrees: ["{0}°（自動）", "{0}° (auto)"],
@@ -4908,6 +4920,611 @@ class DriftSmoke {
     }
   }
 }
+
+// Videos whose camera follows the car. Nothing in them stands still, so the floor itself is followed from picture to
+// picture, the car is what moves over that floor, and the smoke lies on it: it is kept where it was left on the floor,
+// and brought back into each picture as the camera saw it.
+// Homographies are rows of nine numbers. `apply` writes the point it finds into `out` and tells how far off it lies.
+const movingCamera = (() => {
+  const identity = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+  // What moves is looked for this many seconds before and after a picture.
+  const apart = .2;
+  const longEdge = 640;
+
+  function apply(h, x, y, out = []) {
+    const w = h[6] * x + h[7] * y + h[8];
+    out[0] = (h[0] * x + h[1] * y + h[2]) / w;
+    out[1] = (h[3] * x + h[4] * y + h[5]) / w;
+    out[2] = w;
+    return out;
+  }
+  function multiply(a, b) {
+    const m = new Array(9);
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) m[i * 3 + j] = a[i * 3] * b[j] + a[i * 3 + 1] * b[3 + j] + a[i * 3 + 2] * b[6 + j];
+    return m.map(value => value / m[8]);
+  }
+  function invert([a, b, c, d, e, f, g, h, i]) {
+    const m = [e * i - f * h, c * h - b * i, b * f - c * e, f * g - d * i, a * i - c * g, c * d - a * f, d * h - e * g, b * g - a * h, a * e - b * d];
+    return m.map(value => value / m[8]);
+  }
+
+  // The homography that brings the points nearest to where they went: rows of x, y and then where that is.
+  function fit(matches) {
+    if (matches.length < 4) return null;
+    const middle = [0, 0, 0, 0], reach = [0, 0];
+    for (const match of matches) for (let i = 0; i < 4; i++) middle[i] += match[i] / matches.length;
+    for (const [x, y, u, v] of matches) {
+      reach[0] += (Math.abs(x - middle[0]) + Math.abs(y - middle[1])) / matches.length;
+      reach[1] += (Math.abs(u - middle[2]) + Math.abs(v - middle[3])) / matches.length;
+    }
+    if (!(reach[0] > 1e-9 && reach[1] > 1e-9)) return null;
+    const rows = Array.from({ length: 8 }, () => new Float64Array(9));
+    const add = row => { for (let i = 0; i < 8; i++) if (row[i]) for (let j = 0; j < 9; j++) rows[i][j] += row[i] * row[j]; };
+    for (const match of matches) {
+      const x = (match[0] - middle[0]) / reach[0], y = (match[1] - middle[1]) / reach[0];
+      const u = (match[2] - middle[2]) / reach[1], v = (match[3] - middle[3]) / reach[1];
+      add([x, y, 1, 0, 0, 0, -u * x, -u * y, u]);
+      add([0, 0, 0, x, y, 1, -v * x, -v * y, v]);
+    }
+    for (let c = 0; c < 8; c++) {
+      let top = c;
+      for (let r = c + 1; r < 8; r++) if (Math.abs(rows[r][c]) > Math.abs(rows[top][c])) top = r;
+      [rows[c], rows[top]] = [rows[top], rows[c]];
+      if (Math.abs(rows[c][c]) < 1e-11) return null;
+      for (let r = 0; r < 8; r++) if (r !== c) {
+        const share = rows[r][c] / rows[c][c];
+        for (let k = c; k < 9; k++) rows[r][k] -= share * rows[c][k];
+      }
+    }
+    const h = [...rows.map((row, i) => row[8] / row[i]), 1];
+    const from = [1 / reach[0], 0, -middle[0] / reach[0], 0, 1 / reach[0], -middle[1] / reach[0], 0, 0, 1];
+    const back = [reach[1], 0, middle[2], 0, reach[1], middle[3], 0, 0, 1];
+    const found = multiply(multiply(back, h), from);
+    return found.every(Number.isFinite) ? found : null;
+  }
+
+  // The brightness of a picture, and of ever smaller ones of it.
+  function shrink({ W, H, p }) {
+    const g = new Float32Array(W * H);
+    for (let i = 0, k = 0; i < g.length; i++, k += 4) g[i] = .3 * p[k] + .59 * p[k + 1] + .11 * p[k + 2];
+    const levels = [{ w: W, h: H, g }];
+    while (levels.length < 4) {
+      const { w: wide, g: from, h: high } = levels.at(-1), w = wide >> 1, h = high >> 1, to = new Float32Array(w * h);
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const k = 2 * y * wide + 2 * x;
+        to[y * w + x] = (from[k] + from[k + 1] + from[k + wide] + from[k + wide + 1]) / 4;
+      }
+      levels.push({ w, h, g: to });
+    }
+    return levels;
+  }
+
+  // The best corner of every part of the picture that has one: what is followed.
+  function findCorners({ w, h, g }) {
+    const cell = Math.max(14, Math.round(Math.min(w, h) / 16)), reach = 3, found = [];
+    for (let top = 10; top + cell < h - 10; top += cell) for (let left = 10; left + cell < w - 10; left += cell) {
+      let best = 350, bx = -1, by = 0;
+      for (let y = top; y < top + cell; y += 3) for (let x = left; x < left + cell; x += 3) {
+        let xx = 0, xy = 0, yy = 0;
+        for (let j = -reach; j <= reach; j++) for (let k = (y + j) * w + x - reach, end = k + 2 * reach; k <= end; k++) {
+          const dx = g[k + 1] - g[k - 1], dy = g[k + w] - g[k - w];
+          xx += dx * dx; xy += dx * dy; yy += dy * dy;
+        }
+        const strength = (xx + yy) / 2 - Math.sqrt((xx - yy) ** 2 / 4 + xy * xy);
+        if (strength > best) { best = strength; bx = x; by = y; }
+      }
+      if (bx >= 0) found.push([bx, by]);
+    }
+    return found;
+  }
+
+  const patch = 6, side = patch * 2 + 1;
+  const seen = new Float32Array(side * side), slopeX = new Float32Array(side * side), slopeY = new Float32Array(side * side), off = new Float32Array(side * side);
+  function light({ w, g }, x, y) {
+    const i = x | 0, j = y | 0, u = x - i, v = y - j, k = j * w + i;
+    return (g[k] * (1 - u) + g[k + 1] * u) * (1 - v) + (g[k + w] * (1 - u) + g[k + w + 1] * u) * v;
+  }
+  // Where the patch around a point went, starting from a guess: from the smallest picture to the full one.
+  function followPoint(before, after, x0, y0, guessX, guessY) {
+    let dx = guessX - x0, dy = guessY - y0;
+    for (let level = before.length - 1; level >= 0; level--) {
+      const s = 1 / (1 << level), a = before[level], b = after[level], x = x0 * s, y = y0 * s;
+      const lost = level === 0 ? null : undefined;
+      if (x < patch + 2 || y < patch + 2 || x > a.w - patch - 3 || y > a.h - patch - 3) { if (lost === null) return null; continue; }
+      let xx = 0, xy = 0, yy = 0, n = 0;
+      for (let j = -patch; j <= patch; j++) for (let i = -patch; i <= patch; i++, n++) {
+        const sx = (light(a, x + i + 1, y + j) - light(a, x + i - 1, y + j)) / 2, sy = (light(a, x + i, y + j + 1) - light(a, x + i, y + j - 1)) / 2;
+        seen[n] = light(a, x + i, y + j); slopeX[n] = sx; slopeY[n] = sy;
+        xx += sx * sx; xy += sx * sy; yy += sy * sy;
+      }
+      const determinant = xx * yy - xy * xy;
+      if (determinant < 1) { if (lost === null) return null; continue; }
+      let ux = dx * s, uy = dy * s, inside = true, error = 0;
+      for (let turn = 0; turn < 10; turn++) {
+        const cx = x + ux, cy = y + uy;
+        if (!(cx >= patch + 1 && cy >= patch + 1 && cx <= b.w - patch - 3 && cy <= b.h - patch - 3)) { inside = false; break; }
+        let mean = 0, bx = 0, by = 0;
+        n = 0;
+        for (let j = -patch; j <= patch; j++) for (let i = -patch; i <= patch; i++, n++) mean += off[n] = seen[n] - light(b, cx + i, cy + j);
+        // The camera may have grown lighter or darker as a whole.
+        mean /= n;
+        error = 0;
+        for (let k = 0; k < n; k++) { const value = off[k] - mean; bx += value * slopeX[k]; by += value * slopeY[k]; error += Math.abs(value); }
+        const ex = (yy * bx - xy * by) / determinant, ey = (xx * by - xy * bx) / determinant;
+        ux += ex; uy += ey;
+        if (ex * ex + ey * ey < 4e-4) break;
+      }
+      if (!inside) { if (lost === null) return null; continue; }
+      dx = ux / s; dy = uy / s;
+      if (level === 0 && error / n > 9) return null;
+    }
+    return [x0 + dx, y0 + dy];
+  }
+
+  let seed = 1;
+  const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+  const point = [];
+  const miss = (h, [x, y, u, v]) => { apply(h, x, y, point); return Math.hypot(point[0] - u, point[1] - v); };
+  // The motion that most of the lower picture agrees on, which is where the floor is. Then all that lies on it is asked.
+  function agree(matches, height) {
+    const low = matches.filter(match => match[1] > height * .42);
+    if (low.length < 10) return null;
+    let best = null, most = 0;
+    for (let i = 0; i < 120; i++) {
+      const four = [];
+      while (four.length < 4) { const one = low[random() * low.length | 0]; if (!four.includes(one)) four.push(one); }
+      const h = fit(four);
+      if (!h) continue;
+      let count = 0;
+      for (const match of low) if (miss(h, match) < 1.2) count++;
+      if (count > most) { most = count; best = h; }
+    }
+    if (!best) return null;
+    let on = low.filter(match => miss(best, match) < 1.2);
+    for (let i = 0; i < 3; i++) {
+      const h = fit(on);
+      if (!h) break;
+      best = h;
+      on = matches.filter(match => miss(best, match) < 1.2);
+    }
+    const sure = low.filter(match => miss(best, match) < 1.2).length;
+    return sure >= 10 && sure >= low.length * .3 ? { h: best, share: sure / low.length } : null;
+  }
+
+  // From one picture to the next: how the floor moved, or null where it could not be told.
+  function floorMotion(before, after, guess = identity) {
+    const matches = [], at = [];
+    for (const [x, y] of findCorners(before[0])) {
+      apply(guess, x, y, at);
+      const went = followPoint(before, after, x, y, at[0], at[1]);
+      if (went) matches.push([x, y, ...went]);
+    }
+    return agree(matches, before[0].h);
+  }
+
+  // A picture at half the size, for telling what moves.
+  function halve({ W, H, p }) {
+    const w = W >> 1, h = H >> 1, c = new Uint8Array(w * h * 3);
+    for (let y = 0, o = 0; y < h; y++) for (let x = 0; x < w; x++, o += 3) {
+      const k = (2 * y * W + 2 * x) * 4, down = W * 4;
+      for (let i = 0; i < 3; i++) c[o + i] = (p[k + i] + p[k + 4 + i] + p[k + down + i] + p[k + down + 4 + i]) >> 2;
+    }
+    return { w, h, c };
+  }
+  // What is on neither of the other pictures of the same floor, one byte for each pixel of the halved picture. `others`
+  // are such pictures, each with the homography that leads from a point of this one, at its full size, to its own.
+  function findMoving({ w, h, c }, others) {
+    const moving = new Uint8Array(w * h), at = [];
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const o = (y * w + x) * 3;
+      let least = 999;
+      for (const { half, to } of others) {
+        apply(to, x * 2 + .5, y * 2 + .5, at);
+        const u = Math.round((at[0] - .5) / 2), v = Math.round((at[1] - .5) / 2);
+        if (!(u >= 1 && v >= 1 && u < w - 1 && v < h - 1)) continue;
+        let near = 999;
+        for (let j = -1; j <= 1 && near > 24; j++) for (let i = -1; i <= 1; i++) {
+          const k = ((v + j) * w + u + i) * 3;
+          const unlike = Math.abs(c[o] - half.c[k]) + Math.abs(c[o + 1] - half.c[k + 1]) + Math.abs(c[o + 2] - half.c[k + 2]);
+          if (unlike < near) near = unlike;
+        }
+        if (near < least) least = near;
+        if (least <= 24) break;
+      }
+      moving[y * w + x] = least === 999 ? 0 : least >> 2;
+    }
+    return moving;
+  }
+  // Two to the pixel are enough to keep: whether something moves there, and whether it surely does.
+  function pack(moving) {
+    const bits = new Uint8Array((moving.length + 3) >> 2);
+    for (let i = 0; i < moving.length; i++) if (moving[i] > 8) bits[i >> 2] |= (moving[i] > 10 ? 3 : 1) << (i & 3) * 2;
+    return bits;
+  }
+
+  // The thing that moves near a place, both in pixels of the full small picture. `length` is how long the car should be.
+  function findNear({ bits, w, h }, x, y, length) {
+    const cx = Math.round((x - .5) / 2), cy = Math.round((y - .5) / 2), long = Math.max(4, length / 2), reach = Math.round(Math.max(10, long * 1.5));
+    const read = (a, b) => a < 0 || b < 0 || a >= w || b >= h ? 0 : bits[(b * w + a) >> 2] >> ((b * w + a) & 3) * 2 & 3;
+    const around = Math.max(1, Math.round(long * .3));
+    // How much surely moves above and to the left of each place, from which any square of it is counted at once.
+    const wide = 2 * (reach + around) + 2, left = cx - reach - around - 1, top = cy - reach - around - 1, sums = new Int32Array(wide * wide);
+    for (let j = 1; j < wide; j++) for (let i = 1, row = 0; i < wide; i++) {
+      if (read(left + i, top + j) === 3) row++;
+      sums[j * wide + i] = sums[(j - 1) * wide + i] + row;
+    }
+    let bx = 0, by = 0, most = 0;
+    for (let b = cy - reach; b <= cy + reach; b++) for (let a = cx - reach; a <= cx + reach; a++) {
+      if (!read(a, b)) continue;
+      const i0 = a - left - around - 1, i1 = a - left + around, j0 = (b - top - around - 1) * wide, j1 = (b - top + around) * wide;
+      const count = sums[j1 + i1] - sums[j0 + i1] - sums[j1 + i0] + sums[j0 + i0];
+      const weight = count * (1 - .6 * Math.min(1, Math.hypot(a - cx, b - cy) / reach));
+      if (weight > most) { most = weight; bx = a; by = b; }
+    }
+    if (!most) return null;
+    const far = long * .8, points = [];
+    let sx = 0, sy = 0;
+    for (let b = Math.floor(by - far); b <= by + far; b++) for (let a = Math.floor(bx - far); a <= bx + far; a++) {
+      if (!read(a, b) || Math.hypot(a - bx, b - by) > far) continue;
+      points.push(a, b); sx += a; sy += b;
+    }
+    const count = points.length / 2;
+    if (count < Math.max(4, long * long * .03)) return null;
+    sx /= count; sy /= count;
+    let xx = 0, xy = 0, yy = 0;
+    for (let i = 0; i < points.length; i += 2) { const a = points[i] - sx, b = points[i + 1] - sy; xx += a * a / count; xy += a * b / count; yy += b * b / count; }
+    const spread = (xx + yy) / 2 + Math.sqrt((xx - yy) ** 2 / 4 + xy * xy);
+    return { x: sx * 2 + .5, y: sy * 2 + .5, length: 8 * Math.sqrt(spread), breadth: 8 * Math.sqrt(Math.max(0, xx + yy - spread)), axis: Math.atan2(2 * xy, xx - yy) / 2 };
+  }
+
+  // Reads a video one small picture after another. What moves can be told only once the pictures after are known too.
+  function createReader(rate) {
+    const gap = Math.max(1, Math.round(rate * apart)), steps = [], maps = [], kept = [];
+    let before = null, last = identity, lost = 0;
+    function settle(index) {
+      const at = kept.find(entry => entry.index === index);
+      if (!at?.half) return;
+      const others = [], from = offset => {
+        const other = kept.find(entry => entry.index === index + offset);
+        if (!other?.half) return;
+        let way = identity;
+        for (let i = Math.min(index, other.index) + 1; i <= Math.max(index, other.index); i++) way = multiply(steps[i], way);
+        others.push({ half: other.half, to: offset < 0 ? invert(way) : way });
+      };
+      from(-gap);
+      from(gap);
+      // At the ends of the video there is one side only. One picture there shows the floor bared where the car was in it,
+      // which passes for a car: a second one, where it was elsewhere, tells them apart.
+      if (others.length === 1) from(index < gap ? gap * 2 : -gap * 2);
+      if (!others.length) return;
+      maps[index] = { bits: pack(findMoving(at.half, others)), w: at.half.w, h: at.half.h };
+    }
+    return {
+      // `picture` is null where the video has none for this moment: it shows the one before.
+      add(picture) {
+        const index = steps.length;
+        if (picture) {
+          const levels = shrink(picture), found = before && floorMotion(before, levels, last);
+          if (before && !found) lost++;
+          if (found) last = found.h;
+          steps.push(before ? last : identity);
+          before = levels;
+          kept.push({ index, half: halve(picture) });
+        } else {
+          steps.push(identity);
+          kept.push({ index, half: kept.at(-1)?.half ?? null });
+        }
+        if (index >= gap * 2) settle(index - gap * 2);
+        while (kept[0].index < index - gap * 4) kept.shift();
+      },
+      finish() {
+        for (let index = Math.max(0, steps.length - gap * 2); index < steps.length; index++) settle(index);
+        kept.length = 0;
+        return { steps, maps, lost };
+      },
+    };
+  }
+
+  // The floor as each picture shows it: homographies from the pictures to one floor. `floor` is that of picture `index`.
+  function layFloor(steps, index, floor) {
+    const floors = [];
+    floors[index] = floor;
+    for (let i = index + 1; i < steps.length; i++) floors[i] = multiply(floors[i - 1], invert(steps[i]));
+    for (let i = index - 1; i >= 0; i--) floors[i] = multiply(floors[i + 1], steps[i + 1]);
+    return floors;
+  }
+  // How many pixels of the picture one unit of the floor takes up at a place on it: where it shows widest.
+  function scaleAt(toPicture, x, y, unit) {
+    const from = apply(toPicture, x, y), to = [];
+    if (!(from[2] > 0)) return 0;
+    let widest = 0;
+    for (let i = 0; i < 4; i++) {
+      const turn = i * Math.PI / 4;
+      apply(toPicture, x + Math.cos(turn) * unit * .1, y + Math.sin(turn) * unit * .1, to);
+      if (to[2] > 0) widest = Math.max(widest, Math.hypot(to[0] - from[0], to[1] - from[1]) / (unit * .1));
+    }
+    return widest;
+  }
+
+  // The car through the whole video, both ways from the picture it was chosen on: where it is on the floor, and how its
+  // body lies there. `length` is how long it is on the floor.
+  function followCar(maps, floors, index, start, length) {
+    const waits = 90, found = [], back = floors.map(invert);
+    for (const way of [1, -1]) {
+      let [x, y] = apply(floors[index], start.x, start.y), vx = 0, vy = 0, missed = 0, long = start.length;
+      for (let i = index; i >= 0 && i < floors.length; i += way) {
+        const guess = apply(back[i], x + vx, y + vy), scale = guess[2] > 0 ? scaleAt(back[i], x + vx, y + vy, length) : 0;
+        // As long as the floor says, but never far from how long it was just now: the floor may be laid a little askew.
+        const size = Math.max(long * .7, Math.min(long * 1.4, scale * length));
+        const car = scale > 0 && maps[i] ? findNear(maps[i], guess[0], guess[1], Math.max(9, Math.min(140, size))) : null;
+        if (!car) {
+          // It is waited for where it was going, slower and slower.
+          missed++; x += vx; y += vy; vx *= .8; vy *= .8;
+          if (missed > waits) break;
+          continue;
+        }
+        const [nx, ny] = apply(floors[i], car.x, car.y);
+        const share = i === index ? 0 : missed ? .7 : .4;
+        long += (Math.max(size * .7, Math.min(size * 1.4, car.length)) - long) * .2;
+        vx += (nx - x - vx) * share; vy += (ny - y - vy) * share;
+        x = nx; y = ny; missed = 0;
+        const dx = Math.cos(car.axis) * car.length * .4, dy = Math.sin(car.axis) * car.length * .4;
+        const [ax, ay] = apply(floors[i], car.x - dx, car.y - dy), [bx, by] = apply(floors[i], car.x + dx, car.y + dy);
+        found[i] = { x: nx, y: ny, axis: Math.atan2(by - ay, bx - ax), picture: car };
+      }
+    }
+    return found;
+  }
+
+  // The floor to a picture, as a camera sees it that looks down at it `tilt` degrees off straight down, with the floor
+  // falling away `direction` degrees off straight up. A camera of a phone is taken for granted, as elsewhere in the app.
+  function floorSeen(width, height, tilt, direction) {
+    const t = tilt * Math.PI / 180, d = direction * Math.PI / 180, focal = Math.max(width, height) * .9;
+    const up = [Math.sin(d) * Math.sin(t), -Math.cos(d) * Math.sin(t), -Math.cos(t)];
+    const long = Math.hypot(1 - up[0] * up[0], up[0] * up[1], up[0] * up[2]);
+    const right = [(1 - up[0] * up[0]) / long, -up[0] * up[1] / long, -up[0] * up[2] / long];
+    // Toward the camera, so that the floor is seen from above and not as in a mirror.
+    const near = [up[1] * right[2] - up[2] * right[1], up[2] * right[0] - up[0] * right[2], up[0] * right[1] - up[1] * right[0]];
+    const column = v => [focal * v[0] + width / 2 * v[2], focal * v[1] + height / 2 * v[2], v[2]];
+    const a = column(right), b = column(near);
+    return [a[0], b[0], width / 2, a[1], b[1], height / 2, a[2], b[2], 1];
+  }
+  const middle = values => [...values].sort((a, b) => a - b)[values.length >> 1];
+
+  // The floor of a video, found with nothing but the car: it is as big in one place as in another, so the floor lies the
+  // way that makes it so. Turning on the spot, as a camera does that follows a car, tells nothing of the floor by itself.
+  // `start` is the car in picture `index`. Null where it cannot be followed.
+  function levelFloor(film, index, start, width, height) {
+    // Of a car that hardly moves when it is chosen only a part shows, and of one that is lit from behind its shadow too.
+    let best = null;
+    for (const share of [1, 1.7, 2.8, .6]) {
+      const level = levelFloorFor(film, index, { ...start, length: start.length * share, breadth: start.breadth * share }, width, height);
+      if (level && (!best || level.count > best.count)) best = level;
+      if (best?.count > film.steps.length * .75) break;
+    }
+    return best;
+  }
+  function levelFloorFor({ steps, maps }, index, start, width, height) {
+    const chain = [];
+    chain[index] = identity;
+    for (let i = index + 1; i < steps.length; i++) chain[i] = multiply(steps[i], chain[i - 1]);
+    for (let i = index - 1; i >= 0; i--) chain[i] = multiply(invert(steps[i + 1]), chain[i + 1]);
+    const lengthOn = floor => {
+      const dx = Math.cos(start.axis) * start.length / 2, dy = Math.sin(start.axis) * start.length / 2;
+      const a = apply(floor, start.x - dx, start.y - dy), b = apply(floor, start.x + dx, start.y + dy);
+      return Math.hypot(a[0] - b[0], a[1] - b[1]);
+    };
+    function follow(tilt, direction) {
+      const floors = layFloor(steps, index, invert(floorSeen(width, height, tilt, direction)));
+      const length = lengthOn(floors[index]), found = followCar(maps, floors, index, start, length);
+      return { tilt, direction, floors, found, length: usualLength(floors, found, length), count: found.reduce(sum => sum + 1, 0) };
+    }
+    // Across the picture a car shows another length than along it, so it is asked at every turn of the drive.
+    function usualLength(floors, found, first) {
+      const lengths = [], every = Math.max(1, Math.round(found.length / 200));
+      found.forEach((at, i) => {
+        if (i % every || !at) return;
+        const { x, y, length, axis } = at.picture, dx = Math.cos(axis) * length / 2, dy = Math.sin(axis) * length / 2;
+        const a = apply(floors[i], x - dx, y - dy), b = apply(floors[i], x + dx, y + dy);
+        lengths.push(Math.hypot(a[0] - b[0], a[1] - b[1]));
+      });
+      return lengths.length > 20 ? middle(lengths) : first;
+    }
+    // How unlike in size the cars are over the floor, in shares of their size.
+    function unlike(cars, tilt, direction) {
+      const seen = floorSeen(width, height, tilt, direction), sizes = [];
+      for (const { way, x, y, size } of cars) {
+        const m = [];
+        for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) m[i * 3 + j] = way[i * 3] * seen[j] + way[i * 3 + 1] * seen[3 + j] + way[i * 3 + 2] * seen[6 + j];
+        const on = apply(invert(m), x, y);
+        const solid = m[0] * (m[4] * m[8] - m[5] * m[7]) - m[1] * (m[3] * m[8] - m[5] * m[6]) + m[2] * (m[3] * m[7] - m[4] * m[6]);
+        // The floor is looked down on, which makes this negative wherever the car is before the camera.
+        const away = -(m[6] * on[0] + m[7] * on[1] + m[8]) / Math.cbrt(solid);
+        if (away > 0) sizes.push(size + Math.log(away));
+      }
+      // Hardly any car stands beyond the end of the floor.
+      if (sizes.length < cars.length * .95) return Infinity;
+      const usual = middle(sizes);
+      return middle(sizes.map(size => Math.abs(size - usual)));
+    }
+    function better({ found, tilt, direction }) {
+      const cars = [], every = Math.max(1, Math.round(found.length / 200));
+      found.forEach((at, i) => {
+        if (i % every || !at) return;
+        const { x, y, length, breadth } = at.picture;
+        // A car that is cut off by the edge of the picture looks smaller than it is.
+        if (x < length * .6 || y < length * .6 || x > width - length * .6 || y > height - length * .6) return;
+        cars.push({ way: chain[i], x, y, size: Math.log(Math.max(1, length * breadth)) / 2 });
+      });
+      if (cars.length < 20) return { tilt, direction, spread: Infinity };
+      let best = { tilt, direction, spread: Infinity };
+      const look = (tilts, directions) => {
+        for (const t of tilts) for (const d of directions) {
+          const spread = unlike(cars, t, d);
+          if (spread < best.spread) best = { tilt: t, direction: d, spread };
+        }
+      };
+      const steps = (from, to, by) => Array.from({ length: Math.floor((to - from) / by) + 1 }, (_, i) => from + i * by);
+      look(steps(20, 80, 4), steps(-40, 40, 8));
+      look(steps(best.tilt - 3, best.tilt + 3, 1), steps(best.direction - 6, best.direction + 6, 2));
+      return best;
+    }
+    let best = null;
+    for (const first of [60, 45, 72]) {
+      let at = follow(first, 0), spread = Infinity;
+      for (let turn = 0; turn < 3 && at.count > steps.length * .1; turn++) {
+        const next = better(at);
+        if (!Number.isFinite(next.spread)) break;
+        const moved = Math.abs(next.tilt - at.tilt) + Math.abs(next.direction - at.direction);
+        spread = next.spread;
+        at = follow(next.tilt, next.direction);
+        if (moved < 2) break;
+      }
+      // Whichever keeps the car the longest is right, and among those the one that keeps its size.
+      const worth = at.count / steps.length - (Number.isFinite(spread) ? spread : .5);
+      if (!best || worth > best.worth) best = { ...at, spread, worth };
+      if (at.count > steps.length * .9 && spread < .15) break;
+    }
+    return best.count > Math.min(20, steps.length * .1) ? best : null;
+  }
+
+  // Where the car is at each picture, evenly driven, with its speed and how far it slides. Null where it is not known.
+  function smoothDrive(found, count, rate, length) {
+    const spread = Math.max(1, rate * .07), reach = Math.round(spread * 2.5), drive = [];
+    for (let i = 0; i < count; i++) {
+      let x = 0, y = 0, weight = 0;
+      for (let k = -reach; k <= reach; k++) {
+        const at = found[i + k];
+        if (!at) continue;
+        const share = Math.exp(-k * k / (2 * spread * spread));
+        x += at.x * share; y += at.y * share; weight += share;
+      }
+      drive[i] = weight > spread ? { t: i / rate, x: x / weight, y: y / weight, known: Boolean(found[i]) } : null;
+    }
+    const step = Math.max(1, Math.round(rate * .1));
+    const slips = drive.map((at, i) => {
+      const from = drive[i - step], to = drive[i + step];
+      if (!at) return null;
+      const a = from ?? at, b = to ?? at, passed = b.t - a.t;
+      at.vx = passed ? (b.x - a.x) / passed : 0;
+      at.vy = passed ? (b.y - a.y) / passed : 0;
+      at.speed = Math.hypot(at.vx, at.vy);
+      if (!found[i] || at.speed < length) return null;
+      const turn = found[i].axis - Math.atan2(at.vy, at.vx);
+      return Math.abs(Math.atan2(Math.sin(2 * turn), Math.cos(2 * turn)) / 2) * 180 / Math.PI;
+    });
+    // One picture may show the body askew. Half a second of them does not.
+    const wide = Math.round(rate * .25);
+    drive.forEach((at, i) => {
+      if (!at) return;
+      const near = slips.slice(Math.max(0, i - wide), i + wide + 1).filter(value => value !== null && value !== undefined).sort((a, b) => a - b);
+      at.slip = near.length > wide / 2 ? near[near.length >> 1] : 0;
+    });
+    return drive;
+  }
+
+  // Every puff of the drive, on the floor. They come by the way the car goes and not by the clock, so that a fast car
+  // leaves a trail and no beads.
+  function raiseSmoke(drive, length, { amount, startAngle, dust, variants }) {
+    const puffs = [];
+    let density = 0, since = 0, state = 8233;
+    const chance = () => (state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 4294967296;
+    for (let i = 1; i < drive.length; i++) {
+      const from = drive[i - 1], to = drive[i];
+      if (!from || !to) { density = since = 0; continue; }
+      const passed = to.t - from.t, lengths = to.speed / length;
+      density = settleSmokeDensity(density, lengths > .8 ? smokeDensityFor(to.slip, lengths, startAngle, dust) : 0, passed, .3);
+      const way = Math.hypot(to.x - from.x, to.y - from.y);
+      if (density < .03 || lengths < .5) { since = 0; continue; }
+      const every = length * .13, ax = to.vx / to.speed, ay = to.vy / to.speed;
+      const drag = Math.min(.075, .42 / lengths) * (dust ? .3 : 1);
+      since += way;
+      while (since >= every) {
+        since -= every;
+        const share = way ? 1 - since / way : 1, back = length * .3, side = (chance() < .5 ? -1 : 1) * length * (.04 + chance() * .14);
+        const drift = length * (.05 + chance() * .16) * Math.sign(side), thick = Math.min(1, density / .2) * (.18 + .62 * density);
+        puffs.push({
+          kind: dust ? 'dust' : 'white', t: from.t + passed * share,
+          x: from.x + (to.x - from.x) * share - ax * back - ay * side, y: from.y + (to.y - from.y) * share - ay * back + ax * side,
+          vx: to.vx * drag - ay * drift, vy: to.vy * drag + ax * drift,
+          life: (1.15 + chance() * .4) * (1 + (amount - 1) * .18),
+          size: length * (.30 + chance() * .16), growth: length * (.75 + chance() * .35) * (1 + (amount - 1) * .24) * (.7 + .3 * density),
+          lift: length * .14, alpha: Math.min(.8, thick * (.75 + chance() * .25) * amount), texture: Math.floor(chance() * variants),
+        });
+      }
+    }
+    return puffs;
+  }
+
+  // The puffs of a moment as they lie in its picture, the farthest first. `toPicture` leads there from the floor.
+  function smokeInPicture(puffs, time, toPicture, length) {
+    const seen = [];
+    for (const puff of puffs) {
+      const age = time - puff.t;
+      if (age < 0) break;
+      if (age >= puff.life) continue;
+      const progress = age / puff.life, rise = Math.min(1, age / .12);
+      const x = puff.x + puff.vx * age, y = puff.y + puff.vy * age, scale = scaleAt(toPicture, x, y, length);
+      if (!scale) continue;
+      const at = apply(toPicture, x, y), width = (puff.size + puff.growth * (1 - (1 - progress) ** 2)) * scale, height = width * .75;
+      seen.push({ x: at[0], y: at[1] - (puff.lift * (1 - Math.exp(-age / .55))) * scale - height * .16, width, height, foot: at[1],
+        alpha: puff.alpha * (1 - progress) ** 1.5 * (.32 + .68 * rise * rise * (3 - 2 * rise)), kind: puff.kind, texture: puff.texture });
+    }
+    return seen.sort((a, b) => a.foot - b.foot);
+  }
+
+  // Whether the camera moves around a moment, from pictures of it and of moments before and after, each with its time.
+  // Gives how far the floor went in shares of the picture's width, and what moves in the picture of that moment.
+  function lookAround(pictures, middleOne) {
+    const levels = pictures.map(shrink), { W, H } = pictures[middleOne], ways = [];
+    ways[middleOne] = identity;
+    let last = identity;
+    for (let i = middleOne + 1; i < pictures.length; i++) {
+      last = floorMotion(levels[i - 1], levels[i], last)?.h;
+      if (!last) break;
+      ways[i] = multiply(last, ways[i - 1]);
+    }
+    last = identity;
+    for (let i = middleOne - 1; i >= 0; i--) {
+      last = floorMotion(levels[i + 1], levels[i], last)?.h;
+      if (!last) break;
+      ways[i] = multiply(last, ways[i + 1]);
+    }
+    let went = 0;
+    const others = [];
+    // Near an end of the video there is one side only, of which two pictures are asked, as when it is read.
+    const end = pictures.length - 1, asked = middleOne > 0 && middleOne < end ? [0, end] : [middleOne ? 0 : end, end >> 1];
+    for (const i of asked) {
+      if (i === middleOne || !ways[i]) continue;
+      const at = apply(ways[i], W / 2, H * .6);
+      went = Math.max(went, Math.hypot(at[0] - W / 2, at[1] - H * .6) / W);
+      others.push({ half: halve(pictures[i]), to: ways[i] });
+    }
+    if (!others.length) return null;
+    const half = halve(pictures[middleOne]);
+    return { went, map: { bits: pack(findMoving(half, others)), w: half.w, h: half.h } };
+  }
+  // The car that was tapped, whose size nobody knows yet.
+  function findTapped(map, x, y) {
+    let best = null;
+    for (const size of [18, 26, 38, 56, 80, 115]) {
+      const car = findNear(map, x, y, size);
+      if (!car || Math.hypot(car.x - x, car.y - y) > Math.max(12, car.length * .7)) continue;
+      const unlike = Math.abs(Math.log(car.length / size));
+      if (!best || unlike < best.unlike) best = { car, unlike };
+    }
+    return best?.car ?? null;
+  }
+
+  // The size of the small pictures that a video is read in.
+  function pictureSize(width, height) {
+    const share = Math.min(1, longEdge / Math.max(width, height));
+    return { width: Math.round(width * share / 2) * 2, height: Math.round(height * share / 2) * 2, share };
+  }
+
+  return { apart, identity, apply, multiply, invert, fit, shrink, floorMotion, halve, findMoving, pack, findNear, createReader,
+    layFloor, scaleAt, followCar, floorSeen, levelFloor, smoothDrive, raiseSmoke, smokeInPicture, lookAround, findTapped, pictureSize };
+})();
 
 // Angle analysis uses recorded observations without decoding or detecting the car again.
 const analysisGapSeconds = .28;
@@ -25123,6 +25740,15 @@ function makeSmokeTexture(variant, kind) {
   return canvas;
 }
 
+function smokeTexture({ kind, texture }) {
+  let textures = smokeTextures.get(kind);
+  if (!textures) {
+    textures = Array.from({ length: smokeVariants }, (_, variant) => makeSmokeTexture(variant, kind));
+    smokeTextures.set(kind, textures);
+  }
+  return textures[texture];
+}
+
 function releaseSmokeTextures() {
   for (const variants of smokeTextures.values()) variants.forEach(releaseCanvas);
   smokeTextures.clear();
@@ -25141,11 +25767,6 @@ function paintDriftSmoke(ctx, time, opacity) {
     const fadeIn = .32 + .68 * rise * rise * (3 - 2 * rise);
     const alpha = puff.alpha * fade * fadeIn * opacity;
     if (alpha <= .008) continue;
-    let textures = smokeTextures.get(puff.kind);
-    if (!textures) {
-      textures = Array.from({ length: smokeVariants }, (_, variant) => makeSmokeTexture(variant, puff.kind));
-      smokeTextures.set(puff.kind, textures);
-    }
     const spread = puff.size + puff.growth * (1 - (1 - progress) ** 2);
     const lift = puff.lift ?? 0;
     const loft = lift ? 1 - Math.exp(-age / (haze || puff.kind === 'white' ? .55 : .20)) : 0;
@@ -25153,7 +25774,7 @@ function paintDriftSmoke(ctx, time, opacity) {
     const x = puff.x + puff.vx * age;
     const y = puff.y + puff.vy * age - lift * loft;
     ctx.globalAlpha = alpha;
-    ctx.drawImage(textures[puff.texture], x - spread / 2, y - height / 2, spread, height);
+    ctx.drawImage(smokeTexture(puff), x - spread / 2, y - height / 2, spread, height);
   }
 }
 
@@ -25351,7 +25972,8 @@ function draw(mediaTime, opacity = 1) {
     return;
   }
 
-  if (groundGuide.length || groundMarker) {
+  // The floor under a moving camera is leveled as the video is read, not by this guide.
+  if (!$('movingCamera').checked && (groundGuide.length || groundMarker)) {
     o.save();
     o.strokeStyle = '#ffe691';
     o.shadowColor = '#122b24';
@@ -25472,6 +26094,8 @@ $('file').onchange = async event => {
   groundProjection = null;
   groundMarker = null;
   groundAngleSet = false;
+  showCameraMoves(false);
+  cameraAsked = false;
   tiltMissed = tiltByHand = false;
   groundDirection = 0;
   $('groundAngle').value = '0';
@@ -25608,6 +26232,8 @@ function ready() {
   $('replaceVideo').hidden = workspacePhase === 'empty' || isExporting();
   $('returnToOutput').hidden = !outputUrl || showingOutput;
   $('sourceSeek').hidden = workspacePhase === 'empty' || workspacePhase === 'loading' || choosingHistory || isExporting();
+  $('movingCameraOption').hidden = $('sourceSeek').hidden;
+  $('movingCamera').disabled = !selectable;
   $('sourceTime').disabled = !canSelectCar();
   $('box').classList.toggle('calibrate', canSelectCar());
   $('groundAngle').disabled = !selectable;
@@ -25748,6 +26374,8 @@ $('restoreEdit').onclick = async () => {
     setGroundAngle(tilt.degrees, tilt.estimated, tilt.direction ?? 0);
     groundAngleSet = tilt.confirmed;
     reusePreviousBackground(edit);
+    showCameraMoves(effects.movingCamera === true);
+    cameraAsked = effects.movingCamera !== undefined;
     workspacePhase = 'ready';
     confirmCar(selection.box, selection.heading, selection.shape.length, selection.shape,
       sprite, selection.cropOrigin, selection.mask);
@@ -25864,7 +26492,8 @@ function confirmCar(box, heading, length, shape, sprite, cropOrigin, mask, frame
   roi = selectedCar.box;
   showCarSelection();
   draw();
-  readTiltFromMotion(selectedCar);
+  // What it looks for stands still, and the floor under a moving camera is leveled as the video is read.
+  if (!$('movingCamera').checked) readTiltFromMotion(selectedCar);
 }
 
 // The tilt the chosen car points to, from a quick look through the whole drive: small pictures, a few a second, and in
@@ -25946,6 +26575,54 @@ async function readTiltFromMotion(car) {
   }
 }
 
+// Whether the camera of this video moves. The tap on the car finds out by itself, unless it was said by hand.
+let cameraAsked = false, cameraRead = null;
+function showCameraMoves(moves) {
+  $('movingCamera').checked = moves;
+  $('studio').classList.toggle('cameraMoves', moves);
+  if (moves) selectVisualMode('auto');
+  draw();
+}
+$('movingCamera').onchange = event => {
+  cameraAsked = true;
+  showCameraMoves(event.target.checked);
+  ready();
+};
+
+// The pictures around the shown one tell whether the camera moves, and then what moves over the floor where it was
+// tapped. Null for a camera that stands still, whose car is looked for in another way.
+async function findCarUnderMovingCamera(tap, signal) {
+  if (cameraAsked && !$('movingCamera').checked) return null;
+  const time = v.currentTime, { width, share } = movingCamera.pictureSize(v.videoWidth, v.videoHeight);
+  const step = movingCamera.apart / 3, first = time < step * 3 ? 0 : time > v.duration - step * 3 - .01 ? -6 : -3;
+  const times = Array.from({ length: 7 }, (_, i) => first + i ? time + (first + i) * step : time).filter(at => at >= 0 && at < v.duration);
+  // A camera that is held still in the hand trembles by less than this, in shares of the picture's width.
+  const moves = around => around?.went > .025;
+  const around = await videoSource.withRestoredPosition(async seek => {
+    const look = async (times, middle) => {
+      const seen = [];
+      for (const at of times) {
+        await seek(at);
+        seen.push(grab(width));
+      }
+      return movingCamera.lookAround(seen, middle);
+    };
+    if (!$('movingCamera').checked && cameraRead?.file !== activeEdit.file) {
+      // It may stand still just where the car was tapped, so the rest of the video is asked too, once.
+      let count = 0;
+      for (const share of [.12, .37, .62, .87]) {
+        const from = v.duration * share;
+        if (moves(await look([from, Math.min(v.duration - .001, from + movingCamera.apart)], 0))) count++;
+      }
+      cameraRead = { file: activeEdit.file, moves: count > 1 };
+    }
+    return look(times, times.indexOf(time));
+  }, signal);
+  if (!$('movingCamera').checked && !cameraRead.moves && !moves(around)) return null;
+  const car = around && movingCamera.findTapped(around.map, tap.x * share, tap.y * share);
+  return { car: car && { x: car.x / share, y: car.y / share, length: car.length / share, breadth: car.breadth / share, axis: car.axis } };
+}
+
 async function detectCarAt(tap) {
   const signal = videoSource.signal;
   const time = v.currentTime;
@@ -25955,6 +26632,24 @@ async function detectCarAt(tap) {
   state('findingCar');
   draw();
   try {
+    const followed = await findCarUnderMovingCamera(tap, signal);
+    if (signal?.aborted) return;
+    if (followed) {
+      workspacePhase = priorPhase;
+      showCameraMoves(true);
+      if (!followed.car) {
+        ready();
+        state('carNotFound');
+        return;
+      }
+      const { x, y, length, breadth, axis } = followed.car, pad = length * .08;
+      const w = Math.abs(Math.cos(axis)) * length + Math.abs(Math.sin(axis)) * breadth + pad * 2;
+      const h = Math.abs(Math.sin(axis)) * length + Math.abs(Math.cos(axis)) * breadth + pad * 2;
+      const left = Math.max(0, x - w / 2), top = Math.max(0, y - h / 2);
+      confirmDraggedCar({ x: left, y: top, w: Math.min(v.videoWidth, x + w / 2) - left, h: Math.min(v.videoHeight, y + h / 2) - top });
+      if (selectedCar) state('movingFound');
+      return;
+    }
     const reference = grabSelectionFrame();
     const selection = createCarSelection(reference, tap);
     const car = await videoSource.withRestoredPosition(async seek => {
@@ -26391,6 +27086,7 @@ function readEditEffects() {
     replayPitMat: $('replayPitMat').value,
     replayEngine: engineVoice.kind,
     replayTires: $('replayTires').checked,
+    movingCamera: $('movingCamera').checked,
     shiftCamera: $('shiftCamera').value,
     shiftPaintId: garage.shiftPaint,
     sliders: Object.fromEntries(editEffectSliders.map(id => [id, $(id).value])),
@@ -27298,6 +27994,132 @@ async function exportFrameByFrame(originalFile) {
   }
 }
 
+// Smoke for a video whose camera follows the car. The video is read once in small pictures, for how the floor moves in it
+// and what moves over the floor. From that the car is followed, its smoke is raised on the floor, and drawn into the video.
+async function readMovingDrive(session, frameCount, rate) {
+  const { width, height, share } = movingCamera.pictureSize(v.videoWidth, v.videoHeight), reader = movingCamera.createReader(rate);
+  let read = 0, lastTimestamp, nextProgressAt = 0;
+  for await (const decoded of session.frames(frameCount, { picture: { width, height }, canvas: false })) {
+    const fresh = decoded && decoded.timestamp !== lastTimestamp;
+    if (fresh) lastTimestamp = decoded.timestamp;
+    const began = performance.now();
+    reader.add(fresh ? decoded.picture ?? { W: width, H: height, p: decoded.canvas.getContext('2d').getImageData(0, 0, width, height).data } : null);
+    workTiming.add('floor', began);
+    read++;
+    if (performance.now() >= nextProgressAt) {
+      showWorkProgress('movingReading', Math.min(99, Math.round(read / frameCount * 100)), 'prepare', 0, 92);
+      nextProgressAt = performance.now() + 100;
+      await new Promise(resolve => setTimeout(resolve, 0));
+    }
+  }
+  const film = reader.finish();
+  showWorkProgress('movingLeveling', null, 'prepare', 92, 100);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const { box, shape, heading, time } = selectedCar, index = Math.max(0, Math.min(film.steps.length - 1, Math.round(time * rate)));
+  const x = (box.x + box.w / 2) * share, y = (box.y + box.h / 2) * share, length = shape.length * share;
+  const start = (film.maps[index] && movingCamera.findNear(film.maps[index], x, y, length)) ?? { x, y, length, breadth: shape.breadth * share, axis: heading };
+  const began = performance.now(), level = movingCamera.levelFloor(film, index, start, width, height);
+  workTiming.add('level', began);
+  if (!level) throw Object.assign(new Error('The car could not be followed'), { movingReason: 'movingFailed' });
+  workTiming.notes.floor = `${level.tilt}@${level.direction} car ${level.count}/${film.steps.length} lost ${film.lost}`;
+  return { ...level, share, drive: movingCamera.smoothDrive(level.found, film.steps.length, rate, level.length) };
+}
+
+async function makeMovingSmoke(originalFile) {
+  const rate = Number($('rate').value), canvas = document.createElement('canvas');
+  canvas.width = v.videoWidth;
+  canvas.height = v.videoHeight;
+  let session, last = null;
+  try {
+    session = await DriftAudio.openFrameExport(originalFile, canvas, rate);
+    if (!session) throw new Error('This browser cannot write the video frame by frame');
+    v.pause();
+    frameExportInProgress = true;
+    const ctx = canvas.getContext('2d'), frameCount = Math.max(1, Math.ceil(v.duration * rate - .000001));
+    const { floors, drive, length, share } = await readMovingDrive(session, frameCount, rate);
+    const puffs = movingCamera.raiseSmoke(drive, length, {
+      amount: smokeAmount, startAngle: smokeStartAngle, dust: smokeColor.value === 'dust', variants: smokeVariants });
+    const known = drive.filter((at, i) => at && i % 2 === 0);
+    if (known.length > 1) movingDrive = {
+      course: { points: known.map(({ x, y, t }) => ({ x: x / length * 100, z: y / length * 100, t })) }, slides: known.map(at => at.slip) };
+    bringPreviewIntoView();
+    const labels = new Map();
+    let written = 0, nextPreviewAt = 0;
+    const write = async () => {
+      if (performance.now() >= nextPreviewAt) {
+        drawRecordedPreview(canvas, null);
+        nextPreviewAt = performance.now() + 100;
+      }
+      await session.addFrame(written++);
+    };
+    const animate = async (duration, _fps, paint) => {
+      const count = Math.max(1, Math.ceil(duration * rate / 1000));
+      for (let i = 0; i < count; i++) {
+        paint(i === count - 1 && i > 0 ? duration : i * 1000 / rate);
+        await write();
+      }
+    };
+    const paintSmoke = (time, index) => {
+      ctx.save();
+      ctx.scale(1 / share, 1 / share);
+      const right = canvas.width * share, bottom = canvas.height * share;
+      for (const puff of movingCamera.smokeInPicture(puffs, time, movingCamera.invert(floors[index]), length)) {
+        const { x, y, width, height, alpha } = puff;
+        if (alpha <= .008 || width < .5 || x + width < 0 || y + height < 0 || x - width > right || y - height > bottom) continue;
+        ctx.globalAlpha = alpha;
+        ctx.drawImage(smokeTexture(puff), x - width / 2, y - height / 2, width, height);
+      }
+      ctx.restore();
+    };
+    showWorkProgress('creatingVideo');
+    await appendIntro(canvas, prepareOutputIntro(canvas), animate);
+    const driveStart = written / rate, began = performance.now();
+    let index = 0, nextProgressAt = 0;
+    for await (const sample of session.frames(frameCount)) {
+      if (sample) last = sample.canvas;
+      if (!last) throw new Error('No source video frame could be decoded');
+      const time = index / rate;
+      ctx.drawImage(last, 0, 0, canvas.width, canvas.height);
+      paintSmoke(time, index);
+      paintIntroOverlay(ctx, time * 1000);
+      if (!introOverlay) paintModeLabel(ctx, labels);
+      await write();
+      index++;
+      if (time >= nextProgressAt) {
+        showWorkProgress('drawingEffects', Math.min(100, Math.round(index / frameCount * 100)), 'draw', 0, 100, time);
+        nextProgressAt = time + .2;
+        await new Promise(resolve => setTimeout(resolve, 0));
+      }
+    }
+    if (index !== frameCount) throw new Error('Input ended before all output frames were written');
+    workTiming.add('draw', began);
+    workTiming.notes.frames = frameCount;
+    showWorkProgress('finishingVideo', null, 'finish');
+    releaseIntroOverlay();
+    // The last picture stands while the smoke goes.
+    await animate(900, rate, elapsed => {
+      ctx.drawImage(last, 0, 0, canvas.width, canvas.height);
+      paintSmoke((frameCount - 1) / rate + elapsed / 1000, frameCount - 1);
+    });
+    await appendEndCard(canvas, animate, createEndLine(canvas));
+    preparedMp4 = await session.finish();
+    const sourceStart = outputSourceStart = session.sourceStart;
+    await session.close();
+    session = null;
+    setUiText($('progress'), await completeVideoExport(originalFile, driveStart, sourceStart));
+  } finally {
+    frameExportInProgress = false;
+    movingDrive = null;
+    releaseIntroOverlay();
+    try {
+      await session?.close();
+    } finally {
+      releaseCanvas(last);
+      releaseCanvas(canvas);
+    }
+  }
+}
+
 async function analyzeAndExport(originalFile) {
   try {
     if (await exportFrameByFrame(originalFile)) return;
@@ -27862,8 +28684,12 @@ function appendIntro(canvas, intro, animate = animateFrames) {
 // How long the opening card takes to lift off the start of the drive, in seconds.
 const introFade = 1;
 
+// The drive of a video whose camera moves, for the lines on its cards.
+let movingDrive = null;
+
 // What the cards draw the driven line from.
 function outputDrive() {
+  if (movingDrive) return movingDrive;
   const course = keptDrive ? driveReplayViewer.course : driveTrack?.replayCourse;
   return course ? driveOnCards(course) : null;
 }
@@ -28304,19 +29130,23 @@ async function makeFromVideo(garageOnly = false) {
     workTiming.reset();
     workTiming.notes.video = `${v.videoWidth}x${v.videoHeight} ${v.duration.toFixed(1)}s`;
     let began = performance.now();
-    if (cachedBackground?.file !== originalFile) {
+    const cameraMoves = $('movingCamera').checked;
+    if (!cameraMoves && cachedBackground?.file !== originalFile) {
       showWorkProgress('preparingBackground', 0, 'prepare', 0, 25);
       cachedBackground = { file: originalFile, frame: await buildBackground() };
     }
     workTiming.add('background', began);
-    backgroundFrame = cachedBackground.frame;
+    backgroundFrame = cameraMoves ? null : cachedBackground.frame;
     began = performance.now();
-    if (selectedCar.time > .05) {
+    if (!cameraMoves && selectedCar.time > .05) {
       showWorkProgress('checkingEarlierFrames', 0, 'prepare', 25, 50);
       selectionPath = await backtrackSelection(selectedCar, backgroundFrame);
     }
     workTiming.add('earlier', began);
-    if (garageOnly) {
+    if (cameraMoves) {
+      await loadCardWordmark();
+      await makeMovingSmoke(originalFile);
+    } else if (garageOnly) {
       await readDriveForReplay(originalFile);
       configureReplay(true, true);
     } else if ($('visualMode').value === 'shift') {
@@ -28344,7 +29174,7 @@ async function makeFromVideo(garageOnly = false) {
     if (garageOnly || $('visualMode').value === 'shift') {
       if (error.shiftReason) state(error.shiftReason);
       else setUiText($('setupStatus'), movieFailureText(error), movieFailure(error));
-    } else state('exportFailed');
+    } else state(error.movingReason ?? 'exportFailed');
     setUiText($('progress'), '');
     }
   } finally {

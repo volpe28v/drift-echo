@@ -472,6 +472,15 @@ function makeSmokeTexture(variant, kind) {
   return canvas;
 }
 
+function smokeTexture({ kind, texture }) {
+  let textures = smokeTextures.get(kind);
+  if (!textures) {
+    textures = Array.from({ length: smokeVariants }, (_, variant) => makeSmokeTexture(variant, kind));
+    smokeTextures.set(kind, textures);
+  }
+  return textures[texture];
+}
+
 function releaseSmokeTextures() {
   for (const variants of smokeTextures.values()) variants.forEach(releaseCanvas);
   smokeTextures.clear();
@@ -490,11 +499,6 @@ function paintDriftSmoke(ctx, time, opacity) {
     const fadeIn = .32 + .68 * rise * rise * (3 - 2 * rise);
     const alpha = puff.alpha * fade * fadeIn * opacity;
     if (alpha <= .008) continue;
-    let textures = smokeTextures.get(puff.kind);
-    if (!textures) {
-      textures = Array.from({ length: smokeVariants }, (_, variant) => makeSmokeTexture(variant, puff.kind));
-      smokeTextures.set(puff.kind, textures);
-    }
     const spread = puff.size + puff.growth * (1 - (1 - progress) ** 2);
     const lift = puff.lift ?? 0;
     const loft = lift ? 1 - Math.exp(-age / (haze || puff.kind === 'white' ? .55 : .20)) : 0;
@@ -502,7 +506,7 @@ function paintDriftSmoke(ctx, time, opacity) {
     const x = puff.x + puff.vx * age;
     const y = puff.y + puff.vy * age - lift * loft;
     ctx.globalAlpha = alpha;
-    ctx.drawImage(textures[puff.texture], x - spread / 2, y - height / 2, spread, height);
+    ctx.drawImage(smokeTexture(puff), x - spread / 2, y - height / 2, spread, height);
   }
 }
 
@@ -700,7 +704,8 @@ function draw(mediaTime, opacity = 1) {
     return;
   }
 
-  if (groundGuide.length || groundMarker) {
+  // The floor under a moving camera is leveled as the video is read, not by this guide.
+  if (!$('movingCamera').checked && (groundGuide.length || groundMarker)) {
     o.save();
     o.strokeStyle = '#ffe691';
     o.shadowColor = '#122b24';
@@ -821,6 +826,8 @@ $('file').onchange = async event => {
   groundProjection = null;
   groundMarker = null;
   groundAngleSet = false;
+  showCameraMoves(false);
+  cameraAsked = false;
   tiltMissed = tiltByHand = false;
   groundDirection = 0;
   $('groundAngle').value = '0';
@@ -957,6 +964,8 @@ function ready() {
   $('replaceVideo').hidden = workspacePhase === 'empty' || isExporting();
   $('returnToOutput').hidden = !outputUrl || showingOutput;
   $('sourceSeek').hidden = workspacePhase === 'empty' || workspacePhase === 'loading' || choosingHistory || isExporting();
+  $('movingCameraOption').hidden = $('sourceSeek').hidden;
+  $('movingCamera').disabled = !selectable;
   $('sourceTime').disabled = !canSelectCar();
   $('box').classList.toggle('calibrate', canSelectCar());
   $('groundAngle').disabled = !selectable;
@@ -1097,6 +1106,8 @@ $('restoreEdit').onclick = async () => {
     setGroundAngle(tilt.degrees, tilt.estimated, tilt.direction ?? 0);
     groundAngleSet = tilt.confirmed;
     reusePreviousBackground(edit);
+    showCameraMoves(effects.movingCamera === true);
+    cameraAsked = effects.movingCamera !== undefined;
     workspacePhase = 'ready';
     confirmCar(selection.box, selection.heading, selection.shape.length, selection.shape,
       sprite, selection.cropOrigin, selection.mask);
@@ -1213,7 +1224,8 @@ function confirmCar(box, heading, length, shape, sprite, cropOrigin, mask, frame
   roi = selectedCar.box;
   showCarSelection();
   draw();
-  readTiltFromMotion(selectedCar);
+  // What it looks for stands still, and the floor under a moving camera is leveled as the video is read.
+  if (!$('movingCamera').checked) readTiltFromMotion(selectedCar);
 }
 
 // The tilt the chosen car points to, from a quick look through the whole drive: small pictures, a few a second, and in
@@ -1295,6 +1307,54 @@ async function readTiltFromMotion(car) {
   }
 }
 
+// Whether the camera of this video moves. The tap on the car finds out by itself, unless it was said by hand.
+let cameraAsked = false, cameraRead = null;
+function showCameraMoves(moves) {
+  $('movingCamera').checked = moves;
+  $('studio').classList.toggle('cameraMoves', moves);
+  if (moves) selectVisualMode('auto');
+  draw();
+}
+$('movingCamera').onchange = event => {
+  cameraAsked = true;
+  showCameraMoves(event.target.checked);
+  ready();
+};
+
+// The pictures around the shown one tell whether the camera moves, and then what moves over the floor where it was
+// tapped. Null for a camera that stands still, whose car is looked for in another way.
+async function findCarUnderMovingCamera(tap, signal) {
+  if (cameraAsked && !$('movingCamera').checked) return null;
+  const time = v.currentTime, { width, share } = movingCamera.pictureSize(v.videoWidth, v.videoHeight);
+  const step = movingCamera.apart / 3, first = time < step * 3 ? 0 : time > v.duration - step * 3 - .01 ? -6 : -3;
+  const times = Array.from({ length: 7 }, (_, i) => first + i ? time + (first + i) * step : time).filter(at => at >= 0 && at < v.duration);
+  // A camera that is held still in the hand trembles by less than this, in shares of the picture's width.
+  const moves = around => around?.went > .025;
+  const around = await videoSource.withRestoredPosition(async seek => {
+    const look = async (times, middle) => {
+      const seen = [];
+      for (const at of times) {
+        await seek(at);
+        seen.push(grab(width));
+      }
+      return movingCamera.lookAround(seen, middle);
+    };
+    if (!$('movingCamera').checked && cameraRead?.file !== activeEdit.file) {
+      // It may stand still just where the car was tapped, so the rest of the video is asked too, once.
+      let count = 0;
+      for (const share of [.12, .37, .62, .87]) {
+        const from = v.duration * share;
+        if (moves(await look([from, Math.min(v.duration - .001, from + movingCamera.apart)], 0))) count++;
+      }
+      cameraRead = { file: activeEdit.file, moves: count > 1 };
+    }
+    return look(times, times.indexOf(time));
+  }, signal);
+  if (!$('movingCamera').checked && !cameraRead.moves && !moves(around)) return null;
+  const car = around && movingCamera.findTapped(around.map, tap.x * share, tap.y * share);
+  return { car: car && { x: car.x / share, y: car.y / share, length: car.length / share, breadth: car.breadth / share, axis: car.axis } };
+}
+
 async function detectCarAt(tap) {
   const signal = videoSource.signal;
   const time = v.currentTime;
@@ -1304,6 +1364,24 @@ async function detectCarAt(tap) {
   state('findingCar');
   draw();
   try {
+    const followed = await findCarUnderMovingCamera(tap, signal);
+    if (signal?.aborted) return;
+    if (followed) {
+      workspacePhase = priorPhase;
+      showCameraMoves(true);
+      if (!followed.car) {
+        ready();
+        state('carNotFound');
+        return;
+      }
+      const { x, y, length, breadth, axis } = followed.car, pad = length * .08;
+      const w = Math.abs(Math.cos(axis)) * length + Math.abs(Math.sin(axis)) * breadth + pad * 2;
+      const h = Math.abs(Math.sin(axis)) * length + Math.abs(Math.cos(axis)) * breadth + pad * 2;
+      const left = Math.max(0, x - w / 2), top = Math.max(0, y - h / 2);
+      confirmDraggedCar({ x: left, y: top, w: Math.min(v.videoWidth, x + w / 2) - left, h: Math.min(v.videoHeight, y + h / 2) - top });
+      if (selectedCar) state('movingFound');
+      return;
+    }
     const reference = grabSelectionFrame();
     const selection = createCarSelection(reference, tap);
     const car = await videoSource.withRestoredPosition(async seek => {
@@ -1740,6 +1818,7 @@ function readEditEffects() {
     replayPitMat: $('replayPitMat').value,
     replayEngine: engineVoice.kind,
     replayTires: $('replayTires').checked,
+    movingCamera: $('movingCamera').checked,
     shiftCamera: $('shiftCamera').value,
     shiftPaintId: garage.shiftPaint,
     sliders: Object.fromEntries(editEffectSliders.map(id => [id, $(id).value])),
@@ -2647,6 +2726,132 @@ async function exportFrameByFrame(originalFile) {
   }
 }
 
+// Smoke for a video whose camera follows the car. The video is read once in small pictures, for how the floor moves in it
+// and what moves over the floor. From that the car is followed, its smoke is raised on the floor, and drawn into the video.
+async function readMovingDrive(session, frameCount, rate) {
+  const { width, height, share } = movingCamera.pictureSize(v.videoWidth, v.videoHeight), reader = movingCamera.createReader(rate);
+  let read = 0, lastTimestamp, nextProgressAt = 0;
+  for await (const decoded of session.frames(frameCount, { picture: { width, height }, canvas: false })) {
+    const fresh = decoded && decoded.timestamp !== lastTimestamp;
+    if (fresh) lastTimestamp = decoded.timestamp;
+    const began = performance.now();
+    reader.add(fresh ? decoded.picture ?? { W: width, H: height, p: decoded.canvas.getContext('2d').getImageData(0, 0, width, height).data } : null);
+    workTiming.add('floor', began);
+    read++;
+    if (performance.now() >= nextProgressAt) {
+      showWorkProgress('movingReading', Math.min(99, Math.round(read / frameCount * 100)), 'prepare', 0, 92);
+      nextProgressAt = performance.now() + 100;
+      await new Promise(resolve => setTimeout(resolve, 0));
+    }
+  }
+  const film = reader.finish();
+  showWorkProgress('movingLeveling', null, 'prepare', 92, 100);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const { box, shape, heading, time } = selectedCar, index = Math.max(0, Math.min(film.steps.length - 1, Math.round(time * rate)));
+  const x = (box.x + box.w / 2) * share, y = (box.y + box.h / 2) * share, length = shape.length * share;
+  const start = (film.maps[index] && movingCamera.findNear(film.maps[index], x, y, length)) ?? { x, y, length, breadth: shape.breadth * share, axis: heading };
+  const began = performance.now(), level = movingCamera.levelFloor(film, index, start, width, height);
+  workTiming.add('level', began);
+  if (!level) throw Object.assign(new Error('The car could not be followed'), { movingReason: 'movingFailed' });
+  workTiming.notes.floor = `${level.tilt}@${level.direction} car ${level.count}/${film.steps.length} lost ${film.lost}`;
+  return { ...level, share, drive: movingCamera.smoothDrive(level.found, film.steps.length, rate, level.length) };
+}
+
+async function makeMovingSmoke(originalFile) {
+  const rate = Number($('rate').value), canvas = document.createElement('canvas');
+  canvas.width = v.videoWidth;
+  canvas.height = v.videoHeight;
+  let session, last = null;
+  try {
+    session = await DriftAudio.openFrameExport(originalFile, canvas, rate);
+    if (!session) throw new Error('This browser cannot write the video frame by frame');
+    v.pause();
+    frameExportInProgress = true;
+    const ctx = canvas.getContext('2d'), frameCount = Math.max(1, Math.ceil(v.duration * rate - .000001));
+    const { floors, drive, length, share } = await readMovingDrive(session, frameCount, rate);
+    const puffs = movingCamera.raiseSmoke(drive, length, {
+      amount: smokeAmount, startAngle: smokeStartAngle, dust: smokeColor.value === 'dust', variants: smokeVariants });
+    const known = drive.filter((at, i) => at && i % 2 === 0);
+    if (known.length > 1) movingDrive = {
+      course: { points: known.map(({ x, y, t }) => ({ x: x / length * 100, z: y / length * 100, t })) }, slides: known.map(at => at.slip) };
+    bringPreviewIntoView();
+    const labels = new Map();
+    let written = 0, nextPreviewAt = 0;
+    const write = async () => {
+      if (performance.now() >= nextPreviewAt) {
+        drawRecordedPreview(canvas, null);
+        nextPreviewAt = performance.now() + 100;
+      }
+      await session.addFrame(written++);
+    };
+    const animate = async (duration, _fps, paint) => {
+      const count = Math.max(1, Math.ceil(duration * rate / 1000));
+      for (let i = 0; i < count; i++) {
+        paint(i === count - 1 && i > 0 ? duration : i * 1000 / rate);
+        await write();
+      }
+    };
+    const paintSmoke = (time, index) => {
+      ctx.save();
+      ctx.scale(1 / share, 1 / share);
+      const right = canvas.width * share, bottom = canvas.height * share;
+      for (const puff of movingCamera.smokeInPicture(puffs, time, movingCamera.invert(floors[index]), length)) {
+        const { x, y, width, height, alpha } = puff;
+        if (alpha <= .008 || width < .5 || x + width < 0 || y + height < 0 || x - width > right || y - height > bottom) continue;
+        ctx.globalAlpha = alpha;
+        ctx.drawImage(smokeTexture(puff), x - width / 2, y - height / 2, width, height);
+      }
+      ctx.restore();
+    };
+    showWorkProgress('creatingVideo');
+    await appendIntro(canvas, prepareOutputIntro(canvas), animate);
+    const driveStart = written / rate, began = performance.now();
+    let index = 0, nextProgressAt = 0;
+    for await (const sample of session.frames(frameCount)) {
+      if (sample) last = sample.canvas;
+      if (!last) throw new Error('No source video frame could be decoded');
+      const time = index / rate;
+      ctx.drawImage(last, 0, 0, canvas.width, canvas.height);
+      paintSmoke(time, index);
+      paintIntroOverlay(ctx, time * 1000);
+      if (!introOverlay) paintModeLabel(ctx, labels);
+      await write();
+      index++;
+      if (time >= nextProgressAt) {
+        showWorkProgress('drawingEffects', Math.min(100, Math.round(index / frameCount * 100)), 'draw', 0, 100, time);
+        nextProgressAt = time + .2;
+        await new Promise(resolve => setTimeout(resolve, 0));
+      }
+    }
+    if (index !== frameCount) throw new Error('Input ended before all output frames were written');
+    workTiming.add('draw', began);
+    workTiming.notes.frames = frameCount;
+    showWorkProgress('finishingVideo', null, 'finish');
+    releaseIntroOverlay();
+    // The last picture stands while the smoke goes.
+    await animate(900, rate, elapsed => {
+      ctx.drawImage(last, 0, 0, canvas.width, canvas.height);
+      paintSmoke((frameCount - 1) / rate + elapsed / 1000, frameCount - 1);
+    });
+    await appendEndCard(canvas, animate, createEndLine(canvas));
+    preparedMp4 = await session.finish();
+    const sourceStart = outputSourceStart = session.sourceStart;
+    await session.close();
+    session = null;
+    setUiText($('progress'), await completeVideoExport(originalFile, driveStart, sourceStart));
+  } finally {
+    frameExportInProgress = false;
+    movingDrive = null;
+    releaseIntroOverlay();
+    try {
+      await session?.close();
+    } finally {
+      releaseCanvas(last);
+      releaseCanvas(canvas);
+    }
+  }
+}
+
 async function analyzeAndExport(originalFile) {
   try {
     if (await exportFrameByFrame(originalFile)) return;
@@ -3211,8 +3416,12 @@ function appendIntro(canvas, intro, animate = animateFrames) {
 // How long the opening card takes to lift off the start of the drive, in seconds.
 const introFade = 1;
 
+// The drive of a video whose camera moves, for the lines on its cards.
+let movingDrive = null;
+
 // What the cards draw the driven line from.
 function outputDrive() {
+  if (movingDrive) return movingDrive;
   const course = keptDrive ? driveReplayViewer.course : driveTrack?.replayCourse;
   return course ? driveOnCards(course) : null;
 }
@@ -3653,19 +3862,23 @@ async function makeFromVideo(garageOnly = false) {
     workTiming.reset();
     workTiming.notes.video = `${v.videoWidth}x${v.videoHeight} ${v.duration.toFixed(1)}s`;
     let began = performance.now();
-    if (cachedBackground?.file !== originalFile) {
+    const cameraMoves = $('movingCamera').checked;
+    if (!cameraMoves && cachedBackground?.file !== originalFile) {
       showWorkProgress('preparingBackground', 0, 'prepare', 0, 25);
       cachedBackground = { file: originalFile, frame: await buildBackground() };
     }
     workTiming.add('background', began);
-    backgroundFrame = cachedBackground.frame;
+    backgroundFrame = cameraMoves ? null : cachedBackground.frame;
     began = performance.now();
-    if (selectedCar.time > .05) {
+    if (!cameraMoves && selectedCar.time > .05) {
       showWorkProgress('checkingEarlierFrames', 0, 'prepare', 25, 50);
       selectionPath = await backtrackSelection(selectedCar, backgroundFrame);
     }
     workTiming.add('earlier', began);
-    if (garageOnly) {
+    if (cameraMoves) {
+      await loadCardWordmark();
+      await makeMovingSmoke(originalFile);
+    } else if (garageOnly) {
       await readDriveForReplay(originalFile);
       configureReplay(true, true);
     } else if ($('visualMode').value === 'shift') {
@@ -3693,7 +3906,7 @@ async function makeFromVideo(garageOnly = false) {
     if (garageOnly || $('visualMode').value === 'shift') {
       if (error.shiftReason) state(error.shiftReason);
       else setUiText($('setupStatus'), movieFailureText(error), movieFailure(error));
-    } else state('exportFailed');
+    } else state(error.movingReason ?? 'exportFailed');
     setUiText($('progress'), '');
     }
   } finally {

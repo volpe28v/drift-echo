@@ -1118,3 +1118,9 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
   .captureFitting .captureGo { grid-column:1/-1; }
   .captureTaking :is(button,.captureChoose) { padding:0 6px; }
 }
+
+/* A video whose camera moves: only the smoke is made, and its floor is leveled by itself. */
+.movingCameraOption { display:flex; align-items:center; gap:8px; min-height:36px; padding:0 14px 6px; color:var(--sheet); font-size:12px; }
+.movingCameraOption[hidden] { display:none; }
+.cameraMoves .sourceSeek > :is([for=groundAngle], #groundAngle, #groundAngleManual, #groundAngleProgress, #groundAngleValue, #groundPad, #groundAngleFromCar, #groundAnglePrompt),
+.cameraMoves .modeTabs, .cameraMoves .effectPick, .cameraMoves #effectDetails .zoomOption, .cameraMoves #pathSwitch, .cameraMoves #driveReplay { display:none; }

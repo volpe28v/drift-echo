@@ -91,7 +91,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
     querySelector: () => createNode(), querySelectorAll: () => [], cloneNode: () => createNode(),
     ...(id === 'video' ? video : id === 'overlay' || id === 'groundPad' ? createCanvas() :
       {}),
-    checked: id === 'autoZoom' ? autoZoom : id !== 'replayRealColor', value: values[id], max: limits[id],
+    checked: id === 'autoZoom' ? autoZoom : !['replayRealColor', 'movingCamera'].includes(id), value: values[id], max: limits[id],
     selectedOptions: [{ label: '煙' }],
     dataset: {},
     style: { setProperty(name, value) { this[name] = value; } },
