@@ -265,3 +265,30 @@ test('the car is cut out whole, with what its body closes in', () => {
   assert.equal(on(31, 34), 0);
   assert.equal(on(47, 22), 0);
 });
+
+test('rubber beside the camera is left out where a corner of it lies behind, and what is far is drawn small', () => {
+  // Lines of the floor that run along just before the place where it goes behind the camera, and slowly away from it.
+  // The camera is held low over a car that is large before it.
+  const size = 20, floor = movingCamera.invert(movingCamera.floorSeen(W, H, 60, 0)), toPicture = movingCamera.fromFloor(floor);
+  const deep = (x, y) => movingCamera.apply(toPicture, x, y)[2], edge = -deep(0, 0) / (deep(0, 1) - deep(0, 0)), before = Math.sign(deep(0, 1) - deep(0, 0));
+  let shown = 0, askew = 0;
+  for (const away of [.5, .7, .8, .9, .95, 1.1, 1.5, 2, 3]) for (const slope of [0, .05]) {
+    const track = Array.from({ length: 80 }, (_, i) => ({ x: (i - 40) * .05, y: edge + before * (away + i * .02 * slope), t: i / 80, dark: 1 }));
+    askew += track.filter(({ x, y }) => deep(x, y) > 0 && deep(x, y - before * size * .05) <= 0).length;
+    for (const { wide: [ax, ay, bx, by, cx, cy, dx, dy] } of movingCamera.rubberInPicture([track], 2, floor, size, W, H)) {
+      shown++;
+      // Both edges run the same way: a corner from behind the camera would cross them over.
+      assert.ok((bx - ax) * (cx - dx) + (by - ay) * (cy - dy) > 0, `${away} ${slope}`);
+    }
+  }
+  assert.ok(shown > 20 && askew > 40, `${shown} ${askew}`);
+});
+
+test('rubber is faint, pales, and is gone in the end', () => {
+  const floor = movingCamera.invert(movingCamera.floorSeen(W, H, 50, 0));
+  const track = Array.from({ length: 20 }, (_, i) => ({ x: i * .01, y: .05, t: i / 30, dark: 1 }));
+  const darkest = time => Math.max(0, ...movingCamera.rubberInPicture([track], time, floor, .1, W, H).map(({ dark }) => dark));
+  assert.ok(darkest(1) > .2 && darkest(1) < .4, String(darkest(1)));
+  assert.ok(darkest(15) > .05 && darkest(15) < darkest(1) * .5, String(darkest(15)));
+  assert.equal(darkest(60), 0);
+});

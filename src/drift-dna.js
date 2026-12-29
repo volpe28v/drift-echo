@@ -1883,8 +1883,8 @@ function applyEditEffects(effects) {
   $('shiftCamera').value = effects.shiftCamera ?? 'cuts';
   garage.setShiftPaint(effects.shiftPaintId);
   $('autoZoom').checked = effects.autoZoom;
-  // An edit saved before there were any was made without them.
-  $('tireMarks').checked = effects.tireMarks ?? false;
+  // A video whose camera moves was made without them before there were any.
+  $('tireMarks').checked = effects.tireMarks ?? !effects.movingCamera;
   $('onboardCuts').checked = effects.onboardCuts ?? true;
   $('onboardWipe').checked = effects.onboardWipe ?? true;
   applyGarageChoices(effects);
@@ -2835,7 +2835,11 @@ async function levelMovingDrive(film, car, rate) {
   if (!level) throw Object.assign(new Error('The car could not be followed'), { movingReason: 'movingFailed' });
   workTiming.notes.floor = `${level.tilt}@${level.direction} car ${level.count}/${film.steps.length} lost ${film.lost}`;
   // The maps may not be kept, and of them only the car is needed later.
-  const bodies = level.found.map((at, i) => at && film.maps[i] ? movingCamera.cutOut(film.maps[i], at.picture) : null);
+  const bodies = [];
+  for (let i = 0; i < film.steps.length; i++) {
+    if (i % 200 === 199) await rest();
+    bodies.push(level.found[i] && film.maps[i] ? movingCamera.cutOut(film.maps[i], level.found[i].picture) : null);
+  }
   return { ...level, share, bodies, known: level.count / film.steps.length, drive: movingCamera.smoothDrive(level.found, film.steps.length, rate, level.length) };
 }
 

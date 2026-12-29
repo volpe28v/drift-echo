@@ -641,8 +641,16 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   assert.equal(replay.element('replayCarWing').value, 'own');
   // An edit saved before the cuts existed gets them, as a new video does.
   assert.equal(replay.element('onboardCuts').checked, true);
-  // One saved before there were tire marks is made again without them.
+  // Tire marks were never to be had for a still camera, so such an edit leaves them on for the next video.
+  assert.equal(replay.element('tireMarks').checked, true);
+  // One of a moving camera from before there were any is made again without them.
+  saved.effects.movingCamera = true;
+  await load(replay, 'renamed.mp4');
+  await replay.element('restoreEdit').onclick();
   assert.equal(replay.element('tireMarks').checked, false);
+  delete saved.effects.movingCamera;
+  await load(replay, 'renamed.mp4');
+  await replay.element('restoreEdit').onclick();
   assert.equal(replay.element('replayRealColor').checked, false);
   assert.equal(replay.element('replayCarLights').checked, true);
   assert.equal(replay.element('replayBackdrop').value, 'loft');
