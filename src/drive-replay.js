@@ -14,7 +14,7 @@ const replayAfterimage = .1;
 
 function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, orbitButton, watchButton, spots, broadcastSpot, sofaSpot, walkSpot, trackCar,
   orbitHelp, seats, driverSeat, eyesSeat, roadSeat, wheelSeat, rearSeat, tandemSeat,
-  original, corrected, rotationComparison, play, seek, timeLabel, carSize, carSizeValue, carType, carKit, carWing, realColor, realColorStatus, carLights, backdropChoice,
+  original, corrected, rotationComparison, play, seek, timeLabel, carSize, carSizeValue, carType, carKit, carWing, realColor, realColorStatus, carLights, backdropChoice, floorChoice = null,
   status, video, driveStart, chaseCar, rallySmoke, getOut }) {
   let starting;
   function cancelStart() {
@@ -22,7 +22,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     starting = undefined;
     previous?.cancel();
   }
-  let bodyPaint, shiftBackdrop, pitMat, matName = 'echo';
+  let bodyPaint, shiftBackdrop, printed, pitMat, matName = 'echo';
   // The garage screen, once it has attached itself: the replay tells it what changed and asks it for the way out.
   let host = null;
   const views = { drone: droneButton, onboard, orbit: orbitButton, watch: watchButton };
@@ -828,7 +828,12 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     // A road at night or a track of earth is laid along the drive itself. Where it cannot be laid, the garage is kept.
     const laid = replayLaidPlaces[backdropChoice.value];
     const place = floor && laid ? laid.lay(course) : null;
-    backdrop = place ?? (floor && (createReplayGarage(course, laid ? 'loft' : backdropChoice.value, true, floor.covers, matName) ?? createReplayBackdrop(background)));
+    const room = laid ? 'loft' : backdropChoice.value;
+    // On the floor of a garage lies the course as it was filmed, or a printed mat in its place. It is kept from room to room.
+    const mat = floor && !place && floorChoice?.value === 'track' && Object.hasOwn(replayGarageStyles, room) ? printed ??= createReplayTrackMat(course) : null;
+    backdrop = place ?? (floor && (createReplayGarage(course, room, true, (mat ?? floor).covers, matName) ?? createReplayBackdrop(background)));
+    if (mat && backdrop.room) backdrop.ground = mat;
+    else rollUp();
     if (photoSheet) backdrop?.showOnScreen?.(photoSheet, 'photos');
   }
   function showBackdrop() {
@@ -845,6 +850,25 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     if (backdropChoice.value === known) return;
     backdropChoice.value = known;
     showBackdrop();
+  }
+
+  // What lies on the floor of the garages. The other places have a ground of their own, and keep the choice for later.
+  function showFloor() {
+    // A garage may stand in for a road that could not be laid. What is there now tells: a garage alone is a room.
+    if (floorChoice.value !== 'track') rollUp();
+    if (!floor || !backdrop?.room) return;
+    buildBackdrop();
+    paint(true);
+  }
+  function setFloor(name) {
+    const known = name === 'track' ? name : 'video';
+    if (!floorChoice || floorChoice.value === known) return;
+    floorChoice.value = known;
+    showFloor();
+  }
+  function rollUp() {
+    printed?.dispose();
+    printed = undefined;
   }
 
   const carModel = () => replayCarOf(carType.value, carKit.value, carWing.value);
@@ -1006,6 +1030,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     carSize.disabled = !available;
     carType.disabled = carKit.disabled = carWing.disabled = realColor.disabled = carLights.disabled = !available || !car;
     backdropChoice.disabled = !available || !floor;
+    if (floorChoice) floorChoice.disabled = backdropChoice.disabled;
     for (const button of [...Object.values(views), ...Object.values(seatButtons), ...Object.values(spotButtons), trackCar, ...(getOut ? [getOut] : [])]) {
       button.disabled = !available;
     }
@@ -1381,6 +1406,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       stopDrawing();
       started = 0;
       floor?.dispose();
+      rollUp();
       car?.dispose();
       backdrop?.dispose?.();
       // A canvas of no size gives its memory back at once.
@@ -1564,6 +1590,8 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     // Whether the car has the colors it was filmed in, where it is to wear them.
     get dressed() { return !realColor.checked || livery?.image !== undefined; },
     setBackdrop,
+    setFloor,
+    showFloor,
     // The mat on the garage's floor and under the car in the pit. The places outdoors have none.
     setPitMat(name) {
       const known = Object.hasOwn(replayPitMats, name) ? name : 'echo';

@@ -25,7 +25,7 @@ export function createStrictGl() {
   }
   const own = {
     drawingBufferWidth: 960, drawingBufferHeight: 540,
-    isContextLost: () => false, getExtension: () => ({}), getParameter: () => 4096, getProgramParameter: () => true, getShaderParameter: () => true,
+    isContextLost: () => false, getExtension: () => ({ loseContext() {} }), getParameter: () => 4096, getProgramParameter: () => true, getShaderParameter: () => true,
     checkFramebufferStatus: () => 'FRAMEBUFFER_COMPLETE',
     createProgram: () => ({ source: '', uniforms: {}, values: {} }), createShader: () => ({}), createBuffer: () => ({}), createTexture: () => ({}),
     shaderSource(shader, source) { shader.source = source; },

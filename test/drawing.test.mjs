@@ -16,7 +16,7 @@ const createElement = () => {
   return canvas;
 };
 const app = runInNewContext(readPageScripts(...pageScripts.filter(name => !['i18n.js', 'drift-dna.js'].includes(name))) +
-  '\n({ createReplayCar, createReplayRoad, createReplayDirt, createReplaySmoke, drawDriveReplay, replayCarModel, replayCarTypes, replayRacingDesigns, replayCourseDriverAt })',
+  '\n({ createReplayCar, createReplayRoad, createReplayDirt, createReplayTrackMat, createReplaySmoke, drawDriveReplay, replayCarModel, replayCarTypes, replayRacingDesigns, replayCourseDriverAt })',
 { document: { createElement }, console, Path2D: class { addPath() {} }, performance, atob });
 
 // Round a circle, sliding, once in five seconds.
@@ -26,10 +26,21 @@ const points = Array.from({ length: 391 }, (_, i) => {
 });
 const course = { points, duration: 13, carScale: 1, breadth: .43, lengthMm: 155, paint: ['#a03020', '#a03020', '#802010', '#c04030', '#a03020'] };
 
+test('the printed mat is drawn once, from above, and every value reaches a shader', () => {
+  const before = surfaces.length, mat = app.createReplayTrackMat(course);
+  assert.ok(mat.image.w && mat.covers(3, 0));
+  assert.equal(surfaces.length, before + 1);
+  const { faults, shaders } = surfaces.pop();
+  assert.ok(shaders() > 5);
+  assert.deepEqual(faults(), []);
+});
+
 test('all of the car, its cabin, the road and the track of earth is drawn, and every value reaches a shader', () => {
   const car = app.createReplayCar(app.replayCarModel), target = pen({ width: 960, height: 540 });
   const smoke = app.createReplaySmoke(course, { amount: 1, startAngle: 14 }), places = [app.createReplayRoad(course), app.createReplayDirt(course)];
   assert.ok(places.every(Boolean));
+  // A garage alone is a room: that tells whether a mat can lie there.
+  assert.ok(places.every(place => !place.room));
   // On the plain floor the lamps of the car light the ground themselves.
   for (const backdrop of [null, ...places]) {
     for (const view of ['cockpit', 'eyes', 'onboard', 'orbit', 'rear', 'tandemCockpit', 'tandemEyes']) for (const time of [2, 6]) {

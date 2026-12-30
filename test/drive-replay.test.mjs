@@ -1034,6 +1034,64 @@ test('the garage raises dust on a track of earth and where it is asked for, and 
   assert.deepEqual({ ...drawn.at(-1) }, { amount: 1, startAngle: 14, dust: true });
 });
 
+test('the floor of a garage is the filmed one or the printed mat, in the garages alone, and in a movie as well', () => {
+  const drawn = [], log = [], blocked = [], filmed = { covers: 'filmed', dispose() {} };
+  const viewerFactory = runInNewContext(source + `
+    createReplayFloor = () => filmed;
+    createReplayGarage = (course, kind, _smooth, covers) => { log.push([kind, covers]); return { room: replayRoomAround(course), dispose() {} }; };
+    createReplayTrackMat = () => { const mat = { covers: 'mat', image: {}, dispose() { log.push('rolled up'); } }; log.push('made'); return mat; };
+    createReplayRoad = createReplayDirt = () => { if (blocked.length) return null; log.push('road'); return { ground: { covers: 'road' }, dispose() {} }; };
+    createReplayCar = () => null;
+    drawDriveReplay = (...args) => drawn.push(args[4].floor.covers);
+    createDriveReplayViewer`, { drawn, log, blocked, filmed, setUiText() {}, bindUiText() {}, formatTimelineTime: String, cancelAnimationFrame() {} });
+  const control = () => ({ dataset: {}, classList: { toggle() {} }, setAttribute() {}, removeAttribute() {}, getBoundingClientRect: () => ({ left: 0, top: 0, right: 400, width: 400, height: 225 }) });
+  const panel = control(), backdropChoice = { ...control(), value: 'loft' }, floorChoice = { ...control(), value: 'video' };
+  const viewer = viewerFactory(replayViewerParts(control, { panel, backdropChoice, floorChoice,
+    canvas: { ...control(), width: 800, height: 450, getContext: () => blankSurface() },
+    video: { currentTime: 1, duration: 3, paused: true, ended: false, pause() {} }, driveStart: () => 0 }));
+  const course = createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3), took = () => log.splice(0).map(String);
+  viewer.setCourse(() => course, { p: new Uint8ClampedArray(4), W: 1, H: 1 }, null, null, null);
+  panel.open = true;
+  panel.ontoggle();
+  assert.deepEqual([took(), drawn.at(-1), floorChoice.disabled], [['loft,filmed'], 'filmed', false]);
+  viewer.setFloor('track');
+  assert.deepEqual([took(), drawn.at(-1)], [['made', 'loft,mat'], 'mat']);
+  // The same mat is laid in the other room.
+  viewer.setBackdrop('wood');
+  assert.deepEqual([took(), drawn.at(-1)], [['wood,mat'], 'mat']);
+  const target = { canvas: { width: 800, height: 450 } };
+  viewer.drawShiftTo(target, viewer.shiftTime(0, 1, false), null, { cameras: ['orbit'], smoke: false, footage: false });
+  assert.equal(drawn.at(-1), 'mat');
+  // A road is its own ground. The choice waits for the next garage.
+  viewer.setBackdrop('road');
+  assert.deepEqual([took(), drawn.at(-1), floorChoice.value], [['road', 'rolled up'], 'road', 'track']);
+  viewer.setFloor('video');
+  viewer.setFloor('track');
+  assert.deepEqual([took(), drawn.at(-1)], [[], 'road']);
+  viewer.setBackdrop('loft');
+  assert.deepEqual([took(), drawn.at(-1)], [['made', 'loft,mat'], 'mat']);
+  viewer.setFloor('no such floor');
+  assert.deepEqual([took(), drawn.at(-1), floorChoice.value], [['rolled up', 'loft,filmed'], 'filmed', 'video']);
+  // Where a road cannot be laid a garage stands in for it, with the mat. Going back to the film takes it up there too.
+  viewer.setFloor('track');
+  blocked.push('road');
+  viewer.setBackdrop('road');
+  assert.equal(drawn.at(-1), 'mat');
+  took();
+  viewer.setFloor('video');
+  assert.deepEqual([took(), drawn.at(-1)], [['rolled up', 'loft,filmed'], 'filmed']);
+  // And the mat is laid there as it is in any garage.
+  viewer.setFloor('track');
+  assert.deepEqual([took(), drawn.at(-1)], [['made', 'loft,mat'], 'mat']);
+  blocked.pop();
+  viewer.setBackdrop('loft');
+  // The mat of one drive is not laid for another.
+  viewer.setFloor('track');
+  took();
+  viewer.setCourse(null);
+  assert.deepEqual(took(), ['rolled up']);
+});
+
 test('white smoke is wisps on a shallow slide and gone soon on the straight, and dust rises on the straight and thickens in a slide', () => {
   // Along +x at two car lengths a second, with the nose `slideAt(t)` degrees off its way.
   const drive = (seconds, slideAt) => ({ duration: seconds, carScale: 1, points: Array.from({ length: Math.round(seconds * 30) + 1 }, (_, i) => {

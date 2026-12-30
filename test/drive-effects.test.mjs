@@ -604,6 +604,11 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   mat.value = 'mrd';
   await mat.onchange({ target: mat });
   assert.equal(saved.effects.replayPitMat, 'mrd');
+  const laid = first.element('replayFloor');
+  assert.equal(saved.effects.replayFloor, 'video');
+  laid.value = 'track';
+  await laid.onchange({ target: laid });
+  assert.equal(saved.effects.replayFloor, 'track');
   assert.ok(saved.analysis && saved.background);
 
   const replay = openApp();
@@ -630,6 +635,7 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   assert.equal(replay.element('replayCarWing').value, 'duck');
   assert.equal(replay.element('replayBackdrop').value, 'wood');
   assert.equal(replay.element('replayPitMat').value, 'mrd');
+  assert.equal(replay.element('replayFloor').value, 'track');
   assert.equal(replay.element('analyze').disabled, false);
   replay.element('strobeTab').onclick();
   const restored = await exportEdit(replay, renamed);
@@ -659,6 +665,7 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   assert.equal(replay.element('replayCarWing').value, 'own');
   assert.equal(replay.element('replayBackdrop').value, 'loft');
   assert.equal(replay.element('replayPitMat').value, 'echo');
+  assert.equal(replay.element('replayFloor').value, 'video');
   assert.equal(replay.element('analyze').disabled, true);
   chooseCar(replay);
   setTilt(replay, 32);
@@ -687,6 +694,7 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   delete saved.effects.replayCarWing;
   delete saved.effects.replayBackdrop;
   delete saved.effects.replayPitMat;
+  delete saved.effects.replayFloor;
   await load(replay, 'renamed.mp4');
   await replay.element('restoreEdit').onclick();
   assert.equal(replay.element('replayCarSize').value, '100');
@@ -719,6 +727,7 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   assert.equal(replay.element('replayCarLights').checked, true);
   assert.equal(replay.element('replayBackdrop').value, 'loft');
   assert.equal(replay.element('replayPitMat').value, 'echo');
+  assert.equal(replay.element('replayFloor').value, 'video');
 });
 
 test('an onboard cut replaces the source picture only while it lasts', () => {

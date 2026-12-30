@@ -105,13 +105,15 @@ function openShiftEditor() {
   const button = (parent, name, key, run) => Object.assign(node('button', parent, name, key), { onclick: run });
   const viewer = { duration: 10, shiftTime: (i, count, footage) => footage ? 3 + i : (i + .5) * 10 / count, shiftShot: () => -1,
     drawShiftTo(_ctx, time, _video, options) { drawn.push({ time, ...options }); return { gap: false }; } };
-  const create = runInNewContext(readPageScripts('replay-shift.js', 'shift-editor.js') + '\ncreateShiftEditor', {
+  const create = runInNewContext(readPageScripts('replay-shift.js', 'shift-editor.js') + '\ncreateShiftEditor', { replayGarageStyles: { loft: {}, wood: {} },
     uiText: key => key, bindUiText(_element, render) { render(); }, setUiText(element, key) { element.textContent = key; },
     formatTimelineTime: String, requestAnimationFrame(next) { frame = next; return 1; }, cancelAnimationFrame() { frame = undefined; },
   });
   const editor = create({ stage: {}, node, button, viewer, close() {}, exportMovie: (settings, progress) => { exported.push(settings); made.progress = progress; }, sizeInput: { value: '100' },
     backdropInput: made.garage = { value: 'loft', onchange({ target }) { this.chosen = target.value; },
-      options: [['loft', 'replayGarageLoft'], ['wood', 'replayGarageWood'], ['dirt', 'replayBackdropDirt']].map(([value, i18n]) => ({ value, dataset: { i18n } })) } });
+      options: [['loft', 'replayGarageLoft'], ['wood', 'replayGarageWood'], ['dirt', 'replayBackdropDirt']].map(([value, i18n]) => ({ value, dataset: { i18n } })) },
+    floorInput: made.floor = { value: 'video', onchange({ target }) { this.chosen = target.value; },
+      options: [['video', 'replayFloorVideo'], ['track', 'replayFloorTrack']].map(([value, i18n]) => ({ value, dataset: { i18n } })) } });
   return { editor, made, drawn, exported, viewer, step() { const next = frame; frame = undefined; next?.(); } };
 }
 
@@ -257,6 +259,18 @@ test('one studio makes both kinds of movie, each from as many 3D cameras as are 
   scene.onchange();
   assert.deepEqual([made.garage.value, made.garage.chosen, drawn.length], ['wood', 'wood', shownBefore + 1]);
   assert.deepEqual([drawn.at(-1).footage, drawn.at(-1).surroundings], [false, undefined]);
+  // So is the floor of it, which only a garage has.
+  const line = made.replayFloor.parentElement, floor = made.all.find(node => node.parentElement === line && node.tag === 'select');
+  assert.deepEqual([line.hidden, floor.value], [false, 'video']);
+  floor.value = 'track';
+  floor.onchange();
+  assert.deepEqual([made.floor.value, made.floor.chosen, drawn.length], ['track', 'track', shownBefore + 2]);
+  scene.value = 'dirt';
+  scene.onchange();
+  assert.equal(line.hidden, true);
+  scene.value = 'wood';
+  scene.onchange();
+  assert.deepEqual([line.hidden, floor.value], [false, 'track']);
   parts(lines[1])[0].onclick();
   assert.equal(made.video.currentTime, 7.5);
   remove.onclick();

@@ -3,7 +3,7 @@
 // The movie is watched here first, made with the one button, and saved from `done`.
 // A local media clock decodes only the frame on screen. No encoder or frame
 // history is allocated until the user explicitly starts the export.
-function createShiftEditor({stage, node, button, viewer, close, exportMovie, sizeInput, backdropInput}) {
+function createShiftEditor({stage, node, button, viewer, close, exportMovie, sizeInput, backdropInput, floorInput = null}) {
   const root = node('section', stage, 'shiftEditor');
   root.hidden = true;
   const screen = node('div', root, 'shiftScreen');
@@ -83,6 +83,17 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
     backdropInput.value = scene.value;
     backdropInput.onchange?.({ target: backdropInput });
     followGarageSmoke();
+    arrange();
+    refresh();
+  };
+  // So is what lies on the floor of a garage. Another place has a ground of its own.
+  const floorLine = node('label', controls, 'shiftRow shiftScene');
+  node('span', floorLine, '', 'replayFloor');
+  const floor = node('select', floorLine, '');
+  for (const choice of floorInput?.options ?? []) node('option', floor, '', choice.dataset.i18n).value = choice.value;
+  floor.onchange = () => {
+    floorInput.value = floor.value;
+    floorInput.onchange?.({ target: floorInput });
     refresh();
   };
   const transport = node('div', root, 'shiftTransport');
@@ -159,7 +170,7 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
   // While a movie is made the picture rests on its last frame, and nothing here can be changed.
   function busy(on) {
     making = on;
-    for (const control of [make, play, seek, size, compare, smoke, add, glide, scene, ...Object.values(kinds),
+    for (const control of [make, play, seek, size, compare, smoke, add, glide, scene, floor, ...Object.values(kinds),
       ...lines.flatMap(({ menu, remove }) => [menu, remove])]) control.disabled = on;
   }
   const footage = () => kind === 'shift';
@@ -189,6 +200,8 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
     compare.hidden = !footage();
     sceneLine.hidden = footage();
     scene.value = backdropInput.value;
+    floorLine.hidden = footage() || !floorInput?.options || !Object.hasOwn(replayGarageStyles, backdropInput.value);
+    if (!floorLine.hidden) floor.value = floorInput.value;
     lines.forEach(({ line, menu, remove }, i) => {
       line.hidden = i >= cameras.length;
       if (i < cameras.length) menu.value = cameras[i];

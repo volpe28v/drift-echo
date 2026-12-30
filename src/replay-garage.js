@@ -268,6 +268,34 @@ function paintReplayEchoMat(c, w, h) {
   c.restore();
 }
 
+// Lets the picture that is bound be taken smaller where it is seen from afar. Its sizes have to be powers of two.
+function shrinkReplayPicture(gl, aniso) {
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 8);
+}
+
+// Hands the course to the graphics card, as a part of the garage that lies on its floor: the course as it was filmed, told
+// in `pixels`, or a mat that is laid instead of it, on a `canvas`. The corners are left and right in front, then in back.
+function layReplayCourse(gl, { pixels, canvas: printed, w, h, corners }, { pack, upload, plainly, smoothly }) {
+  const buffer = gl.createBuffer(), texture = gl.createTexture();
+  const [a, b, c, d] = corners.map(([x, z], i) => [x, 0, z, 0, 1, 0, i % 2, i >> 1, 1, 1, 1, 0]);
+  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+  gl.bufferData(gl.ARRAY_BUFFER, pack([...a, ...b, ...c, ...c, ...b, ...d], false), gl.STATIC_DRAW);
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  if (printed) {
+    // The print of a mat is finer than the film, and would glitter from afar.
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    upload(printed);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    smoothly();
+  } else {
+    upload({ pixels, width: w, height: h }, true);
+    plainly();
+  }
+  return { buffer, texture, count: 6, batches: null };
+}
+
 // A home garage seen from a palm-sized car: the mat lies on its floor and everything around it is life size.
 // `covered` tells where the filmed floor lies, so that the pit can be set down beside it.
 function createReplayGarage(course, kind, antialias = true, covered = null, mat = 'echo') {
@@ -1818,6 +1846,7 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
     for (const filter of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, filter, gl.LINEAR);
     for (const side of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, side, gl.CLAMP_TO_EDGE);
   };
+  const smoothly = () => shrinkReplayPicture(gl, aniso);
   gl.activeTexture(gl.TEXTURE1);
   gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
   upload(wallLight);
@@ -1842,9 +1871,7 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
     if (picture.width & (picture.width - 1)) {
       plainly();
     } else {
-      gl.generateMipmap(gl.TEXTURE_2D);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-      if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 8);
+      smoothly();
     }
     parts[name] = { buffer, texture, count: data.length / values, batches: data.length > 2304 * values ? batches(data) : null };
     if (picture.getContext) picture.width = picture.height = 0;
@@ -1908,16 +1935,6 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
   // The filmed course lies on the floor here, so that floor, course, light and room reach the picture in one copy, where
   // each had its own. Making and copying a picture costs a phone more than what is on it.
   let laidCourse = null;
-  function layCourse({ pixels, w, h, corners: [[left, front], , , [right, back]] }) {
-    const buffer = gl.createBuffer(), texture = gl.createTexture(), at = (x, z, u, v) => [x, 0, z, 0, 1, 0, u, v, 1, 1, 1, 0];
-    const [a, b, c, d] = [at(left, front, 0, 0), at(right, front, 1, 0), at(left, back, 0, 1), at(right, back, 1, 1)];
-    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-    gl.bufferData(gl.ARRAY_BUFFER, pack([...a, ...b, ...c, ...c, ...b, ...d], false), gl.STATIC_DRAW);
-    gl.bindTexture(gl.TEXTURE_2D, texture);
-    upload({ pixels, width: w, height: h }, true);
-    plainly();
-    parts.course = { buffer, texture, count: 6, batches: null };
-  }
   // The light darkens what is there already.
   function shadeFloor() {
     gl.blendFuncSeparate(gl.DST_COLOR, gl.ZERO, gl.ZERO, gl.ONE);
@@ -1986,7 +2003,7 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
         gl.uniform3fv(program.at('eye'), eye);
       }
       if (laid && laidCourse !== laid) {
-        layCourse(laid);
+        parts.course = layReplayCourse(gl, laid, { pack, upload, plainly, smoothly });
         laidCourse = laid;
       }
       clear();

@@ -236,10 +236,27 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
     scene.dataset.scene = place.value;
     sceneButtons.push(scene);
   }
+  // What lies on the floor of the garages is chosen the same way. The other places have a ground of their own.
+  const floor = find('replayFloor'), floorButtons = [];
+  if (floor?.options?.length) node('span', grid, 'garageKind', 'replayFloor').dataset.rows = '1';
+  for (const { value } of floor?.options ?? []) {
+    const choice = button(grid, '', `garageFloor_${value}`, () => {
+      if (floor.disabled) return;
+      floor.value = value;
+      floor.onchange?.({ target: floor });
+      markScene();
+    });
+    choice.dataset.floor = value;
+    floorButtons.push(choice);
+  }
   function markScene() {
     for (const scene of sceneButtons) {
       scene.setAttribute('aria-pressed', String(scene.dataset.scene === backdrop.value));
       scene.disabled = Boolean(backdrop.disabled);
+    }
+    for (const choice of floorButtons) {
+      choice.setAttribute('aria-pressed', String(choice.dataset.floor === floor.value));
+      choice.disabled = Boolean(floor.disabled) || !Object.hasOwn(replayGarageStyles, backdrop.value);
     }
   }
   // The place the person is at is marked on the map.
@@ -700,7 +717,7 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
   // Every movie is made in the studio, which the one button opens: of the view, or of the footage turning into 3D.
   node('strong', pages.save, '', 'garageSave');
   const editor = createShiftEditor({
-    stage, node, button, viewer, sizeInput: find('replayCarSize'), backdropInput: find('replayBackdrop'),
+    stage, node, button, viewer, sizeInput: find('replayCarSize'), backdropInput: find('replayBackdrop'), floorInput: find('replayFloor'),
     close(resume) {
       saving.append(...made);
       if (!panel.open) return;
