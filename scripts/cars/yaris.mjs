@@ -181,6 +181,8 @@ const slit = [
 export default {
   stock: { arches: { front: .228, rear: .234, shaped: false }, slim: .985, wheel: tenSpokes, curves },
   axles, track: .214, beltline: .240, door: -.082,
+  // It is about a quarter taller than the coupes, and so is its bonnet: the cabin goes up with them, as far as the roof lets it.
+  cabinRise: .036,
   // Six straight, thick spokes of white, which run out into a flat ring, and a nut on the hub.
   wheel: { radius, rim: .785, breadth: .062, camber: { front: .08, rear: .03 }, dish: .010, hub: .24, ring: .83, bolt: .12, color: [1.5, 1.5, 1.48],
     spokes: every(6, at => at).map(at => ({ at, wide: [.215, .175, .24] })) },

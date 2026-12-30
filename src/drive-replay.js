@@ -561,7 +561,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     if (!host || !backdrop?.showOnScreen || onScreen() || view === 'orbit') return waitingFeed = undefined;
     // It got no frame of its own since the last picture.
     if (waitingFeed) return feedWaiting();
-    const lens = replayCameraAt(course, trackTime, shownView, options.orbit, options.carScale, options.look, canvas.width, canvas.height);
+    const lens = replayCameraAt(course, trackTime, shownView, options.orbit, options.carScale, options.look, canvas.width, canvas.height, car?.cabinRise);
     const now = performance.now(), { monitor, laptop } = roomNow();
     const seen = place => place?.glass ? replayGlassSeen(place.glass, lens.camera, lens.focal, canvas.width, canvas.height) : 0;
     // With a little slack, so that a frame that comes a moment early still counts.
@@ -636,7 +636,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     shownPlace = place;
     if (!place || !globalThis.matchMedia || matchMedia('(prefers-reduced-motion: reduce)').matches) return glide = shownEye = null;
     const size = Math.max(canvas.width, canvas.height * 1.1);
-    const at = replayCameraAt(shownCourse, trackTime, shownView, options.orbit, carScaleFor(course), options.look, canvas.width, canvas.height);
+    const at = replayCameraAt(shownCourse, trackTime, shownView, options.orbit, carScaleFor(course), options.look, canvas.width, canvas.height, car?.cabinRise);
     // The way to the monitor ends at its screen, and the way from it starts there.
     const to = onScreen() && screenEye()
       || { eye: [at.eyeX, at.eyeHeight, at.eyeZ], yaw: at.yaw, pitch: at.pitch, tilt: at.tilt, lens: at.focal / size };
@@ -1320,7 +1320,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
             }
             lens = replayShiftCamera(course, moment, width, height, circling, scale);
           }
-          lens ??= replayCameraAt(course, moment, view, null, scale, { yaw: 0, pitch: 0 }, width, height);
+          lens ??= replayCameraAt(course, moment, view, null, scale, { yaw: 0, pitch: 0 }, width, height, car?.cabinRise);
           return { view, eye: [lens.eyeX, lens.eyeHeight, lens.eyeZ], yaw: lens.yaw, pitch: lens.pitch, tilt: lens.tilt, lens: lens.focal / size };
         };
         const endsAt = moment => [eyeOf(between.from, moment), eyeOf(between.to, moment)];

@@ -21,7 +21,7 @@ const createElement = () => {
   return canvas;
 };
 const app = runInNewContext(readPageScripts(...pageScripts.filter(name => !['i18n.js', 'drift-dna.js'].includes(name))) +
-  `\n({ createReplayCar, drawDriveReplay, replayCarModel, replayCourseDriverAt, replayCourseHeadAt, replayCameraAt, replayEyesAim, aimedReplayCamera, replayMounts, replayPoseAt, replayChaserAt, replayLeaned, replaySeatRoll,
+  `\n({ createReplayCar, drawDriveReplay, replayCarModel, replayCarTypes, roundReplayBody, replayCourseDriverAt, replayCourseHeadAt, replayCameraAt, replayEyesAim, aimedReplayCamera, replayMounts, replayPoseAt, replayChaserAt, replayLeaned, replaySeatRoll,
     replayCabinHeadPart, replayCabinMoved, replayCabinHelmet, replayCabinWheel, replayGaze, replayChaserSeats, replayVisor, paintReplayVisor, paintReplayVisorRim,
     buildReplayCabin, buildReplayCabinGlass, buildReplayCabinTorso, buildReplayCabinArms, buildReplayCabinHand, buildReplayCabinHead, buildReplayCabinLegs, replayCabinFeet,
     replayCabinBody, replayCabinBodyAt, replayCabinWrist, replayCabinHandPart, planReplayHands, replayDriverAt })`,
@@ -190,6 +190,69 @@ test('the head that the eyes follow is the one that is drawn in the cabin, of on
   read = 0;
   app.replayCourseHeadAt(watched, 3);
   assert.ok(read <= 1, `${read} looks at the points for a head`);
+});
+
+// The painted outside of a car as it is drawn, as flat pieces with three corners, open above its belt as it is seen from inside.
+function outsideOf({ body, positionScale, shaped }) {
+  const bytes = text => Uint8Array.from(Buffer.from(text, 'base64'));
+  const { vertices, order } = app.roundReplayBody(bytes(body.vertices), new Uint16Array(bytes(body.indices).buffer), shaped);
+  const view = new DataView(vertices.buffer, vertices.byteOffset), place = i => [0, 2, 4].map(k => view.getInt16(i * 10 + k, true) / positionScale);
+  return Array.from({ length: order.length / 3 }, (_, i) => [0, 1, 2].map(k => place(order[i * 3 + k])));
+}
+// How far ahead of the eye the road comes into sight over the car, straight on.
+function roadSeenFrom([x, y, z], model) {
+  // Where the pieces cross the upright plane through the eye: lines, of which the one that stands highest in the way counts.
+  let slope = Infinity;
+  for (const piece of outsideOf(model)) for (const [a, b] of [[0, 1], [1, 2], [2, 0]].map(ends => ends.map(k => piece[k]))) {
+    if ((a[2] - z) * (b[2] - z) > 0 || a[2] === b[2]) continue;
+    const share = (z - a[2]) / (b[2] - a[2]), along = a[0] + (b[0] - a[0]) * share, up = a[1] + (b[1] - a[1]) * share;
+    if (along < x + .1 || (up > model.beltline && along < .34)) continue;
+    slope = Math.min(slope, (y - up) / (along - x));
+  }
+  return y / slope;
+}
+
+test('from both seats of the Yaris the road is seen as near as from those of the other cars, though its bonnet is higher', () => {
+  const still = { ...bend(1), points: bend(1).points.map(point => ({ ...point, x: 0, z: 0, heading: 0, travel: 0, distance: 0 })) }, look = { yaw: 0, pitch: 0 };
+  for (const view of ['cockpit', 'eyes', 'tandemCockpit', 'tandemEyes']) {
+    const seen = Object.fromEntries(Object.entries(app.replayCarTypes).map(([name, model]) => {
+      const { cabinRise } = app.createReplayCar(model), { rider, eyeX, eyeHeight, eyeZ } = app.replayCameraAt(still, 1, view, null, 1, look, 1280, 720, cabinRise);
+      return [name, roadSeenFrom([eyeX - (rider?.x ?? 0), eyeHeight, eyeZ - (rider?.z ?? 0)], model)];
+    }));
+    const others = Object.entries(seen).filter(([name]) => !name.startsWith('yaris')).map(([, far]) => far);
+    assert.equal(others.length, 18);
+    for (const name of ['yaris', 'yarisStock']) assert.ok(seen[name] < Math.max(...others) * 1.1, `${view}: ${seen[name]} from the ${name}, and ${Math.max(...others)} at most from the others`);
+  }
+});
+
+test('the cabin of a tall car stands higher as one piece with both seats and the mirrors, under its roof, and in no other car', () => {
+  const look = { yaw: .2, pitch: .1 };
+  const { values, stride } = app.buildReplayCabin();
+  let top = 0;
+  for (let i = 0; i < values.length; i += stride) top = Math.max(top, values[i + 1]);
+  for (const [name, model] of Object.entries(app.replayCarTypes)) {
+    const { cabinRise: rise } = app.createReplayCar(model);
+    assert.equal(rise > 0, name.startsWith('yaris'), name);
+    if (rise) assert.ok(top + rise < Math.max(...outsideOf(model).flat().filter(([x]) => Math.abs(x + .1) < .15).map(([, y]) => y)) - .005, `the roof of the ${name}`);
+  }
+  // With the body level the lens goes straight up, and looks the same way through the same glass.
+  const level = { ...circle, points: circle.points.map(point => ({ ...point, roll: 0, pitch: 0 })) };
+  for (const view of ['cockpit', 'eyes', 'mirror', 'tandemCockpit', 'tandemEyes', 'tandemMirror', 'onboard', 'road', 'wheel', 'rear', 'tandemRoad']) {
+    const [low, high] = [undefined, .036].map(rise => app.replayCameraAt(level, 4.3, view, null, 1, look, 1280, 720, rise)), raised = /cockpit|eyes|mirror/i.test(view);
+    assert.ok(Math.abs(high.eyeHeight - low.eyeHeight - (raised ? .036 : 0)) < 1e-12, view);
+    for (const key of ['eyeX', 'eyeZ', 'yaw', 'pitch', 'tilt', 'focal']) assert.ok(Math.abs(high[key] - low[key]) < 1e-12, `${view} ${key}`);
+  }
+  // Seen from its own seats the cabin is where it ever was, however the car leans: nothing in it has moved to the eye.
+  const placesOf = (view, cabinRise) => {
+    let places;
+    app.drawDriveReplay(pen({ width: 800, height: 450 }), circle, 4.3, view, { look, chased: true, car: { cabinRise, paint: () => true, paintBeams() {},
+      paintCabin: (_ctx, point) => { places = [[.1, .2, .086], [-.084, .257, .086], [.03, .29, 0]].map(point); return true; } } });
+    return places.flat();
+  };
+  for (const view of ['cockpit', 'eyes', 'tandemCockpit', 'tandemEyes']) {
+    const usual = placesOf(view);
+    placesOf(view, .036).forEach((value, k) => assert.ok(Math.abs(value - usual[k]) < 1e-9, view));
+  }
 });
 
 // How far a place is from a flat piece with three corners.

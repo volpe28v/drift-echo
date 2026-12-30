@@ -720,6 +720,8 @@ function createReplayCar(model, antialias = true) {
   return {
     // Where the lamps are, for a place that throws their light on its floor by itself.
     lamps,
+    // How much higher than in other cars the cabin stands in this one, in car lengths.
+    cabinRise: model.cabinRise ?? 0,
     // Pass null to return to the plain paint.
     // How bright and how vivid the car was filmed, next to its paint here.
     get filmed() { return liveried ? filmed : null; },
