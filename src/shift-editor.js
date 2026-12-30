@@ -148,12 +148,18 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
     if (video.paused) inspect(cameras.length - 1);
     else refresh();
   });
+  // With two cameras or more, the eye can fly from each to the next where it would cut.
+  const glideLine = node('label', controls, 'shiftGlide');
+  const glide = node('input', glideLine, '');
+  glide.type = 'checkbox';
+  node('span', glideLine, '', 'shiftGlide');
+  glide.onchange = () => { gliding = glide.checked; refresh(); };
   node('p', controls, 'shiftHint', 'shiftCamerasHint');
-  let source, offset, comparing, smoky, garageSmoke, frame, last, resume, engine, kind = 'solid', making = false, cameras = ['orbit'];
+  let source, offset, comparing, smoky, garageSmoke, frame, last, resume, engine, kind = 'solid', making = false, gliding = false, cameras = ['orbit'];
   // While a movie is made the picture rests on its last frame, and nothing here can be changed.
   function busy(on) {
     making = on;
-    for (const control of [make, play, seek, size, compare, smoke, add, scene, ...Object.values(kinds),
+    for (const control of [make, play, seek, size, compare, smoke, add, glide, scene, ...Object.values(kinds),
       ...lines.flatMap(({ menu, remove }) => [menu, remove])]) control.disabled = on;
   }
   const footage = () => kind === 'shift';
@@ -189,6 +195,8 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
       remove.hidden = cameras.length < 2;
     });
     add.hidden = cameras.length >= limit;
+    glideLine.hidden = cameras.length < 2;
+    glide.checked = gliding;
     const factor = Math.min(1, 768 / Math.max(video.videoWidth, video.videoHeight));
     const [width, height] = footage() ? [Math.round(video.videoWidth * factor), Math.round(video.videoHeight * factor)] : [768, 432];
     if (!(width > 0 && height > 0) || (canvas.width === width && canvas.height === height)) return;
@@ -206,7 +214,7 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
   }
   // Between the footage, every camera keeps the floor the video filmed. Alone, the 3D is in the garage.
   const options = () => ({ scale: Number(size.value)/100, smoke: smoky !== 'none' && smoky, compare: comparing && footage(),
-    cameras: [...cameras], footage: footage(), surroundings: footage() ? 'video' : undefined });
+    cameras: [...cameras], ...(gliding && cameras.length > 1 ? { glide: true } : {}), footage: footage(), surroundings: footage() ? 'video' : undefined });
 
   function refresh() {
     if (root.hidden) return;
@@ -292,6 +300,7 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
         size.value = sizeInput.value;
         smoky = garageSmoke = undefined;
         cameras = ['orbit'];
+        gliding = false;
       }
       followGarageSmoke();
       tabs.hidden = !filmed;

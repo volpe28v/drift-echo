@@ -199,13 +199,15 @@ function planReplayShots(course) {
     const turn = bearing(middle + .4) - bearing(middle - .4);
     shots.push({ kind, start, length, bearing, side: turn > 0 ? -1 : 1,
       anchor: { x: pose.x, z: pose.z, heading, across: [-Math.sin(heading), Math.cos(heading)] } });
-    start += length;
+    // The stretched shot is the last, though its length may not add up to the end by a hair.
+    start = rest < 2 ? end : start + length;
   }
   return shots;
 }
 
-function replayBroadcastAt(course, shots, time, room) {
-  const shot = shots.findLast(({ start }) => start <= time) ?? shots[0];
+// The picture is of `time`, taken by the camera that has the broadcast at `chosen`.
+function replayBroadcastAt(course, shots, time, room, chosen = time) {
+  const shot = shots.findLast(({ start }) => start <= chosen) ?? shots[0];
   const progress = Math.max(0, Math.min(1, (time - shot.start) / shot.length));
   return replayShots[shot.kind](course, time, { ...shot, progress }, room);
 }

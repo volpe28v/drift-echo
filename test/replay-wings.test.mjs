@@ -8,7 +8,7 @@ import { readPageScripts } from '../test-support/page-scripts.mjs';
 const app = runInNewContext(`${readPageScripts('replay-car-model.js', 'replay-car-types.js', 'replay-livery.js', 'replay-car-finish.js', 'replay-cabin-logos.js',
   'replay-logos.js', 'replay-racing.js', 'replay-cabin.js', 'replay-car.js', 'car-capture.js')}
 ({ replayCarOf, replayCarWings, replayWingsFor, replayCarNameOf, replayCarTypes, replayCarWingMeshes, replayCarFragmentShader, replayCarStuff, readLiveryMesh, findReplayWing,
-  planRacingLogos, replayRacingDesigns, readCarCaptureSide, carCaptureViews })`, { atob, btoa });
+  planRacingLogos, replayRacingDesigns, readCarCaptureSide, carCaptureViews, roundReplayBody })`, { atob, btoa });
 const types = Object.keys(app.replayCarTypes).filter(name => !name.endsWith('Stock')), kits = ['aero', 'stock'], shaped = ['gt3d', 'flat', 'hoop', 'duck'];
 const stuff = app.replayCarStuff, count = model => atob(model.body.indices).length / 6;
 // The faces of the body of a car, without its wheels, and those of its wing.
@@ -45,6 +45,14 @@ test('a car is one model for each choice, and its own wing stands in for what do
   assert.equal(app.replayCarOf('yaris', 'aero', 'gt3d'), app.replayCarTypes.yaris);
   assert.equal(app.replayCarOf('no such car', 'aero', 'own'), app.replayCarTypes.sedan);
   assert.equal(app.replayWingsFor('constructor').length, 6);
+});
+
+test('no car takes more faces than the ones they replaced, whatever wing is on it', () => {
+  const bytes = text => Uint8Array.from(atob(text), letter => letter.charCodeAt(0));
+  every((model, name) => {
+    const { body, wheel, shaped } = model, faces = app.roundReplayBody(bytes(body.vertices), new Uint16Array(bytes(body.indices).buffer), shaped).order.length / 3 + 4 * bytes(wheel.indices).length / 6;
+    assert.ok(faces < 10000, `${name}: ${faces}`);
+  });
 });
 
 test('only the wing differs between the choices: every other face of the car stays as it is', () => {
@@ -84,6 +92,31 @@ test('the feet of a wing go into the paint under them, on every car', () => {
     for (const { x, z, gap } of feet) {
       assert.ok(gap < 0 && gap > -.008, `${name}: ${gap} at ${x}, ${z}`);
       assert.notEqual(ground(x - .001, z).kind, stuff.glass, `${name}: on the glass at ${x}, ${z}`);
+    }
+  });
+});
+
+// How far a place is from a face.
+const farFrom = (p, [a, b, c]) => {
+  const less = (u, v) => u.map((value, k) => value - v[k]), dot = (u, v) => u.reduce((sum, value, k) => sum + value * v[k], 0);
+  const along = (from, to) => { const way = less(to, from), t = Math.max(0, Math.min(1, dot(less(p, from), way) / (dot(way, way) || 1))); return Math.hypot(...p.map((value, k) => value - from[k] - way[k] * t)); };
+  const u = less(b, a), v = less(c, a), w = less(p, a), [uu, uv, vv, wu, wv] = [dot(u, u), dot(u, v), dot(v, v), dot(w, u), dot(w, v)], area = uu * vv - uv * uv;
+  const s = (vv * wu - uv * wv) / area, t = (uu * wv - uv * wu) / area;
+  return area > 1e-16 && Math.min(s, t, 1 - s - t) >= 0 ? Math.hypot(...w.map((value, k) => value - u[k] * s - v[k] * t)) : Math.min(along(a, b), along(b, c), along(c, a));
+};
+
+test('the wing that came with a car stands on it, on both sides', () => {
+  every((model, name, { wing: kind }) => {
+    if (kind !== 'own' || !model.wing) return;
+    const { rest, wing } = split(model), body = rest.filter(({ corners }) => corners.some(([x]) => x < -.25));
+    const near = body.map(({ corners }) => ({ corners, low: [0, 1, 2].map(k => Math.min(...corners.map(at => at[k])) - .001), high: [0, 1, 2].map(k => Math.max(...corners.map(at => at[k])) + .001) }));
+    const touches = at => near.some(({ corners, low, high }) => at.every((value, k) => value >= low[k] && value <= high[k]) && farFrom(at, corners) <= .001);
+    for (const side of [-1, 1]) {
+      // Along every edge of the wing, for a foot that goes into the body has its corners inside.
+      assert.ok(wing.some(({ corners }) => corners.some((a, k) => {
+        const b = corners[(k + 1) % 3], steps = Math.ceil(Math.hypot(...a.map((value, n) => value - b[n])) / .001) || 1;
+        return Array.from({ length: steps + 1 }, (_, i) => a.map((value, n) => value + (b[n] - value) * i / steps)).some(at => at[2] * side > .02 && touches(at));
+      })), `${name} hangs in the air on side ${side}`);
     }
   });
 });

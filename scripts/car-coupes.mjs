@@ -28,7 +28,7 @@ export function stockCoupe({ stock, ...spec }) {
     nose: { ...spec.nose, lip: { reach: .002 }, canards: [] }, wheel: { ...spec.wheel, camber: { front: .02, rear: .015 } }, arches: wide, ...own };
 }
 
-export function shapeCoupe({ axles, track, beltline, door, wheel, arches, curves, nose, tail, cabin, mirror, wing, exhausts, bulbs, skirt = 0, plain = false, kit = true, slim = 1, tone = () => paint, lamps = [], lensed, top: over = flatTop, fit, extras }) {
+export function shapeCoupe({ axles, track, beltline, door, wheel, arches, curves, nose, tail, cabin, mirror, wing, exhausts, bulbs, skirt = 0, hood, plain = false, kit = true, slim = 1, tone = () => paint, lamps = [], lensed, smoked, top: over = flatTop, fit, flank, seams, extras }) {
   const { body, addBox, addSlab, face } = createCarBody();
   // The bonnet runs on past the end of the body to the edge of the nose. Told where that is, its curves arrive there with the
   // right slope, and leave no dent at the seam.
@@ -38,13 +38,39 @@ export function shapeCoupe({ axles, track, beltline, door, wheel, arches, curves
   const middle = shoulder + over.out.length - 1;
   const radius = wheel.radius, opening = radius * 1.13;
 
-  // Both sides of the car at once. `group` parts the light at a crease without another face for it.
-  function put(id, points, inside, group = 0) {
+  // Both sides of the car at once. `group` parts the light at a crease without another face for it, and `soft` faces of one
+  // group share it at every edge.
+  function put(id, points, inside, group = 0, soft = false) {
+    // Nothing is drawn where a car says that something else hides it.
+    if (id === null) return;
+    let bends = points.map(point => bent.get(group + ':' + point));
+    // Of the two ways to split a field, the one along which the light changes less leaves no ridge.
+    if (points.length === 4 && bends.every(Boolean) && dot(bends[0], bends[2]) < dot(bends[1], bends[3])) [points, bends] = [points, bends].map(([a, ...rest]) => [...rest, a]);
     for (const s of [1, -1]) {
-      const from = body.length;
-      face(id, points.map(([x, y, z]) => [x, y, z * s]), [inside[0], inside[1], inside[2] * s]);
-      for (let i = from; i < body.length; i++) body[i].group = group;
+      const from = body.length, corners = points.map(([x, y, z]) => [x, y, z * s]);
+      face(id, corners, [inside[0], inside[1], inside[2] * s]);
+      for (let i = from; i < body.length; i++) {
+        Object.assign(body[i], { group, soft });
+        if (bends.some(Boolean)) body[i].normals = body[i].corners.map(corner => { const n = bends[corners.indexOf(corner)]; return n && [n[0], n[1], n[2] * s]; });
+      }
     }
+  }
+  // How a round is bent at its points, by the group of the faces there. Found from the lines through a point, and not from
+  // the faces about it, whose sizes would pull at it.
+  const bent = new Map();
+  // The way of a line at its middle one of three points, or at an end of it. The shorter side counts for more, as on a curve
+  // through the three. With a `pull` over nothing the longer one does.
+  function wayAt(a, b, c, pull = -1) {
+    const sides = [a && minus(b, a), c && minus(c, b)].filter(way => way && way.some(Boolean));
+    if (!sides.length) return null;
+    return [0, 1, 2].map(i => sides.reduce((sum, way) => { const long = Math.hypot(...way); return sum + way[i] / long * long ** pull; }, 0));
+  }
+  function bend(group, point, along, up) {
+    const n = along && up && cross(along, up), size = n && Math.hypot(...n);
+    if (!size) return;
+    // It looks away from the heart of the car.
+    const out = dot(n, [point[0], point[1] - .11, point[2]]) < 0 ? -1 : 1;
+    bent.set(group + ':' + point, n.map(value => value / size * out));
   }
 
   // What is drawn in here is the wing of the car, which can be taken off it.
@@ -75,30 +101,158 @@ export function shapeCoupe({ axles, track, beltline, door, wheel, arches, curves
     });
   }
 
+  // The side of a car with a `flank` of its own is drawn between the wheels from columns of points, each a place along and what
+  // stands there from the sill to the shoulder, and `face` tells the stuff and the light of what lies between them. The first and the last lie on the plain side, where the wings go on.
+  const { columns, face: flankFace, parted: flankParted } = flank?.({ section, kit }) ?? {}, sideAt = x => {
+    const i = columns?.findIndex(([at]) => at >= x);
+    if (!(i > 0)) return null;
+    const [[a, from], [b, to]] = [columns[i - 1], columns[i]];
+    return from.map((point, k) => mix(point, to[k], (x - a) / (b - a)));
+  };
   const stations = new Set([tail.from, nose.from, ...curves.stations]);
   for (const axle of [axles.front, axles.rear]) for (const share of [-1, -.72, 0, .72, 1]) stations.add(axle + share * (opening + .0005));
   const rows = [...stations].filter(x => x >= tail.from && x <= nose.from).sort((a, b) => a - b).map(station);
-  const cabinOut = curve(...cabin.belt.at.map((x, i) => [x, cabin.belt.out[i]]));
   // The bonnet is creased along its edge, unless the nose is a `soft` one that flows into the wings.
-  const groupOf = (level, x) => level < 1 ? 1 : level < 3 ? 2 : level < 7 || x < 0 || nose.soft ? 3 : 4;
+  // Behind the wheel a `rolled` tail is round over the line along the side.
+  const groupOf = (level, x) => level < 1 ? 1 : level < (tail.rolled && x < axles.rear - opening ? 2 : 3) ? 2 : level < 7 || x < 0 || nose.soft ? 3 : 4;
+  if (tail.rolled) {
+    // The body ends where the lines round the tail begin.
+    tail.place.forEach((line, level) => { rows[0][level] = line[0]; });
+    bendTail();
+  }
+  // The bends of a `rolled` tail, as one round from the last piece of the side to the middle, and from the foot to the lid.
+  function bendTail() {
+    const { grid, folds, top } = layout(tail, rows[0], -1), lines = [];
+    grid.forEach((line, level) => [line, ...folds[level] ?? []].forEach((points, i) => {
+      const keen = tail.keen?.[level]?.includes(i);
+      lines.push(points.map(point => ({ point, level: level + (i ? .5 : 0), keen })));
+    }));
+    // On over the edge, the lid runs ahead to the body. At its side it has no length, for it starts from one point.
+    const over = [...top.slice(1, -1).reverse(), rows[0].slice(shoulder), rows[1].slice(shoulder)], size = lines.length;
+    const at = (line, k) => line < size ? lines[line]?.[k].point : k && over[line - size]?.[k];
+    // Its groups part under the lowest levels, where it has a crease.
+    const groupsAt = line => line >= size ? [3] : [...new Set([lines[line][0].level - .1, lines[line][0].level].map(level => groupOf(level, tail.from)))];
+    const inGroup = (line, group) => line >= 0 && line < size + over.length && groupsAt(line).includes(group);
+    const ahead = line => { const { point, level } = lines[line][0], low = Math.floor(level), [a, b] = [rows[0][low], rows[0][low + 1]]; return low === level ? rows[1][low] : mix(rows[1][low], rows[1][low + 1], (point[1] - a[1]) / (b[1] - a[1])); };
+    for (let line = 0; line < size + over.length - 1; line++) for (let k = 0; k <= middle - shoulder; k++) {
+      const point = at(line, k);
+      if (!point) continue;
+      const next = k === middle - shoulder ? (([x, y, z]) => [x, y, -z])(at(line, k - 1)) : at(line, k + 1), before = k ? at(line, k - 1) || rows[0][shoulder] : ahead(line);
+      for (const group of groupsAt(line)) {
+        const up = wayAt(inGroup(line - 1, group) && at(line - 1, k), point, inGroup(line + 1, group) && (k ? at(line + 1, k) : line + 1 < size ? at(line + 1, 0) : rows[0][shoulder + 1]), lines[line]?.[0].keen ? 4 : line === size + over.length - 2 || (!k && line === size - 1) ? 1 : -1);
+        bend(group, point, wayAt(before, point, next), up);
+      }
+    }
+    // So do the shoulder and the lid, as far ahead as the body is round.
+    for (let i = 1; rows[i + 1][0][0] < cabin.belt.at[2]; i++) for (let level = shoulder - 1; level <= middle; level++) {
+      const row = rows[i], [x, y, z] = row[level - 1];
+      bend(3, row[level], wayAt(rows[i - 1][level], row[level], rows[i + 1][level], 1), wayAt(row[level - 1], row[level], row[level + 1] ?? [x, y, -z]));
+    }
+  }
+  const cabinOut = curve(...cabin.belt.at.map((x, i) => [x, cabin.belt.out[i]]));
   for (let i = 1; i < rows.length; i++) for (let level = 0; level < middle; level++) {
     const x = (rows[i - 1][0][0] + rows[i][0][0]) / 2;
+    if (level < shoulder && sideAt(x)) continue;
     // What the cabin stands on is never seen.
     // The windows lean in over it, so its ends stay, and so does what reaches out beside it.
     if (level >= 7 && [rows[i - 1], rows[i]].every(row => row[level][2] < cabinOut(row[0][0]) - .004) && rows[i - 1][0][0] > cabin.belt.at[0] + .06 && rows[i][0][0] < cabin.belt.at.at(-1) - .05) continue;
     if (level < shoulder && archAt(x) && rows[i][level + 1][1] - rows[i][level][1] < .0035 && rows[i - 1][level + 1][1] - rows[i - 1][level][1] < .0035) continue;
-    put(tone(level, x), [rows[i - 1][level], rows[i][level], rows[i][level + 1], rows[i - 1][level + 1]], [x, deck(x) * .5, 0], groupOf(level, x));
+    const soft = Boolean(tail.rolled) && x < cabin.belt.at[2], inside = [x, deck(x) * .5, 0], [low, high] = [rows[i][level], rows[i][level + 1]];
+    const lines = i === 1 && tail.folds?.[level];
+    if (!lines) {
+      put(tone(level, x), [rows[i - 1][level], low, high, rows[i - 1][level + 1]], inside, groupOf(level, x), soft);
+      continue;
+    }
+    // The lines over a tail begin on the last piece of the side, and are gone where it ends.
+    const last = [rows[0][level], ...lines.map(line => line[0]), rows[0][level + 1]], half = last.length >> 1;
+    put(tone(level, x), [last[half], low, high], inside, groupOf(level, x), soft);
+    for (let k = 1; k < last.length; k++) put(tone(level, x), [last[k - 1], last[k], k > half ? high : low], inside, groupOf(level, x), soft);
   }
 
-  // A bumper: every level of the side goes on round the corner to the middle of the car.
-  function bumper({ middles, round, turns, openings, cells = () => paint, lift }, edge, way) {
+  // Which way the flank looks at a point of its grid: across the lines through the points beside it. The size of the faces around
+  // it has no say in that, or the light would run in a zigzag where the columns stand unevenly. At an edge that is `parted`
+  // it looks as the side it belongs to does.
+  const slope = (a, b, c, axis) => {
+    const [p, q] = [minus(b, a), minus(c, b)], [m, n] = [p[axis] || 1e-6, q[axis] || 1e-6];
+    return p.map((value, i) => (value / m * n + q[i] / n * m) / (m + n));
+  };
+  const looks = (i, k, upper) => {
+    const [x, column] = columns[i], here = [x, ...column[k]], parted = flankParted(k, x);
+    // Beyond its ends the plain side goes on.
+    const beside = way => columns[i + way] ? [columns[i + way][0], ...columns[i + way][1][k]] : [x + way * .02, here[1], across(section(x + way * .02), here[1])];
+    const next = way => {
+      let j = k + way;
+      while (column[j] && Math.hypot(column[j][0] - here[1], column[j][1] - here[2]) < 1e-4) j += way;
+      return column[j] ? [x, ...column[j]] : way > 0 ? [x, ...section(x)[shoulder + 1]] : null;
+    };
+    const below = parted && upper ? null : next(-1), above = parted && !upper ? null : next(1);
+    const along = slope(beside(-1), here, beside(1), 0), up = below && above ? slope(below, here, above, 1) : below ? minus(here, below) : minus(above, here);
+    const n = cross(along, up), long = Math.hypot(...n) * Math.sign(n[2]);
+    return n.map(value => value / long);
+  };
+  // The faces from `first` on look that way at the points of these, on both sides of the car.
+  const turn = (first, points, ways) => {
+    for (const face of body.slice(first)) face.corners.forEach(([x, up, z], corner) => {
+      const at = points.findIndex(point => Math.hypot(point[0] - x, point[1] - up, point[2] - Math.abs(z)) < 1e-6);
+      if (at >= 0) (face.normals ??= [])[corner] = [ways[at][0], ways[at][1], ways[at][2] * Math.sign(z)];
+    });
+  };
+  // What lies around the flank shares the light at its rim.
+  if (columns) {
+    const last = columns.length - 1, rim = columns.flatMap(([, column], i) => column.map((_, k) => [i, k])).filter(([i, k]) => i === 0 || i === last || k === columns[i][1].length - 1);
+    turn(0, rim.map(([i, k]) => [columns[i][0], ...columns[i][1][k]]), rim.map(([i, k]) => looks(i, k, false)));
+  }
+  for (let i = 1; i < (columns?.length ?? 0); i++) for (let k = 1; k < columns[i][1].length; k++) {
+    const [[a, from], [b, to]] = [columns[i - 1], columns[i]], x = (a + b) / 2, { id, group, soft } = flankFace(k, x), first = body.length;
+    const points = [[a, ...from[k - 1]], [b, ...to[k - 1]], [b, ...to[k]], [a, ...from[k]]];
+    put(id, points, [x, .10, 0], group, soft);
+    if (soft) turn(first, points, [looks(i - 1, k - 1, true), looks(i, k - 1, true), looks(i, k, false), looks(i - 1, k, false)]);
+  }
+
+  // A bumper: every level of the side goes on round the corner to the middle of the car. `place` holds the points of it that
+  // are known by themselves, by level and column. The faces over the level of a `shelf` are rounded into those about them, and
+  // all of a `rolled` bumper are. `folds` are more lines across it, by the level that they lie over, and `keen`
+  // tells by level which of its lines, itself being the first, are edges between a broad face and a narrow one.
+  // First where its points are: the `grid` by level and column, the `folds` over each level, and the `top`, which is the
+  // bonnet or the lid of the boot out to the edge of the bumper.
+  function layout({ middles, round, turns, lift, place, folds, rolled }, edge, way) {
     const columns = middle - shoulder, grid = middles.map(([x, up], level) => Array.from({ length: columns + 1 }, (_, k) => {
       if (k === 0) return edge[level];
+      if (place?.[level]?.[k]) return place[level][k];
       const angle = turns[k] * Math.PI / 2, [x0, y0, z0] = edge[level], share = Math.sin(angle) ** round;
       return [x0 + (x - x0) * share, y0 + (up - y0) * share + (lift?.(level, k) ?? 0), k === columns ? 0 : z0 * Math.cos(angle) ** round];
     }));
+    const lean = (deck(edge[0][0]) - deck(edge[0][0] - .004)) / .004, steps = 3, top = Array.from({ length: steps + 1 }, (_, step) => Array.from({ length: columns + 1 }, (_, k) => {
+      const t = step / steps, a = edge[shoulder + k], b = grid[shoulder][k], point = mix(a, b, t);
+      // The lid leaves the body level and bends down toward the edge. The bonnet goes on as steeply as it came, and so does the
+      // lid of a `rolled` tail.
+      if (step && step < steps && way < 0 && !rolled) point[1] = a[1] + (b[1] - a[1]) * t ** 1.8;
+      if (step && step < steps && (way > 0 || rolled)) {
+        const fall = b[1] - a[1], next = rows[1][shoulder + k], start = rolled ? Math.min(0, Math.max(1.2 * Math.min(0, fall), (next[1] - a[1]) / (next[0] - a[0]) * (b[0] - a[0]))) : Math.min(0, Math.max(1.5 * Math.min(0, fall), lean * (b[0] - a[0])));
+        point[1] = a[1] + start * t + (fall - start) * t * t;
+      }
+      return point;
+    }));
+    return { grid, folds: folds ?? {}, top };
+  }
+  function bumper(spec, edge, way) {
+    const { openings, cells = () => paint, shelf, rolled } = spec, { grid, folds: more, top } = layout(spec, edge, way), columns = middle - shoulder;
     const inside = [edge[0][0] - way * .1, .11, 0], holes = new Set();
-    for (const { levels: [low, high], columns: [from, to], deep, kind, back = 0 } of openings) {
+    // An opening under some of the `folds` of its level, `over` the first of them, is as high as what is left of that level. Its
+    // ground lies as `deep` under each of those lines as is told, and runs out without a wall where that is nothing.
+    for (const { levels: [low], columns: [from, to], deep, kind, over } of openings.filter(({ over }) => over)) {
+      const lines = [...more[low], grid[low + 1]].slice(over - 1), ground = lines.map((line, i) => line.map(([x, up, z]) => [x - way * deep[i], up, z])), last = lines.length - 1;
+      const wall = (a, b, c, d, look) => put(kind, [a, b, c, d].filter((point, i, all) => String(point) !== String(all[(i + 1) % 4])), [(a[0] + b[0]) / 2 + look[0], (a[1] + b[1]) / 2 + look[1], (a[2] + b[2]) / 2 + look[2]], 7);
+      for (let k = from; k < to; k++) {
+        for (let i = 1; i <= last; i++) {
+          holes.add(low + ':' + k + ':' + (over + i - 1));
+          put(kind, [ground[i - 1][k], ground[i - 1][k + 1], ground[i][k + 1], ground[i][k]], inside, 6, true);
+        }
+        for (const i of [0, last]) if (deep[i]) wall(lines[i][k], lines[i][k + 1], ground[i][k + 1], ground[i][k], [0, i ? .1 : -.1, 0]);
+      }
+      for (let i = 1; i <= last; i++) wall(lines[i - 1][from], lines[i][from], ground[i][from], ground[i - 1][from], [0, 0, .1]);
+    }
+    for (const { levels: [low, high], columns: [from, to], deep, kind, back = 0 } of openings.filter(({ over }) => !over)) {
       const sunk = (level, k) => { const [x, y, z] = grid[level][k]; return [x - way * deep, y - back, z]; };
       for (let level = low; level < high; level++) for (let k = from; k < to; k++) {
         holes.add(level + ':' + k);
@@ -115,21 +269,11 @@ export function shapeCoupe({ axles, track, beltline, door, wheel, arches, curves
     }
     for (let level = 0; level < shoulder; level++) for (let k = 0; k < columns; k++) {
       if (holes.has(level + ':' + k)) continue;
-      put(cells(level, k), [grid[level][k], grid[level][k + 1], grid[level + 1][k + 1], grid[level + 1][k]], inside, groupOf(level, 0));
+      const lines = [grid[level], ...more[level] ?? [], grid[level + 1]];
+      for (let i = 1; i < lines.length; i++) if (!holes.has(level + ':' + k + ':' + (i - 1))) put(cells(level, k), [lines[i - 1][k], lines[i - 1][k + 1], lines[i][k + 1], lines[i][k]], inside, groupOf(level, rolled ? edge[0][0] : 0), rolled || shelf === level);
     }
-    // The bonnet or the lid of the boot, out to the edge of the bumper.
-    const lean = (deck(edge[0][0]) - deck(edge[0][0] - .004)) / .004, steps = 3, top = Array.from({ length: steps + 1 }, (_, step) => Array.from({ length: columns + 1 }, (_, k) => {
-      const t = step / steps, a = edge[shoulder + k], b = grid[shoulder][k], point = mix(a, b, t);
-      // The lid leaves the body level and bends down toward the edge. The bonnet goes on as steeply as it came.
-      if (step && step < steps && way < 0) point[1] = a[1] + (b[1] - a[1]) * t ** 1.8;
-      if (step && step < steps && way > 0) {
-        const fall = b[1] - a[1], start = Math.min(0, Math.max(1.5 * Math.min(0, fall), lean * (b[0] - a[0])));
-        point[1] = a[1] + start * t + (fall - start) * t * t;
-      }
-      return point;
-    }));
-    for (let step = 1; step <= steps; step++) for (let k = 0; k < columns; k++) {
-      put(tone(shoulder + k, (top[step - 1][k][0] + top[step][k][0]) / 2), [top[step - 1][k], top[step][k], top[step][k + 1], top[step - 1][k + 1]], [edge[0][0], .05, 0], groupOf(shoulder + k, way));
+    for (let step = 1; step < top.length; step++) for (let k = 0; k < columns; k++) {
+      put(tone(shoulder + k, (top[step - 1][k][0] + top[step][k][0]) / 2), [top[step - 1][k], top[step][k], top[step][k + 1], top[step - 1][k + 1]], [edge[0][0], .05, 0], groupOf(shoulder + k, way), rolled);
     }
     return grid;
   }
@@ -138,6 +282,11 @@ export function shapeCoupe({ axles, track, beltline, door, wheel, arches, curves
   // How far out the skin of the side is, also where the bumpers have begun to turn in.
   function skin(x, up) {
     const grid = x > nose.from ? front : x < tail.from ? back : null;
+    const own = !grid && sideAt(x);
+    if (own) {
+      const i = own.findIndex(row => row[0] >= up), k = i < 0 ? own.length - 1 : Math.max(1, i), [a, b] = [own[k - 1], own[k]];
+      return a[1] + (b[1] - a[1]) * Math.max(0, Math.min(1, (up - a[0]) / (b[0] - a[0] || 1)));
+    }
     if (!grid) return across(section(x), up);
     const level = Math.max(1, Math.min(shoulder, grid.findIndex(row => row[0][1] >= up)));
     const row = grid[level < 0 ? shoulder : level], k = Math.max(1, row.findIndex(point => Math.abs(point[0]) >= Math.abs(x)));
@@ -147,8 +296,8 @@ export function shapeCoupe({ axles, track, beltline, door, wheel, arches, curves
 
   const rims = {};
   // Wide arches: a flat rim around the wheel, and a slope from it down to the body. A car with shells of its `own` over them
-  // needs no slope.
-  for (const [axle, wide] of [[axles.front, arches.front], [axles.rear, arches.rear]]) {
+  // needs no slope, and one whose fenders are `shaped` with its extras has no use for the rim either.
+  for (const [axle, wide] of arches.shaped ? [] : [[axles.front, arches.front], [axles.rear, arches.rear]]) {
     const count = arches.soft ? 13 : 16, ring = Array.from({ length: count + 1 }, (_, i) => {
       const angle = radians(-24 + 228 * i / count), at = (r, z) => [axle + Math.cos(angle) * r, radius + Math.sin(angle) * r, z];
       const foot = at(opening + arches.reach * (.55 + .45 * Math.max(0, Math.sin(angle))), 0);
@@ -260,10 +409,11 @@ export function shapeCoupe({ axles, track, beltline, door, wheel, arches, curves
     addBox(gear, [(from + to) / 2, .030, s * (wide - .003 + skirt)], [to - from, .010 + skirt * .6, .028]);
   }
 
-  // A splitter that keeps to the outline of the bumper, and small wings on its corners.
-  const { reach = .010, fins = 0 } = nose.lip ?? {};
+  // A splitter that keeps to the outline of the bumper, and small wings on its corners. Where a car has a lip of its own under it,
+  // it is `covered`, and nobody sees its underside.
+  const { reach = .010, fins = 0, covered = false } = nose.lip ?? {};
   const outline = front[0].slice(0, -1).map(([x, , z], k) => [x + reach * Math.sin(nose.turns[k] * Math.PI / 2), z + reach * .4]), tip = front[0].at(-1)[0] + reach + .001;
-  addSlab(gear, [...outline, [tip, 0], ...outline.map(([x, z]) => [x, -z]).reverse()], .024, .031);
+  addSlab(gear, [...outline, [tip, 0], ...outline.map(([x, z]) => [x, -z]).reverse()], .024, .031, { open: covered });
   // Its ends stand up beside the bumper, higher toward the wheel.
   if (fins) for (const thick of [0, .004]) {
     const [[a, , c], [b, , d]] = [[outline[0][0] - .004, 0, outline[0][1]], [outline[1][0], 0, outline[1][1]]];
@@ -345,8 +495,13 @@ export function shapeCoupe({ axles, track, beltline, door, wheel, arches, curves
     for (let i = 1; i < grid.length; i++) for (let k = 0; k < rows; k++) put(id, [grid[i - 1][k], grid[i][k], grid[i][k + 1], grid[i - 1][k + 1]], inside, 15 + id);
   }
   // A lamp drawn on a picture of the car from its `end` and a little above. `pitch` is how far the picture looks down,
-  // `scale` the size of its points, and `at` a point of it that is known on the car.
-  function addLamp({ end = 1, pitch, scale, at, bands }) {
+  // `scale` the size of its points, and `at` a point of it that is known on the car. A lamp that runs far round the corner is
+  // given by points of the car itself instead, laid on it `from` where it is seen best.
+  function addLamp({ end = 1, pitch, scale, at, from, bands }) {
+    if (from) {
+      for (const [id, lines, rows, off] of bands) layBand(id, lines, rows, off, [.279 * end, .08, .05], point => point.map((value, i) => value + from[i]), from.map(value => -value));
+      return;
+    }
     const [dive, level] = [Math.sin(pitch), Math.cos(pitch)], start = ([px, py]) => {
       const drop = (py - at.picture[1]) * scale;
       return [at.along + (level + dive * drop) * end, at.up + dive - level * drop, at.across - (px - at.picture[0]) * scale];
@@ -391,13 +546,14 @@ export function shapeCoupe({ axles, track, beltline, door, wheel, arches, curves
   // The wing comes after everything else, and `from` tells the first of its faces.
   const [rest, own] = [false, true].map(wanted => pack(body.filter(part => Boolean(part.wing) === wanted)));
   const from = Buffer.from(rest.indices, 'base64').length / 6;
-  return { positionScale, wheelRadius: radius, rim: wheel.radius * wheel.rim, axles, track, beltline, camber: wheel.camber, shaped: true, ...(lensed && { lensed }), ...(bulbs && { bulbs }), ...(door !== undefined && { door }),
+  return { positionScale, wheelRadius: radius, rim: wheel.radius * wheel.rim, axles, track, beltline, camber: wheel.camber, shaped: true, ...(lensed && { lensed }), ...(smoked && { smoked }), ...(bulbs && { bulbs }), ...(door !== undefined && { door }), ...(seams && { seams }), ...(arches.shaped && { bolted: true }), ...(wheel.color && { rimColor: wheel.color }), ...(hood && { hood }),
     ...(own.indices && { wing: { from } }), body: joinMeshes(rest, own), wheel: pack(shapeWheel(wheel)) };
 }
 
 // A wheel with its outside toward positive across: a tire with round shoulders, a deep barrel, a brake disc in the dark
 // behind, and spokes that fall in toward the hub.
-function shapeWheel({ radius, rim: share, breadth, spokes, hub = .30, dish }) {
+// `ring` is how far in a flat ring reaches that the spokes run out into, and `bolt` the size of a nut that stands on the hub.
+function shapeWheel({ radius, rim: share, breadth, spokes, hub = .30, dish, ring, bolt }) {
   const faces = [], out = breadth / 2, lip = radius * share, sides = 24;
   const turn = (i, r, z, count = sides) => [Math.cos(i * 2 * Math.PI / count) * r, Math.sin(i * 2 * Math.PI / count) * r, z];
   const add = (id, points, away, group) => {
@@ -417,10 +573,12 @@ function shapeWheel({ radius, rim: share, breadth, spokes, hub = .30, dish }) {
   revolve(tire, [[lip, out * .90], [lip + (radius - lip) * .55, out], [radius * .985, out * .84], [radius, out * .62], [radius, -out * .8]], 1, heart);
   // The lip of the rim, and the barrel behind it, whose inside is what shows.
   revolve(rim, [[lip + .0004, out * .91], [lip * .955, out * .93]], 2, heart);
-  revolve(rim, [[lip * .955, out * .93], [lip * .90, out * .55], [lip * .88, -out * .2]], 3, i => turn(i + .5, radius, 0));
+  if (ring) revolve(rim, [[lip * .955, out * .93], [lip * .94, out * .85], [lip * ring, out * .84]], 11, () => [0, 0, -9]);
+  revolve(rim, ring ? [[lip * ring, out * .84], [lip * .80, -out * .2]] : [[lip * .955, out * .93], [lip * .90, out * .55], [lip * .88, -out * .2]], 3, i => turn(i + .5, radius, 0));
   const floor = -out * .2, away = [0, 0, -9];
   for (let i = 0; i < sides; i++) add(tire, [[0, 0, floor], turn(i, lip * .88, floor), turn(i + 1, lip * .88, floor)], away, 4);
-  revolve(rim, [[lip * .34, out * .05], [lip * .78, out * .05]], 5, () => away);
+  // Between thick spokes it is dark, and the disc is not seen.
+  if (!ring) revolve(rim, [[lip * .34, out * .05], [lip * .78, out * .05]], 5, () => away);
   // Each spoke has a face and two flanks, and bends once on its way.
   const deep = out * .88 - dish, reach = [[hub * .8, deep], [.62, deep + dish * .42], [.965, out * .86]];
   for (const { at, wide, lean = 0 } of spokes) {
@@ -432,6 +590,12 @@ function shapeWheel({ radius, rim: share, breadth, spokes, hub = .30, dish }) {
       add(rim, [edge(k, -1), edge(k, 1), edge(k + 1, 1), edge(k + 1, -1)], away, 6);
       for (const s of [-1, 1]) add(rim, [edge(k, s), edge(k + 1, s), edge(k + 1, s * 1.25, .0065), edge(k, s * 1.25, .0065)], edge(k, 0), 7 + s);
     }
+  }
+  if (bolt) {
+    const at = (i, z) => turn(i, bolt * lip, z, 6), top = deep + .0072;
+    for (let i = 0; i < 6; i++) add(rim, [at(i, deep), at(i + 1, deep), at(i + 1, top), at(i, top)], [0, 0, (deep + top) / 2], 12 + i);
+    add(rim, [0, 1, 2, 3, 4, 5].map(i => at(i, top)), away, 18);
+    add(tire, [0, 1, 2, 3].map(i => turn(i, bolt * lip * .42, top + .0003, 4)), away, 19);
   }
   const nut = 10, cap = [[hub * lip, deep - .001], [hub * lip * .86, deep + .0022]];
   for (let i = 0; i < nut; i++) {

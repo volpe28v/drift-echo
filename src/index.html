@@ -153,7 +153,7 @@
   <div class="setting"><label for="smokeAmount" data-i18n="smokeVolume">煙の量</label><input id="smokeAmount" type="range" min="1" max="6" value="3" step="1" aria-valuetext="標準" data-i18n-aria-valuetext="normal"><span id="smokeAmountVal" class="value" data-i18n="normal">標準</span></div>
   <div class="setting"><label for="smokeSensitivity" data-i18n="smokeSensitivity">煙の出やすさ</label><input id="smokeSensitivity" type="range" min="1" max="5" value="3" step="1" aria-valuetext="標準" data-i18n-aria-valuetext="normal"><span id="smokeSensitivityVal" class="value" data-i18n="normal">標準</span></div>
 </div>
-<label class="tireMarksOption"><input id="tireMarks" type="checkbox" checked><span data-i18n="tireMarks">タイヤ痕</span></label>
+<label class="rubberOption"><input id="tireMarks" type="checkbox"><span data-i18n="tireMarks">タイヤ痕</span></label>
 <label class="tireMarksOption"><input id="movingTires" type="checkbox"><span data-i18n="replayTires">タイヤの音</span></label>
 <label class="tireMarksOption"><span data-i18n="replayEngine">エンジン音</span><select id="movingEngine"><option value="off" selected data-i18n="engine_off">なし</option><option value="six" data-i18n="engine_six">直6ターボ</option><option value="rally" data-i18n="engine_rally">ラリー（3気筒ターボ）</option></select></label>
 <label class="zoomOption"><input id="autoZoom" type="checkbox" checked><span data-i18n="autoZoom">自動拡大</span></label>
@@ -233,6 +233,7 @@
     </div>
     <div id="replaySeats" class="row driveReplayViews" role="group" aria-label="車載カメラの位置" data-i18n-aria-label="replaySeats" hidden>
       <button id="replayDriverSeat" type="button" aria-pressed="true" data-i18n="replayDriverSeat">運転席</button>
+      <button id="replayEyesSeat" type="button" aria-pressed="false" data-i18n="replayEyesSeat">ドライバーの目線</button>
       <button id="replayRoadSeat" type="button" aria-pressed="false" data-i18n="replayRoadSeat">車なし</button>
       <button id="replayWheelSeat" type="button" aria-pressed="false" data-i18n="replayWheelSeat">後輪の横</button>
       <button id="replayRearSeat" type="button" aria-pressed="false" data-i18n="replayRearSeat">後ろ</button>
@@ -271,7 +272,7 @@
       <label class="zoomOption"><input id="replayChaseCar" type="checkbox"><span data-i18n="replayChaseCar">追走の車</span></label>
       <span id="replayRealColorStatus" role="status"></span>
     </div>
-    <div class="replayCarLook"><label class="replayCarType"><span data-i18n="replayPitMat">ピットマット</span><select id="replayPitMat"><option value="echo" selected>DRIFT ECHO</option><option value="smile">enjoy smile Co.</option><option value="mrd">MRD</option></select></label><label class="replayCarType"><span data-i18n="replayBackdrop">背景</span><select id="replayBackdrop"><option value="loft" selected data-i18n="replayGarageLoft">コンクリートのガレージ</option><option value="wood" data-i18n="replayGarageWood">木造のガレージ</option><option value="road" data-i18n="replayBackdropRoad">夜のサーキット</option><option value="dirt" data-i18n="replayBackdropDirt">ダート</option><option value="video" data-i18n="replayBackdropVideo">動画の色</option></select></label></div>
+    <div class="replayCarLook"><label class="replayCarType"><span data-i18n="replayPitMat">マットの柄</span><select id="replayPitMat"><option value="echo" selected>DRIFT ECHO</option><option value="smile">enjoy smile Co.</option><option value="mrd">MRD</option></select></label><label class="replayCarType"><span data-i18n="replayBackdrop">背景</span><select id="replayBackdrop"><option value="loft" selected data-i18n="replayGarageLoft">コンクリートのガレージ</option><option value="wood" data-i18n="replayGarageWood">木造のガレージ</option><option value="road" data-i18n="replayBackdropRoad">夜のサーキット</option><option value="dirt" data-i18n="replayBackdropDirt">ダート</option><option value="video" data-i18n="replayBackdropVideo">動画の色</option></select></label></div>
     <div id="garageClock" class="garageClock"></div>
     <div id="replayDock" class="garageDock">
     <div class="row replaySaving">
@@ -309,7 +310,7 @@
 </section>
 </div>
 <div class="localNote">
-  <span class="version">v0.4.0</span>
+  <span class="version">v0.4.1</span>
   <select id="uiLanguage" aria-label="表示言語" data-i18n-aria-label="language">
     <option value="ja" lang="en">Japanese</option>
     <option value="en" lang="en">English</option>
@@ -318,11 +319,12 @@
 <section class="releaseHistory" aria-labelledby="releaseHistoryTitle">
   <h2 id="releaseHistoryTitle" data-i18n="releases">更新履歴</h2>
   <ul role="list">
-    <li><strong>v0.4.0</strong> <span data-i18n="r040">ついにガレージ、オープン！車体を選んだら「ガレージで見る」を押してみて。自分の走りが3Dになって、好きな場所から何度でも眺められます。ソファでくつろいで観戦するもよし、コーナーの外で待ちかまえるもよし、運転席に乗り込むもよし、ドローンを飛ばすのもアリ。エンジン音とタイヤの音も鳴らせます。自分の車を撮って3Dの車に着せたり、気に入った走りを保存してまた入ったりもできちゃいます。さらに、カメラが車を追いかける動画にも対応しはじめました（まだ試作）。煙とタイヤ痕、タイヤとエンジンの音が付きます！</span></li>
+    <li><strong>v0.4.1</strong> <span data-i18n="r041">エアロ祭り、開催！ヤリス風・シルビア風・スープラ風・180SX風・シルエイティ風の5台が、DDLABOのワイドボディキットをお手本にしたキレキレの姿に生まれ変わりました。ヤリスは目つきまでキリッと、180SXとシルエイティは横一文字のテールランプもばっちり。MRDのレーシングカラーはロゴ増し増しで、ぐっと本物っぽく！ガレージには「ドライバーの目線」の席が登場、首の振りまで一緒に味わえます。3Dの動画では「カメラをなめらかにつなぐ」にチェックを入れると、カメラがすーっと飛んで次のアングルへ。ドリフトの音も、直6ターボのうなりとタイヤの鳴きを作り直しました。タイヤ痕はお好みでオンにどうぞ（走り切るまで残ります）。ピットマットとメニューも整理して、探しものが見つけやすくなりました。</span></li>
   </ul>
   <details>
     <summary data-i18n="olderReleases">過去の更新履歴</summary>
     <ul role="list">
+        <li><strong>v0.4.0</strong> <span data-i18n="r040">ついにガレージ、オープン！車体を選んだら「ガレージで見る」を押してみて。自分の走りが3Dになって、好きな場所から何度でも眺められます。ソファでくつろいで観戦するもよし、コーナーの外で待ちかまえるもよし、運転席に乗り込むもよし、ドローンを飛ばすのもアリ。エンジン音とタイヤの音も鳴らせます。自分の車を撮って3Dの車に着せたり、気に入った走りを保存してまた入ったりもできちゃいます。さらに、カメラが車を追いかける動画にも対応しはじめました（まだ試作）。煙とタイヤ痕、タイヤとエンジンの音が付きます！</span></li>
         <li><strong>v0.3.3</strong> <span data-i18n="r033">3Dの車が大変身！AE86風やR34風など、ぜんぶで10車種が勢ぞろい。エアロ付きもノーマルも、ウイングも、MRDロゴ入りのレーシングカラーも選べちゃいます。選んだ車は目の前でくるくる回るので、動画を作る前にじっくり悩んでください！車体をタップすれば、実車の色もその場で着せて見せます。車の色も明るくなって、暗く写った車もしっかり見えるようになりました。</span></li>
         <li><strong>v0.3.2</strong> <span data-i18n="r032">動画ができたら「走りを分析」を押してみて！走行ライン・ドリフト角・速度が、走りに合わせて動き出します。周回コースなら周を重ねて「いつもの自分の走り」まで見えちゃいます。傾き補正は、車体を選ぶだけでおまかせに。動画づくりもぐっと速くなって、途中でやり直すのもOK。できあがった動画はすぐに再生が始まります。3Dの演出では、車の色も選べるようになりました！</span></li>
         <li><strong>v0.3.1</strong> <span data-i18n="r031">3Dの演出で、車が振り始めの動きに追いつきやすくなりました。実写の動きとのずれが小さくなります。</span></li>
@@ -363,5 +365,5 @@
 </main>
 <div id="outputAnalysis" class="analysisStage"></div>
 <script src="i18n.js"></script><script src="video-source.js"></script><script src="car-selection.js"></script><script src="car-tracking.js"></script><script src="car-sprite.js"></script><script src="perspective.js"></script><script src="tilt-pad.js"></script><script src="auto-director.js"></script><script src="moving-camera.js"></script><script src="drift-analysis.js"></script><script src="car-rotation.js"></script><script src="intro-card.js"></script><script src="edit-history.js"></script><script src="replay-floor.js"></script><script src="replay-car-model.js"></script><script src="replay-car-types.js"></script><script src="replay-livery.js"></script><script src="replay-car-finish.js"></script><script src="replay-cabin-logos.js"></script>
-  <script src="replay-logos.js"></script><script src="replay-racing.js"></script><script src="car-capture.js"></script><script src="replay-cabin.js"></script><script src="replay-car.js"></script><script src="replay-room-light.js"></script><script src="replay-room-paint.js"></script><script src="replay-room-cars.js"></script><script src="replay-room-workshop.js"></script><script src="replay-garage.js"></script><script src="replay-scene.js"></script><script src="replay-road.js"></script><script src="replay-dirt.js"></script><script src="replay-smoke.js"></script><script src="replay-watch.js"></script><script src="replay-drone-view.js"></script><script src="replay-race-view.js"></script><script src="replay-course.js"></script><script src="shift-editor.js"></script><script src="replay-shift.js"></script><script src="replay-view.js"></script><script src="drive-summary.js"></script><script src="drive-replay.js"></script><script src="replay-fullscreen.js"></script><script src="replay-cuts.js"></script><script src="drive-analysis.js"></script><script src="drive-collection.js"></script><script src="capture-screen.js"></script><script src="garage-screen.js"></script><script src="engine-sound.js"></script><script src="tire-sound.js"></script>
+  <script src="replay-logos.js"></script><script src="replay-racing.js"></script><script src="car-capture.js"></script><script src="replay-cabin.js"></script><script src="replay-car.js"></script><script src="replay-room-light.js"></script><script src="replay-room-paint.js"></script><script src="replay-room-cars.js"></script><script src="replay-room-workshop.js"></script><script src="replay-garage.js"></script><script src="replay-scene.js"></script><script src="replay-road.js"></script><script src="replay-dirt.js"></script><script src="replay-smoke.js"></script><script src="replay-watch.js"></script><script src="replay-drone-view.js"></script><script src="replay-race-view.js"></script><script src="replay-course.js"></script><script src="shift-editor.js"></script><script src="replay-shift.js"></script><script src="replay-view.js"></script><script src="drive-summary.js"></script><script src="tire-marks.js"></script><script src="drive-replay.js"></script><script src="replay-fullscreen.js"></script><script src="replay-cuts.js"></script><script src="drive-analysis.js"></script><script src="drive-collection.js"></script><script src="capture-screen.js"></script><script src="garage-screen.js"></script><script src="engine-sound.js"></script><script src="tire-sound.js"></script>
 <script src="drift-dna.js"></script></body></html>

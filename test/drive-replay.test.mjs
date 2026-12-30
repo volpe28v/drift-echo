@@ -1630,14 +1630,14 @@ test('the viewer follows its clock from its own controls and from the clock itse
   const orbitButton = control(), orbitHelp = { id: 'replayOrbitHelp' };
   const canvas = { ...control(), width: 800, height: 450 };
   let marks = [];
-  canvas.getContext = () => blankSurface({ canvas,
+  canvas.getContext = () => blankSurface({ canvas, createLinearGradient: () => ({ addColorStop() {} }),
     fillRect(x, y) { if (x === 0 && y === 0) marks = []; },
     moveTo(x, y) { marks.push(x, y); }, lineTo(x, y) { marks.push(x, y); } });
   const video = { currentTime: .2, duration: 4.1, paused: true, ended: false,
     async play() { this.paused = false; }, pause() { this.paused = true; } };
   const watchButton = control(), spots = control(), broadcastSpot = control(), sofaSpot = control(), walkSpot = control(), trackCar = control();
-  const seats = control(), driverSeat = control(), roadSeat = control(), wheelSeat = control(), rearSeat = control(), tandemSeat = control();
-  const viewer = viewerFactory({ panel, canvas, onboard, drone: chase, orbitButton, watchButton, spots, broadcastSpot, sofaSpot, walkSpot, trackCar, orbitHelp, seats, driverSeat, roadSeat, wheelSeat, rearSeat, tandemSeat,
+  const seats = control(), driverSeat = control(), eyesSeat = control(), roadSeat = control(), wheelSeat = control(), rearSeat = control(), tandemSeat = control();
+  const viewer = viewerFactory({ panel, canvas, onboard, drone: chase, orbitButton, watchButton, spots, broadcastSpot, sofaSpot, walkSpot, trackCar, orbitHelp, seats, driverSeat, eyesSeat, roadSeat, wheelSeat, rearSeat, tandemSeat,
     original: control(), corrected: control(), rotationComparison: control(), play, seek, timeLabel: control(), carSize, carSizeValue,
     carType: control(), carKit: control(), carWing: control(), realColor: control(), realColorStatus: control(), carLights: control(), backdropChoice: control(),
     status: control(), video, driveStart: () => .9 });
@@ -1683,6 +1683,11 @@ test('the viewer follows its clock from its own controls and from the clock itse
   wheelSeat.onclick();
   assert.equal(rearSeat['aria-pressed'], 'false');
   assert.notDeepEqual(marks, roadView);
+  // The driver's own eyes are a seat like the others, and not the same picture as the driver's seat.
+  eyesSeat.onclick();
+  assert.equal(eyesSeat['aria-pressed'], 'true');
+  assert.equal(wheelSeat['aria-pressed'], 'false');
+  assert.notDeepEqual(marks, driverView);
   driverSeat.onclick();
   assert.deepEqual(marks, driverView);
 
@@ -1758,6 +1763,20 @@ test('the viewer follows its clock from its own controls and from the clock itse
   assert.equal(viewer.carScaleFor({ carScale: .65 }), .9);
   open({ ...course, carScale: .8, carScaleOf: undefined });
   assert.equal(carSizeValue.textContent, '90%');
+});
+
+test('a drive of any length gets its cuts, down to a fraction of a second', () => {
+  const course = { ...createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3) };
+  // Lengths that are no round number of frames, and those that once never ended for a hair of rounding.
+  const lengths = [.267, .3, .533, .9, 1.033, 1.3, 1.8, 1.833, 2, 2.5, 7.1, 13.37, ...Array.from({ length: 200 }, (_, i) => .05 + i * .0173)];
+  for (const duration of lengths) {
+    const points = course.points.filter(({ t }) => t <= duration);
+    // The watchdog stops a plan that would spin forever, so that it fails here and does not hang the run.
+    const shots = runInNewContext('plan(course)', { plan: planReplayShots, course: { ...course, points, duration } }, { timeout: 2000 });
+    const last = shots.at(-1);
+    assert.ok(shots.every(({ length }) => length > Math.min(duration, 2) - 1e-9), `flashes a shot in ${duration} s`);
+    assert.ok(Math.abs(last.start + last.length - duration) < 1e-9, `ends away from the end of ${duration} s`);
+  }
 });
 
 test('the broadcast covers the whole drive, keeps the car in the picture, and never hits it', () => {
@@ -1883,8 +1902,8 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
   const eyes = [];
   const viewerFactory = runInNewContext(source + `
     createReplayFloor = createReplayCar = () => null;
-    drawDriveReplay = (...args) => eyes.push([args[3], args[4].orbit?.eye?.slice(), args[4].orbit?.yaw, args[4].look?.yaw, args[2], args[1].paint[4], args[4].plain]);
-    createDriveReplayViewer`, { eyes, performance, bindUiText() {}, formatTimelineTime: String,
+    drawDriveReplay = (...args) => eyes.push([args[3], args[4].orbit?.eye?.slice(), args[4].orbit?.yaw, args[4].look?.yaw, args[2], args[1].paint[4], args[4].plain, args[4].eye]);
+    createDriveReplayViewer`, { eyes, performance, document: { createElement: () => ({ getContext: () => blankSurface() }) }, bindUiText() {}, formatTimelineTime: String,
     requestAnimationFrame(callback) { pendingFrame = callback; return 1; }, cancelAnimationFrame() { pendingFrame = undefined; },
     setUiText(element, key) { element.textContent = key; } });
   const control = () => ({ dataset: {}, classList: { toggle() {} }, setPointerCapture() {}, removeAttribute() {},
@@ -2019,7 +2038,7 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
   // The bonnet camera is not one of them: it shows each body's bonnet from too near.
   viewer.drawShiftTo({ canvas }, viewer.shiftTime(0), {}, { cameras: ['onboard'], smoke: false });
   assert.notEqual(eyes.at(-1)[0], 'onboard');
-  for (const camera of ['cockpit', 'road', 'rear']) {
+  for (const camera of ['cockpit', 'eyes', 'road', 'rear']) {
     for (let i = 0; i < 3; i++) {
       const cameras = ['orbit', 'orbit', 'orbit'];
       cameras[i] = camera;
@@ -2053,6 +2072,29 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
   assert.equal(eyes.at(-1)[6], true);
   viewer.drawShiftTo(blankSurface({ canvas }), viewer.shiftTime(1), {}, { cameras: ['cockpit', 'cockpit', 'cockpit'] });
   assert.equal(eyes.at(-1)[6], false);
+  // A movie cuts from camera to camera unless it is asked to `glide`: without that word every picture is drawn as it
+  // was. With it the lens flies from one camera to the next around each cut, and each camera still has a while alone.
+  const flown = ['orbit', 'cockpit', 'sofa'], film = more => Array.from({ length: 90 }, (_, index) => {
+    const before = eyes.length;
+    viewer.drawShiftTo(blankSurface({ canvas }), index / 30, null, { cameras: flown, smoke: false, footage: false, ...more });
+    return eyes.slice(before);
+  });
+  const cut = film(), glided = film({ glide: true });
+  assert.ok(cut.every(drawn => drawn.length === 1 && drawn[0][7] === undefined));
+  assert.deepEqual(new Set(cut.map(([drawn]) => drawn[0])), new Set(['shift', 'cockpit', 'placed']));
+  const between = glided.map(drawn => Boolean(drawn[0][7]));
+  assert.ok(between.includes(true) && between.includes(false));
+  for (const [index, drawn] of glided.entries()) {
+    if (!between[index]) assert.deepEqual(drawn, cut[index]);
+    // On the way the car is drawn as one of the two cameras shows it, or as both while one gives way to the other.
+    else assert.ok(drawn.length <= 2 && drawn.every(each => ['placed', 'cockpit'].includes(each[0]) && each[7] === drawn[0][7]));
+  }
+  for (const index of [0, 1, 2]) assert.equal(between[Math.round(viewer.shiftTime(index, 3, false) * 30)], false);
+  // The lens never jumps: from one picture to the next it moves a little, where a cut moves it across the room at once.
+  const lens = glided.map((drawn, index) => drawn[0][7]?.eye ?? null);
+  for (let index = 1; index < 90; index++) {
+    if (lens[index] && lens[index - 1]) assert.ok(Math.hypot(...lens[index].map((value, i) => value - lens[index - 1][i])) < 2);
+  }
   // What a video was made of leaves the garage's own picture as it was.
   seekTo(1.1);
   assert.equal(eyes.at(-1)[0], 'placed');
@@ -2075,8 +2117,8 @@ test('walking works while the video is paused, with keys or a thumb, and stops w
   const fromCar = () => Math.hypot(place()[0] - carAt.x, place()[2] - carAt.z);
   const away = fromCar();
   viewer.act('ride');
-  // The seats come round in turn, without the camera on the bonnet.
-  for (const expected of ['cockpit', 'road', 'wheel', 'rear', 'cockpit']) {
+  // The seats come round in turn, without the camera on the bonnet. The driver's own eyes come right after the driver's seat.
+  for (const expected of ['cockpit', 'eyes', 'road', 'wheel', 'rear', 'cockpit']) {
     assert.equal(eyes.at(-1)[0], expected);
     viewer.act('next');
   }
@@ -2431,7 +2473,7 @@ test('the chasing car has its own round of seats, and its rider gets out beside 
   viewer.act('walk');
   run(40);
   viewer.act('tandem');
-  for (const seat of ['tandemCockpit', 'tandemRoad', 'tandemWheel', 'tandemRear', 'tandemCockpit']) {
+  for (const seat of ['tandemCockpit', 'tandemEyes', 'tandemRoad', 'tandemWheel', 'tandemRear', 'tandemCockpit']) {
     run(40);
     assert.equal(shown().view, seat);
     viewer.act('next');
@@ -3079,4 +3121,184 @@ test('the race over the bare road tells the lap, its time and the best one that 
     return places;
   };
   assert.deepEqual(placesAt(laps.laps[1].from + 1.11), placesAt(laps.laps[1].from + 2.48));
+});
+
+// A viewer that makes movies of a drive, in a circle at three seconds a lap unless told otherwise, and tells what was drawn for each picture:
+// as which view, from where, and whether the lens was on its way between two cameras.
+function filmingViewer(seconds, shape = circle, tracked = () => true) {
+  const drawn = [], pasted = [];
+  const createElement = () => {
+    const sheet = { getContext: () => sheet.pen };
+    sheet.pen = blankSurface({ canvas: sheet });
+    return sheet;
+  };
+  const viewerFactory = runInNewContext(source + `
+    createReplayFloor = createReplayCar = () => null;
+    paintAnalysisFrame = () => drawn.push({ view: 'analysis' });
+    drawDriveReplay = (ctx, course, time, view, { shift, orbit, eye, look, carScale }) => {
+      const { width, height } = ctx.canvas;
+      const lens = shift ? replayShiftCamera(course, time, width, height, shift, carScale)
+        : replayCameraAt(course, time, eye ? 'placed' : view, eye ?? orbit, carScale, look, width, height);
+      drawn.push({ view, flying: Boolean(eye), eye: [lens.eyeX, lens.eyeHeight, lens.eyeZ], yaw: lens.yaw, on: ctx.canvas });
+    };
+    createDriveReplayViewer`, { drawn, performance, document: { createElement }, bindUiText() {}, formatTimelineTime: String,
+    requestAnimationFrame() { return 1; }, cancelAnimationFrame() {}, setUiText() {} });
+  const control = () => ({ dataset: {}, classList: { toggle() {} }, setPointerCapture() {}, removeAttribute() {}, setAttribute() {},
+    getBoundingClientRect: () => ({ left: 0, top: 0, right: 400, width: 400, height: 225 }) });
+  const canvas = { ...control(), width: 800, height: 450, getContext: () => blankSurface() };
+  const panel = control(), viewer = viewerFactory(replayViewerParts(control, { canvas, panel,
+    video: { currentTime: 0, duration: seconds, paused: true, ended: false, pause() {} }, driveStart: () => 0 }));
+  const load = () => {
+    const drive = sampleDrive(shape, seconds * 30).map(sample => ({ ...sample, trackingValid: tracked(sample.t) }));
+    viewer.setCourse(() => createReplayCourse(drive, null, car, 250, 220, seconds));
+    panel.open = true;
+    panel.ontoggle();
+  };
+  load();
+  const picture = { width: 768, height: 432 };
+  const shoot = (time, cameras, more = {}) => {
+    drawn.length = pasted.length = 0;
+    const { footage = false } = more;
+    viewer.drawShiftTo(blankSurface({ canvas: picture, drawImage: sheet => pasted.push(sheet) }), time, footage ? {} : null,
+      { cameras, smoke: false, footage, glide: true, ...more });
+    return drawn.slice();
+  };
+  return { shoot, pasted, picture, load };
+}
+
+// The furthest that the lens moves and turns between two pictures, 1/120 of a second apart, from `start` to `end`.
+// Where the footage has lost the car there is no picture in 3D, and nothing to go on from after it.
+function roughestStep(shoot, cameras, start, end, more) {
+  let last, moved = 0, turned = 0, flown = 0;
+  for (let i = Math.ceil(start * 120); i <= end * 120; i++) {
+    const [now] = shoot(i / 120, cameras, more);
+    if (last && now?.eye) {
+      moved = Math.max(moved, Math.hypot(...now.eye.map((value, k) => value - last.eye[k])));
+      turned = Math.max(turned, Math.abs(Math.atan2(Math.sin(now.yaw - last.yaw), Math.cos(now.yaw - last.yaw))));
+    }
+    if (now?.flying) flown++;
+    last = now;
+  }
+  return { moved, turned, flown };
+}
+
+test('a flight between two cameras never jumps, wherever around the car they are as it begins', () => {
+  const { shoot } = filmingViewer(20);
+  for (const [a, b] of [['orbit', 'sofa'], ['orbit', 'cockpit'], ['tour', 'road'], ['orbit', 'rear'], ['cockpit', 'rear'], ['sofa', 'rear']]) {
+    for (const footage of [false, true]) for (const cameras of [[a, b], [b, a], [a, b, a, b, a]]) {
+      const count = cameras.length, { from, part } = footage ? { from: 6.6, part: 6.8 } : { from: 0, part: 20 };
+      // Only around the cuts: a flight takes .7 seconds on either side, or less than half of a short shot.
+      const span = part / count, half = Math.min(.7, span * .225) + .02;
+      for (let cut = 1; cut < count; cut++) {
+        const { moved, turned, flown } = roughestStep(shoot, cameras, from + cut * span - half, from + cut * span + half, { footage });
+        assert.ok(flown > 60, `${cameras} flew for ${flown} pictures`);
+        assert.ok(moved < .6 && turned < .25, `${cameras} ${footage} ${cut}: ${moved} car lengths and ${turned} rad at once`);
+      }
+    }
+  }
+});
+
+test('a flight to the broadcast keeps on as the camera above passes right over the car', () => {
+  // The broadcast looks straight down here, and the car comes nearer than its own length to the place under the lens.
+  const { shoot } = filmingViewer(50);
+  for (const cameras of [['sofa', 'monitor'], ['monitor', 'sofa'], ['monitor', 'cockpit']]) {
+    const { moved, turned, flown } = roughestStep(shoot, cameras, 24, 25.5);
+    assert.ok(flown > 140);
+    assert.ok(moved < .6 && turned < .25, `${cameras}: ${moved} car lengths and ${turned} rad at once`);
+  }
+});
+
+test('a flight goes on the way it set out, however far the car spins meanwhile', () => {
+  // A turn a second: from the cut to the end of the flight the car comes round by more than half a turn.
+  const { shoot } = filmingViewer(12, t => ({ x: 120 + 20 * Math.cos(t * 2 * Math.PI), y: 100 + 20 * Math.sin(t * 2 * Math.PI),
+    dx: -Math.sin(t * 2 * Math.PI), dy: Math.cos(t * 2 * Math.PI), drift: 40 }));
+  for (const cameras of [['orbit', 'cockpit'], ['cockpit', 'orbit'], ['sofa', 'road']]) {
+    const { moved, turned, flown } = roughestStep(shoot, cameras, 5.2, 6.8);
+    assert.ok(flown > 150);
+    assert.ok(moved < .6 && turned < .25, `${cameras}: ${moved} car lengths and ${turned} rad at once`);
+  }
+});
+
+test('a flight whose cut falls where the tracking lost the car goes on evenly as the car comes back', () => {
+  // Over the footage the lens is cut from the first camera to the second at 8.87 seconds, and the car is found again after
+  // that. It has then come round by a good part of a turn, and in the second drive the cameras are nearly opposite by then.
+  for (const [speed, lost, found, inside] of [[2, 2.5, 4, 'eyes'], [3, 2.86, 4.16, 'cockpit']]) {
+    const { shoot } = filmingViewer(20, t => circle(t * speed / 2), t => !(t % 5 > lost && t % 5 < found));
+    const cameras = ['orbit', inside, 'orbit'];
+    assert.equal(shoot(8.87, cameras, { footage: true }).length, 0);
+    const { moved, turned, flown } = roughestStep(shoot, cameras, 8.3, 9.45, { footage: true });
+    assert.ok(flown > 20);
+    assert.ok(moved < .6 && turned < .25, `${cameras}: ${moved} car lengths and ${turned} rad at once`);
+  }
+});
+
+test('a flight to or from the broadcast has no cut of its own in it, and brings the car as the broadcast shows it', () => {
+  // The broadcast cuts at 14 seconds, while the lens is on its way to it.
+  const { shoot } = filmingViewer(20);
+  assert.ok(roughestStep(shoot, ['orbit', 'orbit', 'monitor'], 12.5, 15).moved < 1);
+  assert.ok(roughestStep(shoot, ['monitor', 'monitor', 'orbit'], 12.5, 15).moved < 1);
+  // Here it is on the road as the lens arrives: the car is gone from the picture by then, and not only after.
+  const road = filmingViewer(24), views = Array.from({ length: 40 }, (_, i) => road.shoot(12 + i / 30, ['orbit', 'orbit', 'monitor', 'orbit']));
+  const landed = views.findIndex(([first]) => !first.flying);
+  assert.ok(landed > 0);
+  assert.equal(views[landed][0].view, 'road');
+  assert.deepEqual(views[landed - 1].map(({ view }) => view), ['road']);
+  assert.ok(views.slice(0, landed).some(drawn => drawn.length === 2 && drawn[0].view === 'placed' && drawn[1].view === 'road'));
+});
+
+test('the drone is left from where its take had come, however short the take', () => {
+  // Shots of a tenth of a second: the lens leaves the drone, or comes to it, within the last moments of its take.
+  const { shoot } = filmingViewer(3), cameras = Array.from({ length: 30 }, (_, i) => i % 2 ? 'orbit' : 'tour');
+  let last, checked = 0;
+  for (let i = 0; i < 3000; i++) {
+    const [now] = shoot(i / 1000, cameras);
+    // Setting off or arriving, the lens goes on from where the camera itself had it.
+    if (last && now.flying !== last.flying) {
+      checked++;
+      assert.ok(Math.hypot(...now.eye.map((value, k) => value - last.eye[k])) < .06, `at ${i / 1000}`);
+    }
+    last = now;
+  }
+  assert.ok(checked > 40);
+});
+
+test('the lens flies only between cameras that have a place, and not where the picture is one take or is compared', () => {
+  const { shoot, pasted, picture, load } = filmingViewer(12), flown = ['orbit', 'cockpit', 'sofa'];
+  const flies = (time, cameras, more) => shoot(time, cameras, more).some(({ flying }) => flying);
+  // With the footage these three share the time from 3.96 to 8.04 seconds, and the first cut is at 5.32.
+  assert.equal(flies(5.32, flown, { footage: true }), true);
+  assert.equal(flies(5.32, flown, { footage: true, compare: true }), false);
+  assert.equal(flies(5.32, flown, { footage: true, tour: true }), false);
+  assert.equal(flies(5.32, flown, { footage: true, glide: false }), false);
+  // The screen of the analysis is cut to and cut from.
+  for (const time of [3.9, 4, 4.1, 7.9, 8, 8.1]) {
+    assert.equal(flies(time, flown), true);
+    assert.equal(flies(time, ['orbit', 'analysis', 'orbit']), false);
+  }
+  assert.deepEqual([3.9, 4.1].map(time => shoot(time, ['orbit', 'analysis', 'orbit'])[0].view), ['shift', 'analysis']);
+  // Without a word on the cameras there is still a picture.
+  assert.equal(shoot(4, undefined).length, 1);
+
+  // As the car changes, the second picture of it is drawn on a sheet of its own and laid over the first, always the same sheet.
+  const changing = [];
+  let sheet;
+  for (let i = 0; i < 360; i++) {
+    const drawn = shoot(i / 30, flown);
+    if (drawn.length < 2) { assert.equal(pasted.length, 0); continue; }
+    changing.push(i);
+    assert.deepEqual(drawn.map(({ view }) => view).sort(), ['cockpit', 'placed']);
+    assert.deepEqual(drawn[1].eye, drawn[0].eye);
+    assert.equal(drawn[0].on, picture);
+    sheet ??= drawn[1].on;
+    assert.deepEqual([pasted.length, pasted[0] === sheet, drawn[1].on === sheet, sheet === picture], [1, true, true, false]);
+  }
+  assert.ok(changing.length > 3);
+  assert.deepEqual([sheet.width, sheet.height], [768, 432]);
+  Object.assign(picture, { width: 432, height: 768 });
+  const upright = changing.map(i => shoot(i / 30, flown)[1]?.on).filter(Boolean);
+  assert.ok(upright.length > 0 && upright.every(on => on === sheet));
+  assert.deepEqual([sheet.width, sheet.height], [432, 768]);
+  // Another drive starts without it, and its memory is given back.
+  load();
+  assert.deepEqual([sheet.width, sheet.height], [0, 0]);
 });

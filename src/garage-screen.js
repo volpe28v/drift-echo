@@ -191,6 +191,7 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
     tray.hidden = !name;
     for (const id in pages) pages[id].hidden = name !== id;
     tray.scrollTop = 0;
+    if (name === 'map') markScene();
     if (!name) canvas.focus({ preventScroll: true });
   }
   for (const id of ['map', 'bench', 'save', 'time', 'album']) pages[id] = node('div', tray, `gPage ${id}`);
@@ -200,7 +201,8 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
   node('strong', map, '', 'garageMap');
   const grid = node('div', map, 'garageGrid');
   // They are told apart by what they are for: where the drive is watched from, which car is ridden in, and what
-  // there is to do. Each kind has its name over its rows, and a line parts it from the kind before.
+  // there is to do. Each kind has its name before its rows where the map is wide enough for that, and over them where
+  // it is not. `rows` is how many rows of four its name stands beside.
   const kinds = {
     garageMapWatch: { walk: 'replayWalk', sofa: 'replaySofa', monitor: 'replayPlaceMonitor', drone: 'replayDrone' },
     garageMapRide: { ride: 'garageRide', tandem: 'replayTandemSeat' },
@@ -208,7 +210,7 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
   };
   const placeButtons = {};
   for (const [kind, places] of Object.entries(kinds)) {
-    node('span', grid, 'garageKind', kind);
+    node('span', grid, 'garageKind', kind).dataset.rows = String(Math.ceil(Object.keys(places).length / 4));
     for (const [name, key] of Object.entries(places)) {
       placeButtons[name] = button(grid, '', key, () => {
         show(null);
@@ -218,6 +220,26 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
         else viewer.act(name);
       });
       placeButtons[name].dataset.place = name;
+    }
+  }
+  // The place around the course is chosen on the map as well. It stays open, to tell one place from the next. The choice
+  // itself is the page's own, which shows the place and keeps it.
+  const backdrop = find('replayBackdrop'), sceneButtons = [];
+  if (backdrop.options.length) node('span', grid, 'garageKind', 'replayBackdrop').dataset.rows = String(Math.ceil(backdrop.options.length / 4));
+  for (const place of backdrop.options) {
+    const scene = button(grid, '', `garageScene_${place.value}`, () => {
+      if (backdrop.disabled) return;
+      backdrop.value = place.value;
+      backdrop.onchange?.({ target: backdrop });
+      markScene();
+    });
+    scene.dataset.scene = place.value;
+    sceneButtons.push(scene);
+  }
+  function markScene() {
+    for (const scene of sceneButtons) {
+      scene.setAttribute('aria-pressed', String(scene.dataset.scene === backdrop.value));
+      scene.disabled = Boolean(backdrop.disabled);
     }
   }
   // The place the person is at is marked on the map.
@@ -360,15 +382,60 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
   preview.height = 420;
   const form = node('div', setup, 'carForm');
   node('small', form, '').textContent = 'DRIFT ECHO   /   GARAGE';
-  const title = node('h2', form, '', 'garageChoose');
+  const head = node('div', form, 'pitHead');
+  const title = node('h2', head, '', 'garageChoose');
   title.id = 'garageChooseTitle';
+  // On the mat there is more to set than fits one sheet: the car itself on one, how it sounds and shows on the other.
+  // Before the first drive there is the first sheet alone, with no tabs over it.
+  const tabs = node('div', head, 'pitTabs'), pitTabs = {}, pitPanels = {};
+  tabs.setAttribute('role', 'tablist');
+  bindUiText(tabs, () => tabs.setAttribute('aria-label', uiText('garageBench')));
+  const pitSheets = ['body', 'drive'];
+  for (const [index, name] of pitSheets.entries()) {
+    const tab = pitTabs[name] = button(tabs, '', `pitTab_${name}`, () => showPitTab(name));
+    tab.id = `pitTab_${name}`;
+    tab.setAttribute('role', 'tab');
+    tab.setAttribute('aria-controls', `pitPanel_${name}`);
+    tab.onkeydown = event => {
+      let target;
+      if (event.key === 'Home') target = pitSheets[0];
+      else if (event.key === 'End') target = pitSheets.at(-1);
+      else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        target = pitSheets[(index + (event.key === 'ArrowRight' ? 1 : -1) + pitSheets.length) % pitSheets.length];
+      } else return;
+      event.preventDefault();
+      showPitTab(target);
+      pitTabs[target].focus();
+    };
+    pitPanels[name] = node('div', form, `pitPanel ${name}`);
+    pitPanels[name].id = `pitPanel_${name}`;
+  }
+  function showPitTab(name) {
+    tabs.hidden = !pit;
+    for (const id of pitSheets) {
+      const tab = pitTabs[id], panel = pitPanels[id], shown = id === name;
+      tab.setAttribute('aria-selected', String(shown));
+      tab.tabIndex = shown ? 0 : -1;
+      panel.hidden = !shown;
+      if (pit) {
+        panel.setAttribute('role', 'tabpanel');
+        panel.setAttribute('aria-labelledby', tab.id);
+      } else {
+        panel.removeAttribute('role');
+        panel.removeAttribute('aria-labelledby');
+      }
+    }
+  }
+  const body = pitPanels.body;
+  // A part of the page goes where it is set, as it is: what listens to it and reads it finds it by its name as before.
+  const pagePart = id => find(id).closest?.('label, .driveReplaySize') ?? find(id);
   const model = type.cloneNode(true);
   model.id = 'garageModel';
   model.disabled = false;
   bindUiText(model, () => model.setAttribute('aria-label', uiText('replayCarType')));
-  form.append(model);
+  body.append(model);
   // The cars are shown as they are in the effect's own tabs: drawn, to pick by sight.
-  const lineup = node('div', form, 'carLineup');
+  const lineup = node('div', body, 'carLineup');
   lineup.setAttribute('role', 'group');
   function showLineup() {
     if (!lineup.childElementCount) {
@@ -389,7 +456,7 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
     }
   }
   // Each of them with its aero, or as it left the works.
-  const kits = node('div', form, 'carKits');
+  const kits = node('div', body, 'carKits');
   kits.setAttribute('role', 'group');
   bindUiText(kits, () => kits.setAttribute('aria-label', uiText('replayCarKit')));
   let draftKit, priorKit;
@@ -408,7 +475,7 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
     drawCarIcons(lineup, car => car.dataset.car, draftKit, draftWing);
   }
   // And with another wing than its own, or none.
-  const wings = node('div', form, 'carWings');
+  const wings = node('div', body, 'carWings');
   wings.setAttribute('role', 'group');
   bindUiText(wings, () => wings.setAttribute('aria-label', uiText('replayCarWing')));
   let draftWing, priorWing;
@@ -437,7 +504,7 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
   const rotatedDisplay = () => getComputedStyle(stage).transform !== 'none';
   let swipe;
   display.onpointerdown = event => {
-    if (model.disabled || event.button !== 0 || event.target.closest('button')) return;
+    if (model.disabled || event.button !== 0 || event.target.closest('button, label')) return;
     if (!event.isPrimary) {
       swipe = null;
       return;
@@ -459,14 +526,14 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
     model.selectedIndex = (model.selectedIndex + step + count) % count;
     refreshCar();
   };
-  const colorName = node('div', form, 'paintName');
+  const colorName = node('div', body, 'paintName');
   let draft, prior, pit = false, wasPlaying = false;
-  const colors = swatches(form, id => {
+  const colors = swatches(body, id => {
     draft = id;
     refreshCar();
   });
   // A car of one's own brings the shape it was made for.
-  const own = ownRow(form, card => {
+  const own = ownRow(body, card => {
     draft = card.id;
     if (!model.disabled && [...model.options].some(option => option.value === card.carType)) {
       model.value = card.carType;
@@ -476,7 +543,7 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
     refreshCar();
     ownBodies.ready(card.id).then(ready => { if (ready && draft === card.id && !setup.hidden) drawCar(); });
   });
-  const ownTools = node('div', form, 'ownTools');
+  const ownTools = node('div', body, 'ownTools');
   const makeOwn = button(ownTools, 'makeOwn', 'captureStart', () => captureCar());
   const mendOwn = button(ownTools, '', 'captureMend', () => captureCar(draft));
   const dropOwn = button(ownTools, '', 'garageDrop', async () => {
@@ -519,7 +586,7 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
     refreshCar();
   }
   const capture = createCaptureScreen({ viewer, sheet });
-  const cutout = button(form, 'useCutout', 'replayRealColor', () => {
+  const cutout = button(body, 'useCutout', 'replayRealColor', () => {
     draft = draft === 'original' ? 'auto' : 'original';
     refreshCar();
   });
@@ -555,12 +622,16 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
     else drawCar();
   }
   model.onchange = refreshCar;
-  // Size, engine, tires, lamps and the second car are set here once the garage is open.
-  const extras = node('div', form, 'pitExtras');
-  extras.append(...pages.bench.querySelectorAll('.driveReplaySize, .engineChoice, .zoomOption:has(#replayTires), .soundStatus, .zoomOption:has(#replayCarLights), .zoomOption:has(#replayRallySmoke), .zoomOption:has(#replayChaseCar)'));
-  // And the place around the course, which is the garage unless another is chosen.
-  extras.append(...pages.bench.querySelectorAll('.replayCarType:has(#replayPitMat), .replayCarType:has(#replayBackdrop)'));
-  // The mat changes under the car at once, also where the car does not turn.
+  // Its size is set with the car, once the garage is open. Engine, tires, lamps, dust and the second car have the other sheet.
+  body.append(pagePart('replayCarSize'));
+  pitPanels.drive.append(pagePart('replayEngine'), find('replayEngineStatus'));
+  const toggles = node('div', pitPanels.drive, 'pitToggles');
+  toggles.append(...['replayTires', 'replayCarLights', 'replayRallySmoke', 'replayChaseCar'].map(pagePart));
+  // The mat is chosen where it is seen: over the picture of the car that stands on it.
+  const matChoice = pagePart('replayPitMat');
+  matChoice.classList.add('pitMat');
+  display.append(matChoice);
+  // It changes under the car at once, also where the car does not turn.
   find('replayPitMat').addEventListener?.('change', () => { if (!setup.hidden && draft !== 'original') drawCar(); });
   const start = button(form, 'startDrive', 'garageStart', () => {
     if (setup.hidden) return;
@@ -604,6 +675,7 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
   function pickCar(fromPit = false) {
     pit = fromPit;
     setup.dataset.pit = String(pit);
+    showPitTab('body');
     setUiText(title, pit ? 'garageBench' : 'garageChoose');
     setUiText(start, pit ? 'garagePitDone' : 'garageStart');
     clock.pause();

@@ -148,6 +148,32 @@ test('the 3D car stays laid over the footage while it plays, and is never export
   assert.equal(exported.at(-1).compare, false);
 });
 
+test('the eye flies between the cameras only where that is chosen, and only where there are two or more', () => {
+  const { editor, made, drawn, exported } = openShiftEditor();
+  editor.open('blob:drive', 0, false);
+  const line = made.all.find(node => node.name === 'shiftGlide'), box = made.all.find(node => node.parentElement === line && node.tag === 'input');
+  // One camera has nothing to fly to, and nothing is asked of the drawing.
+  assert.deepEqual([line.hidden, box.checked, 'glide' in drawn.at(-1)], [true, false, false]);
+  made.shiftAddCamera.onclick();
+  assert.deepEqual([line.hidden, 'glide' in drawn.at(-1)], [false, false]);
+  box.checked = true;
+  box.onchange();
+  assert.equal(drawn.at(-1).glide, true);
+  // Taking the second camera away takes the flight with it, and keeps the choice for the next one.
+  const remove = made.all.filter(node => node.name === 'shiftRemove')[1];
+  remove.onclick();
+  assert.deepEqual([line.hidden, 'glide' in drawn.at(-1)], [true, false]);
+  made.shiftAddCamera.onclick();
+  assert.deepEqual([box.checked, drawn.at(-1).glide], [true, true]);
+  // The movie is made as it is watched.
+  made.shiftMake.onclick();
+  assert.equal(exported.at(-1).glide, true);
+  // Another video starts with everything as it was at first.
+  editor.open('blob:other', 0, false);
+  made.shiftAddCamera.onclick();
+  assert.deepEqual([box.checked, 'glide' in drawn.at(-1)], [false, false]);
+});
+
 test('one studio makes both kinds of movie, each from as many 3D cameras as are chosen', async () => {
   const { editor, made, drawn, exported } = openShiftEditor();
   editor.open('blob:drive', 0, false);
@@ -370,4 +396,92 @@ test('a car filmed darkly is not dimmed all the way, and a bright one is left as
     assert.ok(light > dark.light && light < 1);
   }
   assert.equal(dimmed(null, 0), null);
+});
+
+test('a gliding lens leaves each camera where it is and arrives where the next one is, going round the car', () => {
+  const glide = runInNewContext(readPageScripts('perspective.js','replay-course.js','replay-view.js','replay-shift.js') +
+    '\n({replayGlideAt,replayGlideTurns,mixReplayEyes,replayGlideDress,replayShiftShotSpan})');
+  // Around each cut and nowhere else: not before the first camera, after the last, or in the middle of a shot.
+  const { start, span } = glide.replayShiftShotSpan(course, 1, 4, false);
+  assert.equal(glide.replayGlideAt(course, start + span / 2, 4, false), null);
+  assert.equal(glide.replayGlideAt(course, 1.01, 4, false), null);
+  assert.equal(glide.replayGlideAt(course, 8.99, 4, false), null);
+  const middle = glide.replayGlideAt(course, start, 4, false);
+  assert.deepEqual([middle.from, middle.to, middle.weight, middle.middle], [0, 1, .5, start]);
+  assert.ok(Math.abs(start - middle.start - span * .225) < 1e-9 && Math.abs(middle.end - start - span * .225) < 1e-9);
+  // It takes less than half of a short shot, and 1.4 seconds of a long one.
+  assert.equal(glide.replayGlideAt(course, start - span * .23, 4, false), null);
+  assert.ok(glide.replayGlideAt(course, start - span * .22, 4, false).weight < .01);
+  assert.equal(glide.replayGlideAt(course, 5 - .71, 2, false), null);
+  assert.ok(glide.replayGlideAt(course, 5 - .69, 2, false));
+  // With one camera there is nothing to fly to.
+  assert.equal(glide.replayGlideAt(course, 5, 1, false), null);
+
+  const pose = { x: 2, z: 1 };
+  const front = { view: 'placed', eye: [5, 1, 1], yaw: Math.PI, pitch: .2, tilt: 0, lens: .8 }, back = { view: 'placed', eye: [-1, 2, 1], yaw: 0, pitch: .4, tilt: 0, lens: .6 };
+  const seat = { view: 'cockpit', eye: [1.9, .3, 1], yaw: 0, pitch: .1, tilt: .05, lens: .42 }, head = { view: 'eyes', eye: [2, .28, 1.1], yaw: .3, pitch: 0, tilt: 0, lens: .46 };
+  const same = (a, b) => assert.ok([...a.eye, Math.cos(a.yaw), Math.sin(a.yaw), a.pitch, a.tilt, a.lens]
+    .every((value, i) => Math.abs(value - [...b.eye, Math.cos(b.yaw), Math.sin(b.yaw), b.pitch, b.tilt, b.lens][i]) < 1e-9));
+  for (const [from, to] of [[front, back], [front, seat], [seat, back], [seat, head]]) {
+    same(glide.mixReplayEyes(from, to, 0, pose), from);
+    same(glide.mixReplayEyes(from, to, 1, pose), to);
+  }
+  // From in front of the car to behind it the lens keeps its distance and keeps looking at the car: never through it.
+  const half = glide.mixReplayEyes(front, back, .5, pose);
+  assert.ok(Math.abs(Math.hypot(half.eye[0] - 2, half.eye[2] - 1) - 3) < 1e-9);
+  assert.ok(Math.abs(Math.cos(half.yaw - Math.atan2(1 - half.eye[2], 2 - half.eye[0])) - 1) < 1e-9);
+  // Between two cameras in the car it goes straight.
+  assert.ok(Math.abs(glide.mixReplayEyes(seat, head, .5, pose).eye[0] - 1.95) < 1e-9);
+
+  // The car is drawn as the camera on it shows it while the lens is by that camera, and whole once it is away.
+  const dressed = (views, eyes, weight) => glide.replayGlideDress(eyes.map((eye, i) => ({ ...eye, view: views[i] })), glide.mixReplayEyes(...eyes, weight, pose), weight, 1);
+  assert.deepEqual({ ...dressed(['placed', 'placed'], [front, back], .5) }, { view: 'placed' });
+  assert.deepEqual({ ...dressed(['cockpit', 'placed'], [seat, back], 0) }, { view: 'cockpit' });
+  assert.deepEqual({ ...dressed(['cockpit', 'placed'], [seat, back], .9) }, { view: 'placed' });
+  assert.deepEqual({ ...dressed(['placed', 'cockpit'], [back, seat], .1) }, { view: 'placed' });
+  assert.deepEqual({ ...dressed(['placed', 'cockpit'], [back, seat], 1) }, { view: 'cockpit' });
+  const changing = dressed(['cockpit', 'eyes'], [seat, head], .5);
+  assert.deepEqual([changing.view, changing.over, Math.round(changing.share * 1e9) / 1e9], ['cockpit', 'eyes', .5]);
+  assert.deepEqual({ ...dressed(['cockpit', 'cockpit'], [seat, seat], .5) }, { view: 'cockpit' });
+});
+
+test('a lens between two cameras on opposite sides of the car keeps to the way round it set out on', () => {
+  const glide = runInNewContext(readPageScripts('perspective.js','replay-course.js','replay-view.js','replay-shift.js') +
+    '\n({replayGlideTurns,mixReplayEyes})');
+  const pose = { x: 2, z: 1 };
+  // `side` is where the camera stands around the car, and `aside` how far it looks from straight outward.
+  const eye = (side, aside, away = 3, view = 'placed') => ({ view, eye: [pose.x + away * Math.cos(side), 1, pose.z + away * Math.sin(side)], yaw: side + aside, pitch: .2, tilt: 0, lens: .8 });
+  const moved = (a, b) => Math.hypot(...a.eye.map((value, i) => value - b.eye[i]));
+  const turned = (a, b) => Math.abs(Math.atan2(Math.sin(a.yaw - b.yaw), Math.cos(a.yaw - b.yaw)));
+  const small = .01, from = eye(.4, Math.PI);
+  // One moment later the far camera has come past the opposite side, or looks past the opposite way.
+  for (const [before, after] of [
+    [eye(.4 + Math.PI - small, Math.PI), eye(.4 + Math.PI + small, Math.PI)],
+    [eye(1, small), eye(1, -small)],
+  ]) {
+    const way = glide.replayGlideTurns(from, before, pose);
+    for (const weight of [.2, .5, .8]) {
+      const a = glide.mixReplayEyes(from, before, weight, pose, glide.replayGlideTurns(from, before, pose, way));
+      const b = glide.mixReplayEyes(from, after, weight, pose, glide.replayGlideTurns(from, after, pose, way));
+      assert.ok(moved(a, b) < .1 && turned(a, b) < .1, `${moved(a, b)} and ${turned(a, b)} at ${weight}`);
+    }
+  }
+  // Two cameras on the car, one looking ahead and one back.
+  const seat = eye(0, 0, .1, 'cockpit'), back = eye(.5, Math.PI - .5 - small, .1, 'rear'), past = eye(.5, Math.PI - .5 + small, .1, 'rear');
+  const way = glide.replayGlideTurns(seat, back, pose);
+  assert.ok(turned(glide.mixReplayEyes(seat, back, .5, pose, way),
+    glide.mixReplayEyes(seat, past, .5, pose, glide.replayGlideTurns(seat, past, pose, way))) < .1);
+});
+
+test('a flight that looks back across a moment the car was lost starts again on the far side of it', () => {
+  const { replayGlideMoments } = runInNewContext(readPageScripts('perspective.js', 'replay-course.js', 'replay-view.js', 'replay-shift.js') + '\n({ replayGlideMoments })');
+  const lost = { points: [0, 4.9, 5.4, 6].map(t => ({ t })) };
+  // The car was found again at 4.9. A cut at 5.2 hands its turns back no further than that.
+  const back = [...replayGlideMoments(lost, 5.2, 4.85)];
+  assert.equal(back.length, 1);
+  assert.ok(Math.abs(back[0] - 4.9) < 1e-5 && back[0] < 4.9);
+  // Ahead of a cut at 4.5 they start where it is found.
+  assert.deepEqual([...replayGlideMoments(lost, 4.5, 5.15)].map(t => +t.toFixed(3)), [4.9, 5, 5.1]);
+  // With the car in sight all the way they go from the cut in steps.
+  assert.deepEqual([...replayGlideMoments(lost, 5.6, 5.85)].map(t => +t.toFixed(3)), [5.6, 5.7, 5.8]);
 });

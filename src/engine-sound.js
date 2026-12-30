@@ -105,41 +105,51 @@ function engineSoundWorks() {
   const random = seed => () => (seed = seed * 16807 % 2147483647) / 2147483647;
 
   const kinds = {
-    // An inline six with a big turbo: two trios of cylinders, each with its own pipe. What was filmed stays under it, at six
-    // tenths of the level it was first tried at.
-    six: { idle: 950, low: 2700, high: 7000, up: .15, down: .32, shifts: true, hold: 1.1, apart: 3.2, reach: .78, pause: .09, drop: .74, regear: .9,
-      pull: [.12, .9, .75, .5], follow: [.75, .3], lift: [.55, .32],
-      amps: [1, .8, 1.08, .88, 1.14, .84], bank: [0, 1, 0, 1, 0, 1], bankGain: [1, .6], bankDelay: [0, .0013], late: [0, 3, -2, 2, -3, 1],
-      pipe: .0052, ring: .56, sub: [[.5, .08], [1.5, .16]], sharp: 8.5, drive: 2.8, dark: 1200, bright: 7000, hiss: .4, intake: .12, crackle: .25, turbo: 1, lowShelf: 7, original: 10 ** (-17 / 20) * .6, originalFrom: 1500 },
+    // An inline six with a big turbo, as a drift car has it: two trios of cylinders, each with its own pipe, that fire all
+    // but evenly, so that one firing of six is what is heard. It is turned up fast and held at the top, where the spark
+    // is cut and the revs bounce; a gear is hardly ever changed. The turbine whistles, and throws its air back in beats
+    // when the driver lifts. `far` is a wall across the yard. Over asphalt its tires stand 3 dB under it, and it steps
+    // back by an eighth while they scream. What was filmed stays under it from 1800 Hz on, 3 dB lower than under a rally car.
+    six: { idle: 950, low: 2700, high: 7300, up: .12, down: .24, shifts: true, hold: 2, apart: 12, reach: .78, pause: .09, drop: .74, regear: .9,
+      pull: [.12, .95, .72, .5], follow: [.75, .3], lift: [.55, .32], limiter: { over: 1.14, cut: .04, back: 380, push: .1 },
+      amps: [1, .9, 1.05, .93, 1.08, .9], bank: [0, 1, 0, 1, 0, 1], bankGain: [1, .78], bankDelay: [0, .0004], late: [0, 3, -2, 2, -3, 1],
+      pipe: .0052, ring: .56, sub: [[.5, .05], [1.5, .08]], sharp: 8.5, drive: 3.4, dark: 1200, bright: 7000, hiss: .55, intake: .12, crackle: .25, turbo: 1, lowShelf: 5,
+      peaks: [[920, 1.1, -3], [1500, .9, 4], [3100, 1.2, 3]], edge: [2600, 3], whistle: .028, gate: .04, flutter: { long: .32, from: 24, to: 11, loud: 2, hz: 1700 },
+      far: [[137, .08], [211, .055], [283, .035]], asphalt: { under: 3, duck: .12 }, original: 10 ** (-17 / 20) * .6 * .7, originalFrom: 1800 },
     // A rally car's three with a big turbo that is kept turning when the driver lifts: fuel burns in the exhaust in
     // volleys of short dry shots, some 40 ms apart. The revs swing wide, the gears change fast and sing, and it is
     // rough and bright more than deep. Set by what was measured of such cars at work.
     rally: { idle: 1500, low: 3300, high: 7100, up: .10, down: .17, shifts: true, hold: .5, apart: 1, reach: .7, pause: .05, drop: .8, regear: .5,
       pull: [0, 1.04, 1.5, .7], follow: [.95, .06], lift: [.5, .36],
       amps: [1, .74, 1.14], bank: [0, 0, 0], bankGain: [1], bankDelay: [0], late: [0, 5, -5],
-      pipe: .0043, ring: .55, sub: [[.5, .05], [1.5, .08]], sharp: 7, drive: 4.4, dark: 2200, bright: 10000, hiss: .9, intake: .28, crackle: 0, turbo: .8, lowShelf: 1,
+      pipe: .0043, ring: .55, sub: [[.5, .05], [1.5, .08]], sharp: 7, drive: 4.4, dark: 2200, bright: 10000, hiss: .9, intake: .28, crackle: 0, turbo: .8, whistle: .012, gate: .02, lowShelf: 1,
       mid: [330, 4], edge: [2300, 9], shots: { loud: 1.25, gap: .042 }, gears: { teeth: 19, loud: .17 }, original: 10 ** (-17 / 20) * .6, originalFrom: 1500 },
   };
 
   // Revs and load at every 10 ms, held to what an engine can do: it turns up fast, falls slower, and never jumps.
+  // With a `limiter` the driver may ask for more than the top: the spark is then cut for `cut` seconds, which sends the
+  // revs `back`, again and again. What is returned as `cut` is 2 at such a moment, and 1 where the engine is left to
+  // itself otherwise.
   function drive({ load, line, weight, parked }, p) {
     const n = load.length, dt = HOP_SECONDS, revs = new Float32Array(n), gas = new Float32Array(n), cut = new Float32Array(n), lifts = [], shifts = [];
     const heard = [...line].filter((_, f) => weight[f] > .3 && load[f] > .3).map(Math.log2), pitched = heard.length > 60, a = pitched ? quantile(heard, .1) : 0, b = pitched ? Math.max(a + .3, quantile(heard, .9)) : 1;
     const press = smooth(load, .08), rnd = random(77); let r = p.idle, v = 0, held = 0, gear = 1, since = 9, pause = 0, wander = 0, armed = false, g = 0, stutter = 0;
+    const lim = p.limiter;
     for (let f = 0; f < n; f++) {
       const x = clamp(press[f], 0, 1), rise = f > 5 ? Math.max(0, press[f] - press[f - 5]) : 0;
-      let want = clamp(p.pull[0] + p.pull[1] * x ** p.pull[2] + p.pull[3] * rise, 0, 1.06);
+      let want = clamp(p.pull[0] + p.pull[1] * x ** p.pull[2] + p.pull[3] * rise, 0, lim ? lim.over : 1.06);
       if (pitched) want += (clamp((Math.log2(line[f]) - a) / (b - a)) * p.follow[0] + p.follow[1] - want) * weight[f] * .8 * Math.min(1, x * 2);
       held = x > .55 ? held + dt : x < .3 ? 0 : held; since += dt; if (x < .3) gear += (1 - gear) * dt / .25;
       if (p.shifts && held > p.hold && since > p.apart && r > p.low + p.reach * (p.high - p.low)) { pause = p.pause; since = 0; gear = p.drop; shifts.push(f); }
       gear += (1 - gear) * dt / p.regear;
       wander += (rnd() - .5) * .012 - wander * .06;
       let to = (p.low + (p.high - p.low) * want * (1 + wander)) * gear; to += (p.idle * (1 + wander) - to) * clamp(parked[f] * 1.3);
-      if (p.shifts && r > p.high) stutter = .03; if (stutter > 0) stutter -= dt; if (pause > 0) pause -= dt;
-      const off = pause > 0 || stutter > 0; if (stutter > 0) to = r - 500;
+      if (r > p.high && (lim ? stutter <= 0 : p.shifts)) stutter = lim ? lim.cut * (.8 + .4 * rnd()) : .03;
+      if (stutter > 0) stutter -= dt; if (pause > 0) pause -= dt;
+      const off = pause > 0 || stutter > 0; if (stutter > 0) to = r - (lim ? lim.back : 500);
       const span = p.high - p.low, speed = clamp((to - r) / (to > r ? p.up : off ? .08 : p.down), -span * (off ? 5 : 2.6), span * 5.5);
       v += (speed - v) * .4; r = Math.max(p.idle * .85, r + v * dt); revs[f] = r;
-      const open = pause > 0 ? .3 * x : off ? .12 * x : x * (1 - clamp(parked[f])); g += (open - g) * (open > g ? .45 : .3); gas[f] = g; cut[f] = off ? 1 : 0;
+      const open = pause > 0 ? .3 * x : off ? .12 * x : x * (1 - clamp(parked[f])); g += (open - g) * (open > g ? .45 : .3); gas[f] = g; cut[f] = off ? stutter > 0 && lim ? 2 : 1 : 0;
       if (x > p.lift[0]) armed = true; if (armed && x < p.lift[1]) { armed = false; lifts.push(f); }
     }
     return { revs, gas, cut, lifts, shifts, pitched };
@@ -157,18 +167,21 @@ function engineSoundWorks() {
     return x => { const y = b0 * x + z1; z1 = b1 * x - a1 * y + z2; z2 = b2 * x - a2 * y; return y; };
   }
 
+  // `peaks` are more of the pipe's own colour, `whistle` and `gate` how loud the turbine whines and its boost hisses,
+  // `flutter` the beats of the air it throws back, and `limiter.push` how weak a cylinder fires while its spark is cut.
   function synthesise(control, p, rate, length) {
     const { revs, gas, cut, lifts, shifts } = control, out = new Float32Array(length), noise = random(991), chance = random(4242), hop = rate * HOP_SECONDS, cylinders = p.amps.length;
     const lines = p.bankDelay.map(() => new Float32Array(1024)), pipeLength = Math.round(p.pipe * rate), pipe = new Float32Array(pipeLength); let at = 0, mark = 0, damp = 0;
-    const body = [biquad('peak', rate, 78, .9, 4), biquad('peak', rate, 165, 1.1, 1), biquad('peak', rate, 430, 1, 5), biquad('peak', rate, 920, 1.1, 5), biquad('peak', rate, 2300, 1, 4), biquad('lowshelf', rate, 140, .707, p.lowShelf), biquad('high', rate, 32), ...(p.mid ? [biquad('peak', rate, p.mid[0], .8, p.mid[1])] : [])];
+    const body = [biquad('peak', rate, 78, .9, 4), biquad('peak', rate, 165, 1.1, 1), biquad('peak', rate, 430, 1, 5), biquad('peak', rate, 920, 1.1, 5), biquad('peak', rate, 2300, 1, 4), biquad('lowshelf', rate, 140, .707, p.lowShelf), biquad('high', rate, 32), ...(p.mid ? [biquad('peak', rate, p.mid[0], .8, p.mid[1])] : []), ...(p.peaks ?? []).map(([hz, q, db]) => biquad('peak', rate, hz, q, db))];
     const suck = biquad('band', rate, 620, 1.1), rush = biquad('band', rate, 3200, .6), hush = biquad('high', rate, 5200, .7);
     const edge = p.edge ? biquad('highshelf', rate, p.edge[0], .7, p.edge[1]) : v => v, crack = biquad('band', rate, 2400, .4), slap = biquad('band', rate, 420, .8), shots = [];
-    let volley = 0, nextShot = Infinity, shift = 0, mesh = 0, meshHz = 0;
+    const beats = p.flutter, chuff = beats ? biquad('band', rate, beats.hz, 1.1) : null;
+    let volley = 0, nextShot = Infinity, shift = 0, mesh = 0, meshHz = 0, beat = 0;
     const shoot = (amp, hz, long) => shots.push({ age: 0, amp: p.shots.loud * amp, hz, long });
     let open = 0, cycle = 0, next = 0, fired = 0, l1 = 0, l2 = 0, spool = 0, whistle = 0, blow = 0, flutter = 0, lift = 0, lifted = 9, bang = 0; const live = [];
     for (let i = 0; i < length; i++) {
       const h = i / hop, f = Math.min(revs.length - 1, h | 0), g = Math.min(revs.length - 1, f + 1), t = h - f, rpm = revs[f] + (revs[g] - revs[f]) * t, load = gas[f] + (gas[g] - gas[f]) * t, turn = clamp((rpm - p.idle) / (p.high - p.idle));
-      if (lift < lifts.length && f >= lifts[lift]) { lift++; lifted = 0; if (p.turbo && spool > .5) { blow = spool; flutter = 0; } if (p.shots) { nextShot = .03 + .03 * chance(); volley = .3 + .35 * chance(); } } lifted += 1 / rate;
+      if (lift < lifts.length && f >= lifts[lift]) { lift++; lifted = 0; if (p.turbo && spool > .5) { blow = spool; flutter = 0; beat = 0; } if (p.shots) { nextShot = .03 + .03 * chance(); volley = .3 + .35 * chance(); } } lifted += 1 / rate;
       // A volley right after the lift, then stray shots. Each change of gear is a shot too.
       if (p.shots && lifted >= nextShot) {
         const thick = lifted < volley;
@@ -178,7 +191,7 @@ function engineSoundWorks() {
       if (p.shots && shift < shifts.length && f >= shifts[shift]) { shift++; shoot(.85, 130, .014); bang = 1; }
       cycle += rpm / 120 / rate;                       // one cycle is two turns
       if (cycle >= next) { // a cylinder fires: the exact moment lies between two samples
-        const c = fired % cylinders, past = (cycle - next) / (rpm / 120), push = cut[f] ? .3 : Math.max(.24 + .76 * load, p.shots && lifted < .9 ? .46 : 0), bank = p.bank[c];
+        const c = fired % cylinders, past = (cycle - next) / (rpm / 120), push = cut[f] ? cut[f] === 2 ? p.limiter.push : .3 : Math.max(.24 + .76 * load, p.shots && lifted < .9 ? .46 : 0), bank = p.bank[c];
         live.push({ age: past, width: clamp(p.sharp / rpm, .0008, .009), amp: p.amps[c] * push * (.94 + .12 * noise()) * p.bankGain[bank], bank, rough: 1 });
         if (p.crackle && lifted > .06 && lifted < 1 && turn > .3 && load < .4 && chance() < p.crackle * .2 * Math.exp(-lifted / .45)) { live.push({ age: -chance() * .004, width: .0016 + .002 * chance(), amp: (1.4 + 2 * chance()) * (.6 + .4 * p.crackle), bank, rough: 3 }); bang = p.crackle; }
         fired++; next = (fired + p.late[fired % cylinders] / (720 / cylinders)) / cylinders; if (fired % cylinders === 0 && cycle > 64) { cycle -= 64; fired -= 64 * cylinders; next -= 64; }
@@ -195,8 +208,12 @@ function engineSoundWorks() {
       v = Math.tanh(v * p.drive * (.55 + .45 * load) * .55 + .12) - .119;     // a little lopsided, so that even harmonics appear
       if (i % 16 === 0) open = 1 - Math.exp(-TAU * (p.dark + (p.bright - p.dark) * clamp(.75 * load + .3 * turn * load + bang * .8)) / rate);
       v = edge(v); l1 += open * (v - l1); l2 += open * (l1 - l2); let made = (l2 * .75 + l1 * .25) * (.25 + .59 * load + .16 * turn + .5 * bang);
-      if (p.turbo) { spool += (load * turn - spool) / (rate * (load * turn > spool ? .45 : .7)); whistle = (whistle + (3800 + 5200 * spool) / rate) % 1; made += Math.sin(TAU * whistle) * .012 * spool * spool + hush(white) * .02 * spool * load;
-        if (blow > .01) { flutter += 1 / rate; blow *= 1 - 1 / (rate * .13); made += rush(white) * blow * .42 * p.turbo * (.6 + .4 * Math.sin(TAU * (27 - 14 * Math.min(1, flutter)) * flutter)) * Math.min(1, flutter * 120); } }
+      if (p.turbo) { spool += (load * turn - spool) / (rate * (load * turn > spool ? .45 : .7)); whistle = (whistle + (3800 + 5200 * spool) / rate) % 1; made += Math.sin(TAU * whistle) * p.whistle * spool * spool + hush(white) * p.gate * spool * load;
+        if (blow > .01) { flutter += 1 / rate;
+          if (beats) { // air thrown back through the compressor in beats that slow down: each begins at once and dies away
+            blow *= 1 - 1 / (rate * beats.long); beat += (beats.to + (beats.from - beats.to) * Math.exp(-flutter / .22)) / rate; const part = beat % 1;
+            made += (chuff(white) * 1.6 + rush(white) * .5) * blow * beats.loud * p.turbo * Math.min(1, part * 40) * Math.exp(-part * 4.5) * Math.min(1, flutter * 120);
+          } else { blow *= 1 - 1 / (rate * .13); made += rush(white) * blow * .42 * p.turbo * (.6 + .4 * Math.sin(TAU * (27 - 14 * Math.min(1, flutter)) * flutter)) * Math.min(1, flutter * 120); } } }
       if (p.shots) {
         let boom = 0;
         for (let k = shots.length - 1; k >= 0; k--) {
@@ -218,11 +235,17 @@ function engineSoundWorks() {
   }
 
 
-  // The near ground and walls: a few early echoes, different for each ear.
-  function place(x, rate) {
-    const make = (taps) => { const d = taps.map(([ms, g]) => [Math.round(ms * rate / 1000), g]), out = new Float32Array(x.length); let lp = 0; for (let i = 0; i < x.length; i++) { let e = 0; for (const [k, g] of d) if (i >= k) e += g * x[i - k]; lp += .3 * (e - lp); out[i] = x[i] + lp; } return out; };
-    return [make([[7.3, .2], [19.1, .16], [41.7, .11], [73.3, .07]]), make([[9.7, .2], [23.9, .15], [37.1, .12], [81.9, .06]])];
+  // The near ground and walls, as one ear hears them (`side` is 1 for the right): a few early echoes, different for each.
+  // `far` are echoes from further off, duller than the near ones and a little later for the right ear: milliseconds
+  // and how much comes back, for each.
+  function echoes(x, rate, side, far = []) {
+    const taps = list => list.map(([ms, g]) => [Math.round(ms * rate / 1000), g]), out = new Float32Array(x.length);
+    const d = taps(side ? [[9.7, .2], [23.9, .15], [37.1, .12], [81.9, .06]] : [[7.3, .2], [19.1, .16], [41.7, .11], [73.3, .07]]), e2 = taps(side ? far.map(([ms, g]) => [ms * 1.07 + 3, g]) : far); let lp = 0, lp2 = 0;
+    for (let i = 0; i < x.length; i++) { let e = 0; for (const [k, g] of d) if (i >= k) e += g * x[i - k]; lp += .3 * (e - lp); let v = x[i] + lp;
+      if (e2.length) { let w = 0; for (const [k, g] of e2) if (i >= k) w += g * x[i - k]; lp2 += .11 * (w - lp2); v += lp2; } out[i] = v; }
+    return out;
   }
+  const place = (x, rate, far) => [echoes(x, rate, 0, far), echoes(x, rate, 1, far)];
 
   // BS.1770 loudness, 48 kHz.
   function loudness(channels, rate = 48000) {
@@ -259,7 +282,7 @@ function engineSoundWorks() {
   // Both ears of the finished sound, as long as what was filmed.
   function make(filmed, rate, kind) {
     const p = kinds[kind], heard = analyse(filmed, rate);
-    return master(mix(place(synthesise(drive(heard, p), p, rate, filmed.length), rate), filmed, heard.load, p, rate), rate);
+    return master(mix(place(synthesise(drive(heard, p), p, rate, filmed.length), rate, p.far), filmed, heard.load, p, rate), rate);
   }
   // A file that every browser plays: 16 bits a sample.
   function wav(ears, rate) {
@@ -273,7 +296,7 @@ function engineSoundWorks() {
     for (let i = 0; i < count; i++) for (let ear = 0; ear < 2; ear++) samples[i * 2 + ear] = Math.max(-1, Math.min(1, ears[ear][i])) * 32767;
     return bytes.buffer;
   }
-  return { kinds, analyse, drive, synthesise, place, mix, master, loudness, biquad, make, wav };
+  return { kinds, analyse, drive, synthesise, place, echoes, mix, master, loudness, biquad, make, wav };
 }
 
 // The engines to choose from, by the names an edit keeps. Any other name is no engine at all.

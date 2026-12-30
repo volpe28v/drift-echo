@@ -1,6 +1,7 @@
 // Use the garage's lens names. The bonnet camera is not offered: it shows each body's bonnet from too near.
 const replayShiftSeats = {
   cockpit: 'shiftCockpit',
+  eyes: 'replayEyesSeat',
   road: 'replayRoadSeat',
   rear: 'shiftRear',
 };
@@ -198,6 +199,89 @@ function replayShiftShotSpan(course, index, count = 3, footage = true) {
 function replayShiftShotTime(course, index, count = 3, footage = true) {
   const { start, span } = replayShiftShotSpan(course, index, count, footage);
   return start + span / 2;
+}
+
+// With `glide` a movie does not cut from one camera to the next: the lens flies there, for this many seconds around
+// the moment of the cut. A short shot gives up less than half of itself, so that every camera still has a while alone.
+const replayGlideTakes = 1.4;
+
+// The two shots the lens is between at `time`, and how far it has come: nothing while one camera has the picture.
+// Also when it leaves (`start`), when it would have cut (`middle`) and when it arrives (`end`).
+function replayGlideAt(course, time, count = 3, footage = true) {
+  const { from, part } = replayShiftShots(course, footage), span = part / count;
+  const half = Math.min(replayGlideTakes, span * .45) / 2, cut = Math.round((time - from) / span);
+  if (!(cut >= 1 && cut <= count - 1 && half > 0)) return null;
+  const middle = from + cut * span, passed = (time - middle + half) / (2 * half);
+  if (!(passed > 0 && passed < 1)) return null;
+  return { from: cut - 1, to: cut, weight: passed * passed * (3 - 2 * passed), start: middle - half, middle, end: middle + half };
+}
+
+// How far the lens turns between two cameras: `round` the car, `aside` from looking at it, and `ahead` as it looks
+// itself. Each is the short way, or goes on from the turns `kept` of a moment nearby: chosen anew at each moment, the short
+// way between two cameras on opposite sides of the car would change sides, and the lens would jump across the car.
+function replayGlideTurns(from, to, pose, kept = null) {
+  const side = ({ eye }) => Math.atan2(eye[2] - pose.z, eye[0] - pose.x);
+  const round = side(to) - side(from), ahead = to.yaw - from.yaw;
+  const turn = (angle, way = 0) => way + replayTurn(angle - way);
+  return { round: turn(round, kept?.round), aside: turn(ahead - round, kept?.aside), ahead: turn(ahead, kept?.ahead) };
+}
+
+// The moments through which the turns are followed from the cut at `middle` to `time`, the last of them near `time`: a car
+// can spin more than half round during a flight, but not from one of these to the next. They stand still as `time` goes
+// on. Where the tracking comes back after a gap the car is elsewhere at once, so on the far side of that they begin anew.
+function replayGlideMoments(course, middle, time) {
+  const step = time < middle ? -.1 : .1;
+  let moment = middle;
+  course.points.forEach(({ t }, i) => {
+    if (!(i && t - course.points[i - 1].t > replayGap)) return;
+    if (step > 0 && t > moment && t <= time) moment = t;
+    // On the way back the far side is the last moment before the return.
+    if (step < 0 && t <= moment && t > time) moment = Math.max(time, t - 1e-6);
+  });
+  return Array.from({ length: Math.floor((time - moment) / step) + 1 }, (_, i) => moment + i * step);
+}
+
+// The eye on its way between two cameras, both taken at the same moment so that each keeps up with the car meanwhile.
+// It goes round the car and not through it, and what the two had of the car in their pictures stays in the picture.
+// A camera with a `view` of its own is on the car, and one that is 'placed' is not, even right above it. The lens comes
+// round to its side of the car while it is still away from it, then goes in to it, and it leaves one the other way.
+// Between two of them it goes straight.
+function mixReplayEyes(from, to, weight, pose, turns = replayGlideTurns(from, to, pose)) {
+  const away = ({ eye }) => Math.hypot(eye[0] - pose.x, eye[2] - pose.z), near = away(from), far = away(to);
+  const mix = (a, b, share = weight) => a + (b - a) * share;
+  const [leaves, boards] = [from, to].map(({ view }) => view !== 'placed');
+  if (leaves && boards) {
+    return { eye: from.eye.map((value, i) => mix(value, to.eye[i])), yaw: from.yaw + turns.ahead * weight,
+      pitch: mix(from.pitch, to.pitch), tilt: mix(from.tilt, to.tilt), lens: mix(from.lens, to.lens) };
+  }
+  // Away from the car the lens looks at it: it turns to the view from the car late, and away from that view early.
+  const late = boards ? weight ** 2 : leaves ? 1 - (1 - weight) ** 2 : weight;
+  const radius = mix(near, far), angle = Math.atan2(from.eye[2] - pose.z, from.eye[0] - pose.x) + turns.round * late;
+  return {
+    eye: [pose.x + radius * Math.cos(angle), mix(from.eye[1], to.eye[1]), pose.z + radius * Math.sin(angle)],
+    yaw: from.yaw + (turns.round + turns.aside) * late,
+    pitch: mix(from.pitch, to.pitch, late), tilt: mix(from.tilt, to.tilt, late), lens: mix(from.lens, to.lens),
+  };
+}
+
+// How the car is drawn on the way. A camera on the car shows it opened with its cabin, or leaves it out, and it stays
+// so while the lens is still by that camera. Tells the view to draw it as, and the view that comes `over` that with
+// its `share` of the picture: the one dissolves into the other, where a cut would have changed the car at once.
+// Each of the `ends` has the `view` its own camera draws the car as.
+function replayGlideDress(ends, eye, weight, scale) {
+  const ease = value => {
+    const t = Math.max(0, Math.min(1, value));
+    return t * t * (3 - 2 * t);
+  };
+  const [first, second] = ends.map(end => end.view);
+  let share = 0;
+  if (first !== second && first !== 'placed' && second !== 'placed') share = ease((weight - .35) / .3);
+  else if (first !== second) {
+    const seat = ends[first === 'placed' ? 1 : 0].eye;
+    const left = ease((Math.hypot(...eye.eye.map((value, i) => value - seat[i])) / scale - .05) / .3);
+    share = first === 'placed' ? 1 - left : left;
+  }
+  return share <= 0 ? { view: first } : share >= 1 ? { view: second } : { view: first, over: second, share };
 }
 
 // A movie without the footage is in 3D from its first frame, and the lens circles the car once over the whole drive.

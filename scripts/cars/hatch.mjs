@@ -1,7 +1,7 @@
 import { mix } from './common.mjs';
 import { materials } from '../car-mesh.mjs';
 
-const { paint, trim, dark, plate, taillight } = materials;
+const { paint, trim, dark, plate, taillight, reflector } = materials;
 
 // The 180SX: 4540, 1690, 1290 and 2475 mm. A long hatch, whose glass meets that of the sides at thin pillars. The
 // Sileighty is the same car with the face of the Silvia S13 on it, so what lies behind the front wheels is said once.
@@ -31,8 +31,8 @@ export const hatch = {
     glazed: [0, 1, 2, 3, 4],
   },
   mirror: { at: [.132, .216, .203] },
-  // Two round lamps in a long lens on either side, whose inner end leans.
-  bulbs: [.0285, .0160],
+  // Its tail lamps have no bulbs to be seen, and shine as a whole through smoked glass.
+  bulbs: [0, -1], smoked: [0, .90],
 };
 // Bands on a bumper that run round its corner in one piece. Their points are given by the column of its grid, where 0 is
 // the side of the car, and by how high they are.
@@ -52,12 +52,16 @@ export const wrapped = (put, grid) => {
     for (let i = 1; i < points.length; i++) for (let row = 0; row < rows; row++) put(id, [points[i - 1][row], points[i][row], points[i][row + 1], points[i - 1][row + 1]], [way * .279, .08, .05], 15 + id);
   };
 };
-// The outline of the tail lamps, from their round end beside the car to the leaning one, and the lens in it.
-export const lampEdge = [[[.80, .172], [1, .180], [1.5, .1835], [2, .1855], [3, .187], [4, .187]], [[.80, .149], [1, .1425], [1.5, .1395], [2, .138], [3, .137], [4, .137]]];
-export const lensEdge = [[[.88, .1705], [1, .1770], [1.5, .1805], [2, .1825], [3, .184], [4, .184]], [[.88, .151], [1, .1455], [1.5, .1425], [2, .141], [3, .140], [4, .140]]];
+// The lamps of the last 180SX: one low band across the whole tail, in a black frame. At either end of it is a smoked lamp in
+// two rows, whose lower one ends in a slope, and between them a narrower red panel with the two lamps for driving backward.
 export const hatchLamps = (put, back) => {
-  const band = wrapped(put, back);
-  for (const [id, [upper, lower], ends, off] of [[trim, lampEdge, [[4.86, .186], [4.60, .138]], .0024], [taillight, lensEdge, [[4.76, .183], [4.57, .141]], .0040]]) band(id, [...upper, ends[0]], [...lower, ends[1]], 2, off);
+  const band = wrapped(put, back), level = (columns, up) => columns.map(column => [column, up]);
+  band(trim, [[1.50, .1655], [1.62, .1735], [1.90, .1790], [2.40, .1808], [3, .1818], [4, .1828], [4.20, .1830], [4.48, .1832], [5, .1834], [6, .1834]],
+    [[1.50, .1500], [1.62, .1478], [1.90, .1470], [2.40, .1466], [3, .1466], [4, .1468], [4.20, .1470], [4.48, .1592], [5, .1594], [6, .1594]], 1, .0024);
+  band(taillight, [[1.84, .1690], [1.98, .1748], [2.40, .1786], [3, .1800], [4, .1810], [4.42, .1814]], level([1.84, 1.98, 2.40, 3, 4, 4.42], .1622), 1, .0040);
+  band(taillight, [[1.84, .1604], [2.40, .1604], [3, .1604], [4, .1604], [4.38, .1604]], [[1.84, .1496], [2.40, .1482], [3, .1482], [4, .1484], [4.16, .1486]], 1, .0040);
+  band(reflector, level([4.52, 5, 6], .1794), level([4.52, 5, 6], .1616), 1, .0040);
+  band(plate, level([4.66, 5, 5.12], .1740), level([4.66, 5, 5.12], .1668), 1, .0054);
 };
 
 // The pillars behind the doors and beside the hatch are matt, and part the windows.
@@ -73,11 +77,11 @@ export function pillars(put) {
   }
 }
 
-// The plate low in the bumper, a groove that runs across it, and the eye for the tow rope under it.
+// The plate low in the bumper, the gap over it, under the lid, and the eye for the tow rope under it.
 export function hatchRear({ addBox, addTail, addRod }) {
-  addBox(plate, [-.5005, .084, 0], [.004, .034, .072]);
-  const round = [.178, .170, .160, .145, .125, .105, .085, .060, .030, 0];
-  addTail(trim, [.1165, .1143].map(up => round.map(z => [z, up])), 1, .0016);
+  addBox(plate, [-.5005, .0845, 0], [.004, .041, .080]);
+  const gap = [[.178, .1412], [.170, .1408], [.160, .1402], [.145, .1396], [.125, .1390], [.085, .1384], [.045, .1382], [0, .1382]];
+  addTail(trim, [.0008, -.0008].map(more => gap.map(([z, up]) => [z, up + more])), 1, .0016);
   towEye(addRod, [-.492, .040, .098]);
 }
 export const towEye = (addRod, [x, up, out], id = plate) => addRod(id, Array.from({ length: 7 }, (_, i) => [x, up + Math.cos(i * Math.PI / 3) * .0085, out + Math.sin(i * Math.PI / 3) * .0075]), .0018);

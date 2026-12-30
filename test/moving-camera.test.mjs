@@ -284,11 +284,47 @@ test('rubber beside the camera is left out where a corner of it lies behind, and
   assert.ok(shown > 20 && askew > 40, `${shown} ${askew}`);
 });
 
-test('rubber is faint, pales, and is gone in the end', () => {
+test('rubber is faint, pales, and stays to the end', () => {
   const floor = movingCamera.invert(movingCamera.floorSeen(W, H, 50, 0));
   const track = Array.from({ length: 20 }, (_, i) => ({ x: i * .01, y: .05, t: i / 30, dark: 1 }));
   const darkest = time => Math.max(0, ...movingCamera.rubberInPicture([track], time, floor, .1, W, H).map(({ dark }) => dark));
   assert.ok(darkest(1) > .2 && darkest(1) < .4, String(darkest(1)));
   assert.ok(darkest(15) > .05 && darkest(15) < darkest(1) * .5, String(darkest(15)));
-  assert.equal(darkest(60), 0);
+  // However long the video goes on, it is as it was once it had paled.
+  assert.equal(darkest(60), darkest(15));
+  assert.equal(darkest(600), darkest(15));
+});
+
+test('an old mark is drawn in longer pieces, and a slide of ten minutes in no more pieces than the picture is given time for', () => {
+  const floor = movingCamera.invert(movingCamera.floorSeen(W, H, 50, 0)), toPicture = movingCamera.fromFloor(floor), size = .1;
+  // A wheel that slides around a ring before the camera, for ten minutes. It is parted once.
+  const ring = Array.from({ length: 600 * rate }, (_, i) => i === 301 ? null : { x: Math.cos(i / 50) * .12, y: .05 + Math.sin(i / 50) * .1, t: i / rate, dark: 1 });
+  const count = time => movingCamera.rubberInPicture([ring], time, floor, size, W, H).length;
+  // The first seconds are drawn place for place.
+  assert.equal(count(8), 8 * rate);
+  // After a minute there are far fewer pieces than places, and the same ones are not drawn twice over.
+  const minute = count(60), three = count(180), ten = count(600);
+  assert.ok(minute > 600 && minute < 700, String(minute));
+  assert.ok(three > minute && three <= 1200, String(three));
+  assert.equal(ten, 1200);
+  assert.equal(count(590), 1200);
+  // What is left out in the end is the oldest, and it goes out softly.
+  const last = movingCamera.rubberInPicture([ring], 600, floor, size, W, H);
+  assert.ok(last.at(-1).dark < last.at(-300).dark * .1 && last.at(-300).dark > .1, `${last.at(-1).dark} ${last.at(-300).dark}`);
+  // The longer pieces leave no gap: along a straight mark every place lies in a piece, also right at where it is parted.
+  const line = Array.from({ length: 50 * rate }, (_, i) => i === 301 || i === 302 ? null : { x: -.15 + i * .0002, y: .08, t: i / rate, dark: 1 });
+  const pieces = movingCamera.rubberInPicture([line], 50, floor, size, W, H).map(({ wide }) => {
+    const xs = [wide[0], wide[2], wide[4], wide[6]];
+    return [Math.min(...xs), Math.max(...xs)];
+  });
+  assert.ok(pieces.length < 50 * rate / 2, String(pieces.length));
+  line.forEach((at, i) => {
+    if (!at || !line[i - 1] || !line[i + 1]) return;
+    const [x] = movingCamera.apply(toPicture, at.x, at.y);
+    assert.ok(pieces.some(([left, right]) => left - .01 <= x && x <= right + .01), String(i));
+  });
+  // Its pieces begin at the same places a moment later: an old mark does not creep as the video goes on.
+  const begun = time => new Set(movingCamera.rubberInPicture([line], time, floor, size, W, H).map(({ wide }) => wide[0].toFixed(3)));
+  const then = begun(50), soon = begun(50.1);
+  assert.ok([...then].filter(x => soon.has(x)).length > then.size * .95);
 });

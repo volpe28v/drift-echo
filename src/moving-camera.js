@@ -653,30 +653,68 @@ const movingCamera = (() => {
   }
 
   // The marks are kept faint: they are to be seen on the floor, and not to draw the eye from the car.
-  const faint = .34, stays = 40;
+  const faint = .34;
+  // They stay to the end of the video. So that a long slide is not drawn piece for piece in every picture, an old part of
+  // a mark is drawn in longer pieces, and of each wheel no more than `most` pieces are shown, the latest ones.
+  const most = 1200, coarser = [10, 20, 40];
+  // For each place of a track, how many places before it and itself lie in one mark, and when the last place up to it was.
+  const lines = new WeakMap();
+  function lineOf(track) {
+    let line = lines.get(track);
+    if (!line) {
+      line = { run: new Uint32Array(track.length), times: new Float64Array(track.length) };
+      track.forEach((at, i) => {
+        line.run[i] = at ? (i ? line.run[i - 1] : 0) + 1 : 0;
+        line.times[i] = at ? at.t : i ? line.times[i - 1] : -Infinity;
+      });
+      lines.set(track, line);
+    }
+    return line;
+  }
   // What has been laid of it by a moment, as it lies in its picture: the four corners of each piece, `narrow` for the
-  // mark and `wide` for its soft edge. A piece lies over the next, so that no gap shows between them. It pales after a
-  // while, and is gone long after, so that a long drive is not drawn whole in every picture. `clear` is a place on the floor that is left out, as wide as the car.
+  // mark and `wide` for its soft edge, the latest piece first. A piece lies over the next, so that no gap shows between
+  // them. It pales after a while and stays so. `clear` is a place on the floor that is left out, as wide as the car.
   function rubberInPicture(tracks, time, floor, length, width, height, clear = null) {
     const toPicture = fromFloor(floor), pieces = [];
     const inPicture = ({ x, y }, dx, dy, half) => [...apply(toPicture, x - dy * half, y + dx * half), ...apply(toPicture, x + dy * half, y - dx * half)];
-    for (const track of tracks) for (let i = 1; i < track.length; i++) {
-      const from = track[i - 1], at = track[i];
-      if (at && at.t > time) break;
-      if (!from || !at || Math.max(from.dark, at.dark) < .05 || time - at.t >= stays) continue;
-      if (clear && Math.hypot(at.x - clear.x, at.y - clear.y) < length * .75) continue;
-      const next = track[i + 1] && track[i + 1].t <= time ? track[i + 1] : null, before = track[i - 2] ?? from, to = next ?? at;
-      const [ax, ay, an] = apply(toPicture, from.x, from.y), [bx, by, bn] = apply(toPicture, to.x, to.y);
-      if (!(an > 0 && bn > 0) || Math.max(ax, bx) < -width * .3 || Math.min(ax, bx) > width * 1.3 || Math.max(ay, by) < -height * .3 || Math.min(ay, by) > height * 1.3) continue;
-      const turn = (a, b) => { const far = Math.hypot(b.x - a.x, b.y - a.y) || 1; return [(b.x - a.x) / far, (b.y - a.y) / far]; };
-      const start = turn(before, at), end = turn(next ? at : from, track[i + 2] && next && track[i + 2].t <= time ? track[i + 2] : to);
-      // A corner behind the camera would be seen on the other side of the picture, and one right at it anywhere.
-      const deep = [...inPicture(from, ...start, length * .05), ...inPicture(to, ...end, length * .05)].filter((_, k) => k % 3 === 2);
-      if (!(Math.min(...deep) > Math.max(...deep) * .3)) continue;
-      const band = half => { const a = inPicture(from, ...start, half), b = inPicture(to, ...end, half); return [a[0], a[1], b[0], b[1], b[3], b[4], a[3], a[4]]; };
-      const wide = band(length * .05), xs = [wide[0], wide[2], wide[4], wide[6]], ys = [wide[1], wide[3], wide[5], wide[7]];
-      if (Math.max(...xs) < 0 || Math.max(...ys) < 0 || Math.min(...xs) > width || Math.min(...ys) > height) continue;
-      pieces.push({ wide, narrow: band(length * .028), dark: faint * at.dark * Math.min(1, Math.max(.35, 1 - (time - at.t - 4) / 6)) * Math.min(1, (stays - time + at.t) / 8) });
+    const turn = (a, b) => { const far = Math.hypot(b.x - a.x, b.y - a.y) || 1; return [(b.x - a.x) / far, (b.y - a.y) / far]; };
+    for (const track of tracks) {
+      const { run, times } = lineOf(track);
+      let low = -1, high = track.length - 1;
+      while (low < high) { const middle = (low + high + 1) >> 1; if (times[middle] <= time) low = middle; else high = middle - 1; }
+      // How many places a piece that ends at `i` reaches back over: more the older it is, where the mark is whole so
+      // far. Pieces begin at the same places whenever they are asked for, so that an old mark does not creep.
+      const reach = i => {
+        const age = time - track[i].t;
+        let over = 1 << coarser.filter(old => age >= old).length;
+        while (over > 1 && (i % over || run[i] <= over)) over >>= 1;
+        return over;
+      };
+      // `next` and `after` are the ends of the two pieces laid before this one, which come after it on the floor.
+      for (let i = low, shown = 0, next = null, after = null; i > 0 && shown < most;) {
+        const at = track[i];
+        if (!at || run[i] < 2) { i--; next = after = null; continue; }
+        const over = reach(i), start = i - over, from = track[start], before = run[start] > 1 ? track[start - reach(start)] : from;
+        const ends = [next, after];
+        after = next; next = at; i = start;
+        let dark = 0, darkest = from.dark;
+        for (let k = start + 1; k <= start + over; k++) { dark += track[k].dark / over; darkest = Math.max(darkest, track[k].dark); }
+        if (darkest < .05) continue;
+        if (clear && Math.hypot(at.x - clear.x, at.y - clear.y) < length * .75) continue;
+        const to = ends[0] ?? at;
+        const [ax, ay, an] = apply(toPicture, from.x, from.y), [bx, by, bn] = apply(toPicture, to.x, to.y);
+        if (!(an > 0 && bn > 0) || Math.max(ax, bx) < -width * .3 || Math.min(ax, bx) > width * 1.3 || Math.max(ay, by) < -height * .3 || Math.min(ay, by) > height * 1.3) continue;
+        const first = turn(before, at), last = turn(ends[0] ? at : from, ends[1] ?? to);
+        // A corner behind the camera would be seen on the other side of the picture, and one right at it anywhere.
+        const deep = [...inPicture(from, ...first, length * .05), ...inPicture(to, ...last, length * .05)].filter((_, k) => k % 3 === 2);
+        if (!(Math.min(...deep) > Math.max(...deep) * .3)) continue;
+        const band = half => { const a = inPicture(from, ...first, half), b = inPicture(to, ...last, half); return [a[0], a[1], b[0], b[1], b[3], b[4], a[3], a[4]]; };
+        const wide = band(length * .05), xs = [wide[0], wide[2], wide[4], wide[6]], ys = [wide[1], wide[3], wide[5], wide[7]];
+        if (Math.max(...xs) < 0 || Math.max(...ys) < 0 || Math.min(...xs) > width || Math.min(...ys) > height) continue;
+        // The oldest of those shown go out softly, where there are more than are shown.
+        pieces.push({ wide, narrow: band(length * .028), dark: faint * dark * Math.min(1, Math.max(.35, 1 - (time - at.t - 4) / 6)) * Math.min(1, (most - shown) / 100) });
+        shown++;
+      }
     }
     return pieces;
   }

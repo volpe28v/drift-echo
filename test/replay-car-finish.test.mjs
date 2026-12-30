@@ -74,9 +74,43 @@ test('the shaped cars have no hole to look into from above, where the faces unde
       }
       // The dark box inside ends at .124. The nose is the lowest part of the skin, and that of a car with its engine behind is lower still.
       // The box is not there ahead of .36, so a hole would show far lower than the skin at the tip.
-      assert.ok(top > (x > .37 ? .120 : x > .30 ? .125 : .155), `${name} is open at ${x.toFixed(2)}, ${z.toFixed(3)}: ${top.toFixed(3)}`);
+      // A car that tells where its `hood` ends has a bumper that steps out below the headlamps, and that step, at its very front, is lower.
+      assert.ok(top > (x > .37 ? page.replayCarTypes[name].hood && x > .44 ? .102 : .120 : x > .30 ? .125 : .155), `${name} is open at ${x.toFixed(2)}, ${z.toFixed(3)}: ${top.toFixed(3)}`);
     }
   }
+});
+
+test('every face of a car looks the way its light says', () => {
+  for (const [name, { body }] of Object.entries(page.replayCarTypes)) {
+    const vertices = bytes(body.vertices), view = new DataView(vertices.buffer), order = new Uint16Array(bytes(body.indices).buffer);
+    for (let i = 0; i < order.length; i += 3) {
+      const at = [...order.slice(i, i + 3)].map(index => index * 10), [a, b, c] = at.map(from => [0, 2, 4].map(k => view.getInt16(from + k, true)));
+      const u = b.map((value, k) => value - a[k]), w = c.map((value, k) => value - a[k]), out = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+      for (const from of at) {
+        const along = [6, 7, 8].reduce((sum, k, axis) => sum + view.getInt8(from + k) / 127 * out[axis], 0) / Math.hypot(...out);
+        assert.ok(along > 0, `${name}: face ${i / 3} at ${a.map(value => (value / 40000).toFixed(3))} is turned over: ${along.toFixed(2)}`);
+      }
+    }
+  }
+});
+
+test('fenders bolted over the ends of the bumpers hide the gaps there, and no other car loses them', () => {
+  const lines = [], pen = new Proxy({ moveTo: (...at) => lines.push(at), createRadialGradient: () => ({ addColorStop() {} }), createLinearGradient: () => ({ addColorStop() {} }) },
+    { get: (own, name) => own[name] ?? (() => {}), set: () => true });
+  const { paint, sheet, reach } = runInNewContext(source + '\n({ paint: paintReplayCarDetails, sheet: replayDetailSheet, reach: liveryReach })', { atob, document: { createElement: () => ({ getContext: () => pen }) } });
+  // How often a line sets out from where a bumper meets the wing.
+  const gaps = model => {
+    lines.length = 0;
+    assert.ok(paint(model));
+    return [model.axles.front + model.wheelRadius * 1.16, model.axles.rear - model.wheelRadius * 1.16].map(along => {
+      const x = (along + reach.along / 2) * sheet.scale, y = sheet.side + (reach.up - .108) * sheet.scale;
+      return lines.filter(at => Math.hypot(at[0] - x, at[1] - y) < .01).length;
+    });
+  };
+  const bolted = ['supra', 'silvia', 'yaris', '180sx', 'sileighty'];
+  assert.deepEqual(Object.keys(page.replayCarTypes).filter(name => page.replayCarTypes[name].bolted), bolted);
+  for (const [name, model] of Object.entries(page.replayCarTypes)) for (const count of gaps(model)) assert.equal(count > 0, !bolted.includes(name), name);
+  assert.ok(gaps({ ...page.replayCarTypes.yaris, bolted: false }).every(count => count > 0));
 });
 
 test('without a canvas the panels stay plain', () => {

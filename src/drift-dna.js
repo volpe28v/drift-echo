@@ -46,7 +46,7 @@ const driveReplayViewer = createDriveReplayViewer({
   watchButton: $('replayWatch'), spots: $('replaySpots'), broadcastSpot: $('replayBroadcast'), sofaSpot: $('replaySofa'), walkSpot: $('replayWalk'),
   trackCar: $('replayTrackCar'),
   orbitButton: $('replayOrbit'), orbitHelp: $('replayOrbitHelp'),
-  seats: $('replaySeats'), driverSeat: $('replayDriverSeat'), roadSeat: $('replayRoadSeat'), wheelSeat: $('replayWheelSeat'), rearSeat: $('replayRearSeat'), tandemSeat: $('replayTandemSeat'),
+  seats: $('replaySeats'), driverSeat: $('replayDriverSeat'), eyesSeat: $('replayEyesSeat'), roadSeat: $('replayRoadSeat'), wheelSeat: $('replayWheelSeat'), rearSeat: $('replayRearSeat'), tandemSeat: $('replayTandemSeat'),
   original: $('replayBeforeRotation'), corrected: $('replayAfterRotation'), rotationComparison: $('replayRotationComparison'),
   play: $('replayPlay'), seek: $('replaySeek'), timeLabel: $('replayTime'), status: $('replayStatus'),
   carSize: $('replayCarSize'), carSizeValue: $('replayCarSizeValue'),
@@ -416,7 +416,10 @@ function paintDriveFrame(ctx, time, { source = v, opacity = 1, preview = false, 
     ctx.scale(crop.zoom, crop.zoom);
     ctx.translate(-crop.x, -crop.y);
   }
-  if (!preview || crop) ctx.drawImage(source, 0, 0);
+  if (!preview || crop) {
+    ctx.drawImage(source, 0, 0);
+    driveTrack?.rubber?.paint(ctx, time, source);
+  }
   if (isAutoSelected()) {
     paintDriftSmoke(ctx, time, opacity);
   } else {
@@ -1858,7 +1861,7 @@ function readEditEffects() {
     replayEngine: engineVoice.kind,
     replayTires: $('replayTires').checked,
     movingCamera: $('movingCamera').checked,
-    tireMarks: $('tireMarks').checked,
+    rubber: $('tireMarks').checked,
     movingEngine: $('movingEngine').value,
     movingTires: $('movingTires').checked,
     shiftCamera: $('shiftCamera').value,
@@ -1882,8 +1885,10 @@ function applyEditEffects(effects) {
   $('shiftCamera').value = effects.shiftCamera ?? 'cuts';
   garage.setShiftPaint(effects.shiftPaintId);
   $('autoZoom').checked = effects.autoZoom;
-  // A video whose camera moves was made without them before there were any.
-  $('tireMarks').checked = effects.tireMarks ?? !effects.movingCamera;
+  // The marks of the tires are asked for. An edit saved while they were laid without asking, as `tireMarks`, had them
+  // only under a camera that moves: of a still one it said so too, though there were none in its video.
+  $('tireMarks').checked = 'rubber' in effects && effects.rubber !== undefined ? effects.rubber === true
+    : effects.movingCamera === true && effects.tireMarks === true;
   $('movingEngine').value = engineSounds.includes(effects.movingEngine) ? effects.movingEngine : 'off';
   $('movingTires').checked = effects.movingTires === true;
   $('onboardCuts').checked = effects.onboardCuts ?? true;
@@ -2688,6 +2693,9 @@ async function exportFrameByFrame(originalFile) {
     const progress = $('progress');
     const analysis = await getDriveAnalysis(originalFile, session, frameCount, rate);
     let trackDriveFrame = createAnalyzedDriveReplay(analysis);
+    if ($('tireMarks').checked && driveTrack?.replayCourse) {
+      driveTrack.rubber = createStillRubber(layStillRubber(driveTrack.replayCourse), canvas.width, canvas.height);
+    }
     bringPreviewIntoView();
     // The cuts are decided here, so a later change would not reach this video.
     $('onboardCuts').disabled = $('onboardWipe').disabled = true;
@@ -2774,6 +2782,8 @@ async function exportFrameByFrame(originalFile) {
   } finally {
     frameExportInProgress = false;
     cutaway?.dispose();
+    driveTrack?.rubber?.release();
+    if (driveTrack) driveTrack.rubber = null;
     releaseIntroOverlay();
     try {
       await session?.close();
@@ -2886,6 +2896,63 @@ function createRubberPainter({ drive, found, floors, length, share, bodies }, ra
     ctx.drawImage(sheet, 0, 0, width, height);
     ctx.restore();
     if (body) ctx.drawImage(car, left, top);
+  };
+}
+
+// The marks of the tires in a video whose camera stands still. The floor does not move in it, so every piece of a mark is
+// laid once, on a sheet that is kept to the end of the video and laid over each picture: however long the car slides,
+// a picture takes no longer than the one before. The car drives over what it laid before, so it is drawn again on top.
+function createStillRubber(tracks, width, height) {
+  const [sheet, car] = Array.from({ length: 2 }, () => document.createElement('canvas'));
+  const ink = sheet.getContext('2d'), piece = car.getContext('2d'), next = tracks.map(() => 0);
+  // A small sheet, which softens the marks as it is laid over the picture. On white, where the darker of two pieces
+  // stays, they lie over each other without a seam.
+  const scale = Math.min(1, 960 / Math.max(width, height));
+  sheet.width = Math.round(width * scale); sheet.height = Math.round(height * scale);
+  const across = sheet.width / width, down = sheet.height / height;
+  ink.fillStyle = '#fff';
+  ink.fillRect(0, 0, sheet.width, sheet.height);
+  ink.globalCompositeOperation = 'darken';
+  ink.scale(across, down);
+  // The part of the sheet that holds marks, in its own pixels.
+  let held = null;
+  function lay(time) {
+    const pieces = stillRubberUntil(tracks, next, time, width, height);
+    for (const [band, part] of [['wide', .45], ['narrow', 1]]) for (const { [band]: around, dark } of pieces) {
+      const light = Math.round(255 * (1 - dark * part));
+      ink.fillStyle = `rgb(${light},${light},${light})`;
+      ink.beginPath();
+      around.forEach(([x, y], i) => i ? ink.lineTo(x, y) : ink.moveTo(x, y));
+      ink.fill();
+    }
+    for (const { left, top, right, bottom } of pieces) {
+      const reach = [Math.max(0, Math.floor(left * across) - 1), Math.max(0, Math.floor(top * down) - 1),
+        Math.min(sheet.width, Math.ceil(right * across) + 1), Math.min(sheet.height, Math.ceil(bottom * down) + 1)];
+      held = held ? [Math.min(held[0], reach[0]), Math.min(held[1], reach[1]), Math.max(held[2], reach[2]), Math.max(held[3], reach[3])] : reach;
+    }
+  }
+  return {
+    // Over the picture of a moment that was just drawn to `ctx` from `source`, in the places of the video.
+    paint(ctx, time, source) {
+      lay(time);
+      if (!held || !sheet.width) return;
+      const [left, top, right, bottom] = held, wide = right - left, tall = bottom - top;
+      ctx.save();
+      ctx.globalCompositeOperation = 'multiply';
+      ctx.drawImage(sheet, left, top, wide, tall, left / across, top / down, wide / across, tall / down);
+      ctx.restore();
+      // The car as it was cut out of this picture. One that was not found in it is left under the marks.
+      const seen = driveTrack?.samples.at(-1), sprite = seen && Math.abs(seen.t - time) < .1 ? seen.sprite : null;
+      if (!sprite?.canvas.width) return;
+      const x = Math.round(sprite.x - sprite.w / 2), y = Math.round(sprite.y - sprite.h / 2);
+      if (x > right / across || y > bottom / down || x + sprite.w < left / across || y + sprite.h < top / down) return;
+      car.width = Math.round(sprite.w); car.height = Math.round(sprite.h);
+      piece.drawImage(sprite.canvas, 0, 0, car.width, car.height);
+      piece.globalCompositeOperation = 'source-in';
+      piece.drawImage(source, x, y, car.width, car.height, 0, 0, car.width, car.height);
+      ctx.drawImage(car, x, y);
+    },
+    release() { releaseCanvas(sheet); releaseCanvas(car); },
   };
 }
 
@@ -3372,6 +3439,7 @@ async function fadeTrailOut(canvas, rate, { source = v, animate = animateFrames,
     const duration = isStrobeSelected() ? strobeFinishDuration() : 1320;
     await animate(duration, rate, elapsed => {
       ctx.drawImage(lead, 0, 0);
+      driveTrack?.rubber?.paint(ctx, v.duration, lead);
       if (isStrobeSelected()) {
         const opacity = strobeFinishOpacity(elapsed);
         paintAfterimages(ctx, v.duration, opacity);
