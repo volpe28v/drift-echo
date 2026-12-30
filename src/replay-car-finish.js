@@ -195,8 +195,9 @@ function paintReplayCarDetails(model) {
     c.lineWidth = 3;
     c.stroke();
   }
-  // Black rubber around the windows, and a dark seam around the lamps.
-  function seal(place, fits, own = [2, 4, 5]) {
+  // Black rubber around the windows, and a dark seam around the lamps. Headlamps that the line of the hood runs down to
+  // stand in a dark frame, and need none.
+  function seal(place, fits, own = model.hood ? [2, 5] : [2, 4, 5]) {
     c.save();
     c.globalCompositeOperation = 'lighten';
     for (const [kinds, color, width] of [[[2], 'rgb(0,90,0)', 20], [[4, 5], 'rgb(0,90,0)', 14], [[2], 'rgb(238,90,0)', 9], [[4, 5], 'rgb(225,90,0)', 5]]) {
@@ -217,9 +218,10 @@ function paintReplayCarDetails(model) {
   within(0, side, () => {
     seal(([along, , across]) => above([along, across]), face => face.up > .3);
     const base = windshield[1], hood = .152;
-    // The hood runs from the windshield to the nose, and the trunk from the rear window to the tail.
-    gap(above, [[base + .004, -.02], [base + .004, hood * .82], [base + .03, hood], [.40, hood * .9], [.452, hood * .55], [.456, 0]], .03);
-    if (rearGlass[0] > -.4) gap(above, [[rearGlass[0] - .014, -.02], [rearGlass[0] - .014, .132], [-.462, .142], [-.49, .142]], .02);
+    // The hood runs from the windshield to the nose, or down to the lamps along a line of the car's own, and the trunk from the rear window to the tail,
+    // or to the lamps there, on the same cars: the shelf under them would show the rest.
+    gap(above, [[base + .004, -.02], [base + .004, hood * .82], ...model.hood ?? [[base + .03, hood], [.40, hood * .9], [.452, hood * .55], [.456, 0]]], .03);
+    if (rearGlass[0] > -.4) gap(above, [[rearGlass[0] - .014, -.02], [rearGlass[0] - .014, .132], ...model.hood ? [[-.450, .142]] : [[-.462, .142], [-.49, .142]]], .02);
     // Washer jets, and the wipers at rest under the glass.
     c.fillStyle = 'rgb(200,0,0)';
     c.fillRect(...above([base + .026, .055]), 5, 5);
@@ -231,9 +233,19 @@ function paintReplayCarDetails(model) {
     // Four doors where the window is long enough for them, unless the car says where its only door ends.
     const split = model.door ?? (windowFront - windowRear > .36 ? (windowFront + windowRear) / 2 - .02 : latch < windowRear + .1 ? Math.max(latch, windowRear + .03) : latch), four = model.door === undefined && split > latch + .08;
     const door = (from, to) => gap(beside, [[from, sillLine + .004], [from - .003, .13], [from + .004, .048], [to, .048], [to + .004, .13], [to - .012, sillLine + .004]], .018);
-    door(split, hinge);
+    // A car whose side is shaped tells its own gaps, and has its handles and its creases for real.
+    if (model.seams) {
+      for (const line of model.seams.gaps) gap(beside, line, .012);
+      // A crease is no gap: the paint goes on over it, shaded, with light along its upper lip.
+      for (const line of model.seams.creases) for (const [color, width, up] of [['rgb(0,70,0)', 7, 0], ['rgb(0,170,0)', 2.6, 0], ['rgb(0,0,150)', 1.6, -.0022]]) {
+        c.strokeStyle = color;
+        c.lineWidth = width;
+        trace(beside, line.map(([x, y]) => [x, y + up]), .012);
+        c.stroke();
+      }
+    } else door(split, hinge);
     if (four) door(latch, split - .001);
-    for (const at of four ? [split, latch] : [split]) {
+    for (const at of model.seams ? [] : four ? [split, latch] : [split]) {
       const [x, y] = beside([at + .016, sillLine - .034]);
       c.fillStyle = 'rgb(150,80,0)';
       c.fillRect(x, y, 34, 7);
@@ -249,7 +261,7 @@ function paintReplayCarDetails(model) {
     c.strokeStyle = 'rgb(0,44,0)';
     c.lineWidth = 7;
     trace(beside, [[rear + radius * 1.5, .098], [0, .090], [front - radius * 1.5, .096]], .05);
-    c.stroke();
+    if (!model.seams) c.stroke();
     // The arches lie in their own shade, and so does the foot of the body.
     for (const axle of [front, rear]) {
       const [x, y] = beside([axle, radius]), shade = c.createRadialGradient(x, y, radius * 1.1 * scale, x, y, radius * 1.42 * scale);
@@ -261,7 +273,7 @@ function paintReplayCarDetails(model) {
   });
 
   within(ends, tall, () => {
-    seal(([, up, across]) => ahead([across, up]), face => face.along > .3 && face.corners[0][0] > .1, model.shaped ? [4] : undefined);
+    seal(([, up, across]) => ahead([across, up]), face => face.along > .3 && face.corners[0][0] > .1, model.hood ? [] : model.shaped ? [4] : undefined);
     // A shaped body has openings of its own.
     if (model.shaped) return;
     hollow(ahead, [[-.105, .098], [.105, .098], [.088, .060], [-.088, .060]], .012);

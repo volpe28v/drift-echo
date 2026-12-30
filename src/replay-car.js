@@ -91,6 +91,8 @@ const replayCarFragmentShader = `
   uniform vec3 taillamp;
   // How far apart the two bulbs of a tail lamp are, halved, and how large.
   uniform vec2 bulbs;
+  // How dark the glass is that the headlights and the tail lamps lie behind, until they are lit.
+  uniform vec2 smoked;
   // How far out the rim and the tire go, and from where on the rim is bright.
   uniform vec3 hoop;
   uniform vec2 turn;
@@ -227,14 +229,14 @@ const replayCarFragmentShader = `
       float whole = step(round.y, 0.), r = length(bulb), ring = (1. - whole) * smoothstep(.0045, .0, abs(r - round.y)), core = (1. - whole) * (1. - smoothstep(.004, .0085, r));
       if (head && lensed > .5) {
         // Every face is a lens or a line of light of its own, in a housing that stays dark.
-        base = vec3(.20, .21, .23);
-        glow = lit > .5 ? vec3(1., .97, .90) * 1.6 : vec3(.05);
+        base = vec3(.20, .21, .23) * (1. - smoked.x);
+        glow = lit > .5 ? vec3(1., .97, .90) * 1.6 : vec3(.05) * (1. - smoked.x);
       } else if (head) {
         base = mix(vec3(.10, .105, .115), vec3(.75), max(ring, core * .55));
         if (panel.x > 0.) glow = lit > .5 ? vec3(1., .97, .90) * (.55 + 2.2 * core + ring) : vec3(.10) * core;
       } else {
-        base = vec3(.34, .008, .008) * (.6 + .8 * ring);
-        glow = vec3(1., .05, .035) * (lit > .5 ? .55 + .75 * whole + 1.5 * ring + .9 * core : .10 + .10 * ring);
+        base = vec3(.34, .008, .008) * (.6 + .8 * ring) * (1. - smoked.y);
+        glow = vec3(1., .05, .035) * (lit > .5 ? .55 + .75 * whole + 1.5 * ring + .9 * core : (.10 + .10 * ring) * (1. - smoked.y));
       }
       mirror = .09; graze = .7; blur = .0;
     }
@@ -820,6 +822,7 @@ function createReplayCar(model, antialias = true) {
       gl.uniform3fv(car.at('taillamp'), lamps.tail);
       gl.uniform1f(car.at('lensed'), model.lensed ? 1 : 0);
       gl.uniform2fv(car.at('bulbs'), model.bulbs ?? [.017, .0095]);
+      gl.uniform2fv(car.at('smoked'), model.smoked ?? [0, 0]);
       gl.uniform2f(car.at('turn'), cos, sin);
       gl.uniform2fv(car.at('spot'), place);
       for (const [name, value] of [['airSky', air.sky], ['airHorizon', air.horizon], ['airGround', air.ground], ['airLamps', air.lamps],

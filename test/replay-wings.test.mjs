@@ -8,7 +8,7 @@ import { readPageScripts } from '../test-support/page-scripts.mjs';
 const app = runInNewContext(`${readPageScripts('replay-car-model.js', 'replay-car-types.js', 'replay-livery.js', 'replay-car-finish.js', 'replay-cabin-logos.js',
   'replay-logos.js', 'replay-racing.js', 'replay-cabin.js', 'replay-car.js', 'car-capture.js')}
 ({ replayCarOf, replayCarWings, replayWingsFor, replayCarNameOf, replayCarTypes, replayCarWingMeshes, replayCarFragmentShader, replayCarStuff, readLiveryMesh, findReplayWing,
-  planRacingLogos, replayRacingDesigns, readCarCaptureSide, carCaptureViews })`, { atob, btoa });
+  planRacingLogos, replayRacingDesigns, readCarCaptureSide, carCaptureViews, roundReplayBody })`, { atob, btoa });
 const types = Object.keys(app.replayCarTypes).filter(name => !name.endsWith('Stock')), kits = ['aero', 'stock'], shaped = ['gt3d', 'flat', 'hoop', 'duck'];
 const stuff = app.replayCarStuff, count = model => atob(model.body.indices).length / 6;
 // The faces of the body of a car, without its wheels, and those of its wing.
@@ -45,6 +45,14 @@ test('a car is one model for each choice, and its own wing stands in for what do
   assert.equal(app.replayCarOf('yaris', 'aero', 'gt3d'), app.replayCarTypes.yaris);
   assert.equal(app.replayCarOf('no such car', 'aero', 'own'), app.replayCarTypes.sedan);
   assert.equal(app.replayWingsFor('constructor').length, 6);
+});
+
+test('no car takes more faces than the ones they replaced, whatever wing is on it', () => {
+  const bytes = text => Uint8Array.from(atob(text), letter => letter.charCodeAt(0));
+  every((model, name) => {
+    const { body, wheel, shaped } = model, faces = app.roundReplayBody(bytes(body.vertices), new Uint16Array(bytes(body.indices).buffer), shaped).order.length / 3 + 4 * bytes(wheel.indices).length / 6;
+    assert.ok(faces < 10000, `${name}: ${faces}`);
+  });
 });
 
 test('only the wing differs between the choices: every other face of the car stays as it is', () => {

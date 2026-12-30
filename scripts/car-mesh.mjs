@@ -20,9 +20,10 @@ export function pack(faces) {
   });
   const vertices = [], indices = [], known = new Map();
   for (const face of solid) {
-    for (const point of face.corners) {
-      const normal = [0, 0, 0];
-      for (const other of around.get(key(point))) {
+    for (const [corner, point] of face.corners.entries()) {
+      // Where a face tells itself which way its corners look, that holds.
+      const own = face.normals?.[corner], normal = own ? [...own] : [0, 0, 0];
+      if (!own) for (const other of around.get(key(point))) {
         if ((other.group ?? 0) !== (face.group ?? 0)) continue;
         // Round gentle bends, but keep the panel edges and the glass outline crisp.
         // A `soft` face is part of a round, however far apart its neighbours look.
@@ -105,14 +106,15 @@ export function createCarBody(body = []) {
       }
     }
   }
-  function addSlab(id, outline, bottom, top) {
+  // An `open` one has no underside.
+  function addSlab(id, outline, bottom, top, { open = false } = {}) {
     const at = ([along, across], up) => [along, up, across];
     for (let i = 0; i < outline.length; i++) {
       const a = outline[i], b = outline[(i + 1) % outline.length];
       body.push({ corners: [at(a, bottom), at(b, bottom), at(b, top)], id }, { corners: [at(a, bottom), at(b, top), at(a, top)], id });
       if (i === 0 || i === outline.length - 1) continue;
-      body.push({ corners: [at(outline[0], top), at(a, top), at(b, top)], id },
-        { corners: [at(outline[0], bottom), at(b, bottom), at(a, bottom)], id });
+      body.push({ corners: [at(outline[0], top), at(a, top), at(b, top)], id });
+      if (!open) body.push({ corners: [at(outline[0], bottom), at(b, bottom), at(a, bottom)], id });
     }
   }
 
