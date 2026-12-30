@@ -152,6 +152,30 @@ function wideBody({ put, skin, front }) {
 const tenSpokes = { radius, rim: .735, breadth: .062, camber: { front: .02, rear: .015 }, dish: .012, hub: .27,
   spokes: every(5, at => at).flatMap(at => [-1, 1].map(s => ({ at: at + s * .20, lean: s * .114, wide: [.13, .085, .13] }))) };
 
+// The headlamps, measured on the same photographs from three sides: a long blade that comes to a point beside the slit, rises
+// along the bonnet, and runs out in a narrow tail on the wing. Its foot is level as far as the corner, where it turns up steeply.
+const brow = [[.4918, .1665, .1070], [.4790, .1780, .1330], [.4600, .1875, .1520], [.4320, .1960, .1680], [.4050, .2000, .1800], [.3875, .2015, .1855], [.3680, .2025, .1895], [.3500, .2030, .1930]];
+const foot = [[.4906, .1610, .1150], [.4880, .1510, .1340], [.4780, .1540, .1610], [.4606, .1590, .1820], [.4330, .1640, .1970], [.4105, .1685, .1990], [.3820, .1865, .1965], [.3570, .1940, .1960]];
+// A line of light in the shape of an L, given by its outer side.
+const hook = points => [points, points.map(([x, up, z], i) => [x + [.0008, .0006, 0, 0][i], up + [0, .0012, .0018, .0018][i], z - [.0024, .0020, .0006, 0][i]])];
+const eye = [
+  [trim, [brow, foot], 4, .0046],
+  // The clear glass over it is bright along the bonnet.
+  [plate, [[[.4868, .1705, .1195], [.4786, .1790, .1410], [.4600, .1885, .1606], [.4370, .1950, .1750], [.4065, .1988, .1860], [.3640, .2005, .1935]], [[.4869, .1680, .1217], [.4801, .1765, .1425], [.4664, .1838, .1609], [.4450, .1899, .1759], [.4176, .1947, .1868], [.3700, .1989, .1946]]], 1, .0062],
+  [headlight, hook([[.4208, .1900, .1885], [.4335, .1810, .1910], [.4430, .1770, .1900], [.4555, .1755, .1817]]), 1, .0062],
+  [headlight, hook([[.4481, .1846, .1818], [.4570, .1745, .1810], [.4630, .1735, .1757], [.4700, .1720, .1666]]), 1, .0062],
+  [headlight, hook([[.4677, .1785, .1670], [.4740, .1720, .1640], [.4770, .1695, .1580], [.4810, .1700, .1500]]), 1, .0062],
+  // Another goes round them outside and along the foot, and beside it the wall of the housing shines.
+  [headlight, [[[.4024, .1917, .1933], [.4170, .1815, .1955], [.4310, .1722, .1960], [.4450, .1675, .1910], [.4592, .1635, .1820], [.4769, .1582, .1613], [.4870, .1545, .1355]],
+    [[.4060, .1935, .1917], [.4205, .1840, .1938], [.4340, .1755, .1945], [.4465, .1708, .1893], [.4600, .1664, .1803], [.4775, .1610, .1600], [.4875, .1573, .1350]]], 1, .0062],
+  [plate, [[[.3915, .1875, .1970], [.4020, .1800, .1978], [.4125, .1722, .1985]], [[.3965, .1905, .1955], [.4090, .1820, .1963], [.4215, .1735, .1970]]], 1, .0062],
+];
+// The slit between them hangs under the lip of the bonnet, and a bright bar parts it from each lamp.
+const slit = [
+  [trim, [[[.503, .1530, 0], [.501, .1530, .0650], [.497, .1575, .0870], [.493, .1655, .1040]], [[.503, .1415, 0], [.499, .1420, .0650], [.495, .1455, .0900], [.490, .1530, .1240]]], 1, .0030],
+  [plate, [[[.492, .1662, .1035], [.489, .1548, .1210]], [[.492, .1650, .1092], [.489, .1535, .1300]]], 1, .0060],
+];
+
 // Length, breadth, height and wheelbase of the GR Yaris are 3995, 1805, 1455 and 2560 mm, on 18 inch wheels. A short
 // hatchback of three doors: its narrow cabin stands between wings that swell far out, and its roof falls toward the tail.
 export default {
@@ -172,9 +196,12 @@ export default {
       { levels: [1, 2], columns: [4, 6], deep: .020, kind: trim },
       { levels: [1, 2], columns: [3, 4], deep: .026, kind: trim },
       { levels: [1, 2], columns: [1, 2], deep: .014, kind: trim },
-      { levels: [2, 3], columns: [3, 6], deep: .005, kind: trim },
-      { levels: [4, 5], columns: [4, 6], deep: .006, kind: trim },
+      { levels: [2, 3], columns: [4, 6], deep: .005, kind: trim },
     ],
+    // The mouth narrows toward its top, whose line runs on outward as a crease, under which the bumper steps out over the ducts.
+    place: { 2: [null, null, null, null, [.4945, .1065, .1240]],
+      3: [null, null, [.4665, .1360, .1800], [.4805, .1255, .1590], [.4960, .1265, .1060], [.5010, .1270, .0640], [.5025, .1270, 0]],
+      4: [null, null, [.4608, .1750, .1748], [.4720, .1755, .1520]] },
     lift: (level, k) => level === 2 ? [0, .010, .014, .010, 0, 0, 0][k] : 0,
     cells: (level, k) => (level === 0 && k > 3) || (level === 1 && k > 1) ? dark : paint },
   tail: { from: -.44, round: .62, turns: [0, .18, .36, .52, .68, .84, 1],
@@ -189,15 +216,7 @@ export default {
     screen: { bow: [.048, .022] }, rear: { bow: [-.030, -.014] }, crown: { front: .011, rear: .010, high: .002 }, glazed: [2, 3, 4, 5, 6],
   },
   lensed: true, bulbs: [0, -1],
-  lamps: [
-    // A tall almond that comes to its point beside the slit. A line of light runs down its outside and along its foot, and
-    // three lenses stand in a row over it.
-    { pitch: radians(30), scale: .00083, at: { picture: [422, 752], along: .385, up: .223, across: 0 }, bands: [
-      [trim, [[[187, 742], [199, 750], [212, 761], [226, 776], [240, 793], [264, 823], [288, 850]], [[181, 790], [186, 815], [197, 838], [211, 855], [228, 867], [254, 871], [287, 863]]], 5, .0030],
-      [headlight, [[[186, 758], [191, 796], [201, 828], [220, 847], [234, 854], [250, 858], [276, 855]], [[193, 762], [198, 794], [208, 820], [225, 836], [237, 842], [251, 846], [274, 849]]], 1, .0052],
-      ...[[202, 766], [219, 783], [237, 803]].map(([x, y]) => [headlight, [[[x, y], [x + 13, y + 12]], [[x + 3, y + 30], [x + 16, y + 38]]], 1, .0052]),
-    ] },
-  ],
+  lamps: [{ from: [.694, .423, .583], bands: eye }, { from: [.97, .243, 0], bands: slit }],
   // Its roof runs on to the tail, and leaves no lid for a wing.
   mount: null,
   mirror: { at: [.156, .264, .199], dark: true }, plain: true, exhausts: [[[-.494, .060, -.143], .0165], [[-.494, .060, .143], .0165]],
@@ -209,7 +228,7 @@ export default {
       const at = i * .022, wide = .0014, foot = at - lean * .011, head = at + lean * .011;
       for (const [low, high, a, b] of [[.052, .076, foot, head], [.076, .100, head, foot]]) put(plate, [[.4865, low, a - wide], [.4865, low, a + wide], [.4865, high, b + wide], [.4865, high, b - wide]], [0, .07, 0]);
     }
-    for (const up of [.120, .134]) addBox(trim, [.4985, up, 0], [.006, .003, .18]);
+    for (const up of [.111, .119]) addBox(trim, [.4985, up, 0], [.006, .003, .18]);
     if (!kit) addBox(plate, [.507, .112, 0], [.003, .028, .072]);
     // The painted lip of the corners reaches out over the black one.
     if (!kit) {

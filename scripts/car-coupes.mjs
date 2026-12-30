@@ -495,8 +495,13 @@ export function shapeCoupe({ axles, track, beltline, door, wheel, arches, curves
     for (let i = 1; i < grid.length; i++) for (let k = 0; k < rows; k++) put(id, [grid[i - 1][k], grid[i][k], grid[i][k + 1], grid[i - 1][k + 1]], inside, 15 + id);
   }
   // A lamp drawn on a picture of the car from its `end` and a little above. `pitch` is how far the picture looks down,
-  // `scale` the size of its points, and `at` a point of it that is known on the car.
-  function addLamp({ end = 1, pitch, scale, at, bands }) {
+  // `scale` the size of its points, and `at` a point of it that is known on the car. A lamp that runs far round the corner is
+  // given by points of the car itself instead, laid on it `from` where it is seen best.
+  function addLamp({ end = 1, pitch, scale, at, from, bands }) {
+    if (from) {
+      for (const [id, lines, rows, off] of bands) layBand(id, lines, rows, off, [.279 * end, .08, .05], point => point.map((value, i) => value + from[i]), from.map(value => -value));
+      return;
+    }
     const [dive, level] = [Math.sin(pitch), Math.cos(pitch)], start = ([px, py]) => {
       const drop = (py - at.picture[1]) * scale;
       return [at.along + (level + dive * drop) * end, at.up + dive - level * drop, at.across - (px - at.picture[0]) * scale];
