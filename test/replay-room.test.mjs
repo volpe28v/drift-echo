@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { runInNewContext } from 'node:vm';
 import { readPageScripts } from '../test-support/page-scripts.mjs';
 
-const { createReplayRoomLight, replayRoomBlocked, packReplayRoomLight, carveReplayToy, smoothReplayBody, replayCarTypes, replayParkedCoats, replayParkedShines, liveryReach, replayWorkshopOpenings, replaySofaPlace } = runInNewContext(
+const { createReplayRoomLight, replayRoomBlocked, packReplayRoomLight, carveReplayToy, smoothReplayBody, replayCarTypes, replayParkedCoats, replayParkedShines, liveryReach, replayWorkshopOpenings, replaySofaPlace, liveryReachOf, replayDetailSheetOf } = runInNewContext(
   readPageScripts('replay-car-model.js', 'replay-car-types.js', 'replay-livery.js', 'replay-car-finish.js', 'replay-room-light.js', 'replay-room-cars.js', 'replay-room-workshop.js', 'replay-garage.js') +
-  '\n({ createReplayRoomLight, replayRoomBlocked, packReplayRoomLight, carveReplayToy, smoothReplayBody, replayCarTypes, replayParkedCoats, replayParkedShines, liveryReach, replayWorkshopOpenings, replaySofaPlace })', { atob });
+  '\n({ createReplayRoomLight, replayRoomBlocked, packReplayRoomLight, carveReplayToy, smoothReplayBody, replayCarTypes, replayParkedCoats, replayParkedShines, liveryReach, replayWorkshopOpenings, replaySofaPlace, liveryReachOf, replayDetailSheetOf })', { atob });
 
 const dark = [0, 0, 0], up = [0, 1, 0];
 const lamp = { at: [0, 10, 0], aim: [0, -1, 0], power: 100, cone: -1, color: [1, .5, .25], size: .2 };
@@ -89,4 +89,18 @@ test('the sofa stands clear of the car, and what is beside it fits between it an
   const usual = replaySofaPlace(34, -7.5, { wide: 7.15, off: .05 }, 2.98);
   assert.deepEqual([usual.beside, usual.whole, usual.table], [true, true, true]);
   assert.ok(Math.abs(usual.x - (4.4 - 34 * .16)) < 1e-9);
+});
+
+test('the drawing on a car in the room is looked for where its own sheet has it, however tall the car is', () => {
+  for (const name of ['yaris', 'supra']) {
+    const model = replayCarTypes[name], { size, scale, side, ends } = replayDetailSheetOf(model), { up } = liveryReachOf(model), found = { side: 0, end: 0 };
+    for (const [, y, z, , , , kind, , v] of smoothReplayBody(model)) {
+      if (kind) continue;
+      const down = (up - y) * scale, places = { top: Math.min(Math.abs(z) * scale, .247 * size), side: side + down, end: ends + down };
+      const part = Object.keys(places).find(part => Math.abs(places[part] - v * size) < .01);
+      assert.ok(part, `${name}: ${v * size} is no place for ${y}`);
+      if (part !== 'top') found[part]++;
+    }
+    assert.ok(found.side > 100 && found.end > 100);
+  }
 });

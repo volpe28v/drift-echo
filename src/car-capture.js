@@ -1,6 +1,7 @@
 // A person's own car: photos of it from five sides, laid over the body of a 3D car, and kept on this device.
 // Every photo is kept as it would be seen square from its side, measured in car lengths as the body is. The picture the
 // car wears is made of them for the shape that wears it, so that nothing of the floor or the tires lands on its panels.
+// A photo without a height of its own (`up`) is from when all pictures went as high as `liveryReach`.
 const ownBodyVersion = 1;
 // Tells a paint that is somebody's own car from the ones that come with the page.
 const ownBodyPrefix = 'own-';
@@ -17,23 +18,24 @@ const carCaptureViews = {
 };
 const carCaptureNames = Object.keys(carCaptureViews);
 
-// How wide and tall a side is in car lengths, and the height in the middle of it.
-function carCaptureReach(name) {
+// How wide and tall a side is in car lengths, and the height in the middle of it. `reachUp` is how high the pictures of the
+// car go, as `liveryReachOf` tells it.
+function carCaptureReach(name, reachUp = liveryReach.up) {
   const view = carCaptureViews[name];
-  return { wide: view.right[0] === 0 ? liveryReach.along : liveryReach.across, tall: view.up[0] === 1 ? liveryReach.up : liveryReach.across,
-    middle: view.up[0] === 1 ? liveryReach.up / 2 : 0 };
+  return { wide: view.right[0] === 0 ? liveryReach.along : liveryReach.across, tall: view.up[0] === 1 ? reachUp : liveryReach.across,
+    middle: view.up[0] === 1 ? reachUp / 2 : 0 };
 }
 
 // Where a point of the body is in the picture of a side, in its pixels, and how near it is.
-function carCapturePlace(name) {
-  const { right, up, near, width, height } = carCaptureViews[name], { wide, tall, middle } = carCaptureReach(name);
+function carCapturePlace(name, reachUp) {
+  const { right, up, near, width, height } = carCaptureViews[name], { wide, tall, middle } = carCaptureReach(name, reachUp);
   return point => [(right[1] * point[right[0]] / wide + .5) * width, (.5 - (up[1] * point[up[0]] - middle) / tall) * height, near[1] * point[near[0]]];
 }
 
 // What is seen of a body from a side: the material in each pixel, 255 for nothing. `parts` tells the faces of the wing
 // from the others, which are marked in `wing`.
-function readCarCaptureSide(faces, name, parts = new Set()) {
-  const { width, height } = carCaptureViews[name], place = carCapturePlace(name);
+function readCarCaptureSide(faces, name, parts = new Set(), reachUp = liveryReach.up) {
+  const { width, height } = carCaptureViews[name], place = carCapturePlace(name, reachUp);
   const kinds = new Uint8Array(width * height).fill(255), wing = new Uint8Array(width * height), depth = new Float32Array(width * height).fill(-Infinity);
   for (const face of faces) {
     const [a, b, c] = face.corners.map(place), area = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
@@ -57,7 +59,7 @@ function readCarCaptureSide(faces, name, parts = new Set()) {
 
 // The outline a photo is taken to: the edge of the car and of its windows, lamps and wheels, as seen from a side.
 function drawCarCaptureGuide(model, name, color = '#ffd23f') {
-  const { width, height, kinds } = readCarCaptureSide(readLiveryMesh(model), name);
+  const { width, height, kinds } = readCarCaptureSide(readLiveryMesh(model), name, undefined, liveryReachOf(model).up);
   const canvas = Object.assign(document.createElement('canvas'), { width, height }), c = canvas.getContext('2d');
   const stuff = replayCarStuff, wheel = kind => kind === stuff.tire || kind === stuff.rim;
   // Panels of one color with the body are no line to look for on a real car.
@@ -111,9 +113,9 @@ function moveCarCapturePhoto(laid, from, to, wide) {
 }
 
 // The photo as it is kept: the side it was taken of, square on, and the four corners of the photo in that picture, as
-// nothing is known of the car beyond them.
-function squareCarCapture(name, photo, laid) {
-  const { width, height } = carCaptureViews[name], { wide, tall } = carCaptureReach(name), squash = height / (width * tall / wide);
+// nothing is known of the car beyond them. How high the picture goes stays with it.
+function squareCarCapture(name, photo, laid, reachUp = liveryReach.up) {
+  const { width, height } = carCaptureViews[name], { wide, tall } = carCaptureReach(name, reachUp), squash = height / (width * tall / wide);
   const image = Object.assign(document.createElement('canvas'), { width, height }), c = image.getContext('2d');
   c.scale(1, squash);
   drawCarCapturePhoto(c, photo, laid, width / 2, height / squash / 2, width);
@@ -121,10 +123,30 @@ function squareCarCapture(name, photo, laid) {
   const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => [
     width / 2 + laid.x * width + x * across * cos - y * down * sin,
     (height / squash / 2 + laid.y * width + laid.stretch * (x * across * sin + y * down * cos)) * squash]);
-  return { image, corners };
+  return { image, corners, up: reachUp };
+}
+
+// A kept photo in a picture that goes as high as those of the car that wears it. One from before a tall car had taller
+// pictures ends at a height, above which nothing is known of the car.
+function fitCarCapture(name, taken, reachUp) {
+  const share = (taken.up ?? liveryReach.up) / reachUp;
+  if (share === 1 || carCaptureViews[name].up[0] !== 1) return taken;
+  const { width, height } = carCaptureViews[name], end = height * (1 - share);
+  const image = Object.assign(document.createElement('canvas'), { width, height });
+  image.getContext('2d').drawImage(taken.image, 0, end, width, height * share);
+  return { image, corners: cutCarCaptureCorners(taken.corners.map(([x, y]) => [x, end + y * share]), end), up: reachUp };
+}
+// What of a shape lies below a line across the picture.
+function cutCarCaptureCorners(corners, line) {
+  return corners.flatMap(([x, y], k) => {
+    const [nextX, nextY] = corners[(k + 1) % corners.length], own = y >= line ? [[x, y]] : [];
+    return y >= line === nextY >= line ? own : [...own, [x + (nextX - x) * (line - y) / (nextY - y), line]];
+  });
 }
 
 function insideCarCapture(corners, x, y) {
+  // Nothing is left of a photo that lies outside of the picture.
+  if (corners.length < 3) return false;
   let sign = 0;
   for (let k = 0; k < corners.length; k++) {
     const [ax, ay] = corners[k], [bx, by] = corners[(k + 1) % corners.length], side = (bx - ax) * (y - ay) - (by - ay) * (x - ax);
@@ -212,9 +234,9 @@ function mainCarCaptureColor(pictures) {
 
 // How much brighter each photo has to be, as a logarithm, for neighbours to agree where they meet: a room lights the roof of
 // a car and its flanks differently, and the 3D car is lit again by its own.
-function matchCarCaptures(faces, pictures) {
+function matchCarCaptures(faces, pictures, reachUp) {
   const seams = new Map(), logs = Array.from({ length: 256 }, (_, value) => Math.log(Math.max(4, value)));
-  const spot = Object.fromEntries(Object.keys(pictures).map(name => [name, carCapturePlace(name)]));
+  const spot = Object.fromEntries(Object.keys(pictures).map(name => [name, carCapturePlace(name, reachUp)]));
   // Near the edge of a drawing two photos may be on either side of it, so a place counts only where its color goes on.
   const colorAt = (name, at) => {
     const { width, height, pixels, keep } = pictures[name], [x, y] = spot[name](at).map(Math.floor), index = y * width + x;
@@ -272,7 +294,7 @@ function readCarCaptureRims(model, shots) {
   for (const name of ['side', 'other']) {
     const shot = shots[name];
     if (!shot) continue;
-    const place = carCapturePlace(name), { width } = carCaptureViews[name], pixels = shot.pixels;
+    const place = carCapturePlace(name, liveryReachOf(model).up), { width } = carCaptureViews[name], pixels = shot.pixels;
     for (const along of [model.axles.front, model.axles.rear]) for (let step = 0; step < 48; step++) for (const share of [.22, .34, .46]) {
       const turn = step * Math.PI / 24, reach = model.wheelRadius * share;
       const [x, y] = place([along + Math.cos(turn) * reach, model.wheelRadius + Math.sin(turn) * reach, 0]).map(Math.floor);
@@ -295,16 +317,18 @@ function paintOwnBody(design, model) {
   }
   const canvas = globalThis.document?.createElement?.('canvas'), c = canvas?.getContext?.('2d');
   if (!c?.getImageData) return null;
-  const faces = readLiveryMesh(model), wing = findReplayWing(faces, model), stuff = replayCarStuff;
+  const faces = readLiveryMesh(model), wing = findReplayWing(faces, model), stuff = replayCarStuff, { up: reachUp } = liveryReachOf(model);
   const parts = new Set(wing.filter(({ kind }) => kind === stuff.gear || kind === stuff.bare));
   const painted = new Set([stuff.paint, stuff.dark, stuff.gear, stuff.bare]);
   const shots = {}, pictures = {}, surfaces = {};
   for (const name of carCaptureNames) {
-    const taken = design.views[name];
-    if (!taken) continue;
+    if (!design.views[name]) continue;
+    const taken = fitCarCapture(name, design.views[name], reachUp);
     const { width, height } = carCaptureViews[name];
-    const surface = surfaces[name] = readCarCaptureSide(faces, name, parts);
+    const surface = surfaces[name] = readCarCaptureSide(faces, name, parts, reachUp);
     const { data: pixels } = taken.image.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, width, height);
+    // A picture made for this drawing alone gives its memory back.
+    if (taken !== design.views[name]) taken.image.width = taken.image.height = 0;
     const keep = new Uint8Array(width * height), blade = new Uint8Array(width * height);
     for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
       const i = y * width + x;
@@ -316,7 +340,7 @@ function paintOwnBody(design, model) {
   }
   if (!Object.keys(pictures).length) return null;
   const color = mainCarCaptureColor(Object.values(pictures)) ?? [128, 128, 128];
-  const gains = matchCarCaptures(faces, pictures), light = design.light ?? 1;
+  const gains = matchCarCaptures(faces, pictures, reachUp), light = design.light ?? 1;
   const lit = (name, value) => value * Math.exp(gains[name]) * light;
   // The wing has one color but for its upper face: whatever is behind its plates in a photo is not on them.
   const fromTop = pictures.top, wingColor = [0, 1, 2].map(k => {
@@ -330,7 +354,7 @@ function paintOwnBody(design, model) {
     for (const name of ['side', 'other']) {
       const picture = pictures[name];
       if (!picture) continue;
-      const { width, height } = picture, from = Math.floor((1 - .07 / liveryReach.up) * height);
+      const { width, height } = picture, from = Math.floor((1 - .07 / reachUp) * height);
       for (let i = from * width; i < width * height; i++) if (surfaces[name].kinds[i] === stuff.gear && !surfaces[name].wing[i] && insideCarCapture(shots[name].corners, i % width, i / width)) values.push(lit(name, shots[name].pixels[i * 4 + k]));
     }
     return values.length > 60 ? middleOf(values) : null;
@@ -373,7 +397,7 @@ function paintOwnBody(design, model) {
       c.fillRect(0, sheet[part][0] + sheet[part][1] * .945, sheet.width, sheet[part][1] * .055);
     }
     c.fillStyle = ink(wingColor);
-    const corner = [(-.52 / liveryReach.along + .5) * sheet.width, sheet[part][0], .04 / liveryReach.along * sheet.width, .02 / liveryReach.up * sheet[part][1]];
+    const corner = [(-.52 / liveryReach.along + .5) * sheet.width, sheet[part][0], .04 / liveryReach.along * sheet.width, .02 / reachUp * sheet[part][1]];
     if (parts.size) c.fillRect(...corner);
   }
   if (pictures.nose) lay('nose', pictures.nose.keep, 0, sheet.ends[0], 512, sheet.ends[1]);
@@ -385,7 +409,7 @@ function paintOwnBody(design, model) {
     c.fillRect(...box);
     if (pictures.top && pictures.top.blade.some(Boolean)) lay('top', pictures.top.blade, 0, sheet.over[0], sheet.width, sheet.over[1], false, box);
   }
-  canvas.plates = parts.size ? [-.5, .31, 1] : null;
+  canvas.plates = parts.size ? [-.5, reachUp - .01, 1] : null;
   canvas.rim = readCarCaptureRims(model, shots);
   canvas.color = color;
   return canvas;
@@ -438,7 +462,7 @@ function createOwnBodies(platform) {
       worn.delete(old);
     }
   }
-  async function picture({ bytes, type, corners }, name) {
+  async function picture({ bytes, type, corners, up = liveryReach.up }, name) {
     const { width, height } = carCaptureViews[name], url = URL.createObjectURL(new Blob([bytes], { type }));
     try {
       const photo = new Image();
@@ -446,7 +470,7 @@ function createOwnBodies(platform) {
       await photo.decode();
       const image = Object.assign(document.createElement('canvas'), { width, height });
       image.getContext('2d').drawImage(photo, 0, 0, width, height);
-      return { image, corners };
+      return { image, corners, up };
     } finally {
       URL.revokeObjectURL(url);
     }
@@ -501,7 +525,7 @@ function createOwnBodies(platform) {
       const kept = {};
       for (const name of carCaptureNames) if (views[name]) {
         const image = await new Promise((resolve, reject) => views[name].image.toBlob(blob => blob ? resolve(blob) : reject(new Error('The photo could not be packed')), 'image/jpeg', .9));
-        kept[name] = { bytes: await image.arrayBuffer(), type: image.type, corners: views[name].corners };
+        kept[name] = { bytes: await image.arrayBuffer(), type: image.type, corners: views[name].corners, up: views[name].up };
       }
       const record = { ...card, id, version: ownBodyVersion, saved: Date.now() };
       if (storage) await run('readwrite', (bodies, pictures) => {

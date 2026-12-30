@@ -115,6 +115,11 @@ function roundReplayBody(vertices, order, shaped = false) {
 // at one scale. Red is how much of the paint is lost to a gap or a seal, green how much of the sky a hollow hides, and
 // blue the bright edge that a gap catches.
 const replayDetailSheet = { size: 1024, scale: 1024 / liveryReach.along, side: 256, ends: 576 };
+// The sheet of one car, with how high its drawings of the sides and the ends go. Those of a tall car take more room.
+function replayDetailSheetOf(model) {
+  const { up } = liveryReachOf(model), { scale, side } = replayDetailSheet;
+  return { ...replayDetailSheet, up, ends: side + Math.ceil(up * scale) + 4 };
+}
 
 function replayCarOutline(model) {
   const faces = readLiveryMesh(model).map(({ corners, kind }) => {
@@ -134,7 +139,7 @@ function replayCarOutline(model) {
 }
 
 function paintReplayCarDetails(model) {
-  const { size, scale, side, ends } = replayDetailSheet;
+  const { size, scale, side, ends, up: high } = replayDetailSheetOf(model);
   const canvas = globalThis.document?.createElement?.('canvas'), c = canvas?.getContext?.('2d');
   if (!c?.arcTo) return null;
   canvas.width = canvas.height = size;
@@ -144,7 +149,7 @@ function paintReplayCarDetails(model) {
   c.lineJoin = c.lineCap = 'round';
   const { faces, window: [windowRear, windowFront], sillLine, windshield, rearGlass } = replayCarOutline(model);
   const { front, rear } = model.axles, radius = model.wheelRadius;
-  const X = along => (along + liveryReach.along / 2) * scale, tall = liveryReach.up * scale;
+  const X = along => (along + liveryReach.along / 2) * scale, tall = high * scale;
   const above = ([along, across]) => [X(along), Math.abs(across) * scale];
   const beside = ([along, up]) => [X(along), side + tall - up * scale];
   const ahead = ([across, up]) => [size / 4 + across * scale * .96, ends + tall - up * scale];

@@ -77,7 +77,7 @@ function carveReplayToy(model) {
 // The body of a full-size car in the room, with light that runs smoothly over its panels and with the drawing of its
 // doors and gaps. Returns corners of [x, y, z, nx, ny, nz, kind, u, v].
 function smoothReplayBody(model) {
-  const { size, scale, side, ends } = replayDetailSheet, crease = Math.cos(50 * Math.PI / 180), around = new Map();
+  const { size, scale, side, ends, up: high } = replayDetailSheetOf(model), crease = Math.cos(50 * Math.PI / 180), around = new Map();
   const packed = readReplayMesh(model.body, model.positionScale), faces = [];
   for (let i = 0; i < packed.length; i += 3) {
     const own = packed.slice(i, i + 3), corners = own.map(corner => corner.slice(0, 3)), kind = own[0][6];
@@ -104,7 +104,7 @@ function smoothReplayBody(model) {
         if (same > crease) for (let k = 0; k < 3; k++) sum[k] += other.area[k];
       }
       const long = Math.hypot(...sum), normal = long ? sum.map(v => v / long) : flat, [x, y, z] = corner;
-      const beside = (x + liveryReach.along / 2) * row(scale), down = (liveryReach.up - y) * row(scale);
+      const beside = (x + liveryReach.along / 2) * row(scale), down = (high - y) * row(scale);
       // Only paint is drawn on. The rest looks at a black corner of the sheet.
       const spot = kind ? [.998, .998] : along > .68 ? [(flat[0] > 0 ? .25 : .75) + z * row(scale) * .96, row(ends) + down]
         : up > .6 ? [beside, Math.min(Math.abs(z) * row(scale), .247)] : [beside, row(side) + down];

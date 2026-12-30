@@ -139,11 +139,11 @@ function readRacingRound(model) {
     at: [0, 2, 4].map(k => view.getInt16(index * 10 + k, true) / model.positionScale), look: [6, 7, 8].map(k => view.getInt8(index * 10 + k)) }));
   return Array.from({ length: corners.length / 3 }, (_, i) => corners.slice(i * 3, i * 3 + 3));
 }
-// `round` is the body as readRacingRound gives it.
-function createRacingSpace(faces, from, stuff, facing, drawn = () => 0, cell = replayRacingCell, round = []) {
+// `round` is the body as readRacingRound gives it, and `reachUp` how high the pictures of the car go.
+function createRacingSpace(faces, from, stuff, facing, drawn = () => 0, cell = replayRacingCell, round = [], reachUp = liveryReach.up) {
   const [u, v, deep, sign] = { side: [0, 1, 2, 1], top: [0, 2, 1, 1], nose: [2, 1, 0, 1], tail: [2, 1, 0, -1] }[from];
   const left = u === 0 ? -.52 : -.28, low = v === 1 ? 0 : -.28;
-  const wide = Math.round(-2 * left / cell), high = Math.round((v === 1 ? .36 : .56) / cell);
+  const wide = Math.round(-2 * left / cell), high = Math.round((v === 1 ? Math.max(.36, reachUp) : .56) / cell);
   const depth = new Float32Array(wide * high).fill(-Infinity), fits = new Uint8Array(wide * high), share = new Float32Array(wide * high);
   // The next thing down that would show the same piece of the picture.
   const behind = new Float32Array(wide * high).fill(-Infinity), echoes = new Uint8Array(wide * high);
@@ -176,7 +176,7 @@ function createRacingSpace(faces, from, stuff, facing, drawn = () => 0, cell = r
     });
   }
   // The picture of the sides ends at a height, and nothing is stuck above it.
-  const taken = new Uint8Array(wide * high), top = v === 1 ? Math.floor((liveryReach.up - .006 - low) / cell) : high;
+  const taken = new Uint8Array(wide * high), top = v === 1 ? Math.floor((reachUp - .006 - low) / cell) : high;
   for (let y = 0; y < high; y++) for (let x = 0; x < wide; x++) {
     const i = y * wide + x;
     if (!fits[i] || y >= top || drawn(left + (x + .5) * cell, low + (y + .5) * cell) > .3) taken[i] = 1;
@@ -282,7 +282,7 @@ function findReplayWing(faces, model) {
 // A row stays together: [name, how far from its middle, wide].
 const replayRacingRow = [['zero', -.0985, .038], ['smileWhite', -.0285, .086], ['laboWord', .0505, .056], ['hrd', .098, .030]];
 function planRacingLogos(model, drawn, above = {}) {
-  const own = readLiveryMesh(model), stuff = replayCarStuff, painted = [stuff.paint, stuff.dark], parts = [stuff.gear, stuff.bare], round = readRacingRound(model);
+  const own = readLiveryMesh(model), stuff = replayCarStuff, painted = [stuff.paint, stuff.dark], parts = [stuff.gear, stuff.bare], round = readRacingRound(model), { up: reachUp } = liveryReachOf(model);
   // What is stuck on the body keeps off the wing, painted or not: it would be cut at its edge.
   const wing = findReplayWing(own, model), winged = new Set(wing), faces = own.map(face => winged.has(face) ? { ...face, kind: null } : face);
   const seen = from => (x, y) => drawn?.(from, x, y) ?? 0;
@@ -321,7 +321,7 @@ function planRacingLogos(model, drawn, above = {}) {
   // Where a crease runs over the door, the row goes on top of it, and the logo on the door as far over that as leaves both
   // about as large as they can be. There is just room enough, so it is told in smaller cells.
   const ridge = Math.max(0, ...(model.seams?.creases ?? []).flat().map(([, up]) => up));
-  const side = createRacingSpace(faces, 'side', painted, .80, lined, ridge ? .002 : undefined, round), tight = ridge ? { apart: .002, room: .001 } : {};
+  const side = createRacingSpace(faces, 'side', painted, .80, lined, ridge ? .002 : undefined, round, reachUp), tight = ridge ? { apart: .002, room: .001 } : {};
   const door = put(side, 'side', 'door', 'mrd', [.013, .1315], .230, [.08, .03], { least: .5, above: ridge ? ridge + .019 : above.door, apart: .003, ...tight });
   const row = side.find([.010, .080], [.236, .024], [.08, .020], { least: .7, above: above.row, ...tight });
   if (row) logos.push({ on: 'side', role: 'row', name: null, x: row.x, y: row.y, wide: row.wide, tall: row.tall, share: row.share, turn: 0 });
@@ -362,7 +362,7 @@ function planRacingLogos(model, drawn, above = {}) {
   // Where the hood ends between the headlamps, only the bar under it is left for the logo, down to the mouth or to the number
   // plate. Over the bar lies a shelf that takes the colors of the top: the nose has its own where it looks ahead by .72 and more.
   const bar = model.hood ? { at: .0915, facing: .72, cell: .001, room: .0006, least: .55 } : { at: .1265, facing: .60, room: .006 };
-  const face = cell => createRacingSpace(faces, 'nose', painted, bar.facing, seen('nose'), cell, round), tail = createRacingSpace(faces, 'tail', painted, .60, seen('tail'), undefined, round);
+  const face = cell => createRacingSpace(faces, 'nose', painted, bar.facing, seen('nose'), cell, round, reachUp), tail = createRacingSpace(faces, 'tail', painted, .60, seen('tail'), undefined, round, reachUp);
   let nose = face(bar.cell), front = put(nose, 'nose', 'nose', 'mrd', [0, bar.at], .070, [0, .020], { room: bar.room, least: bar.least });
   if (!front) {
     // Between two ledges that are thinner than a cell there may be room yet.
@@ -386,7 +386,7 @@ function planRacingLogos(model, drawn, above = {}) {
     put(blade, 'over', 'wing', 'mrd', [middle, 0], .118, reach, behind);
     for (const way of [1, -1]) put(blade, 'over', 'wing', way > 0 ? 'laboWord' : 'smileWord', [middle, way * .135], .072, [reach[0], .03], behind);
   }
-  const plates = createRacingSpace(wing, 'side', parts, .80), plate = plates.box(-.52, -.34);
+  const plates = createRacingSpace(wing, 'side', parts, .80, undefined, undefined, undefined, reachUp), plate = plates.box(-.52, -.34);
   const end = plate && !model.wing.plain && put(plates, 'side', 'wing', 'mrd', [(plate[0] + plate[1]) / 2, (plate[2] + plate[3]) / 2], .048, [.04, .03], { least: .7 })
     // A plate that is too narrow for it has room for a round one.
     || plate && !model.wing.plain && put(plates, 'side', 'wing', 'ball', [(plate[0] + plate[1]) / 2, (plate[2] + plate[3]) / 2], .034, [.05, .04], { least: .6, room: .002 });
@@ -431,14 +431,14 @@ function paintRacingLivery(id, model) {
   const sheet = replayRacingSheet, inks = replayRacingInks, { width } = sheet;
   Object.assign(canvas, { width, height: sheet.height });
   const { logos, blade, plate, colored, out, screen } = planRacingLogos(model, readRacingLines(model), design.above);
-  const pen = createRacingPen(c), along = width / liveryReach.along;
+  const pen = createRacingPen(c), along = width / liveryReach.along, { up: reachUp } = liveryReachOf(model);
   function region([y, tall], draw, { left = 0, wide = width, scale = along, flat = false, flip = 1 } = {}) {
     c.save();
     c.beginPath();
     c.rect(left, y, wide, tall);
     c.clip();
     c.translate(left + wide / 2, flat ? y + tall / 2 : y + tall);
-    c.scale(scale, flat ? tall / liveryReach.across : -tall / liveryReach.up);
+    c.scale(scale, flat ? tall / liveryReach.across : -tall / reachUp);
     Object.assign(pen, { flip, up: flat ? 1 : -1 });
     draw();
     c.restore();
@@ -499,7 +499,7 @@ function paintRacingLivery(id, model) {
   for (const [place, flip] of [[sheet.side, 1], [sheet.other, -1]]) region(place, () => {
     if (plate) pen.poly(inks[design.logos.blade], [plate[0] - .01, plate[2] - .01], [plate[1] + .01, plate[2] - .01], [plate[1] + .01, plate[3] + .01], [plate[0] - .01, plate[3] + .01]);
     // Without plates the color of the wing is kept in the corner above the tail, where no car reaches.
-    else if (colored) pen.poly(inks[design.logos.blade], [-.52, .30], [-.48, .30], [-.48, .32], [-.52, .32]);
+    else if (colored) pen.poly(inks[design.logos.blade], [-.52, reachUp - .02], [-.48, reachUp - .02], [-.48, reachUp], [-.52, reachUp]);
     stuck('side');
   }, { flip });
   region(sheet.over, () => {
@@ -507,7 +507,7 @@ function paintRacingLivery(id, model) {
     stuck('over');
     if (screen) paintRacingBand(pen, screen, inks, inks[design.logos.band]);
   }, { flat: true });
-  canvas.plates = plate ? [plate[0] - .005, plate[2] - .005, out] : colored ? [-.5, .31, 1] : null;
+  canvas.plates = plate ? [plate[0] - .005, plate[2] - .005, out] : colored ? [-.5, reachUp - .01, 1] : null;
   return canvas;
 }
 
@@ -526,12 +526,12 @@ function paintRacingBand(pen, places, inks, ink) {
 
 // How much of the paint the lines of the panels take, for whoever keeps clear of them.
 function readRacingLines(model) {
-  const drawing = paintReplayCarDetails(model), { size, scale, side, ends } = replayDetailSheet;
+  const drawing = paintReplayCarDetails(model), { size, scale, side, ends, up: reachUp } = replayDetailSheetOf(model);
   if (!drawing) return null;
   const { data } = drawing.getContext('2d').getImageData(0, 0, size, size);
   drawing.width = drawing.height = 0;
   return (from, x, y) => {
-    const end = { nose: .25, tail: .75 }[from], down = (liveryReach.up - y) * scale;
+    const end = { nose: .25, tail: .75 }[from], down = (reachUp - y) * scale;
     const u = Math.round(end ? size * end + x * scale * .96 : (x + liveryReach.along / 2) * scale);
     const v = Math.round(end ? ends + down : from === 'top' ? Math.abs(y) * scale : side + down);
     let most = 0;

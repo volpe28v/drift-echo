@@ -97,13 +97,13 @@ test('every face of a car looks the way its light says', () => {
 test('fenders bolted over the ends of the bumpers hide the gaps there, and no other car loses them', () => {
   const lines = [], pen = new Proxy({ moveTo: (...at) => lines.push(at), createRadialGradient: () => ({ addColorStop() {} }), createLinearGradient: () => ({ addColorStop() {} }) },
     { get: (own, name) => own[name] ?? (() => {}), set: () => true });
-  const { paint, sheet, reach } = runInNewContext(source + '\n({ paint: paintReplayCarDetails, sheet: replayDetailSheet, reach: liveryReach })', { atob, document: { createElement: () => ({ getContext: () => pen }) } });
+  const { paint, sheet, reach, reachOf } = runInNewContext(source + '\n({ paint: paintReplayCarDetails, sheet: replayDetailSheet, reach: liveryReach, reachOf: liveryReachOf })', { atob, document: { createElement: () => ({ getContext: () => pen }) } });
   // How often a line sets out from where a bumper meets the wing.
   const gaps = model => {
     lines.length = 0;
     assert.ok(paint(model));
     return [model.axles.front + model.wheelRadius * 1.16, model.axles.rear - model.wheelRadius * 1.16].map(along => {
-      const x = (along + reach.along / 2) * sheet.scale, y = sheet.side + (reach.up - .108) * sheet.scale;
+      const x = (along + reach.along / 2) * sheet.scale, y = sheet.side + (reachOf(model).up - .108) * sheet.scale;
       return lines.filter(at => Math.hypot(at[0] - x, at[1] - y) < .01).length;
     });
   };

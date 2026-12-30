@@ -81,6 +81,8 @@ const replayCarFragmentShader = `
   uniform vec3 plates;
   uniform sampler2D details;
   uniform float detailed;
+  // How far down its sheet the drawing of the ends begins.
+  uniform float detailEnds;
   uniform vec3 light;
   uniform float lit;
   uniform vec2 dimmed;
@@ -154,10 +156,10 @@ const replayCarFragmentShader = `
     const float scale = ${(1 / liveryReach.along).toFixed(5)};
     vec3 n = abs(normalize(outward));
     vec2 along = vec2(panel.x * scale + .5, 0.);
-    float down = (${liveryReach.up.toFixed(3)} - panel.y) * scale;
+    float down = (liveryReach.z - panel.y) * scale;
     vec3 top = texture2D(details, along + vec2(0., min(abs(panel.z) * scale, .247))).rgb;
     vec3 side = texture2D(details, along + vec2(0., ${(replayDetailSheet.side / replayDetailSheet.size).toFixed(5)} + down)).rgb;
-    vec3 end = texture2D(details, vec2((outward.x > 0. ? .25 : .75) + panel.z * scale * .96, ${(replayDetailSheet.ends / replayDetailSheet.size).toFixed(5)} + down)).rgb;
+    vec3 end = texture2D(details, vec2((outward.x > 0. ? .25 : .75) + panel.z * scale * .96, detailEnds + down)).rgb;
     return mix(mix(side, top, smoothstep(.55, .68, n.y)), end, smoothstep(.62, .74, n.x));
   }
   // How much of a lamp a ray meets.
@@ -602,6 +604,7 @@ function createReplayCar(model, antialias = true) {
     picture.width = picture.height = 0;
     return raced[name] = texture;
   }
+  const pictureReach = liveryReachOf(model), detailSheet = replayDetailSheetOf(model);
   const liverySplit = [liveryTop.height, liveryTop.height + liverySide.height];
   const details = gl.createTexture(), drawing = paintReplayCarDetails(model);
   if (drawing) {
@@ -810,10 +813,11 @@ function createReplayCar(model, antialias = true) {
       gl.uniform1f(car.at('racing'), worn ? 1 : 0);
       gl.uniform3fv(car.at('wheels'), worn?.rim ?? model.rimColor ?? [1, 1, 1]);
       gl.uniform3fv(car.at('plates'), worn?.plates ?? [0, 0, 2]);
-      gl.uniform3f(car.at('liveryReach'), liveryReach.along, liveryReach.across, liveryReach.up);
+      gl.uniform3f(car.at('liveryReach'), pictureReach.along, pictureReach.across, pictureReach.up);
       gl.uniform2f(car.at('liverySplit'), ...liverySplit);
       gl.uniform1i(car.at('details'), 1);
       gl.uniform1f(car.at('detailed'), drawing ? 1 : 0);
+      gl.uniform1f(car.at('detailEnds'), detailSheet.ends / detailSheet.size);
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, details);
       gl.activeTexture(gl.TEXTURE0);

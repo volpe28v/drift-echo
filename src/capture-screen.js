@@ -160,7 +160,7 @@ function createCaptureScreen({ viewer, sheet = document }) {
 
   // The canvas in the pixels of the page, and how wide the outline is on it.
   function screenOf() {
-    const width = ui.canvas.clientWidth || 1, height = ui.canvas.clientHeight || 1, { wide, tall } = carCaptureReach(carCaptureNames[at]);
+    const width = ui.canvas.clientWidth || 1, height = ui.canvas.clientHeight || 1, { wide, tall } = carCaptureReach(carCaptureNames[at], liveryReachOf(model).up);
     return { width, height, wide: Math.min(width * .9, height * .82 * wide / tall), ratio: tall / wide };
   }
 
@@ -286,7 +286,7 @@ function createCaptureScreen({ viewer, sheet = document }) {
 
   function keepPhoto() {
     if (mode !== 'fit' || !photo) return;
-    views = { ...views, [carCaptureNames[at]]: squareCarCapture(carCaptureNames[at], photo, laid) };
+    views = { ...views, [carCaptureNames[at]]: squareCarCapture(carCaptureNames[at], photo, laid, liveryReachOf(model).up) };
     dirty = true;
     next();
   }
@@ -345,7 +345,7 @@ function createCaptureScreen({ viewer, sheet = document }) {
         returning = true;
         show('guide');
       });
-      const picture = node('canvas', shot, ''), { wide, tall } = carCaptureReach(name);
+      const picture = node('canvas', shot, ''), { wide, tall } = carCaptureReach(name, views[name]?.up);
       Object.assign(picture, { width: 160, height: 80 });
       const across = Math.min(160, 80 * wide / tall), up = across * tall / wide;
       if (views[name]) picture.getContext('2d').drawImage(views[name].image, 80 - across / 2, 40 - up / 2, across, up);

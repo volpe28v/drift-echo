@@ -50,6 +50,19 @@ function readLiveryMesh(model) {
   return faces;
 }
 
+// How far the pictures of a car reach. Nearly all are lower than the height the pictures were made for. For one that is
+// taller they reach higher, so that nothing of its roof lies outside of them, and the pictures of the others stay as they are.
+const liveryReaches = new WeakMap();
+function liveryReachOf(model) {
+  if (!liveryReaches.has(model)) {
+    const top = readLiveryMesh(model).reduce((most, { corners }) => Math.max(most, corners[0][1], corners[1][1], corners[2][1]), 0);
+    // An outline needs a line of the picture to itself. The sedan is just under this at .3188: a little taller, and all its
+    // pictures would change. Over .38 the drawing of the panels has no room on its sheet (`replayDetailSheetOf`).
+    liveryReaches.set(model, top <= liveryReach.up - .001 ? liveryReach : { ...liveryReach, up: Math.ceil((top + .006) * 50) / 50 });
+  }
+  return liveryReaches.get(model);
+}
+
 // Fill triangles whose corners are [x, y, depth] and keep the nearest depth. Uncovered cells stay infinite.
 function rasterLiveryFaces(triangles, width, height) {
   const nearest = new Float32Array(width * height).fill(Infinity);

@@ -7362,6 +7362,19 @@ function readLiveryMesh(model) {
   return faces;
 }
 
+// How far the pictures of a car reach. Nearly all are lower than the height the pictures were made for. For one that is
+// taller they reach higher, so that nothing of its roof lies outside of them, and the pictures of the others stay as they are.
+const liveryReaches = new WeakMap();
+function liveryReachOf(model) {
+  if (!liveryReaches.has(model)) {
+    const top = readLiveryMesh(model).reduce((most, { corners }) => Math.max(most, corners[0][1], corners[1][1], corners[2][1]), 0);
+    // An outline needs a line of the picture to itself. The sedan is just under this at .3188: a little taller, and all its
+    // pictures would change. Over .38 the drawing of the panels has no room on its sheet (`replayDetailSheetOf`).
+    liveryReaches.set(model, top <= liveryReach.up - .001 ? liveryReach : { ...liveryReach, up: Math.ceil((top + .006) * 50) / 50 });
+  }
+  return liveryReaches.get(model);
+}
+
 // Fill triangles whose corners are [x, y, depth] and keep the nearest depth. Uncovered cells stay infinite.
 function rasterLiveryFaces(triangles, width, height) {
   const nearest = new Float32Array(width * height).fill(Infinity);
@@ -8402,6 +8415,11 @@ function roundReplayBody(vertices, order, shaped = false) {
 // at one scale. Red is how much of the paint is lost to a gap or a seal, green how much of the sky a hollow hides, and
 // blue the bright edge that a gap catches.
 const replayDetailSheet = { size: 1024, scale: 1024 / liveryReach.along, side: 256, ends: 576 };
+// The sheet of one car, with how high its drawings of the sides and the ends go. Those of a tall car take more room.
+function replayDetailSheetOf(model) {
+  const { up } = liveryReachOf(model), { scale, side } = replayDetailSheet;
+  return { ...replayDetailSheet, up, ends: side + Math.ceil(up * scale) + 4 };
+}
 
 function replayCarOutline(model) {
   const faces = readLiveryMesh(model).map(({ corners, kind }) => {
@@ -8421,7 +8439,7 @@ function replayCarOutline(model) {
 }
 
 function paintReplayCarDetails(model) {
-  const { size, scale, side, ends } = replayDetailSheet;
+  const { size, scale, side, ends, up: high } = replayDetailSheetOf(model);
   const canvas = globalThis.document?.createElement?.('canvas'), c = canvas?.getContext?.('2d');
   if (!c?.arcTo) return null;
   canvas.width = canvas.height = size;
@@ -8431,7 +8449,7 @@ function paintReplayCarDetails(model) {
   c.lineJoin = c.lineCap = 'round';
   const { faces, window: [windowRear, windowFront], sillLine, windshield, rearGlass } = replayCarOutline(model);
   const { front, rear } = model.axles, radius = model.wheelRadius;
-  const X = along => (along + liveryReach.along / 2) * scale, tall = liveryReach.up * scale;
+  const X = along => (along + liveryReach.along / 2) * scale, tall = high * scale;
   const above = ([along, across]) => [X(along), Math.abs(across) * scale];
   const beside = ([along, up]) => [X(along), side + tall - up * scale];
   const ahead = ([across, up]) => [size / 4 + across * scale * .96, ends + tall - up * scale];
@@ -8842,11 +8860,11 @@ function readRacingRound(model) {
     at: [0, 2, 4].map(k => view.getInt16(index * 10 + k, true) / model.positionScale), look: [6, 7, 8].map(k => view.getInt8(index * 10 + k)) }));
   return Array.from({ length: corners.length / 3 }, (_, i) => corners.slice(i * 3, i * 3 + 3));
 }
-// `round` is the body as readRacingRound gives it.
-function createRacingSpace(faces, from, stuff, facing, drawn = () => 0, cell = replayRacingCell, round = []) {
+// `round` is the body as readRacingRound gives it, and `reachUp` how high the pictures of the car go.
+function createRacingSpace(faces, from, stuff, facing, drawn = () => 0, cell = replayRacingCell, round = [], reachUp = liveryReach.up) {
   const [u, v, deep, sign] = { side: [0, 1, 2, 1], top: [0, 2, 1, 1], nose: [2, 1, 0, 1], tail: [2, 1, 0, -1] }[from];
   const left = u === 0 ? -.52 : -.28, low = v === 1 ? 0 : -.28;
-  const wide = Math.round(-2 * left / cell), high = Math.round((v === 1 ? .36 : .56) / cell);
+  const wide = Math.round(-2 * left / cell), high = Math.round((v === 1 ? Math.max(.36, reachUp) : .56) / cell);
   const depth = new Float32Array(wide * high).fill(-Infinity), fits = new Uint8Array(wide * high), share = new Float32Array(wide * high);
   // The next thing down that would show the same piece of the picture.
   const behind = new Float32Array(wide * high).fill(-Infinity), echoes = new Uint8Array(wide * high);
@@ -8879,7 +8897,7 @@ function createRacingSpace(faces, from, stuff, facing, drawn = () => 0, cell = r
     });
   }
   // The picture of the sides ends at a height, and nothing is stuck above it.
-  const taken = new Uint8Array(wide * high), top = v === 1 ? Math.floor((liveryReach.up - .006 - low) / cell) : high;
+  const taken = new Uint8Array(wide * high), top = v === 1 ? Math.floor((reachUp - .006 - low) / cell) : high;
   for (let y = 0; y < high; y++) for (let x = 0; x < wide; x++) {
     const i = y * wide + x;
     if (!fits[i] || y >= top || drawn(left + (x + .5) * cell, low + (y + .5) * cell) > .3) taken[i] = 1;
@@ -8985,7 +9003,7 @@ function findReplayWing(faces, model) {
 // A row stays together: [name, how far from its middle, wide].
 const replayRacingRow = [['zero', -.0985, .038], ['smileWhite', -.0285, .086], ['laboWord', .0505, .056], ['hrd', .098, .030]];
 function planRacingLogos(model, drawn, above = {}) {
-  const own = readLiveryMesh(model), stuff = replayCarStuff, painted = [stuff.paint, stuff.dark], parts = [stuff.gear, stuff.bare], round = readRacingRound(model);
+  const own = readLiveryMesh(model), stuff = replayCarStuff, painted = [stuff.paint, stuff.dark], parts = [stuff.gear, stuff.bare], round = readRacingRound(model), { up: reachUp } = liveryReachOf(model);
   // What is stuck on the body keeps off the wing, painted or not: it would be cut at its edge.
   const wing = findReplayWing(own, model), winged = new Set(wing), faces = own.map(face => winged.has(face) ? { ...face, kind: null } : face);
   const seen = from => (x, y) => drawn?.(from, x, y) ?? 0;
@@ -9024,7 +9042,7 @@ function planRacingLogos(model, drawn, above = {}) {
   // Where a crease runs over the door, the row goes on top of it, and the logo on the door as far over that as leaves both
   // about as large as they can be. There is just room enough, so it is told in smaller cells.
   const ridge = Math.max(0, ...(model.seams?.creases ?? []).flat().map(([, up]) => up));
-  const side = createRacingSpace(faces, 'side', painted, .80, lined, ridge ? .002 : undefined, round), tight = ridge ? { apart: .002, room: .001 } : {};
+  const side = createRacingSpace(faces, 'side', painted, .80, lined, ridge ? .002 : undefined, round, reachUp), tight = ridge ? { apart: .002, room: .001 } : {};
   const door = put(side, 'side', 'door', 'mrd', [.013, .1315], .230, [.08, .03], { least: .5, above: ridge ? ridge + .019 : above.door, apart: .003, ...tight });
   const row = side.find([.010, .080], [.236, .024], [.08, .020], { least: .7, above: above.row, ...tight });
   if (row) logos.push({ on: 'side', role: 'row', name: null, x: row.x, y: row.y, wide: row.wide, tall: row.tall, share: row.share, turn: 0 });
@@ -9065,7 +9083,7 @@ function planRacingLogos(model, drawn, above = {}) {
   // Where the hood ends between the headlamps, only the bar under it is left for the logo, down to the mouth or to the number
   // plate. Over the bar lies a shelf that takes the colors of the top: the nose has its own where it looks ahead by .72 and more.
   const bar = model.hood ? { at: .0915, facing: .72, cell: .001, room: .0006, least: .55 } : { at: .1265, facing: .60, room: .006 };
-  const face = cell => createRacingSpace(faces, 'nose', painted, bar.facing, seen('nose'), cell, round), tail = createRacingSpace(faces, 'tail', painted, .60, seen('tail'), undefined, round);
+  const face = cell => createRacingSpace(faces, 'nose', painted, bar.facing, seen('nose'), cell, round, reachUp), tail = createRacingSpace(faces, 'tail', painted, .60, seen('tail'), undefined, round, reachUp);
   let nose = face(bar.cell), front = put(nose, 'nose', 'nose', 'mrd', [0, bar.at], .070, [0, .020], { room: bar.room, least: bar.least });
   if (!front) {
     // Between two ledges that are thinner than a cell there may be room yet.
@@ -9089,7 +9107,7 @@ function planRacingLogos(model, drawn, above = {}) {
     put(blade, 'over', 'wing', 'mrd', [middle, 0], .118, reach, behind);
     for (const way of [1, -1]) put(blade, 'over', 'wing', way > 0 ? 'laboWord' : 'smileWord', [middle, way * .135], .072, [reach[0], .03], behind);
   }
-  const plates = createRacingSpace(wing, 'side', parts, .80), plate = plates.box(-.52, -.34);
+  const plates = createRacingSpace(wing, 'side', parts, .80, undefined, undefined, undefined, reachUp), plate = plates.box(-.52, -.34);
   const end = plate && !model.wing.plain && put(plates, 'side', 'wing', 'mrd', [(plate[0] + plate[1]) / 2, (plate[2] + plate[3]) / 2], .048, [.04, .03], { least: .7 })
     // A plate that is too narrow for it has room for a round one.
     || plate && !model.wing.plain && put(plates, 'side', 'wing', 'ball', [(plate[0] + plate[1]) / 2, (plate[2] + plate[3]) / 2], .034, [.05, .04], { least: .6, room: .002 });
@@ -9134,14 +9152,14 @@ function paintRacingLivery(id, model) {
   const sheet = replayRacingSheet, inks = replayRacingInks, { width } = sheet;
   Object.assign(canvas, { width, height: sheet.height });
   const { logos, blade, plate, colored, out, screen } = planRacingLogos(model, readRacingLines(model), design.above);
-  const pen = createRacingPen(c), along = width / liveryReach.along;
+  const pen = createRacingPen(c), along = width / liveryReach.along, { up: reachUp } = liveryReachOf(model);
   function region([y, tall], draw, { left = 0, wide = width, scale = along, flat = false, flip = 1 } = {}) {
     c.save();
     c.beginPath();
     c.rect(left, y, wide, tall);
     c.clip();
     c.translate(left + wide / 2, flat ? y + tall / 2 : y + tall);
-    c.scale(scale, flat ? tall / liveryReach.across : -tall / liveryReach.up);
+    c.scale(scale, flat ? tall / liveryReach.across : -tall / reachUp);
     Object.assign(pen, { flip, up: flat ? 1 : -1 });
     draw();
     c.restore();
@@ -9202,7 +9220,7 @@ function paintRacingLivery(id, model) {
   for (const [place, flip] of [[sheet.side, 1], [sheet.other, -1]]) region(place, () => {
     if (plate) pen.poly(inks[design.logos.blade], [plate[0] - .01, plate[2] - .01], [plate[1] + .01, plate[2] - .01], [plate[1] + .01, plate[3] + .01], [plate[0] - .01, plate[3] + .01]);
     // Without plates the color of the wing is kept in the corner above the tail, where no car reaches.
-    else if (colored) pen.poly(inks[design.logos.blade], [-.52, .30], [-.48, .30], [-.48, .32], [-.52, .32]);
+    else if (colored) pen.poly(inks[design.logos.blade], [-.52, reachUp - .02], [-.48, reachUp - .02], [-.48, reachUp], [-.52, reachUp]);
     stuck('side');
   }, { flip });
   region(sheet.over, () => {
@@ -9210,7 +9228,7 @@ function paintRacingLivery(id, model) {
     stuck('over');
     if (screen) paintRacingBand(pen, screen, inks, inks[design.logos.band]);
   }, { flat: true });
-  canvas.plates = plate ? [plate[0] - .005, plate[2] - .005, out] : colored ? [-.5, .31, 1] : null;
+  canvas.plates = plate ? [plate[0] - .005, plate[2] - .005, out] : colored ? [-.5, reachUp - .01, 1] : null;
   return canvas;
 }
 
@@ -9229,12 +9247,12 @@ function paintRacingBand(pen, places, inks, ink) {
 
 // How much of the paint the lines of the panels take, for whoever keeps clear of them.
 function readRacingLines(model) {
-  const drawing = paintReplayCarDetails(model), { size, scale, side, ends } = replayDetailSheet;
+  const drawing = paintReplayCarDetails(model), { size, scale, side, ends, up: reachUp } = replayDetailSheetOf(model);
   if (!drawing) return null;
   const { data } = drawing.getContext('2d').getImageData(0, 0, size, size);
   drawing.width = drawing.height = 0;
   return (from, x, y) => {
-    const end = { nose: .25, tail: .75 }[from], down = (liveryReach.up - y) * scale;
+    const end = { nose: .25, tail: .75 }[from], down = (reachUp - y) * scale;
     const u = Math.round(end ? size * end + x * scale * .96 : (x + liveryReach.along / 2) * scale);
     const v = Math.round(end ? ends + down : from === 'top' ? Math.abs(y) * scale : side + down);
     let most = 0;
@@ -9246,6 +9264,7 @@ function readRacingLines(model) {
 // A person's own car: photos of it from five sides, laid over the body of a 3D car, and kept on this device.
 // Every photo is kept as it would be seen square from its side, measured in car lengths as the body is. The picture the
 // car wears is made of them for the shape that wears it, so that nothing of the floor or the tires lands on its panels.
+// A photo without a height of its own (`up`) is from when all pictures went as high as `liveryReach`.
 const ownBodyVersion = 1;
 // Tells a paint that is somebody's own car from the ones that come with the page.
 const ownBodyPrefix = 'own-';
@@ -9262,23 +9281,24 @@ const carCaptureViews = {
 };
 const carCaptureNames = Object.keys(carCaptureViews);
 
-// How wide and tall a side is in car lengths, and the height in the middle of it.
-function carCaptureReach(name) {
+// How wide and tall a side is in car lengths, and the height in the middle of it. `reachUp` is how high the pictures of the
+// car go, as `liveryReachOf` tells it.
+function carCaptureReach(name, reachUp = liveryReach.up) {
   const view = carCaptureViews[name];
-  return { wide: view.right[0] === 0 ? liveryReach.along : liveryReach.across, tall: view.up[0] === 1 ? liveryReach.up : liveryReach.across,
-    middle: view.up[0] === 1 ? liveryReach.up / 2 : 0 };
+  return { wide: view.right[0] === 0 ? liveryReach.along : liveryReach.across, tall: view.up[0] === 1 ? reachUp : liveryReach.across,
+    middle: view.up[0] === 1 ? reachUp / 2 : 0 };
 }
 
 // Where a point of the body is in the picture of a side, in its pixels, and how near it is.
-function carCapturePlace(name) {
-  const { right, up, near, width, height } = carCaptureViews[name], { wide, tall, middle } = carCaptureReach(name);
+function carCapturePlace(name, reachUp) {
+  const { right, up, near, width, height } = carCaptureViews[name], { wide, tall, middle } = carCaptureReach(name, reachUp);
   return point => [(right[1] * point[right[0]] / wide + .5) * width, (.5 - (up[1] * point[up[0]] - middle) / tall) * height, near[1] * point[near[0]]];
 }
 
 // What is seen of a body from a side: the material in each pixel, 255 for nothing. `parts` tells the faces of the wing
 // from the others, which are marked in `wing`.
-function readCarCaptureSide(faces, name, parts = new Set()) {
-  const { width, height } = carCaptureViews[name], place = carCapturePlace(name);
+function readCarCaptureSide(faces, name, parts = new Set(), reachUp = liveryReach.up) {
+  const { width, height } = carCaptureViews[name], place = carCapturePlace(name, reachUp);
   const kinds = new Uint8Array(width * height).fill(255), wing = new Uint8Array(width * height), depth = new Float32Array(width * height).fill(-Infinity);
   for (const face of faces) {
     const [a, b, c] = face.corners.map(place), area = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
@@ -9302,7 +9322,7 @@ function readCarCaptureSide(faces, name, parts = new Set()) {
 
 // The outline a photo is taken to: the edge of the car and of its windows, lamps and wheels, as seen from a side.
 function drawCarCaptureGuide(model, name, color = '#ffd23f') {
-  const { width, height, kinds } = readCarCaptureSide(readLiveryMesh(model), name);
+  const { width, height, kinds } = readCarCaptureSide(readLiveryMesh(model), name, undefined, liveryReachOf(model).up);
   const canvas = Object.assign(document.createElement('canvas'), { width, height }), c = canvas.getContext('2d');
   const stuff = replayCarStuff, wheel = kind => kind === stuff.tire || kind === stuff.rim;
   // Panels of one color with the body are no line to look for on a real car.
@@ -9356,9 +9376,9 @@ function moveCarCapturePhoto(laid, from, to, wide) {
 }
 
 // The photo as it is kept: the side it was taken of, square on, and the four corners of the photo in that picture, as
-// nothing is known of the car beyond them.
-function squareCarCapture(name, photo, laid) {
-  const { width, height } = carCaptureViews[name], { wide, tall } = carCaptureReach(name), squash = height / (width * tall / wide);
+// nothing is known of the car beyond them. How high the picture goes stays with it.
+function squareCarCapture(name, photo, laid, reachUp = liveryReach.up) {
+  const { width, height } = carCaptureViews[name], { wide, tall } = carCaptureReach(name, reachUp), squash = height / (width * tall / wide);
   const image = Object.assign(document.createElement('canvas'), { width, height }), c = image.getContext('2d');
   c.scale(1, squash);
   drawCarCapturePhoto(c, photo, laid, width / 2, height / squash / 2, width);
@@ -9366,10 +9386,30 @@ function squareCarCapture(name, photo, laid) {
   const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => [
     width / 2 + laid.x * width + x * across * cos - y * down * sin,
     (height / squash / 2 + laid.y * width + laid.stretch * (x * across * sin + y * down * cos)) * squash]);
-  return { image, corners };
+  return { image, corners, up: reachUp };
+}
+
+// A kept photo in a picture that goes as high as those of the car that wears it. One from before a tall car had taller
+// pictures ends at a height, above which nothing is known of the car.
+function fitCarCapture(name, taken, reachUp) {
+  const share = (taken.up ?? liveryReach.up) / reachUp;
+  if (share === 1 || carCaptureViews[name].up[0] !== 1) return taken;
+  const { width, height } = carCaptureViews[name], end = height * (1 - share);
+  const image = Object.assign(document.createElement('canvas'), { width, height });
+  image.getContext('2d').drawImage(taken.image, 0, end, width, height * share);
+  return { image, corners: cutCarCaptureCorners(taken.corners.map(([x, y]) => [x, end + y * share]), end), up: reachUp };
+}
+// What of a shape lies below a line across the picture.
+function cutCarCaptureCorners(corners, line) {
+  return corners.flatMap(([x, y], k) => {
+    const [nextX, nextY] = corners[(k + 1) % corners.length], own = y >= line ? [[x, y]] : [];
+    return y >= line === nextY >= line ? own : [...own, [x + (nextX - x) * (line - y) / (nextY - y), line]];
+  });
 }
 
 function insideCarCapture(corners, x, y) {
+  // Nothing is left of a photo that lies outside of the picture.
+  if (corners.length < 3) return false;
   let sign = 0;
   for (let k = 0; k < corners.length; k++) {
     const [ax, ay] = corners[k], [bx, by] = corners[(k + 1) % corners.length], side = (bx - ax) * (y - ay) - (by - ay) * (x - ax);
@@ -9457,9 +9497,9 @@ function mainCarCaptureColor(pictures) {
 
 // How much brighter each photo has to be, as a logarithm, for neighbours to agree where they meet: a room lights the roof of
 // a car and its flanks differently, and the 3D car is lit again by its own.
-function matchCarCaptures(faces, pictures) {
+function matchCarCaptures(faces, pictures, reachUp) {
   const seams = new Map(), logs = Array.from({ length: 256 }, (_, value) => Math.log(Math.max(4, value)));
-  const spot = Object.fromEntries(Object.keys(pictures).map(name => [name, carCapturePlace(name)]));
+  const spot = Object.fromEntries(Object.keys(pictures).map(name => [name, carCapturePlace(name, reachUp)]));
   // Near the edge of a drawing two photos may be on either side of it, so a place counts only where its color goes on.
   const colorAt = (name, at) => {
     const { width, height, pixels, keep } = pictures[name], [x, y] = spot[name](at).map(Math.floor), index = y * width + x;
@@ -9517,7 +9557,7 @@ function readCarCaptureRims(model, shots) {
   for (const name of ['side', 'other']) {
     const shot = shots[name];
     if (!shot) continue;
-    const place = carCapturePlace(name), { width } = carCaptureViews[name], pixels = shot.pixels;
+    const place = carCapturePlace(name, liveryReachOf(model).up), { width } = carCaptureViews[name], pixels = shot.pixels;
     for (const along of [model.axles.front, model.axles.rear]) for (let step = 0; step < 48; step++) for (const share of [.22, .34, .46]) {
       const turn = step * Math.PI / 24, reach = model.wheelRadius * share;
       const [x, y] = place([along + Math.cos(turn) * reach, model.wheelRadius + Math.sin(turn) * reach, 0]).map(Math.floor);
@@ -9540,16 +9580,18 @@ function paintOwnBody(design, model) {
   }
   const canvas = globalThis.document?.createElement?.('canvas'), c = canvas?.getContext?.('2d');
   if (!c?.getImageData) return null;
-  const faces = readLiveryMesh(model), wing = findReplayWing(faces, model), stuff = replayCarStuff;
+  const faces = readLiveryMesh(model), wing = findReplayWing(faces, model), stuff = replayCarStuff, { up: reachUp } = liveryReachOf(model);
   const parts = new Set(wing.filter(({ kind }) => kind === stuff.gear || kind === stuff.bare));
   const painted = new Set([stuff.paint, stuff.dark, stuff.gear, stuff.bare]);
   const shots = {}, pictures = {}, surfaces = {};
   for (const name of carCaptureNames) {
-    const taken = design.views[name];
-    if (!taken) continue;
+    if (!design.views[name]) continue;
+    const taken = fitCarCapture(name, design.views[name], reachUp);
     const { width, height } = carCaptureViews[name];
-    const surface = surfaces[name] = readCarCaptureSide(faces, name, parts);
+    const surface = surfaces[name] = readCarCaptureSide(faces, name, parts, reachUp);
     const { data: pixels } = taken.image.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, width, height);
+    // A picture made for this drawing alone gives its memory back.
+    if (taken !== design.views[name]) taken.image.width = taken.image.height = 0;
     const keep = new Uint8Array(width * height), blade = new Uint8Array(width * height);
     for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
       const i = y * width + x;
@@ -9561,7 +9603,7 @@ function paintOwnBody(design, model) {
   }
   if (!Object.keys(pictures).length) return null;
   const color = mainCarCaptureColor(Object.values(pictures)) ?? [128, 128, 128];
-  const gains = matchCarCaptures(faces, pictures), light = design.light ?? 1;
+  const gains = matchCarCaptures(faces, pictures, reachUp), light = design.light ?? 1;
   const lit = (name, value) => value * Math.exp(gains[name]) * light;
   // The wing has one color but for its upper face: whatever is behind its plates in a photo is not on them.
   const fromTop = pictures.top, wingColor = [0, 1, 2].map(k => {
@@ -9575,7 +9617,7 @@ function paintOwnBody(design, model) {
     for (const name of ['side', 'other']) {
       const picture = pictures[name];
       if (!picture) continue;
-      const { width, height } = picture, from = Math.floor((1 - .07 / liveryReach.up) * height);
+      const { width, height } = picture, from = Math.floor((1 - .07 / reachUp) * height);
       for (let i = from * width; i < width * height; i++) if (surfaces[name].kinds[i] === stuff.gear && !surfaces[name].wing[i] && insideCarCapture(shots[name].corners, i % width, i / width)) values.push(lit(name, shots[name].pixels[i * 4 + k]));
     }
     return values.length > 60 ? middleOf(values) : null;
@@ -9618,7 +9660,7 @@ function paintOwnBody(design, model) {
       c.fillRect(0, sheet[part][0] + sheet[part][1] * .945, sheet.width, sheet[part][1] * .055);
     }
     c.fillStyle = ink(wingColor);
-    const corner = [(-.52 / liveryReach.along + .5) * sheet.width, sheet[part][0], .04 / liveryReach.along * sheet.width, .02 / liveryReach.up * sheet[part][1]];
+    const corner = [(-.52 / liveryReach.along + .5) * sheet.width, sheet[part][0], .04 / liveryReach.along * sheet.width, .02 / reachUp * sheet[part][1]];
     if (parts.size) c.fillRect(...corner);
   }
   if (pictures.nose) lay('nose', pictures.nose.keep, 0, sheet.ends[0], 512, sheet.ends[1]);
@@ -9630,7 +9672,7 @@ function paintOwnBody(design, model) {
     c.fillRect(...box);
     if (pictures.top && pictures.top.blade.some(Boolean)) lay('top', pictures.top.blade, 0, sheet.over[0], sheet.width, sheet.over[1], false, box);
   }
-  canvas.plates = parts.size ? [-.5, .31, 1] : null;
+  canvas.plates = parts.size ? [-.5, reachUp - .01, 1] : null;
   canvas.rim = readCarCaptureRims(model, shots);
   canvas.color = color;
   return canvas;
@@ -9683,7 +9725,7 @@ function createOwnBodies(platform) {
       worn.delete(old);
     }
   }
-  async function picture({ bytes, type, corners }, name) {
+  async function picture({ bytes, type, corners, up = liveryReach.up }, name) {
     const { width, height } = carCaptureViews[name], url = URL.createObjectURL(new Blob([bytes], { type }));
     try {
       const photo = new Image();
@@ -9691,7 +9733,7 @@ function createOwnBodies(platform) {
       await photo.decode();
       const image = Object.assign(document.createElement('canvas'), { width, height });
       image.getContext('2d').drawImage(photo, 0, 0, width, height);
-      return { image, corners };
+      return { image, corners, up };
     } finally {
       URL.revokeObjectURL(url);
     }
@@ -9746,7 +9788,7 @@ function createOwnBodies(platform) {
       const kept = {};
       for (const name of carCaptureNames) if (views[name]) {
         const image = await new Promise((resolve, reject) => views[name].image.toBlob(blob => blob ? resolve(blob) : reject(new Error('The photo could not be packed')), 'image/jpeg', .9));
-        kept[name] = { bytes: await image.arrayBuffer(), type: image.type, corners: views[name].corners };
+        kept[name] = { bytes: await image.arrayBuffer(), type: image.type, corners: views[name].corners, up: views[name].up };
       }
       const record = { ...card, id, version: ownBodyVersion, saved: Date.now() };
       if (storage) await run('readwrite', (bodies, pictures) => {
@@ -11536,6 +11578,8 @@ const replayCarFragmentShader = `
   uniform vec3 plates;
   uniform sampler2D details;
   uniform float detailed;
+  // How far down its sheet the drawing of the ends begins.
+  uniform float detailEnds;
   uniform vec3 light;
   uniform float lit;
   uniform vec2 dimmed;
@@ -11609,10 +11653,10 @@ const replayCarFragmentShader = `
     const float scale = ${(1 / liveryReach.along).toFixed(5)};
     vec3 n = abs(normalize(outward));
     vec2 along = vec2(panel.x * scale + .5, 0.);
-    float down = (${liveryReach.up.toFixed(3)} - panel.y) * scale;
+    float down = (liveryReach.z - panel.y) * scale;
     vec3 top = texture2D(details, along + vec2(0., min(abs(panel.z) * scale, .247))).rgb;
     vec3 side = texture2D(details, along + vec2(0., ${(replayDetailSheet.side / replayDetailSheet.size).toFixed(5)} + down)).rgb;
-    vec3 end = texture2D(details, vec2((outward.x > 0. ? .25 : .75) + panel.z * scale * .96, ${(replayDetailSheet.ends / replayDetailSheet.size).toFixed(5)} + down)).rgb;
+    vec3 end = texture2D(details, vec2((outward.x > 0. ? .25 : .75) + panel.z * scale * .96, detailEnds + down)).rgb;
     return mix(mix(side, top, smoothstep(.55, .68, n.y)), end, smoothstep(.62, .74, n.x));
   }
   // How much of a lamp a ray meets.
@@ -12057,6 +12101,7 @@ function createReplayCar(model, antialias = true) {
     picture.width = picture.height = 0;
     return raced[name] = texture;
   }
+  const pictureReach = liveryReachOf(model), detailSheet = replayDetailSheetOf(model);
   const liverySplit = [liveryTop.height, liveryTop.height + liverySide.height];
   const details = gl.createTexture(), drawing = paintReplayCarDetails(model);
   if (drawing) {
@@ -12265,10 +12310,11 @@ function createReplayCar(model, antialias = true) {
       gl.uniform1f(car.at('racing'), worn ? 1 : 0);
       gl.uniform3fv(car.at('wheels'), worn?.rim ?? model.rimColor ?? [1, 1, 1]);
       gl.uniform3fv(car.at('plates'), worn?.plates ?? [0, 0, 2]);
-      gl.uniform3f(car.at('liveryReach'), liveryReach.along, liveryReach.across, liveryReach.up);
+      gl.uniform3f(car.at('liveryReach'), pictureReach.along, pictureReach.across, pictureReach.up);
       gl.uniform2f(car.at('liverySplit'), ...liverySplit);
       gl.uniform1i(car.at('details'), 1);
       gl.uniform1f(car.at('detailed'), drawing ? 1 : 0);
+      gl.uniform1f(car.at('detailEnds'), detailSheet.ends / detailSheet.size);
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, details);
       gl.activeTexture(gl.TEXTURE0);
@@ -12880,7 +12926,7 @@ function carveReplayToy(model) {
 // The body of a full-size car in the room, with light that runs smoothly over its panels and with the drawing of its
 // doors and gaps. Returns corners of [x, y, z, nx, ny, nz, kind, u, v].
 function smoothReplayBody(model) {
-  const { size, scale, side, ends } = replayDetailSheet, crease = Math.cos(50 * Math.PI / 180), around = new Map();
+  const { size, scale, side, ends, up: high } = replayDetailSheetOf(model), crease = Math.cos(50 * Math.PI / 180), around = new Map();
   const packed = readReplayMesh(model.body, model.positionScale), faces = [];
   for (let i = 0; i < packed.length; i += 3) {
     const own = packed.slice(i, i + 3), corners = own.map(corner => corner.slice(0, 3)), kind = own[0][6];
@@ -12907,7 +12953,7 @@ function smoothReplayBody(model) {
         if (same > crease) for (let k = 0; k < 3; k++) sum[k] += other.area[k];
       }
       const long = Math.hypot(...sum), normal = long ? sum.map(v => v / long) : flat, [x, y, z] = corner;
-      const beside = (x + liveryReach.along / 2) * row(scale), down = (liveryReach.up - y) * row(scale);
+      const beside = (x + liveryReach.along / 2) * row(scale), down = (high - y) * row(scale);
       // Only paint is drawn on. The rest looks at a black corner of the sheet.
       const spot = kind ? [.998, .998] : along > .68 ? [(flat[0] > 0 ? .25 : .75) + z * row(scale) * .96, row(ends) + down]
         : up > .6 ? [beside, Math.min(Math.abs(z) * row(scale), .247)] : [beside, row(side) + down];
@@ -24341,7 +24387,7 @@ function createCaptureScreen({ viewer, sheet = document }) {
 
   // The canvas in the pixels of the page, and how wide the outline is on it.
   function screenOf() {
-    const width = ui.canvas.clientWidth || 1, height = ui.canvas.clientHeight || 1, { wide, tall } = carCaptureReach(carCaptureNames[at]);
+    const width = ui.canvas.clientWidth || 1, height = ui.canvas.clientHeight || 1, { wide, tall } = carCaptureReach(carCaptureNames[at], liveryReachOf(model).up);
     return { width, height, wide: Math.min(width * .9, height * .82 * wide / tall), ratio: tall / wide };
   }
 
@@ -24467,7 +24513,7 @@ function createCaptureScreen({ viewer, sheet = document }) {
 
   function keepPhoto() {
     if (mode !== 'fit' || !photo) return;
-    views = { ...views, [carCaptureNames[at]]: squareCarCapture(carCaptureNames[at], photo, laid) };
+    views = { ...views, [carCaptureNames[at]]: squareCarCapture(carCaptureNames[at], photo, laid, liveryReachOf(model).up) };
     dirty = true;
     next();
   }
@@ -24526,7 +24572,7 @@ function createCaptureScreen({ viewer, sheet = document }) {
         returning = true;
         show('guide');
       });
-      const picture = node('canvas', shot, ''), { wide, tall } = carCaptureReach(name);
+      const picture = node('canvas', shot, ''), { wide, tall } = carCaptureReach(name, views[name]?.up);
       Object.assign(picture, { width: 160, height: 80 });
       const across = Math.min(160, 80 * wide / tall), up = across * tall / wide;
       if (views[name]) picture.getContext('2d').drawImage(views[name].image, 80 - across / 2, 40 - up / 2, across, up);
