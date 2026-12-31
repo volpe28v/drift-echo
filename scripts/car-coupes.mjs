@@ -28,7 +28,7 @@ export function stockCoupe({ stock, ...spec }) {
     nose: { ...spec.nose, lip: { reach: .002 }, canards: [] }, wheel: { ...spec.wheel, camber: { front: .02, rear: .015 } }, arches: wide, ...own };
 }
 
-export function shapeCoupe({ axles, track, beltline, door, cabinRise, wheel, arches, curves, nose, tail, cabin, mirror, wing, exhausts, bulbs, skirt = 0, hood, plain = false, kit = true, slim = 1, tone = () => paint, lamps = [], lensed, smoked, top: over = flatTop, fit, flank, seams, extras }) {
+export function shapeCoupe({ axles, track, beltline, door, cabinRise, wheel, arches, curves, nose, tail, cabin, mirror, wing, exhausts, bulbs, skirt = 0, hood, plain = false, kit = true, slim = 1, tone = () => paint, lamps = [], lensed, smoked, top: over = flatTop, fit, flank, seams, extras, bonnet, lids, lining = .955 }) {
   const { body, addBox, addSlab, face } = createCarBody();
   // The bonnet runs on past the end of the body to the edge of the nose. Told where that is, its curves arrive there with the
   // right slope, and leave no dent at the seam.
@@ -110,11 +110,11 @@ export function shapeCoupe({ axles, track, beltline, door, cabinRise, wheel, arc
     return from.map((point, k) => mix(point, to[k], (x - a) / (b - a)));
   };
   const stations = new Set([tail.from, nose.from, ...curves.stations]);
-  for (const axle of [axles.front, axles.rear]) for (const share of [-1, -.72, 0, .72, 1]) stations.add(axle + share * (opening + .0005));
+  for (const axle of [axles.front, axles.rear]) for (const share of arches.shares ?? [-1, -.72, 0, .72, 1]) stations.add(axle + share * (opening + .0005));
   const rows = [...stations].filter(x => x >= tail.from && x <= nose.from).sort((a, b) => a - b).map(station);
   // The bonnet is creased along its edge, unless the nose is a `soft` one that flows into the wings.
-  // Behind the wheel a `rolled` tail is round over the line along the side.
-  const groupOf = (level, x) => level < 1 ? 1 : level < (tail.rolled && x < axles.rear - opening ? 2 : 3) ? 2 : level < 7 || x < 0 || nose.soft ? 3 : 4;
+  // Behind the wheel a `rolled` tail is round over the line along the side, a `whole` one from its foot up, and so is a `rolled` nose.
+  const groupOf = (level, x) => level < 1 ? 1 : level < (tail.rolled && x < axles.rear - opening ? tail.whole ? 1 : 2 : nose.rolled && x > axles.front + opening ? 1 : 3) ? 2 : level < 7 || x < 0 || nose.soft ? 3 : 4;
   if (tail.rolled) {
     // The body ends where the lines round the tail begin.
     tail.place.forEach((line, level) => { rows[0][level] = line[0]; });
@@ -393,7 +393,7 @@ export function shapeCoupe({ axles, track, beltline, door, cabinRise, wheel, arc
     const top = Math.min(crest(x), deck(x)) - .014;
     // They end above the foot of the bumper, which rises toward the tail.
     const foot = x < 0 ? .062 : .036;
-    addBox(trim, [x, (top + foot) / 2, 0], [.004, top - foot, 2 * (half(x) * .955 - .006)]);
+    addBox(trim, [x, (top + foot) / 2, 0], [.004, top - foot, 2 * (half(x) * lining - .006)]);
   }
   for (const s of [-1, 1]) {
     // The mirror tapers toward its nose, and hangs on a thin arm.
@@ -532,7 +532,9 @@ export function shapeCoupe({ axles, track, beltline, door, cabinRise, wheel, arc
     const [a, b, c] = [at(0, 0), at(1, 0), at(0, 1)], n = cross(minus(b, a), minus(c, a)), long = Math.hypot(...n) * (n[0] * a[0] < 0 ? -1 : 1);
     put(id, [at(from, low), at(to, low), at(to, high), at(from, high)].map(point => point.map((value, i) => value + n[i] / long * off)), [0, .1, 0], 30 + id);
   }
-  extras?.({ kit, asWing, addBolts, addRod, addSide, addSlab, face, onScreen, addInlay, addBox, addPipe, addMark, addTop, addTail, put, front, back, skin, section, deck });
+  // A point of the faces of one group looks the way it is told, on what goes over into the body without an edge.
+  const look = (group, point, way) => { const long = Math.hypot(...way); bent.set(group + ':' + point, way.map(value => value / long)); };
+  extras?.({ kit, look, lay, asWing, addBolts, addRod, addSide, addSlab, face, onScreen, addInlay, addBox, addPipe, addMark, addTop, addTail, put, front, back, skin, section, deck });
 
   // Without its kit a car is as slim as it left the works.
   for (const part of body) part.corners = part.corners.map(([x, y, z]) => [x, y, z * slim]);
@@ -546,7 +548,7 @@ export function shapeCoupe({ axles, track, beltline, door, cabinRise, wheel, arc
   // The wing comes after everything else, and `from` tells the first of its faces.
   const [rest, own] = [false, true].map(wanted => pack(body.filter(part => Boolean(part.wing) === wanted)));
   const from = Buffer.from(rest.indices, 'base64').length / 6;
-  return { positionScale, wheelRadius: radius, rim: wheel.radius * wheel.rim, axles, track, beltline, camber: wheel.camber, shaped: true, ...(cabinRise && { cabinRise }), ...(lensed && { lensed }), ...(smoked && { smoked }), ...(bulbs && { bulbs }), ...(door !== undefined && { door }), ...(seams && { seams }), ...(arches.shaped && { bolted: true }), ...(wheel.color && { rimColor: wheel.color }), ...(hood && { hood }),
+  return { positionScale, wheelRadius: radius, rim: wheel.radius * wheel.rim, axles, track, beltline, camber: wheel.camber, shaped: true, ...(cabinRise && { cabinRise }), ...(lensed && { lensed }), ...(smoked && { smoked }), ...(bulbs && { bulbs }), ...(door !== undefined && { door }), ...(seams && { seams }), ...(arches.shaped && !arches.flush && { bolted: true }), ...(wheel.color && { rimColor: wheel.color }), ...(hood && { hood }), ...(bonnet && { bonnet }), ...(lids && { lids }),
     ...(own.indices && { wing: { from } }), body: joinMeshes(rest, own), wheel: pack(shapeWheel(wheel)) };
 }
 

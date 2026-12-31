@@ -107,10 +107,33 @@ test('fenders bolted over the ends of the bumpers hide the gaps there, and no ot
       return lines.filter(at => Math.hypot(at[0] - x, at[1] - y) < .01).length;
     });
   };
-  const bolted = ['supra', 'silvia', 'yaris', '180sx', 'sileighty'];
+  const bolted = ['supra', 'silvia', 'yaris', '180sx', 'sileighty', 'fd3s'];
   assert.deepEqual(Object.keys(page.replayCarTypes).filter(name => page.replayCarTypes[name].bolted), bolted);
   for (const [name, model] of Object.entries(page.replayCarTypes)) for (const count of gaps(model)) assert.equal(count > 0, !bolted.includes(name), name);
   assert.ok(gaps({ ...page.replayCarTypes.yaris, bolted: false }).every(count => count > 0));
+});
+
+test('the bonnet of the FD3S ends between the lids of its lamps, and both are drawn on no other car', () => {
+  const points = [], add = (...at) => points.push(at), pen = new Proxy({ moveTo: add, lineTo: add, arcTo: add, createRadialGradient: () => ({ addColorStop() {} }), createLinearGradient: () => ({ addColorStop() {} }) },
+    { get: (own, name) => own[name] ?? (() => {}), set: () => true });
+  const { paint, sheet, reach } = runInNewContext(source + '\n({ paint: paintReplayCarDetails, sheet: replayDetailSheet, reach: liveryReach })', { atob, document: { createElement: () => ({ getContext: () => pen }) } });
+  // How many of these corners, seen from above, the lines drawn on a car turn at.
+  const drawn = (model, corners) => {
+    points.length = 0;
+    assert.ok(paint(model));
+    return corners.filter(([along, across]) => points.some(at => Math.hypot(at[0] - (along + reach.along / 2) * sheet.scale, at[1] - across * sheet.scale) < .01)).length;
+  };
+  const { bonnet, lids: [lid] } = page.replayCarTypes.fd3s, usual = [[.40, .1368], [.452, .0836]];
+  assert.ok(bonnet.length >= 5 && lid.length >= 4);
+  for (const [name, model] of Object.entries(page.replayCarTypes)) {
+    const own = name === 'fd3s' || name === 'fd3sStock';
+    assert.equal(drawn(model, bonnet), own ? bonnet.length : 0, `${name}: bonnet`);
+    assert.equal(drawn(model, lid), own ? lid.length : 0, `${name}: lids`);
+    // The others keep the line they had.
+    const before = own ? [] : model.hood ?? usual;
+    assert.equal(drawn(model, before), before.length, name);
+    if (own) assert.equal(drawn(model, usual), 0, name);
+  }
 });
 
 test('without a canvas the panels stay plain', () => {
