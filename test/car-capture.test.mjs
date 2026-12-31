@@ -346,9 +346,9 @@ function fakeStorage(kept = new Map()) {
         transaction() {
           const transaction = { objectStore: name => ({
             put: record => void kept.get(name).set(record.id, structuredClone(record)), delete: id => void kept.get(name).delete(id),
-            get: id => ({ result: structuredClone(kept.get(name).get(id)) }), getAll: () => ({ result: [...kept.get(name).values()].map(record => structuredClone(record)) }),
+            get(id) { const reading = { result: structuredClone(kept.get(name).get(id)) }; setTimeout(() => reading.onsuccess?.()); return reading; }, getAll: () => ({ result: [...kept.get(name).values()].map(record => structuredClone(record)) }),
           }) };
-          setTimeout(() => transaction.oncomplete());
+          setTimeout(() => setTimeout(() => transaction.oncomplete()));
           return transaction;
         },
       };
@@ -402,6 +402,61 @@ test('a car kept before the taller pictures is still there, and its photos keep 
   await later.load();
   assert.equal(await later.ready(next), true);
   assert.deepEqual([later.worn(next).views.side.up, later.worn(next).views.other.up], [page.liveryReach.up, .38]);
+});
+
+// A page with a car kept in its storage, as `card` and `pictures` tell it.
+async function openKept(cards, pictures = []) {
+  const byId = list => new Map(list.map(record => [record.id, record])), kept = new Map([['bodies', byId(cards)], ['pictures', byId(pictures)]]);
+  const page = load({ Blob, URL: { createObjectURL: () => 'blob:', revokeObjectURL() {} }, Image: class { async decode() {} },
+    document: { createElement: () => ({ getContext: () => ({ drawImage() {} }) }) } });
+  const bodies = page.createOwnBodies({ indexedDB: fakeStorage(kept) });
+  await bodies.load();
+  return { bodies, kept, page };
+}
+const plain = value => JSON.parse(JSON.stringify(value));
+
+test('a kept card is handed on as it was written, and what is broken of one is left out', async () => {
+  const good = { id: 'own-a-1', version: 1, saved: 9, name: '', carType: 'supra', carKit: 'aero', carWing: 'duck', color: [1.5, 2, 3], photo: 'data:image/png;base64,AA' };
+  // From before there was a wing to choose.
+  const { carWing, ...old } = { ...good, id: 'own-b-1', saved: 8 };
+  const broken = { ...good, id: 'own-c-1', saved: 10n, name: { toString: 1 }, carType: 5, carKit: [], carWing: {}, photo: new Uint8Array(4) };
+  const colors = ['red', [1, 2], [1, 2, '3'], [1, 2, NaN], [1n, 2n, 3n]].map((color, i) => ({ ...good, id: `own-d-${i}`, saved: 7 - i, color }));
+  const { bodies, kept } = await openKept([broken, ...colors, old, good]);
+  assert.deepEqual(plain(bodies.cards.slice(0, 2)), [good, old]);
+  assert.deepEqual(Object.keys(bodies.card(good.id)), Object.keys(good));
+  assert.equal(bodies.cards.length, 8);
+  assert.deepEqual(plain(colors.map(({ id }) => bodies.card(id).color ?? null)), [null, null, null, null, null]);
+  const { name, carType, carKit, carWing: wing, photo, color } = bodies.card(broken.id);
+  assert.deepEqual([name, carType, carKit, wing, photo], [undefined, undefined, undefined, undefined, undefined]);
+  assert.deepEqual(plain(color), good.color);
+  // It is only read that way: what is kept is left as it is until the car is taken down.
+  assert.equal(kept.get('bodies').get(broken.id).carType, 5);
+  await bodies.remove(broken.id);
+  assert.equal(kept.get('bodies').has(broken.id), false);
+});
+
+test('a side whose photo is broken is one that was not taken, and the others are worn', async () => {
+  const id = 'own-a-1', card = { id, version: 1, saved: 1, name: '', carType: 'supra', carKit: 'aero', color: [1, 2, 3], photo: '' };
+  const corners = [[-20.5, 0], [1024, 0], [1024, 256], [0, 256]], bytes = new ArrayBuffer(4), type = 'image/jpeg', good = { bytes, type, corners, up: .34 };
+  const read = async (views, light = 1.1) => {
+    const { bodies } = await openKept([card], [{ id, version: 1, light, views }]);
+    assert.equal(await bodies.ready(id), true);
+    return bodies.worn(id);
+  };
+  const whole = await read({ side: good, other: { bytes, type, corners }, top: { ...good, up: undefined } });
+  assert.deepEqual([Object.keys(whole.views), plain(whole.views.side.corners), whole.views.side.up, whole.light], [['side', 'other', 'top'], corners, .34, 1.1]);
+  const broken = [{ corners: undefined }, { corners: 'all' }, { corners: [[0, 0], null] }, { corners: [[0, NaN]] }, { corners: Array(65).fill([0, 0]) },
+    { up: 'high' }, { up: NaN }, { up: 0 }, { bytes: undefined }, { bytes: new ArrayBuffer(0) }];
+  for (const wrong of broken) assert.deepEqual(Object.keys((await read({ side: { ...good, ...wrong }, other: good })).views), ['other'], JSON.stringify(wrong));
+  assert.deepEqual([Object.keys((await read(undefined)).views), (await read({ side: good }, 'bright')).light], [[], 1]);
+});
+
+test('a card that another page broke meanwhile is looked at when the car is changed', async () => {
+  const id = 'own-a-1', card = { id, version: 1, saved: 1, name: 'one', carType: 'supra', carKit: 'aero', color: [1, 2, 3], photo: '' };
+  const { bodies, kept } = await openKept([card]);
+  kept.get('bodies').set(id, { ...card, color: 'red' });
+  await bodies.change(id, { carKit: 'stock' });
+  assert.deepEqual([bodies.card(id).carKit, bodies.card(id).name, bodies.card(id).color], ['stock', 'one', undefined]);
 });
 
 test('only a car of one\'s own has its kind of name', () => {

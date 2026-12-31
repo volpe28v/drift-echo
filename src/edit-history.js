@@ -15,6 +15,21 @@ async function hashEditVideo(file, subtle, signal) {
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
+// An edit as it was read from the storage, which other pages can write to as well. A part that is not as it is written here
+// is left out, and is made from the video again as if it had never been kept.
+function soundEdit(edit) {
+  const { selection, background, analysis } = edit, mask = selection?.mask, frame = background?.frame, frames = analysis?.frames;
+  const broken = {};
+  if (mask && !(Number.isInteger(mask.w) && Number.isInteger(mask.h) && mask.w > 0 && mask.h > 0 && mask.w * mask.h <= savedPictureArea)) {
+    broken.selection = null;
+  }
+  if (background && !(frame && savedPixelsHold(frame.p, frame.W, frame.H) && ArrayBuffer.isView(frame.noise) &&
+      frame.noise.length === frame.W * frame.H && Number.isFinite(frame.scale) && frame.scale > 0)) broken.background = null;
+  if (analysis && !(Object.prototype.toString.call(frames) === '[object Map]' &&
+      Array.from(frames.values()).every(entry => entry && typeof entry === 'object'))) broken.analysis = null;
+  return Object.keys(broken).length ? { ...edit, ...broken } : edit;
+}
+
 function createEditHistory(platform) {
   let storage, subtle;
   try {
@@ -77,7 +92,8 @@ function createEditHistory(platform) {
       if (!storage || !subtle || !file.size || !file.slice) return null;
       if (!await read(records => records.index('size').count(file.size))) return null;
       const id = await hashEditVideo(file, subtle, signal);
-      return { id, record: await read(records => records.get(id)) };
+      const record = await read(records => records.get(id));
+      return { id, record: record && soundEdit(record) };
     },
     async save(file, id, edit) {
       if (!storage || !subtle || !file.size || !file.slice) return;

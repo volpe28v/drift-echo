@@ -415,6 +415,20 @@ function paintOwnBody(design, model) {
   return canvas;
 }
 
+// The card of a kept car as it was read from the storage, which other pages can write to as well. What is not as it is
+// written here is left out, so that the car is still shown and can be taken down.
+function soundOwnCard(card) {
+  const broken = ['name', 'carType', 'carKit', 'carWing', 'photo'].filter(name => card[name] != null && typeof card[name] !== 'string');
+  if (card.color != null && !(Array.isArray(card.color) && card.color.length === 3 && card.color.every(Number.isFinite))) broken.push('color');
+  return broken.length ? { ...card, ...Object.fromEntries(broken.map(name => [name, undefined])) } : card;
+}
+// Whether a kept photo tells where on the car it lies.
+function carCaptureHolds(taken) {
+  return taken?.bytes?.byteLength > 0 && (taken.up == null || (Number.isFinite(taken.up) && taken.up > 0)) &&
+    Array.isArray(taken.corners) && taken.corners.length <= 64 &&
+    taken.corners.every(corner => Array.isArray(corner) && Number.isFinite(corner[0]) && Number.isFinite(corner[1]));
+}
+
 // The cars somebody made of their own, kept on this device: a small card of each to choose it by, and its pictures
 // beside it, which are read when the car is first worn.
 function createOwnBodies(platform) {
@@ -483,8 +497,9 @@ function createOwnBodies(platform) {
     const kept = storage && await run('readonly', (_bodies, pictures) => pictures.get(id));
     if (!kept || kept.version !== ownBodyVersion) return null;
     const views = {};
-    for (const name of carCaptureNames) if (kept.views[name]) views[name] = await picture(kept.views[name], name);
-    return { views, light: kept.light };
+    // A side whose photo is broken is one that was not taken.
+    for (const name of carCaptureNames) if (carCaptureHolds(kept.views?.[name])) views[name] = await picture(kept.views[name], name);
+    return { views, light: kept.light == null || Number.isFinite(kept.light) ? kept.light : 1 };
   }
   const api = {
     get cards() { return cards; },
@@ -497,7 +512,8 @@ function createOwnBodies(platform) {
       if (storage) {
         try {
           const all = await run('readonly', bodies => bodies.getAll());
-          cards = all.filter(card => card.version === ownBodyVersion).sort((a, b) => b.saved - a.saved);
+          const time = ({ saved }) => Number.isFinite(saved) ? saved : 0;
+          cards = all.filter(card => card.version === ownBodyVersion).map(soundOwnCard).sort((a, b) => time(b) - time(a));
         } catch (error) {
           console.warn('Could not read the kept cars:', error);
         }
@@ -574,6 +590,7 @@ function createOwnBodies(platform) {
           };
         });
         if (stored) {
+          stored = soundOwnCard(stored);
           asked.kept = stored;
           cards = cards.map(now => now === record ? stored : now);
         } else {

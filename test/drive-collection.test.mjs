@@ -158,6 +158,61 @@ test('a drive kept by a later version of the page is left alone, and no storage 
   assert.equal(page.createDriveCollection({ get indexedDB() { throw new Error('denied'); } }).available, false);
 });
 
+// A drive in the storage as the page writes it, with something changed in it.
+const good = { width: 2, height: 1, duration: 12, background: { p: new Uint8ClampedArray(8), W: 2, H: 1, scale: 1 }, effects: { replayCarType: 'supra' },
+  liveries: { cutout: null, supra: { width: 1, height: 1, pixels: new Uint8Array(4), filmed: { light: 1, vivid: 1 } } }, sound: null };
+async function readBack(changed, samples = [{ t: 0, x: 1 }, { t: .1, x: null }]) {
+  const collection = load().createDriveCollection({ indexedDB: fakeStorage() });
+  return collection.read(await collection.save({ photo: 'data:image/jpeg;base64,AA' }, { ...good, ...changed }, samples));
+}
+
+test('a reading is handed on as it was written, and one that would take the page down is not opened', async () => {
+  const { id, version, samples, ...rest } = await readBack({});
+  assert.deepEqual(structuredClone(rest), good);
+  assert.deepEqual(Object.keys(rest), Object.keys(good));
+  assert.deepEqual(JSON.parse(JSON.stringify(samples)), [{ t: 0, x: 1 }, { t: .1, x: null }]);
+  // An hour is long for a drive, and is opened. A tall video is no fault either.
+  assert.ok(await readBack({ duration: 3600 }, [{ t: 3600 }]));
+  assert.ok(await readBack({ background: { p: new Uint8ClampedArray(640 * 6400 * 4), W: 640, H: 6400, scale: .5 } }));
+  for (const duration of [1e6, Infinity, NaN, 0, -1, '12', null, {}]) assert.equal(await readBack({ duration }), null, `${duration}`);
+  const { background } = good;
+  for (const wrong of [{ W: 1 }, { H: 2 }, { W: 2.5 }, { W: -2, H: -1 }, { W: '2' }, { W: 1e9 }, { p: undefined }, { p: '12345678' }, { p: new Array(8).fill(0) }]) {
+    assert.equal(await readBack({ background: { ...background, ...wrong } }), null, JSON.stringify(wrong));
+  }
+  // More than a canvas can hold on a phone, though all of it is there.
+  assert.ok(await readBack({ background: { p: new Uint8ClampedArray(4097 * 4096 * 4), W: 4097, H: 4096, scale: 1 } }) === null);
+  assert.equal(await readBack({ background: 'the floor' }), null);
+  for (const wrong of [{ 0: 1 }, 'text', 5, [null], [5], [{ t: 1e6 }], [{ t: -1e6 }]]) assert.equal(await readBack({}, wrong), null, JSON.stringify(wrong));
+});
+
+test('a broken picture of the car\'s colors is left out, and the drive is opened without it', async () => {
+  const { liveries } = good, image = liveries.supra;
+  const broken = { huge: { ...image, width: 1e5, height: 1e5 }, short: { ...image, width: 2 }, bare: { width: 1, height: 1 }, word: 'red' };
+  assert.deepEqual(structuredClone((await readBack({ liveries: { ...broken, ...liveries } })).liveries), liveries);
+  assert.equal((await readBack({ liveries: undefined })).liveries, undefined);
+});
+
+test('a little that unpacks to a great deal of text is given up on, packed or not', async () => {
+  const page = load(), most = 3600 * 30 * 2048, pack = async parts => new Response(new Blob(parts).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();
+  const part = ' '.repeat(2 ** 20), long = Array(Math.ceil(most / 2 ** 20) + 1).fill(part);
+  const gzip = await pack(long);
+  assert.ok(gzip.byteLength < 2 ** 20);
+  assert.equal(await page.unpackSavedText({ gzip }), null);
+  assert.equal(await page.unpackSavedText({ text: long.join('') }), null);
+  // Text of many pieces comes out whole, with the letters that lie across two of them.
+  const text = '走る🏁'.repeat(2 ** 17);
+  assert.equal(await page.unpackSavedText({ gzip: await pack([text]) }), text);
+});
+
+test('one drive with a broken day neither stops the list nor moves the others', async () => {
+  const indexedDB = fakeStorage(), collection = load().createDriveCollection({ indexedDB });
+  const ids = [];
+  for (const saved of [2000, 'today', 1000, 5n, 3000, {}, NaN]) ids.push(await collection.save({ photo: '', saved }, {}, []));
+  assert.deepEqual((await collection.list()).map(({ id }) => ids.indexOf(id)), [4, 0, 2, 1, 3, 5, 6]);
+  for (const id of ids) await collection.remove(id);
+  assert.equal((await collection.list()).length, 0);
+});
+
 test('the photo of a drive holds all of it, whichever way the course lies and however close the walls are', () => {
   const { replayWholeAt, aimedReplayCamera, replayRoomAround } = runInNewContext(readPageScripts(...pageScripts.filter(name => !['i18n.js', 'drift-dna.js'].includes(name))) +
     '\n({ replayWholeAt, aimedReplayCamera, replayRoomAround })', { atob, btoa, console, setTimeout });

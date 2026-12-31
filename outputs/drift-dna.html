@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-1dFw/f1h/1YHNyo4rwSJhT8H72mrIPJ/6EDU3LhLQ0s='; style-src 'sha256-6dKHvyTaz4fRXvP/lrHLJvSUJ4xHiiwtzEaRD4eyW3U='; img-src 'self' data: blob:; media-src blob:; worker-src blob:; child-src blob:; frame-src 'none'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-4oXK0LeJkCNUtBydtIMzbGA/6ZTGGmBmVG4Lh9wqglY='; style-src 'sha256-6dKHvyTaz4fRXvP/lrHLJvSUJ4xHiiwtzEaRD4eyW3U='; img-src 'self' data: blob:; media-src blob:; worker-src blob:; child-src blob:; frame-src 'none'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title data-i18n="pageTitle">DRIFT ECHO — ローカル動画解析</title>
 <meta name="description" content="ラジコンのドリフトを、煙や残像で演出。走った軌跡を、あなただけの作品に。" data-i18n-content="description">
 <meta property="og:type" content="website">
@@ -7017,6 +7017,21 @@ async function hashEditVideo(file, subtle, signal) {
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
+// An edit as it was read from the storage, which other pages can write to as well. A part that is not as it is written here
+// is left out, and is made from the video again as if it had never been kept.
+function soundEdit(edit) {
+  const { selection, background, analysis } = edit, mask = selection?.mask, frame = background?.frame, frames = analysis?.frames;
+  const broken = {};
+  if (mask && !(Number.isInteger(mask.w) && Number.isInteger(mask.h) && mask.w > 0 && mask.h > 0 && mask.w * mask.h <= savedPictureArea)) {
+    broken.selection = null;
+  }
+  if (background && !(frame && savedPixelsHold(frame.p, frame.W, frame.H) && ArrayBuffer.isView(frame.noise) &&
+      frame.noise.length === frame.W * frame.H && Number.isFinite(frame.scale) && frame.scale > 0)) broken.background = null;
+  if (analysis && !(Object.prototype.toString.call(frames) === '[object Map]' &&
+      Array.from(frames.values()).every(entry => entry && typeof entry === 'object'))) broken.analysis = null;
+  return Object.keys(broken).length ? { ...edit, ...broken } : edit;
+}
+
 function createEditHistory(platform) {
   let storage, subtle;
   try {
@@ -7079,7 +7094,8 @@ function createEditHistory(platform) {
       if (!storage || !subtle || !file.size || !file.slice) return null;
       if (!await read(records => records.index('size').count(file.size))) return null;
       const id = await hashEditVideo(file, subtle, signal);
-      return { id, record: await read(records => records.get(id)) };
+      const record = await read(records => records.get(id));
+      return { id, record: record && soundEdit(record) };
     },
     async save(file, id, edit) {
       if (!storage || !subtle || !file.size || !file.slice) return;
@@ -9696,6 +9712,20 @@ function paintOwnBody(design, model) {
   return canvas;
 }
 
+// The card of a kept car as it was read from the storage, which other pages can write to as well. What is not as it is
+// written here is left out, so that the car is still shown and can be taken down.
+function soundOwnCard(card) {
+  const broken = ['name', 'carType', 'carKit', 'carWing', 'photo'].filter(name => card[name] != null && typeof card[name] !== 'string');
+  if (card.color != null && !(Array.isArray(card.color) && card.color.length === 3 && card.color.every(Number.isFinite))) broken.push('color');
+  return broken.length ? { ...card, ...Object.fromEntries(broken.map(name => [name, undefined])) } : card;
+}
+// Whether a kept photo tells where on the car it lies.
+function carCaptureHolds(taken) {
+  return taken?.bytes?.byteLength > 0 && (taken.up == null || (Number.isFinite(taken.up) && taken.up > 0)) &&
+    Array.isArray(taken.corners) && taken.corners.length <= 64 &&
+    taken.corners.every(corner => Array.isArray(corner) && Number.isFinite(corner[0]) && Number.isFinite(corner[1]));
+}
+
 // The cars somebody made of their own, kept on this device: a small card of each to choose it by, and its pictures
 // beside it, which are read when the car is first worn.
 function createOwnBodies(platform) {
@@ -9764,8 +9794,9 @@ function createOwnBodies(platform) {
     const kept = storage && await run('readonly', (_bodies, pictures) => pictures.get(id));
     if (!kept || kept.version !== ownBodyVersion) return null;
     const views = {};
-    for (const name of carCaptureNames) if (kept.views[name]) views[name] = await picture(kept.views[name], name);
-    return { views, light: kept.light };
+    // A side whose photo is broken is one that was not taken.
+    for (const name of carCaptureNames) if (carCaptureHolds(kept.views?.[name])) views[name] = await picture(kept.views[name], name);
+    return { views, light: kept.light == null || Number.isFinite(kept.light) ? kept.light : 1 };
   }
   const api = {
     get cards() { return cards; },
@@ -9778,7 +9809,8 @@ function createOwnBodies(platform) {
       if (storage) {
         try {
           const all = await run('readonly', bodies => bodies.getAll());
-          cards = all.filter(card => card.version === ownBodyVersion).sort((a, b) => b.saved - a.saved);
+          const time = ({ saved }) => Number.isFinite(saved) ? saved : 0;
+          cards = all.filter(card => card.version === ownBodyVersion).map(soundOwnCard).sort((a, b) => time(b) - time(a));
         } catch (error) {
           console.warn('Could not read the kept cars:', error);
         }
@@ -9855,6 +9887,7 @@ function createOwnBodies(platform) {
           };
         });
         if (stored) {
+          stored = soundOwnCard(stored);
           asked.kept = stored;
           cards = cards.map(now => now === record ? stored : now);
         } else {
@@ -23529,7 +23562,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       const asked = photosAsked = addresses;
       // Bare frames are what the wall starts with.
       if (!addresses.length && !photoSheet) return;
-      const pictures = await Promise.all(addresses.map(address => new Promise(resolve => {
+      const pictures = await Promise.all(addresses.map(savedPhotoAddress).map(address => address && new Promise(resolve => {
         const picture = new Image();
         picture.onload = () => resolve(picture);
         picture.onerror = () => resolve(null);
@@ -25402,6 +25435,34 @@ const savedDriveVersion = 1;
 // As many as the garage has frames for on its wall.
 const savedDrivePhotos = 8;
 
+// Every page of this address can write to the same storage, and so could another version of this one. What is read from
+// there is looked at before it is used, against bounds that lie well above what is written here.
+// The longest drive that is opened again, in seconds. Its silence takes 8000 bytes for each of them.
+const savedDriveLength = 3600;
+// The reading of such a drive as text, with thirty samples a second of some 1400 letters each.
+const savedTextLength = savedDriveLength * 30 * 2048;
+// As many pixels as a canvas can have on a phone.
+const savedPictureArea = 4096 * 4096;
+
+// The photo of a record as an address for a picture. Only one that lies in the record itself is shown: any other would be
+// fetched from somewhere.
+function savedPhotoAddress(photo) {
+  return typeof photo === 'string' && photo.startsWith('data:image/') ? photo : '';
+}
+
+// Whether pixels are as many as their width and height tell.
+function savedPixelsHold(pixels, width, height) {
+  return Number.isInteger(width) && Number.isInteger(height) && width > 0 && height > 0 && width * height <= savedPictureArea &&
+    ArrayBuffer.isView(pixels) && pixels.length === width * height * 4;
+}
+
+// Whether the garage can be opened on a reading. What is missing altogether is left to the making of the course.
+function savedReadingHolds({ duration, background }, samples) {
+  return (duration === undefined || (Number.isFinite(duration) && duration > 0 && duration <= savedDriveLength)) &&
+    (!background || savedPixelsHold(background.p, background.W, background.H)) &&
+    Array.isArray(samples) && samples.every(sample => sample && typeof sample === 'object' && !(Math.abs(sample.t) > savedDriveLength));
+}
+
 // A reading as text. Pictures and other things that are not plain values are left out, and a value that is not there
 // is told apart from a key that is not there, which the making of a course looks at.
 function savedDriveText(samples) {
@@ -25424,9 +25485,20 @@ async function packSavedText(text) {
 }
 
 async function unpackSavedText(kept) {
-  if (typeof kept?.text === 'string') return kept.text;
+  if (typeof kept?.text === 'string') return kept.text.length > savedTextLength ? null : kept.text;
   if (!kept?.gzip || typeof DecompressionStream !== 'function') return null;
-  return new Response(new Blob([kept.gzip]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+  // A little that is packed can be a great deal of text, so it is counted as it comes out.
+  const reader = new Blob([kept.gzip]).stream().pipeThrough(new DecompressionStream('gzip')).getReader(), parts = [];
+  let length = 0;
+  for (let part = await reader.read(); !part.done; part = await reader.read()) {
+    length += part.value.byteLength;
+    if (length > savedTextLength) {
+      reader.cancel().catch(() => {});
+      return null;
+    }
+    parts.push(part.value);
+  }
+  return new Response(new Blob(parts)).text();
 }
 
 // A sound of nothing, as long as a drive: what the garage's clock plays where there is no video to play.
@@ -25511,11 +25583,13 @@ function drawDrivePhotoLine(ctx, course, place) {
   }
 }
 
-// What is written under the photo of a drive: the day it was kept, how long it is, and its widest angle.
+// What is written under the photo of a drive: the day it was kept, how long it is, and its widest angle. A day that is none
+// is left out, so that the photo can still be taken down.
 function drivePhotoCaption(card, language) {
   const day = new Intl.DateTimeFormat(language === 'en' ? 'en' : 'ja', { year: 'numeric', month: 'short', day: 'numeric' });
-  const seconds = Math.round(card.duration || 0);
-  return [day.format(new Date(card.saved)), `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`,
+  const seconds = Math.round(Number.isFinite(card.duration) ? card.duration : 0);
+  const saved = new Date(Number.isFinite(card.saved) ? card.saved : NaN);
+  return [Number.isNaN(saved.getTime()) ? '' : day.format(saved), `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`,
     Number.isFinite(card.peak) ? `${Math.round(card.peak)}°` : ''].filter(Boolean).join('   ');
 }
 
@@ -25568,14 +25642,21 @@ function createDriveCollection(platform) {
     async list() {
       if (!storage) return [];
       const all = await run('readonly', drives => drives.getAll());
-      return all.filter(drive => drive.version === savedDriveVersion).sort((a, b) => b.saved - a.saved);
+      const time = ({ saved }) => Number.isFinite(saved) ? saved : 0;
+      return all.filter(drive => drive.version === savedDriveVersion).sort((a, b) => time(b) - time(a));
     },
+    // Null for a drive that is not there, or is not as it was written.
     async read(id) {
       if (!storage) return null;
       const reading = await run('readonly', (_drives, readings) => readings.get(id));
       if (!reading || reading.version !== savedDriveVersion) return null;
       const text = await unpackSavedText(reading.samples);
-      return text ? { ...reading, samples: JSON.parse(text) } : null;
+      const samples = text ? JSON.parse(text) : null;
+      if (!savedReadingHolds(reading, samples)) return null;
+      // Without the colors of its video the car can still be driven.
+      const liveries = reading.liveries && Object.fromEntries(Object.entries(reading.liveries)
+        .filter(([, image]) => !image || savedPixelsHold(image.pixels, image.width, image.height)));
+      return { ...reading, samples, ...(liveries && { liveries }) };
     },
     // `card` is what the wall shows, and `reading` all that the garage needs to show the drive again.
     async save(card, reading, samples) {
@@ -26348,7 +26429,7 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
       });
       // The drive of this garage is here already.
       open.disabled = card.id === shown;
-      Object.assign(node('img', open, ''), { src: card.photo, alt: '' });
+      Object.assign(node('img', open, ''), { src: savedPhotoAddress(card.photo), alt: '' });
       node('span', open, '').textContent = drivePhotoCaption(card, uiLanguage);
       // Taking a photo down is asked twice: it cannot be undone.
       const drop = button(item, 'driveDrop', 'garageDrop', async () => {
@@ -26394,7 +26475,7 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
     ownBodies.ready(id).then(ready => { if (ready && id === paintId) viewer.setPaint(garagePalette(id)); });
   }
   function namePaint(element, id) {
-    if (!isOwnBody(id)) return setUiText(element, `paint_${id}`);
+    if (!isOwnBody(id) && !ownBodies.card(id)) return setUiText(element, `paint_${id}`);
     bindUiText(element, () => { element.textContent = ownBodies.card(id)?.name || uiText('ownBody'); });
   }
   // The cars somebody made of their own, by their pictures. They are laid again whenever one is kept or let go of.
@@ -26406,10 +26487,11 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
       for (const card of ownBodies.cards) {
         const body = button(row, '', null, () => select(card));
         body.dataset.paint = card.id;
-        if (card.photo) {
+        const address = savedPhotoAddress(card.photo);
+        if (address) {
           const photo = node('img', body, '');
           photo.alt = '';
-          photo.src = card.photo;
+          photo.src = address;
         }
         const name = node('span', body, '');
         bindUiText(name, () => { name.textContent = card.name || uiText('ownBody'); });
@@ -26625,7 +26707,9 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
     }
   });
   function showOwnTools() {
-    mendOwn.hidden = dropOwn.hidden = !isOwnBody(draft);
+    mendOwn.hidden = !isOwnBody(draft);
+    // A kept car that has no name of its kind cannot be worn, but it can be let go of.
+    dropOwn.hidden = mendOwn.hidden && !ownBodies.card(draft);
     delete dropOwn.dataset.sure;
     setUiText(dropOwn, 'garageDrop');
     mark(own.row, draft);
@@ -28800,7 +28884,10 @@ $('replaceVideo').onclick = () => {
 
 function reusePreviousBackground(edit) {
   const background = edit.previous?.background;
-  if (background?.version === historyBackgroundVersion && background.frame?.p && background.frame?.noise) {
+  // It is compared with the frames of the video pixel by pixel, so it has to be of the size that `grab` gives them.
+  const W = Math.min(640, v.videoWidth), H = Math.round(v.videoHeight * W / v.videoWidth);
+  if (background?.version === historyBackgroundVersion && background.frame?.p && background.frame?.noise &&
+      background.frame.W === W && background.frame.H === H) {
     cachedBackground = { file: edit.file, frame: background.frame };
   }
 }
@@ -31623,7 +31710,7 @@ function showKeptChoice(open) {
   wall.append(hint);
   for (const card of keptCards) {
     const photo = Object.assign(document.createElement('button'), { type: 'button', className: 'keptPhoto' });
-    photo.append(Object.assign(document.createElement('img'), { src: card.photo, alt: '' }),
+    photo.append(Object.assign(document.createElement('img'), { src: savedPhotoAddress(card.photo), alt: '' }),
       Object.assign(document.createElement('span'), { textContent: drivePhotoCaption(card, uiLanguage) }));
     photo.onclick = async () => {
       if (!await openKeptDrive(card.id)) return;

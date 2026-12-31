@@ -1732,7 +1732,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       const asked = photosAsked = addresses;
       // Bare frames are what the wall starts with.
       if (!addresses.length && !photoSheet) return;
-      const pictures = await Promise.all(addresses.map(address => new Promise(resolve => {
+      const pictures = await Promise.all(addresses.map(savedPhotoAddress).map(address => address && new Promise(resolve => {
         const picture = new Image();
         picture.onload = () => resolve(picture);
         picture.onerror = () => resolve(null);

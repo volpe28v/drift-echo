@@ -27,7 +27,7 @@ const appSource = readFileSync(new URL('../src/drift-dna.js', import.meta.url), 
 // Every script the page loads before the one that runs it, in the page's own order: the app is tried as it is built.
 const pageSource = readPageScripts(...pageScripts.filter(name => name !== 'drift-dna.js'));
 
-function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSource, mockEditHistory, mockDriveCollection, Image, onCanvasDraw,
+function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSource, mockEditHistory, mockDriveCollection, Image, indexedDB, onCanvasDraw,
   navigator = {}, localStorage, address = '', DriftAudio, clock = { performance, setTimeout } } = {}) {
   const video = {
     videoWidth: width, videoHeight: height, duration: 20, currentTime: 0, ended: false,
@@ -136,7 +136,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
         return createNode();
       },
     },
-    window: { localStorage, location: { search: address }, innerHeight: height * 2, addEventListener(type, listener) { windowEvents.set(type, listener); } },
+    window: { indexedDB, localStorage, location: { search: address }, innerHeight: height * 2, addEventListener(type, listener) { windowEvents.set(type, listener); } },
     ResizeObserver: class { observe() {} },
     ImageData: class {
       constructor(data, width, height) { Object.assign(this, { data, width, height }); }
@@ -269,6 +269,60 @@ function start(app) {
   app.addCar({ x: x - 33, y: y - 28, w: 66, h: 56 }, shape, heading, null);
   return app.begin({ W: width, H: height, p: background, scale: 1 });
 }
+
+test('a kept background of another size than the video\'s frames is made again, and one of its own size is used', async () => {
+  let saved;
+  const mockEditHistory = { async find() { return saved && { id: 'same', record: structuredClone(saved) }; }, async save(file, id, record) { saved = structuredClone(record); return 'same'; } };
+  const floor = { W: width, H: height, p: background, noise: new Uint8Array(width * height), scale: 1 };
+  let made = 0;
+  const make = app => app.analyzeWith(async () => new Blob(['result']), { prepareBackground: async () => { made++; return floor; } });
+  const open = async () => {
+    const app = createApp({ mockVideoSource: quietSource, mockEditHistory });
+    app.video.pixels = background;
+    app.listenToTilt(() => {});
+    app.listenToMoving({ moves: async () => false });
+    await openVideo(app, 'drive.mp4');
+    return app;
+  };
+  const first = await open();
+  first.addCar(...tapped);
+  await make(first);
+  assert.deepEqual([made, saved.background.frame.W], [1, width]);
+  for (const [frame, wanted] of [[floor, 1], [{ W: 1, H: 1, p: new Uint8ClampedArray(4), noise: new Uint8Array(1), scale: 1 }, 2]]) {
+    saved.background.frame = frame;
+    const app = await open();
+    await app.element('restoreEdit').onclick();
+    await make(app);
+    assert.equal(made, wanted);
+    // What was made in its place is kept, so that the next time is as any other.
+    assert.equal(saved.background.frame.W, width);
+  }
+});
+
+test('the first page shows every kept drive, and fetches no photo from elsewhere', async () => {
+  const photo = 'data:image/jpeg;base64,AA', day = Date.UTC(2026, 0, 2), asked = [], warned = [];
+  const all = [{ id: 'far', version: 1, saved: day, duration: 5, photo: 'https://example.com/seen.png' }, { id: 'when', version: 1, saved: 'today', duration: 5, photo },
+    { id: 'good', version: 1, saved: day - 1, duration: 65, photo }];
+  const indexedDB = { open() {
+    const request = { result: { transaction() {
+      const transaction = { objectStore: () => ({ getAll: () => ({ result: structuredClone(all) }) }) };
+      setTimeout(() => transaction.oncomplete());
+      return transaction;
+    } } };
+    setTimeout(() => request.onsuccess());
+    return request;
+  } };
+  const app = createApp({ indexedDB, warn: (...words) => warned.push(words.join(' ')), mockVideoSource: quietSource, mockEditHistory: noHistory,
+    Image: class { set src(address) { asked.push(address); queueMicrotask(() => this.onerror()); } } });
+  const wall = Object.assign(app.element('keptDrives'), { hidden: true, children: [], append(...added) { this.children.push(...added); }, replaceChildren() { this.children = []; } });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  // The frames in the garage.
+  assert.deepEqual(asked, [photo, photo]);
+  app.element('keptGarage').onclick();
+  const [, ...shown] = wall.children;
+  assert.deepEqual(shown.map(({ children: [picture, words] }) => [picture.src, words.textContent.split('   ').length]), [['', 2], [photo, 2], [photo, 1]]);
+  assert.deepEqual(warned, []);
+});
 
 test('the edit fingerprint uses the whole video and ignores its filename', async () => {
   const hash = runInContext(editHistorySource + '\nhashEditVideo', createContext({}));

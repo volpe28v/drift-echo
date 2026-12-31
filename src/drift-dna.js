@@ -1067,7 +1067,10 @@ $('replaceVideo').onclick = () => {
 
 function reusePreviousBackground(edit) {
   const background = edit.previous?.background;
-  if (background?.version === historyBackgroundVersion && background.frame?.p && background.frame?.noise) {
+  // It is compared with the frames of the video pixel by pixel, so it has to be of the size that `grab` gives them.
+  const W = Math.min(640, v.videoWidth), H = Math.round(v.videoHeight * W / v.videoWidth);
+  if (background?.version === historyBackgroundVersion && background.frame?.p && background.frame?.noise &&
+      background.frame.W === W && background.frame.H === H) {
     cachedBackground = { file: edit.file, frame: background.frame };
   }
 }
@@ -3890,7 +3893,7 @@ function showKeptChoice(open) {
   wall.append(hint);
   for (const card of keptCards) {
     const photo = Object.assign(document.createElement('button'), { type: 'button', className: 'keptPhoto' });
-    photo.append(Object.assign(document.createElement('img'), { src: card.photo, alt: '' }),
+    photo.append(Object.assign(document.createElement('img'), { src: savedPhotoAddress(card.photo), alt: '' }),
       Object.assign(document.createElement('span'), { textContent: drivePhotoCaption(card, uiLanguage) }));
     photo.onclick = async () => {
       if (!await openKeptDrive(card.id)) return;
