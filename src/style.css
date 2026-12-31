@@ -132,7 +132,7 @@ body {
 .effectPick { margin: 0 2px; color: var(--ink); font-weight: 650; }
 .editorOptions .modeTabs { margin: 8px 0 2px; }
 .editorOptions + #analyze { margin-top: 12px; }
-/* With the garage unlocked, the chosen car has two ways to go. A switch shows one at a time, so each has the sheet to
+/* The chosen car has two ways to go. A switch shows one at a time, so each has the sheet to
    itself: the video with its effect, or the garage. */
 .pathSwitch { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; margin-bottom: 16px; border-radius: 12px; background: #e6dfcf; }
 .pathSwitch[hidden] { display: none; }

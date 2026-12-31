@@ -27,8 +27,8 @@ const appSource = readFileSync(new URL('../src/drift-dna.js', import.meta.url), 
 // Every script the page loads before the one that runs it, in the page's own order: the app is tried as it is built.
 const pageSource = readPageScripts(...pageScripts.filter(name => name !== 'drift-dna.js'));
 
-function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSource, mockEditHistory, onCanvasDraw,
-  navigator = {}, localStorage, address = '?3d', DriftAudio, clock = { performance, setTimeout } } = {}) {
+function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSource, mockEditHistory, mockDriveCollection, Image, onCanvasDraw,
+  navigator = {}, localStorage, address = '', DriftAudio, clock = { performance, setTimeout } } = {}) {
   const video = {
     videoWidth: width, videoHeight: height, duration: 20, currentTime: 0, ended: false,
     addEventListener() {}, pause() {},
@@ -142,7 +142,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
       constructor(data, width, height) { Object.assign(this, { data, width, height }); }
     },
     devicePixelRatio: 1, console: { ...console, warn, error: warn },
-    MediaRecorder: Recorder, Blob, File, navigator, ...clock, clearTimeout, AbortController, mockVideoSource, mockEditHistory, ...DriftAudio && { DriftAudio },
+    MediaRecorder: Recorder, Blob, File, navigator, ...clock, clearTimeout, AbortController, mockVideoSource, mockEditHistory, mockDriveCollection, ...DriftAudio && { DriftAudio }, ...Image && { Image },
     URL: {
       createObjectURL(blob) {
         const url = `blob:video-${nextVideoUrl++}`;
@@ -223,7 +223,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
         }
       },
       updateCameraWork, zoomCropAt, createDriveFrameRenderer, createStillRubber, fadeTrailOut, drawFollowers, drawStrobe,
-      bringPreviewIntoView, replayUnlocked, shiftEffectSettings,
+      bringPreviewIntoView, shiftEffectSettings,
       groundTilt: () => ({ key: groundTiltKey(), direction: groundDirection }),
       appendIntro, appendEndCard,
       setCardWordmark(mark) { cardWordmark = mark; },
@@ -239,7 +239,8 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
     };
   `;
   runInContext([pageSource, 'Math.random = () => 0;', 'if (mockVideoSource) createVideoSource = () => mockVideoSource;',
-    'if (mockEditHistory) createEditHistory = () => mockEditHistory;'].join('\n') + '\n' +
+    'if (mockEditHistory) createEditHistory = () => mockEditHistory;',
+    'if (mockDriveCollection) createDriveCollection = () => mockDriveCollection;'].join('\n') + '\n' +
     appSource.replace(/\}\)\(\);\s*$/, hooks + '\n})();'), context);
   return { ...context.app, video: element('video'), overlay: element('overlay'), element, videoUrls,
     downloads, scrollTargets, reads: () => reads, dispatchPointer: (type, event) => windowEvents.get(type)(event) };
@@ -3587,33 +3588,35 @@ test('mobile save opens the device menu for the finished MP4 and respects cancel
   }
 });
 
-test('the 3D replay is shown to everyone, but not on a device that opened the page with ?3d=off, until ?3d', () => {
-  const stored = new Map();
-  const localStorage = { getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value),
-    removeItem: key => stored.delete(key) };
-  const unlocked = address => createApp({ localStorage, address }).replayUnlocked;
-  assert.equal(unlocked(''), true);
-  assert.equal(unlocked('?3dx=off'), true);
-  assert.equal(unlocked('?lang=en&3d=off'), false);
-  // The device remembers, whatever address it comes back with.
-  assert.equal(unlocked(''), false);
-  assert.equal(unlocked('?3dx'), false);
-  assert.equal(unlocked('?3d'), true);
-  assert.equal(unlocked(''), true);
-  // One that opted in before the garage was for everyone still has it.
-  stored.set('drift-echo-3d', '1');
-  assert.equal(unlocked(''), true);
-  // Without storage the address decides for the one visit.
-  const broken = { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); },
-    removeItem() { throw new Error('blocked'); } };
-  assert.equal(createApp({ localStorage: broken, address: '?3d=off' }).replayUnlocked, false);
-  assert.equal(createApp({ localStorage: broken, address: '' }).replayUnlocked, true);
-  assert.equal(createApp({ address: '' }).replayUnlocked, true);
-  assert.equal(createApp({ address: '?3d=off' }).replayUnlocked, false);
+test('the garage is there for everyone: an address cannot turn it off, and what an older page left on the device is not read', async () => {
+  // The page once kept "off" on a device that was sent to ?3d=off, and hid the garage and the kept drives from then on.
+  const stored = new Map([['drift-echo-3d', 'off']]), asked = [];
+  const localStorage = { getItem: key => (asked.push(key), stored.get(key) ?? null),
+    setItem: (key, value) => (asked.push(key), stored.set(key, value)), removeItem: key => (asked.push(key), stored.delete(key)) };
+  const kept = [{ id: 'one', photo: 'data:image/jpeg;base64,AA==', saved: 1, duration: 9, version: 1 }];
+  for (const address of ['', '?3d=off', '?lang=en&3d=off', '?3d']) {
+    let listed = 0;
+    // The photos of the kept drives are for the wall of the garage, and never arrive here.
+    const app = createApp({ localStorage, address, Image: class {},
+      mockDriveCollection: { available: true, async list() { listed++; return kept; } } });
+    // The drives kept on the device are read, and the way back to them is shown.
+    app.element('keptDrives').hidden = true;
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(listed, 1, address);
+    assert.equal(app.element('keptGarage').hidden, false, address);
+    const [x, y] = carPosition(0);
+    app.addCar({ x: x - 33, y: y - 28, w: 66, h: 56 }, shape, heading, null);
+    // The way into the garage is beside the chosen car, as for anyone.
+    assert.equal(app.element('analyze').hidden, false, address);
+    assert.equal(app.element('driveReplay').hidden, false, address);
+    assert.equal(app.element('keptGarage').hidden, false, address);
+  }
+  assert.equal(asked.includes('drift-echo-3d'), false);
+  assert.equal(stored.get('drift-echo-3d'), 'off');
 });
 
-test('the 3D effect is offered to everyone, also where the garage has been turned off', () => {
-  const app = createApp({ address: '?3d' });
+test('the 3D effect is offered to everyone, whatever the address says', () => {
+  const app = createApp();
   assert.notEqual(app.element('shiftTab').hidden, true);
   app.element('shiftTab').onclick();
   assert.equal(app.element('visualMode').value, 'shift');
@@ -3622,10 +3625,9 @@ test('the 3D effect is offered to everyone, also where the garage has been turne
   assert.equal(app.element('visualMode').value, 'auto');
   assert.notEqual(app.element('analyzeLabel').textContent, '動画を作る');
 
-  // Without the garage the tab is there as well, and an edit saved with the effect opens with it.
+  // An address that once turned the garage off changes nothing, and an edit saved with the effect opens with it.
   for (const address of ['?3d=off']) {
     const plain = createApp({ address });
-    assert.equal(plain.replayUnlocked, false);
     assert.notEqual(plain.element('shiftTab').hidden, true);
     plain.element('shiftTab').onclick();
     assert.equal(plain.element('visualMode').value, 'shift');
@@ -3636,7 +3638,7 @@ test('the 3D effect is offered to everyone, also where the garage has been turne
 });
 
 test('the 3D effect sizes the car as a share of the automatic fit, and keeps the share with the edit', () => {
-  const app = createApp({ address: '?3d' });
+  const app = createApp();
   const size = app.element('shiftSize'), shown = app.element('shiftSizeVal');
   const fitted = { scale: .8, surroundings: 'video' }, camera = app.element('shiftCamera');
   // It is one take unless the cuts of the monitor are chosen.
