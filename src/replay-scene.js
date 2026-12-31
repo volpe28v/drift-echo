@@ -335,7 +335,7 @@ function createReplayScene({ look, sheets, mesh, map, extra = null, mirrored = f
   };
   load('grain', replayGrain(), true, true);
   load('map', map, false, false);
-  if (extra) load('extra', extra, false, false);
+  if (extra) load('extra', extra, Boolean(extra.repeats), Boolean(extra.repeats));
   for (const [name, { image, repeats }] of Object.entries(sheets)) {
     load(name, image, repeats, true);
     if (image.getContext) image.width = image.height = 0;

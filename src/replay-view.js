@@ -29,6 +29,11 @@ const replayMounts = {
 // The seats that are inside the cabin, with all of it drawn around them: the camera on the cage and the driver's eyes.
 const replayInCabin = view => view === 'cockpit' || view === 'eyes';
 
+// The cabin is the same in every car. In a tall one all of it stands higher by `rise`, with the seat, the driver, the dash and
+// the roof: the bonnet of such a car is as much higher, and from where the others sit nobody would see the road over it.
+// What is fixed in the cabin goes up with it: the two seats, and what the mirrors show.
+const replayMountOf = (name, rise = 0) => rise && (replayInCabin(name) || name === 'mirror') ? { ...replayMounts[name], rise } : replayMounts[name];
+
 // The seats of the car that chases, after the driver's own, and the camera of the car ahead that each is like.
 const replayChaserSeats = { tandemCockpit: 'cockpit', tandemEyes: 'eyes', tandemRoad: 'road', tandemWheel: 'wheel', tandemRear: 'rear', tandemMirror: 'mirror' };
 
@@ -134,11 +139,12 @@ function replayEyesAim(mount, gaze, shake, own, look, width, height) {
   const yaw = Math.atan2(ahead[2], ahead[0]), pitch = -Math.asin(Math.max(-1, Math.min(1, ahead[1])));
   const tilt = Math.atan2(right[0] * Math.sin(pitch) * Math.cos(yaw) + right[1] * Math.cos(pitch) + right[2] * Math.sin(pitch) * Math.sin(yaw),
     right[2] * Math.cos(yaw) - right[0] * Math.sin(yaw));
-  return { seat: replayLeaned([along - dive * mount.surge, up + shake.up, across], roll, dive),
+  return { seat: replayLeaned([along - dive * mount.surge, up + (mount.rise ?? 0) + shake.up, across], roll, dive),
     ...replaySeatedAim(own.heading, yaw, pitch, tilt + shake.tip, roll, dive) };
 }
 
-function replayCameraAt(course, time, view, orbit, carScale, look, width, height) {
+// `rise` is how much higher than in other cars the cabin stands.
+function replayCameraAt(course, time, view, orbit, carScale, look, width, height, rise = 0) {
   const pose = replayPoseAt(course, time);
   if (view === 'tandem') {
     // The chaser's driver keeps the eyes on the car ahead, as far as the head turns.
@@ -155,13 +161,13 @@ function replayCameraAt(course, time, view, orbit, carScale, look, width, height
   const riderMount = replayChaserSeats[view];
   if (riderMount) {
     // The same cameras as on the car ahead, fixed to the one that chases it.
-    const rider = replayChaserAt(course, time, carScale), mount = replayMounts[riderMount], heading = rider.heading;
+    const rider = replayChaserAt(course, time, carScale), mount = replayMountOf(riderMount, rise), heading = rider.heading;
     const seated = replayInCabin(riderMount);
     const head = seated ? replayMountShakeAt(time, at => replayChaserAt(course, at, carScale), carScale) : null;
     // The chaser's driver does what the driver ahead did at the same place.
     const eyes = riderMount === 'eyes' ? replayEyesAim(mount, replayCourseHeadAt(course, rider.at), head, rider, look, width, height) : null;
     // This camera sits in the body, and goes where it leans.
-    const seat = [mount.along, mount.up + (head?.up ?? 0), mount.across];
+    const seat = [mount.along, mount.up + (mount.rise ?? 0) + (head?.up ?? 0), mount.across];
     const [seatAlong, seatUp, seatAcross] = eyes ? eyes.seat : seated ? replayLeaned(seat, (rider.roll ?? 0) * replaySeatRoll, rider.pitch) : seat;
     const along = seatAlong * carScale, aside = seatAcross * carScale;
     const eyeX = rider.x + Math.cos(heading) * along - Math.sin(heading) * aside;
@@ -178,7 +184,7 @@ function replayCameraAt(course, time, view, orbit, carScale, look, width, height
     const { eye: [x, y, z], yaw, pitch, tilt, lens } = orbit;
     return aimedReplayCamera(pose, x, y, z, yaw, pitch, tilt, lens * Math.max(width, height * 1.1));
   }
-  const mount = replayMounts[view];
+  const mount = replayMountOf(view, rise);
   const free = view === 'orbit';
   const follow = mount ? pose.heading : replayFollowAt(course, time);
   const earlier = mount ? pose : replayPoseAt(course, time - .15);
@@ -187,7 +193,7 @@ function replayCameraAt(course, time, view, orbit, carScale, look, width, height
   const head = replayInCabin(view) ? replayMountShakeAt(time, at => replayPoseAt(course, at), carScale) : null;
   const eyes = view === 'eyes' ? replayEyesAim(mount, replayCourseHeadAt(course, time), head, pose, look, width, height) : null;
   // The camera in the cockpit sits in the body, and goes where it leans.
-  const seat = eyes ? eyes.seat : head ? replayLeaned([mount.along, mount.up + head.up, mount.across], (pose.roll ?? 0) * replaySeatRoll, pose.pitch) : null;
+  const seat = eyes ? eyes.seat : head ? replayLeaned([mount.along, mount.up + (mount.rise ?? 0) + head.up, mount.across], (pose.roll ?? 0) * replaySeatRoll, pose.pitch) : null;
   const offset = seat ? seat[0] * carScale : mount ? mount.along * carScale : -2.45 - Math.hypot(pose.x - anchor.x, pose.z - anchor.z);
   const aside = seat ? seat[2] * carScale : mount ? mount.across * carScale : 0;
   const orbitDistance = free ? 3.35 * Math.cos(orbit.pitch) : 0;
@@ -201,7 +207,7 @@ function replayCameraAt(course, time, view, orbit, carScale, look, width, height
   // Preserve the bonnet framing on wide phones without affecting the chase or cutaway cameras.
   const driver = view === 'onboard' && look;
   const eyeHeight = free ? .17 + 3.35 * Math.sin(orbit.pitch)
-    : seat ? seat[1] * carScale : mount ? (driver ? .325 : mount.up) * carScale : 1.16;
+    : seat ? seat[1] * carScale : mount ? (driver ? .325 : mount.up + (mount.rise ?? 0)) * carScale : 1.16;
   let tilt = -(pose.roll ?? 0) * (replayViewLean[view] ?? 0);
   let pitch = free ? orbit.pitch : mount ? replayMountPitch(mount, width, height) + (look ? look.pitch : 0) : .33;
   if (eyes) ({ yaw, pitch, tilt } = eyes);
@@ -230,12 +236,12 @@ function aimedReplayCamera(pose, eyeX, eyeHeight, eyeZ, yaw, pitch, tilt, focal)
 // `flown` leaves the garage's drone out of the picture, because the view is the drone's.
 function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, car = null, smoke = null, look = null, backdrop = null,
   shift = null, exposures = [0], lights = false, chased = false, parked = null, flown = false, meter = false, plain = false, dimmed = null, air = null,
-  loadMeter = Boolean(meter), eye = null } = {}) {
-  const { width, height } = ctx.canvas;
+  loadMeter = Boolean(meter), eye = null, shown = null } = {}) {
+  const { width, height } = ctx.canvas, rise = car?.cabinRise ?? 0;
   const near = .12, reach = 34;
   // `eye` is a lens on its way between two cameras: the picture is seen from there, whatever `view` the car is drawn as.
   const cameraAt = moment => shift ? replayShiftCamera(course, moment, width, height, shift, carScale)
-    : replayCameraAt(course, moment, eye ? 'placed' : view, eye ?? orbit, carScale, look, width, height);
+    : replayCameraAt(course, moment, eye ? 'placed' : view, eye ?? orbit, carScale, look, width, height, rise);
   const { camera, pose, eyeX, eyeHeight, eyeZ, yaw, tilt, tiltCos, tiltSin, pitch, focal, rider, riderMount } = cameraAt(time);
   // The mirror goes first, because it is drawn with the same tools as the picture it hangs in.
   const mirror = replayInCabin(view) || replayInCabin(riderMount) ? car?.mirror : null;
@@ -350,7 +356,19 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
   };
   // Some places light themselves with the lamps of the cars, and by day no such light could be seen.
   if (lights && !garage?.ownBeams && ground !== 'laid') car?.paintBeams(ctx, carPoint, { focal, near, reach, hidden });
-  garage?.paintRoom(ctx, flown);
+  garage?.paintRoom(ctx, flown, shown);
+  // The car on the stand that somebody looks at closely, in full: { car, design, paint, index, at, heading, turn, light },
+  // and with `fade` how much of it is there yet.
+  const paintShown = () => {
+    const { at: [x, y, z], heading, car: own, design, paint, light = [1, 1, 1], fade = 1 } = shown, cos = Math.cos(heading), sin = Math.sin(heading);
+    ctx.globalAlpha = fade;
+    own.paint(ctx, ([along, up, across]) => camera(x + cos * along - sin * across, y + up, z + sin * along + cos * across), {
+      focal, near, reach, heading, paint, steer: 0, distance: 0, open: false, hidden: false, roll: 0, pitch: 0, smoke: [], light, lit: false,
+      racing: design, place: [x, z], air: garage?.air });
+    ctx.globalAlpha = 1;
+  };
+  const shownBeyond = shown && camera(...shown.at)[2] > camera(pose.x, 0, pose.z)[2];
+  if (shownBeyond) paintShown();
 
   const breadthScale = replayBreadthScale(course);
   // The parked car has no smoke or beams. It is left out when it is outside the lens.
@@ -381,8 +399,8 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
     // own run: it closes up and drops back, so its speed is not the speed the car ahead had there.
     const ridden = rider ?? pose, at = rider ? chaser.at : time;
     const cos = Math.cos(ridden.heading), sin = Math.sin(ridden.heading);
-    const point = place => {
-      const [along, y, across] = replayLeaned(place, (ridden.roll ?? 0) * replaySeatRoll, ridden.pitch);
+    const point = ([ahead, up, aside]) => {
+      const [along, y, across] = replayLeaned([ahead, up + rise, aside], (ridden.roll ?? 0) * replaySeatRoll, ridden.pitch);
       return camera(ridden.x + (cos * along - sin * across) * carScale, y * carScale, ridden.z + (sin * along + cos * across) * carScale);
     };
     const dial = rider ? replayDialAt(course, time, carScale, moment => replayChaserAt(course, moment, carScale)) : replayDialAt(course, time, carScale);
@@ -403,6 +421,7 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
     if (second && !chaserBeyond) paintChaser();
     // Whatever of the place stands nearer than a car is laid over it again. From inside a car nothing is.
     if (!rider && !hidden && view !== 'onboard' && !replayInCabin(view)) garage?.paintFront?.(ctx, chaser ? [pose, chaser] : [pose]);
+    if (shown && !shownBeyond) paintShown();
     interior();
     dial();
     return;

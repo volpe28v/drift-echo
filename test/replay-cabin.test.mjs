@@ -288,16 +288,16 @@ test('the upper edge of the doors comes down to the bonnets in one smooth line, 
     `${readPageScripts('replay-car-model.js', 'replay-car-types.js', 'perspective.js', 'replay-course.js', 'replay-view.js', 'replay-cabin.js')}
     ({ replayCarTypes, replayCabinBelt, replayCabinStuff, build: buildReplayCabin })`);
   for (let x = -.36; x < .3; x += .01) assert.ok(replayCabinBelt(x) - replayCabinBelt(x + .01) < .003, `a step at ${x}`);
-  for (const [name, { body, positionScale }] of Object.entries(replayCarTypes)) {
+  for (const [name, { body, positionScale, cabinRise = 0 }] of Object.entries(replayCarTypes)) {
     const bytes = Buffer.from(body.vertices, 'base64');
     let bonnet = 0;
     for (let at = 0; at < bytes.length; at += 10) {
       const [x, y, z] = [0, 2, 4].map(k => bytes.readInt16LE(at + k) / positionScale);
       if (Math.abs(x - .3) < .025 && Math.abs(z) > .13) bonnet = Math.max(bonnet, y);
     }
-    // A bonnet may stand higher, as that of a tall hatchback does. A lower one would leave a gap to look through.
-    const over = bonnet - replayCabinBelt(.24);
-    assert.ok(over > -.03 && over < .045, `${name}: ${replayCabinBelt(.24)} and ${bonnet}`);
+    // A bonnet may stand a little higher. A lower one would leave a gap to look through.
+    const belt = replayCabinBelt(.24) + cabinRise, over = bonnet - belt;
+    assert.ok(over > -.03 && over < .03, `${name}: ${belt} and ${bonnet}`);
   }
   // The sheet goes from side to side, from under the windscreen to where every bonnet has begun.
   const { values, stride } = build(), sheet = [];

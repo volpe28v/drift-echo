@@ -5,7 +5,7 @@ import { readPageScripts } from '../test-support/page-scripts.mjs';
 
 const app = runInNewContext(`${readPageScripts('replay-car-model.js', 'replay-car-types.js', 'replay-livery.js', 'replay-car-finish.js', 'replay-cabin-logos.js',
   'replay-logos.js', 'replay-racing.js', 'replay-cabin.js', 'replay-car.js')}
-({ planRacingLogos, replayRacingDesigns, replayRacingSheet, replayCarTypes, replayCarStuff, readLiveryMesh, replayRacingRow, replayCabinLogoShapes, liveryReach, roundReplayBody, replayCarFragmentShader,
+({ planRacingLogos, replayRacingDesigns, replayRacingSheet, replayCarTypes, replayCarStuff, readLiveryMesh, replayRacingRow, replayCabinLogoShapes, liveryReachOf, roundReplayBody, replayCarFragmentShader,
   replayRacingGrounds, replayCarOf, replayWingsFor })`, { atob, btoa });
 const { paint, dark, gear, bare } = app.replayCarStuff;
 
@@ -47,7 +47,7 @@ test('every logo of a racing livery is whole on every car: on one panel, with no
         const at = [left + (right - left) * i / 24, low + (high - low) * k / 8];
         assert.ok(stuff.includes(firstSeen(near, logo.on, ...at)), `${id} on ${car}: ${logo.name ?? 'row'} on the ${logo.on} is cut at ${at.map(value => value.toFixed(3))}`);
       }
-      if (logo.on === 'side') assert.ok(high < app.liveryReach.up, `${car}: ${logo.name} is above the picture`);
+      if (logo.on === 'side') assert.ok(high < app.liveryReachOf(model).up, `${car}: ${logo.name} is above the picture`);
       if (logo.on === 'side' && design.above[logo.role]) assert.ok(low >= design.above[logo.role] - 1e-6);
       for (const other of logos) if (other !== logo && other.on === logo.on) {
         const [l, r, b, t] = spread(other);

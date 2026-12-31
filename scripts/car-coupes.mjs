@@ -28,7 +28,7 @@ export function stockCoupe({ stock, ...spec }) {
     nose: { ...spec.nose, lip: { reach: .002 }, canards: [] }, wheel: { ...spec.wheel, camber: { front: .02, rear: .015 } }, arches: wide, ...own };
 }
 
-export function shapeCoupe({ axles, track, beltline, door, wheel, arches, curves, nose, tail, cabin, mirror, wing, exhausts, bulbs, skirt = 0, hood, plain = false, kit = true, slim = 1, tone = () => paint, lamps = [], lensed, smoked, top: over = flatTop, fit, flank, seams, extras }) {
+export function shapeCoupe({ axles, track, beltline, door, cabinRise, wheel, arches, curves, nose, tail, cabin, mirror, wing, exhausts, bulbs, skirt = 0, hood, plain = false, kit = true, slim = 1, tone = () => paint, lamps = [], lensed, smoked, top: over = flatTop, fit, flank, seams, extras }) {
   const { body, addBox, addSlab, face } = createCarBody();
   // The bonnet runs on past the end of the body to the edge of the nose. Told where that is, its curves arrive there with the
   // right slope, and leave no dent at the seam.
@@ -546,7 +546,7 @@ export function shapeCoupe({ axles, track, beltline, door, wheel, arches, curves
   // The wing comes after everything else, and `from` tells the first of its faces.
   const [rest, own] = [false, true].map(wanted => pack(body.filter(part => Boolean(part.wing) === wanted)));
   const from = Buffer.from(rest.indices, 'base64').length / 6;
-  return { positionScale, wheelRadius: radius, rim: wheel.radius * wheel.rim, axles, track, beltline, camber: wheel.camber, shaped: true, ...(lensed && { lensed }), ...(smoked && { smoked }), ...(bulbs && { bulbs }), ...(door !== undefined && { door }), ...(seams && { seams }), ...(arches.shaped && { bolted: true }), ...(wheel.color && { rimColor: wheel.color }), ...(hood && { hood }),
+  return { positionScale, wheelRadius: radius, rim: wheel.radius * wheel.rim, axles, track, beltline, camber: wheel.camber, shaped: true, ...(cabinRise && { cabinRise }), ...(lensed && { lensed }), ...(smoked && { smoked }), ...(bulbs && { bulbs }), ...(door !== undefined && { door }), ...(seams && { seams }), ...(arches.shaped && { bolted: true }), ...(wheel.color && { rimColor: wheel.color }), ...(hood && { hood }),
     ...(own.indices && { wing: { from } }), body: joinMeshes(rest, own), wheel: pack(shapeWheel(wheel)) };
 }
 

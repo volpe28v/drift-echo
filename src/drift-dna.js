@@ -51,7 +51,7 @@ const driveReplayViewer = createDriveReplayViewer({
   play: $('replayPlay'), seek: $('replaySeek'), timeLabel: $('replayTime'), status: $('replayStatus'),
   carSize: $('replayCarSize'), carSizeValue: $('replayCarSizeValue'),
   carType: $('replayCarType'), carKit: $('replayCarKit'), carWing: $('replayCarWing'), realColor: $('replayRealColor'), realColorStatus: $('replayRealColorStatus'),
-  carLights: $('replayCarLights'), chaseCar: $('replayChaseCar'), rallySmoke: $('replayRallySmoke'), getOut: $('replayGetOut'), backdropChoice: $('replayBackdrop'),
+  carLights: $('replayCarLights'), chaseCar: $('replayChaseCar'), rallySmoke: $('replayRallySmoke'), getOut: $('replayGetOut'), backdropChoice: $('replayBackdrop'), floorChoice: $('replayFloor'),
   video: replayClock, driveStart: () => outputSourceStart,
 });
 // Only one of the two plays at a time: the finished video, or the 3D replay with the sound of the original.
@@ -843,6 +843,7 @@ $('file').onchange = async event => {
   driveReplayViewer.setCarWing('own');
   driveReplayViewer.setRealColor(false);
   driveReplayViewer.setBackdrop('loft');
+  driveReplayViewer.setFloor('video');
   chooseTires($('replayTires').checked);
   showPitMat('echo');
   ready();
@@ -1857,6 +1858,7 @@ function readEditEffects() {
     replayRealColor: $('replayRealColor').checked,
     replayCarLights: $('replayCarLights').checked,
     replayBackdrop: $('replayBackdrop').value,
+    replayFloor: $('replayFloor').value,
     replayPitMat: $('replayPitMat').value,
     replayEngine: engineVoice.kind,
     replayTires: $('replayTires').checked,
@@ -1912,6 +1914,7 @@ function applyGarageChoices(effects) {
   driveReplayViewer.setRealColor(effects.replayRealColor ?? false);
   driveReplayViewer.setLights(effects.replayCarLights ?? true);
   driveReplayViewer.setBackdrop(effects.replayBackdrop);
+  driveReplayViewer.setFloor(effects.replayFloor);
   showPitMat(effects.replayPitMat);
   chooseEngine(effects.replayEngine);
   chooseTires(effects.replayTires === true);
@@ -2510,6 +2513,10 @@ $('replayBackdrop').onchange = event => {
   driveReplayViewer.showBackdrop();
   chooseTires($('replayTires').checked);
   return saveReplayChoice({ replayBackdrop: event.target.value });
+};
+$('replayFloor').onchange = event => {
+  driveReplayViewer.showFloor();
+  return saveReplayChoice({ replayFloor: event.target.value });
 };
 // A mat that is not known here, or none in an older edit, is the first one.
 function showPitMat(name) {

@@ -24,7 +24,7 @@ function createNode(made = []) {
 }
 
 // `places` are the surroundings the page offers, where a test is about choosing among them.
-function openGarage({ places = [], ...options } = {}) {
+function openGarage({ places = [], floors = [], ...options } = {}) {
   const made = [], found = {}, acts = [], saved = [], paints = [], calls = [];
   let studio, reader;
   const capture = { open: false, asked: [], start(asked) { this.asked.push(asked); return Promise.resolve(this.made ?? null); } };
@@ -42,7 +42,7 @@ function openGarage({ places = [], ...options } = {}) {
     createAnalysisScreen: given => reader = { open: false, show() { this.open = true; calls.push(['analysis']); }, close() { if (this.open) given.closed(); this.open = false; } },
     createShiftEditor: given => studio = { ...given, done: createNode(made), open() { calls.push(['studio']); }, dismiss() { calls.push(['dismiss']); } },
     createCaptureScreen: () => capture, getComputedStyle: () => ({ transform: 'none' }), setTimeout: () => 1, clearTimeout() {}, replayCarTypes: {}, replayCarOf() {}, readLiveryMesh: () => [], findReplayWing: () => [],
-    replayCarWings: ['own', 'none', 'gt3d', 'flat', 'hoop', 'duck'], replayWingsFor: type => type === 'yaris' ? ['own', 'none'] : ['own', 'none', 'gt3d', 'flat', 'hoop', 'duck'], uiLanguage: 'en', console,
+    replayCarWings: ['own', 'none', 'gt3d', 'flat', 'hoop', 'duck'], replayWingsFor: type => type === 'yaris' ? ['own', 'none'] : ['own', 'none', 'gt3d', 'flat', 'hoop', 'duck'], uiLanguage: 'en', console, replayGarageStyles: { loft: {}, wood: {} },
   };
   const api = runInNewContext(readPageScripts('drive-collection.js', 'car-capture.js', 'garage-screen.js') +
     '\n({ createGarageScreen, garagePalette, knownGaragePaint, garageSwipe, ownBodies })', context);
@@ -52,6 +52,7 @@ function openGarage({ places = [], ...options } = {}) {
   Object.assign(find('replayRealColor'), { checked: false });
   find('driveReplay').ontoggle = () => {};
   Object.assign(find('replayBackdrop'), { value: places[0], options: places.map(value => ({ value })) });
+  Object.assign(find('replayFloor'), { value: floors[0], options: floors.map(value => ({ value })) });
   const garage = api.createGarageScreen({
     find, viewer, clock, fullscreen, save: choice => saved.push({ ...choice }), makeMovie() {}, isExporting: () => false,
     source: () => ({ url: 'blob:drive', start: 0 }), pauseOutput: () => calls.push(['output paused']),
@@ -561,6 +562,23 @@ test('the parts of the page that are set in the pit are the page\'s own, each on
   assert.equal(drawn, before + 2);
 });
 
+test('the floor is chosen on the map as well, where the place is a garage', () => {
+  const { find, named, made } = openGarage({ places: ['loft', 'wood', 'dirt'], floors: ['video', 'track'] });
+  const floor = find('replayFloor'), asked = [];
+  floor.onchange = event => asked.push(event.target.value);
+  const laid = named('garageGrid').children.map(part => part.dataset.place ?? part.dataset.scene ?? part.dataset.floor ?? part.textContent);
+  assert.deepEqual(laid.slice(-7), ['replayBackdrop', 'loft', 'wood', 'dirt', 'replayFloor', 'video', 'track']);
+  const choice = name => made.find(node => node.dataset.floor === name), marked = () => ['video', 'track'].map(name => choice(name).attributes['aria-pressed']);
+  named('gMap').onclick();
+  assert.deepEqual([marked(), choice('track').disabled], [['true', 'false'], false]);
+  choice('track').onclick();
+  assert.deepEqual([floor.value, asked, marked(), named('map').hidden], ['track', ['track'], ['false', 'true'], false]);
+  made.find(node => node.dataset.scene === 'dirt').onclick();
+  assert.deepEqual([choice('video').disabled, choice('track').disabled, floor.value], [true, true, 'track']);
+  made.find(node => node.dataset.scene === 'wood').onclick();
+  assert.deepEqual([choice('track').disabled, marked()], [false, ['false', 'true']]);
+});
+
 test('the surroundings are chosen on the map, which stays open, and the page shows and keeps the choice as it did', () => {
   const { find, viewer, named, made, acts, saved } = openGarage({ places: ['loft', 'wood', 'dirt'] });
   const backdrop = find('replayBackdrop'), asked = [];
@@ -662,4 +680,28 @@ test('the 3D effect shows the filmed colors before a movie is made, first of the
   // A color of the garage is no business of the filmed car.
   garage.setShiftPaint('red');
   assert.equal(drawn.at(-1).picture, null);
+});
+
+test('the car that drives changes with the same car on the stand, and no other does', () => {
+  const { garage, viewer, find, calls } = openGarage();
+  garage.restorePaint('own-a-1');
+  find('replayCarType').value = 'supra';
+  viewer.garage.carRefitted({ id: 'own-b-1', carType: 'supra', carKit: 'stock', carWing: 'duck' });
+  viewer.garage.carRefitted({ id: 'own-a-1', carType: 'silvia', carKit: 'stock', carWing: 'duck' });
+  assert.deepEqual([find('replayCarKit').value, find('replayCarWing').value], ['aero', 'own']);
+  viewer.garage.carRefitted({ id: 'own-a-1', carType: 'supra', carKit: 'stock', carWing: 'duck' });
+  assert.deepEqual([find('replayCarKit').value, find('replayCarWing').value], ['stock', 'duck']);
+});
+
+test('a movie waits for the stand in the garage, and is made without its cars where they cannot be set', async () => {
+  const { garage, viewer } = openGarage();
+  let set, ready = false;
+  viewer.displayReady = () => new Promise(resolve => { set = resolve; });
+  const waiting = garage.readyPaints().then(() => { ready = true; });
+  await new Promise(resolve => setTimeout(resolve, 5));
+  assert.equal(ready, false);
+  set();
+  await waiting;
+  viewer.displayReady = () => Promise.reject(new Error('no room'));
+  await garage.readyPaints();
 });
