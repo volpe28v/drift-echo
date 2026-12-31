@@ -689,7 +689,10 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
         c.fillStyle = '#e2ddd0';
         c.font = 'italic 900 40px sans-serif';
         c.fillText('PIT', w - 150, h - 46);
+        paintReplayPitShades(c, w, h);
       });
+      put('steer', ...replayPitPictures.steer, (w, h) => paintReplayPitSteer(c, w, h, replayPitColors[kind]));
+      put('tire', ...replayPitPictures.tire, (w, h) => paintReplayPitTire(c, w, h));
       // A plain rug of thick wool, darker toward its edge.
       put('rug', 0, 1520, 900, 500, (w, h) => {
         const q = garageRandom(2);
@@ -930,7 +933,7 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
   // Only the workshop needs these: things that throw a shadow in the sun and none under a lamp, timbers along a wall, and
   // a bulb on its cord, with or without a shade of enamel.
   const shades = [], kit = {
-    face, box, soft, tube, torus, loft, tri, solid, shadow, halo, decal, sticker, art, hex, r, h, K, style, lamps, lampAt, addToy, collection, books, cruiser,
+    face, box, soft, tube, torus, loft, tri, quad, solid, shadow, halo, decal, sticker, art, hex, r, h, K, style, lamps, lampAt, addToy, collection, books, cruiser,
     shade(...block) { solid(...block); shades.push(blocks.pop()); },
     leaning(way, build) { lean = way; build(); lean = null; },
     wallBeams(L, posts) {
@@ -1015,9 +1018,7 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
     // Leaning forward, as drivers do, which also brings the far wall into view.
     seat = [seatX * K + place.x, 5.2, seatZ * K + place.z];
     // The transmitter lies where the driver left it.
-    soft(x + .3, 2.55, 3.4, .75, .35, .6, .12, '#17191b', { gloss: .4 });
-    torus([x + .72, 2.7, 3.4], .24, .07, '#202325', { gloss: .3, axis: 0 });
-    tube([x + .1, 2.65, 3.4], [x - .5, 3.3, 3.2], .02, '#b9b9b4', { group: 'steel', gloss: .8 });
+    addReplaySofaSender(kit, [x - .08, 2.36, 3.3], replayPitColors[kind].rim);
     if (!style.sun) {
       if (stand.table) {
         // A small stone table with a glass and a book, and a lamp with a linen shade.
@@ -1051,16 +1052,13 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
       const [fromX, , fromZ] = turn([x + 1.6, 0, 8.6]), [atX, , atZ] = turn([middle, 0, .2]);
       photoWall = { x: fromX * K + place.x, z: fromZ * K + place.z, at: [atX * K + place.x, up * K, atZ * K + place.z] };
     }
-    // The pit, beside the interactive mat and clear of the walking lane: batteries and a drink at true size.
+    // The pit, beside the interactive mat and clear of the walking lane: what a driver needs, at true size.
     const displayX = x - 5.6;
-    spread('pit', displayX - 3.6, displayX + 3.6, .03, 5.5, 7.1);
-    soft(displayX + 1.15, .3, 6.2, .62, .42, .36, .1, '#17191b', { gloss: .4 });
-    tube([displayX + 1.15, .1, 6.2], [displayX + 1.15, -.0, 6.2], .28, '#17191b');
-    torus([displayX + 1.5, .42, 6.2], .17, .05, '#2a2d30', { gloss: .3, axis: 0 });
-    tube([displayX + 1, .5, 6.2], [displayX + .8, 1.1, 6.1], .015, '#b9b9b4', { group: 'steel', gloss: .8 });
-    for (let i = 0; i < 3; i++) box(displayX + 1.95 + i * .2, .12, 6.1, .14, .17, .34, ['#2f3a44', '#2f3a44', '#7a4f33'][i], { gloss: .3 });
-    tube([displayX + 2.75, .03, 6.5], [displayX + 2.75, .53, 6.5], .145, style.accent, { gloss: .9, seg: 22 });
-    tube([displayX + 2.75, .53, 6.5], [displayX + 2.75, .55, 6.5], .125, '#c9cac8', { group: 'steel', gloss: 1, seg: 22 });
+    spread('pit', displayX - replayPitRug.half, displayX + replayPitRug.half, replayPitRug.y, replayPitRug.from, replayPitRug.to);
+    furnishReplayPit(kit, displayX, kind);
+    // Each side of a box takes a number for the grain of its picture. Three boxes stood here once, and what is built after
+    // this still looks as it did only if their numbers are taken.
+    for (let i = 0; i < 18; i++) r();
     // Things a visitor the size of the cars can walk up to and use. They stand between the sofa and the mat.
     const floorAt = (a, b) => {
       const [px, , pz] = turn([a, 0, b]);
