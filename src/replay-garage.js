@@ -1051,19 +1051,9 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
       const [fromX, , fromZ] = turn([x + 1.6, 0, 8.6]), [atX, , atZ] = turn([middle, 0, .2]);
       photoWall = { x: fromX * K + place.x, z: fromZ * K + place.z, at: [atX * K + place.x, up * K, atZ * K + place.z] };
     }
-    // Keep the display cars beside the interactive pit, clear of the walking lane.
+    // The pit, beside the interactive mat and clear of the walking lane: batteries and a drink at true size.
     const displayX = x - 5.6;
-    // The pit: spare 1/28 cars, batteries, and a drink, all at true size.
     spread('pit', displayX - 3.6, displayX + 3.6, .03, 5.5, 7.1);
-    [
-      ['supra', '#a9adb0'],
-      ['silvia', '#1f3a2e'],
-      ['corvette', '#d9d0bb'],
-      ['yaris', '#5a1a1c'],
-    ].forEach(([type, color], i) => {
-      shadow(displayX - 2.6 + i * .85, 6.25, .6, 1, .7);
-      addToy(type, displayX - 2.6 + i * .85, .035, 6.25, 1 / K, color, Math.PI / 2);
-    });
     soft(displayX + 1.15, .3, 6.2, .62, .42, .36, .1, '#17191b', { gloss: .4 });
     tube([displayX + 1.15, .1, 6.2], [displayX + 1.15, -.0, 6.2], .28, '#17191b');
     torus([displayX + 1.5, .42, 6.2], .17, .05, '#2a2d30', { gloss: .3, axis: 0 });
@@ -1481,6 +1471,43 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
     for (const { gate: [from, low, to, high] } of replayWorkshopOpenings(lx).slice(1)) lampAt([(from + to) / 2, (low + high) / 2, .6], [0, -.2, 1], 16, .1, [1, .9, .8], 1.5);
     lampAt([3, .5, 8], [0, 1, 0], 26, -1, [1, .72, .46], 2);
   }
+  // The stand for the cars that somebody made of their own: a low stage under small lamps, with a round plate for each car.
+  // It stands at the feet of the owner's full-size car, at the end by the pit, where the sofa looks over the course to it.
+  // They come and go while the room stands, so only their places are settled here. It is built after the other furniture,
+  // whose wear is drawn by lot in the order it is made.
+  const display = { gap: .85, top: .16, deep: flank + 1.5, angle: Math.PI / 2 - .62 };
+  {
+    const middle = face('car') / 2 - 9.9, wide = replayDisplayPlaces * display.gap + .15, deep = 1.3, { top, deep: z } = display, back = z - deep / 2, front = z + deep / 2;
+    const timber = Boolean(style.sun), metal = timber ? [.72, .55, .3] : [.5, .52, .55], glow = timber ? [1, .74, .42] : style.strip.map(value => .35 + value * .65);
+    shadow(middle, z, wide + .5, deep + .5, .9);
+    solid(middle, top / 2, z, wide, top, deep);
+    // The stage stands back on a dark foot, with a line of light along its edge.
+    box(middle, .03, z, wide - .16, .06, deep - .16, '#0c0d0e');
+    if (timber) box(middle, (top + .06) / 2, z, wide, top - .06, deep, '#ffffff', { group: 'oak', gloss: .3, k: 3, along: true, split: .9 });
+    else box(middle, (top + .06) / 2, z, wide, top - .06, deep, '#23262a', { gloss: .35, k: 2, split: .9 });
+    box(middle, top - .035, front + .003, wide - .06, .014, .008, glow, { gloss: -1 });
+    lines.push({ from: roomAt(middle - wide / 2 + .1, top - .03, front + .03), to: roomAt(middle + wide / 2 - .1, top - .03, front + .03), power: .22, color: glow });
+    display.spots = Array.from({ length: replayDisplayPlaces }, (_, i) => middle + (i - (replayDisplayPlaces - 1) / 2) * display.gap);
+    for (const x of display.spots) {
+      tube([x, top, z], [x, top + .012, z], .415, metal, { group: 'steel', gloss: .8, seg: 32 });
+      tube([x, top + .012, z], [x, top + .02, z], .395, timber ? '#5a4634' : '#34383d', { gloss: .3, seg: 32 });
+    }
+    // The lamps hang from a thin bar behind the cars, low enough to leave the large car in view.
+    const bar = { group: 'steel', gloss: .7 }, high = .98;
+    for (const s of [-1, 1]) tube([middle + s * (wide / 2 - .06), top, back + .07], [middle + s * (wide / 2 - .06), high, back + .07], .02, metal, bar);
+    tube([middle - wide / 2 + .04, high, back + .07], [middle + wide / 2 - .04, high, back + .07], .018, metal, bar);
+    for (const x of display.spots) {
+      tube([x, high, back + .07], [x, high + .06, back + .2], .012, metal, bar);
+      tube([x, high + .09, back + .15], [x, high + .02, back + .27], .035, timber ? metal : '#17181a', { gloss: .5, r1: .05, seg: 8, cap: false });
+      tube([x, high + .026, back + .26], [x, high + .02, back + .27], .044, glow.map(value => Math.min(1, value * 1.15)), { gloss: -1, seg: 8, cap: true });
+      halo(x, high + .02, back + .28, .3, glow.map(value => value * .3));
+    }
+    for (const s of [-1, 0, 1]) lampAt([middle + s * wide * .33, 2.5, front + .55], [0, -1, -.52], timber ? 5 : 7.5, .72, timber ? [1.1, .88, .64] : [1, .99, .96], .2);
+    const spot = x => { const [px, , pz] = turn([x, 0, z]); return [px * K + place.x, (top + .02) * K, pz * K + place.z]; };
+    const [ax, , az] = turn([0, 0, 1]), [standX, , standZ] = roomAt(middle, 0, front + 1.1), [atX, , atZ] = roomAt(middle, 0, z), way = Math.atan2(place.s, place.c);
+    places.display = { x: standX, z: standZ, at: [atX, .62 * K, atZ], spots: display.spots.map(x => ({ at: spot(x), facing: [ax, az], heading: way + display.angle })) };
+    display.place = place;
+  }
   const lightOf = createReplayRoomLight({ lamps, lines, blocks, sky: style.sky, ground: style.ground, soften: 14 * K * K, bounds: [X0, 0, Z0, X1, h * K, Z1] });
   // The sun comes in along a slope, so a place is told by where on the wall of the door its ray came through: how far
   // along, how high, and how deep in the room it is. Each is a plane, as the shader wants them.
@@ -1515,6 +1542,14 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
     quad('outside', [-40, -.02, 0], [40, -.02, 0], [40, -.02, deep], [-40, -.02, deep], [0, 1, 0], [.3, .995, .7, .93]);
     return { planes, way, gates, through, clear };
   })();
+  // What falls on a car on the stand as a whole, from above and from the side it is looked at: the lamps over it, the room
+  // and the sun. The car that is drawn in full there takes it on, so that it is as bright as the light one it comes for.
+  for (const spot of places.display.spots) {
+    const [x, y, z] = spot.at, [fx, fz] = spot.facing, from = [x + fx * .1, y + .2, z + fz * .1], sunlit = sun ? sun.through(from) * sun.clear(from) : 0;
+    const falls = [[0, 1, 0], [fx, 0, fz], [fx * .7, .7, fz * .7]].map(way => lightOf(from, way).map((level, k) =>
+      level + (sunlit && style.sun.color[k] * sunlit * Math.max(0, way.reduce((sum, value, i) => sum + value * sun.way[i], 0)))));
+    spot.light = [0, 1, 2].map(k => falls.reduce((sum, fall) => sum + fall[k], 0) / falls.length);
+  }
   // The light on the floor, seen from above. It darkens the floor and the mat that was filmed.
   const floorSize = 112, floorLevels = new Float32Array(floorSize * floorSize * 3);
   for (let y = 0; y < floorSize; y++) for (let x = 0; x < floorSize; x++) {
@@ -1898,7 +1933,7 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
   gl.enable(gl.DEPTH_TEST);
   gl.depthFunc(gl.LEQUAL);
   const clear = () => gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-  const finishes = { steel: [1, .14], leather: [0, .24], rubber: [0, .7], plain: [0, .12], car: [0, .05], floor: [1, 0], pine: [0, .5], oak: [0, .3], slat: [0, .5] };
+  const finishes = { steel: [1, .14], leather: [0, .24], rubber: [0, .7], plain: [0, .12], car: [0, .05], floor: [1, 0], display: [0, .05], pine: [0, .5], oak: [0, .3], slat: [0, .5] };
   // `skip` leaves out the corners between two places of the part, counted in values.
   function draw(name, mode = 0, skip = null) {
     const part = parts[name];
@@ -1962,6 +1997,68 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
     for (let i = 0; i < 2; i++) gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   }
+  // The owner's cars on their stand, the newest first from the left: { corners, picture } as replay-display.js makes them.
+  // With none of them, a card on the first plate shows what the stand is for.
+  let displayRanges = [], displayTurned = null;
+  function showCars(cars) {
+    if (gl.isContextLost()) return;
+    const data = [], { gap, top, deep, angle, spots } = display;
+    const sheet = cars.length ? garagePicture(replayDisplaySheet.width, replayDisplaySheet.height, c => cars.forEach(({ picture }, i) => c.drawImage(picture, i * replayDisplaySheet.wide, 0)))
+      : garagePicture(512, 256, paintReplayDisplayCard);
+    place = display.place;
+    const put = (list, p, n, uv, color, gloss) => {
+      const q = turn(p), m = turn(n);
+      list.push(q[0] * K + place.x, q[1] * K, q[2] * K + place.z, ...m, ...uv, ...color, gloss);
+    };
+    displayRanges = cars.map(({ corners }, i) => {
+      const from = data.length, { spot, way } = standing(spots[i], top + .022, deep, 1 / K, angle), colors = paints('#ffffff'), { wide, width } = replayDisplaySheet;
+      for (const corner of corners) {
+        const kind = corner[6], worn = [replayCarStuff.dark, replayCarStuff.gear, replayCarStuff.rim].includes(kind);
+        put(data, spot(corner), way(corner.slice(3, 6)), [(i + corner[7]) * wide / width, corner[8]], worn ? [1, 1, 1] : colors[kind], replayParkedShines[kind]);
+      }
+      return [from, data.length];
+    });
+    if (!cars.length) {
+      // It leans back a little on the plate, as a price does before a car.
+      const x = spots[0], half = gap * .46, low = top + .022, high = low + half * .98, z = deep + .16, lean = .13;
+      const card = (points, n, uvs, tone) => { for (const k of [0, 1, 2, 0, 2, 3]) put(data, points[k], n, uvs[k], tone, 0); };
+      const front = [[x - half, low, z], [x + half, low, z], [x + half, high, z - lean], [x - half, high, z - lean]];
+      card(front, [0, .3, .954], [[0, 1], [1, 1], [1, 0], [0, 0]], [1, 1, 1]);
+      card(front.map(([a, b, c]) => [a, b, c - .02]), [0, -.3, -.954], Array(4).fill([.02, .04]), [.7, .7, .7]);
+    }
+    const part = parts.display ??= { buffer: gl.createBuffer(), texture: gl.createTexture() };
+    gl.bindBuffer(gl.ARRAY_BUFFER, part.buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, pack(data, true), gl.STATIC_DRAW);
+    Object.assign(part, { count: data.length / 12, batches: batches(data) });
+    gl.bindTexture(gl.TEXTURE_2D, part.texture);
+    upload(sheet);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 4);
+    sheet.width = sheet.height = 0;
+    displayTurned = null;
+    shadeCars(null);
+  }
+  // The shade under each car on the stand. It comes round with the one that is turned, `lifted`: { index, turn }.
+  function shadeCars(lifted) {
+    const turned = lifted ? `${lifted.index} ${lifted.turn}` : '';
+    if (turned === displayTurned) return;
+    displayTurned = turned;
+    const data = [], { top, deep, angle, spots } = display;
+    place = display.place;
+    for (const i of displayRanges.keys()) {
+      const { spot } = standing(spots[i], top + .022, deep, 1 / K, angle + (lifted?.index === i ? lifted.turn : 0));
+      for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]]) {
+        const [x, y, z] = turn(spot([a * .58, .003, b * .3]));
+        data.push(x * K + place.x, y * K, z * K + place.z, 0, 1, 0, a * .5 + .5, b * .5 + .5, 1, 1, 1, 0);
+      }
+    }
+    const part = parts.displayShade ??= { buffer: gl.createBuffer(), texture: parts.shadow.texture, batches: null };
+    gl.bindBuffer(gl.ARRAY_BUFFER, part.buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, pack(data, false), gl.DYNAMIC_DRAW);
+    part.count = data.length / 12;
+  }
+  showCars([]);
   let waiting = false;
   return {
     room: { left: X0, right: X1, far: Z0, close: Z1, seat, ...places },
@@ -2017,8 +2114,12 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
       if (!waiting) ctx.drawImage(canvas, 0, 0);
       return laid ? 'laid' : true;
     },
-    // `flown` leaves out the drone, which is then where the picture is seen from.
-    paintRoom(ctx, flown = false) {
+    // `flown` leaves out the drone, which is then where the picture is seen from. `lifted` tells the place on
+    // the stand whose car is drawn by itself, in full, and how far it is turned: { index, turn }.
+    paintRoom(ctx, flown = false, lifted = null) {
+      // One that is only just coming, or going, is laid over the light one.
+      if (lifted?.fade < 1) lifted = null;
+      shadeCars(lifted);
       use(mixing);
       gl.depthMask(false);
       if (waiting) shadeFloor();
@@ -2041,11 +2142,13 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
       use(hiding);
       draw('car', 5);
       for (const name of ['plain', 'leather', 'steel', 'rubber', 'oak', 'pine', 'slat', 'screen', 'laptop', 'photos']) draw(name, 0, flown && name === 'plain' ? droneRange : null);
+      draw('display', 0, displayRanges[lifted?.index] ?? null);
       for (const name of ['wall', 'roof']) draw(name, 3);
       draw('outside', 1);
       use(mixing);
       draw('art');
       gl.depthMask(false);
+      draw('displayShade', 2);
       if (sun) draw('light', 6);
       draw('halo', 4);
       gl.depthMask(true);
@@ -2058,6 +2161,7 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
       gl.bindTexture(gl.TEXTURE_2D, parts[name].texture);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, picture);
     },
+    showCars,
     // Lays another pit mat, without building the room again.
     showMat(name) {
       if (gl.isContextLost()) return;

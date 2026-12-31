@@ -236,7 +236,7 @@ function aimedReplayCamera(pose, eyeX, eyeHeight, eyeZ, yaw, pitch, tilt, focal)
 // `flown` leaves the garage's drone out of the picture, because the view is the drone's.
 function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, car = null, smoke = null, look = null, backdrop = null,
   shift = null, exposures = [0], lights = false, chased = false, parked = null, flown = false, meter = false, plain = false, dimmed = null, air = null,
-  loadMeter = Boolean(meter), eye = null } = {}) {
+  loadMeter = Boolean(meter), eye = null, shown = null } = {}) {
   const { width, height } = ctx.canvas, rise = car?.cabinRise ?? 0;
   const near = .12, reach = 34;
   // `eye` is a lens on its way between two cameras: the picture is seen from there, whatever `view` the car is drawn as.
@@ -356,7 +356,19 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
   };
   // Some places light themselves with the lamps of the cars, and by day no such light could be seen.
   if (lights && !garage?.ownBeams && ground !== 'laid') car?.paintBeams(ctx, carPoint, { focal, near, reach, hidden });
-  garage?.paintRoom(ctx, flown);
+  garage?.paintRoom(ctx, flown, shown);
+  // The car on the stand that somebody looks at closely, in full: { car, design, paint, index, at, heading, turn, light },
+  // and with `fade` how much of it is there yet.
+  const paintShown = () => {
+    const { at: [x, y, z], heading, car: own, design, paint, light = [1, 1, 1], fade = 1 } = shown, cos = Math.cos(heading), sin = Math.sin(heading);
+    ctx.globalAlpha = fade;
+    own.paint(ctx, ([along, up, across]) => camera(x + cos * along - sin * across, y + up, z + sin * along + cos * across), {
+      focal, near, reach, heading, paint, steer: 0, distance: 0, open: false, hidden: false, roll: 0, pitch: 0, smoke: [], light, lit: false,
+      racing: design, place: [x, z], air: garage?.air });
+    ctx.globalAlpha = 1;
+  };
+  const shownBeyond = shown && camera(...shown.at)[2] > camera(pose.x, 0, pose.z)[2];
+  if (shownBeyond) paintShown();
 
   const breadthScale = replayBreadthScale(course);
   // The parked car has no smoke or beams. It is left out when it is outside the lens.
@@ -409,6 +421,7 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
     if (second && !chaserBeyond) paintChaser();
     // Whatever of the place stands nearer than a car is laid over it again. From inside a car nothing is.
     if (!rider && !hidden && view !== 'onboard' && !replayInCabin(view)) garage?.paintFront?.(ctx, chaser ? [pose, chaser] : [pose]);
+    if (shown && !shownBeyond) paintShown();
     interior();
     dial();
     return;

@@ -425,6 +425,8 @@ function createOwnBodies(platform) {
     // An origin without storage keeps nothing. A car can be made there, for as long as the page is open.
   }
   let database, cards = [], loaded = false, marks = 0;
+  // The cars that are being set up another way: each as it was last kept, and how many changes are still on their way.
+  const changing = new Map();
   const worn = new Map(), waiting = new Map(), listeners = new Set();
   const changed = () => listeners.forEach(listener => listener());
   function open() {
@@ -475,8 +477,18 @@ function createOwnBodies(platform) {
       URL.revokeObjectURL(url);
     }
   }
+  // The pictures of a kept car. They are handed over, and not held on to: a car that is driven keeps its own.
+  async function read(id) {
+    if (worn.has(id)) return worn.get(id);
+    const kept = storage && await run('readonly', (_bodies, pictures) => pictures.get(id));
+    if (!kept || kept.version !== ownBodyVersion) return null;
+    const views = {};
+    for (const name of carCaptureNames) if (kept.views[name]) views[name] = await picture(kept.views[name], name);
+    return { views, light: kept.light };
+  }
   const api = {
     get cards() { return cards; },
+    read,
     // Whether the kept cars are known yet: until then one that is asked for may still turn up.
     get loaded() { return loaded; },
     card: id => cards.find(card => card.id === id) ?? null,
@@ -504,11 +516,9 @@ function createOwnBodies(platform) {
       }
       if (!storage) return false;
       if (!waiting.has(id)) waiting.set(id, (async () => {
-        const kept = await run('readonly', (_bodies, pictures) => pictures.get(id));
-        if (!kept || kept.version !== ownBodyVersion) return false;
-        const views = {};
-        for (const name of carCaptureNames) if (kept.views[name]) views[name] = await picture(kept.views[name], name);
-        hold(id, { views, light: kept.light });
+        const design = await read(id);
+        if (!design) return false;
+        hold(id, design);
         return true;
       })().catch(error => {
         console.warn('Could not read the pictures of a car:', error);
@@ -541,6 +551,46 @@ function createOwnBodies(platform) {
       hold(id, { views, light });
       changed();
       return id;
+    },
+    // Sets a kept car up another way: its photos fit any setting of its type, as they are kept by where they are on a car.
+    // It stays the same car, at its place among the others. It is changed at once, and is again as it was last kept where the
+    // change could not be: a later change that is still on its way is left to itself. What another page did to it meanwhile
+    // stands: the setting alone goes over what is kept, and a car that was taken away there is gone here as well.
+    async change(id, setting) {
+      const card = api.card(id);
+      if (!card) return null;
+      const withSetting = card => ({ ...card, ...setting, id, saved: card.saved }), record = withSetting(card);
+      let stored = record;
+      cards = cards.map(kept => kept === card ? record : kept);
+      const asked = changing.get(id) ?? { kept: card, waiting: 0 };
+      changing.set(id, asked);
+      asked.waiting++;
+      try {
+        if (storage) await run('readwrite', bodies => {
+          const reading = bodies.get(id);
+          reading.onsuccess = () => {
+            stored = reading.result ? withSetting(reading.result) : null;
+            if (stored) bodies.put(stored);
+          };
+        });
+        if (stored) {
+          asked.kept = stored;
+          cards = cards.map(now => now === record ? stored : now);
+        } else {
+          cards = cards.filter(now => now.id !== id);
+          worn.delete(id);
+        }
+      } catch (error) {
+        if (api.card(id) === record) {
+          cards = cards.map(now => now === record ? asked.kept : now);
+          changed();
+        }
+        throw error;
+      } finally {
+        if (!--asked.waiting) changing.delete(id);
+      }
+      changed();
+      return stored;
     },
     async remove(id) {
       if (storage) await run('readwrite', (bodies, pictures) => {

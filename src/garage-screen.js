@@ -855,6 +855,7 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
   showShiftPaint();
   // A car that is gone leaves the paint that was there before it.
   ownBodies.watch(() => {
+    viewer.showDisplay?.();
     own.lay();
     shiftOwn.lay();
     if (isOwnBody(shiftPaint)) setShiftPaint(shiftPaint);
@@ -996,6 +997,13 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
     choosing: () => choosing,
     leave,
     openBench: () => openPit(),
+    // A car on the stand was set up another way. The one that drives is the same car, and changes with it.
+    carRefitted({ id, carType, carKit, carWing }) {
+      if (paintId !== id || type.value !== carType) return;
+      viewer.setCarKit(carKit);
+      viewer.setCarWing(carWing);
+      rememberCar();
+    },
     viewChanged(view, spot, chasing = false, bare = false) {
       markPlace(view, spot, chasing);
       seat.hidden = view !== 'onboard';
@@ -1072,7 +1080,7 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
       wear();
     },
     // A movie is drawn frame by frame, and does not wait for the pictures of a car.
-    readyPaints: () => Promise.all([paintId, shiftPaint].filter(isOwnBody).map(id => ownBodies.ready(id))),
+    readyPaints: () => Promise.all([...[paintId, shiftPaint].filter(isOwnBody).map(id => ownBodies.ready(id)), viewer.displayReady?.().catch(error => console.warn('The stand could not be set:', error))]),
     // The checkbox for the video's own picture, which is one of the paints here.
     changeOriginal(enabled) {
       choosePaint(enabled ? 'original' : 'auto');

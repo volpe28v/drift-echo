@@ -681,3 +681,27 @@ test('the 3D effect shows the filmed colors before a movie is made, first of the
   garage.setShiftPaint('red');
   assert.equal(drawn.at(-1).picture, null);
 });
+
+test('the car that drives changes with the same car on the stand, and no other does', () => {
+  const { garage, viewer, find, calls } = openGarage();
+  garage.restorePaint('own-a-1');
+  find('replayCarType').value = 'supra';
+  viewer.garage.carRefitted({ id: 'own-b-1', carType: 'supra', carKit: 'stock', carWing: 'duck' });
+  viewer.garage.carRefitted({ id: 'own-a-1', carType: 'silvia', carKit: 'stock', carWing: 'duck' });
+  assert.deepEqual([find('replayCarKit').value, find('replayCarWing').value], ['aero', 'own']);
+  viewer.garage.carRefitted({ id: 'own-a-1', carType: 'supra', carKit: 'stock', carWing: 'duck' });
+  assert.deepEqual([find('replayCarKit').value, find('replayCarWing').value], ['stock', 'duck']);
+});
+
+test('a movie waits for the stand in the garage, and is made without its cars where they cannot be set', async () => {
+  const { garage, viewer } = openGarage();
+  let set, ready = false;
+  viewer.displayReady = () => new Promise(resolve => { set = resolve; });
+  const waiting = garage.readyPaints().then(() => { ready = true; });
+  await new Promise(resolve => setTimeout(resolve, 5));
+  assert.equal(ready, false);
+  set();
+  await waiting;
+  viewer.displayReady = () => Promise.reject(new Error('no room'));
+  await garage.readyPaints();
+});

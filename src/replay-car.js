@@ -580,8 +580,9 @@ function createReplayCar(model, antialias = true) {
   // The racing liveries this car has worn, each drawn once when it is first asked for. Null for one that cannot be.
   const raced = {};
   // A car somebody made of their own is one of them, once its pictures are read. Only the last of those is held on to.
+  // It can be given by its pictures too, as { views, light, mark }.
   function racingLivery(id) {
-    const own = isOwnBody(id) ? ownBodies.worn(id) : null;
+    const own = id?.views ? id : isOwnBody(id) ? ownBodies.worn(id) : null;
     if (!own && (!id || !Object.hasOwn(replayRacingDesigns, id))) return null;
     const name = own?.mark ?? id;
     if (raced[name] !== undefined) return raced[name];
