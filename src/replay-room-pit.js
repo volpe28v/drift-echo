@@ -1,33 +1,29 @@
-// What a driver leaves lying on the floor of the pit, at true size and after goods of enjoy smile Co.: a unit of the
-// garage's measure is about 23 cm. Places are told as [along the rug from its middle, out from the wall].
-const replayPitRug = { half: 3.6, from: 5.5, to: 7.1, y: .03 };
+// What a driver leaves lying about the pit mat, at true size and after goods of enjoy smile Co.: a unit of the garage's
+// measure is about 23 cm. Places are told as [along the mat from its middle, out from the wall]. The mat reaches .8 and .53
+// each way. Nothing stands on it or before it, where the course and whoever sets a car down are. The cars are drawn over the
+// room, so what is high would show through the second car, which waits at the low end: only low things lie there.
 // Boxes for 16 cells of the size AAA, 6 cm each way. The lid is flat for `top` to either side of its middle, and the
-// logo lies there: which it is on the sheet of pictures, and how wide.
+// logo lies there: which it is on the sheet of pictures, and how wide. They are so far in that from the sofa the lids are
+// out of sight altogether, and not cut by its arm.
 const replayPitBoxes = [
-  { at: [2.13, 5.98], turn: .16, trays: { loft: '#e8792a', wood: '#a8420f' }, logo: 'stickMrdOrange', wide: .19 },
-  { at: [2.6, 5.89], turn: -.3, trays: { loft: '#6fb53a', wood: '#3f7a22' }, logo: 'stickBall', wide: .165 },
+  { at: [-.01, -.81], turn: .07, trays: { loft: '#e8792a', wood: '#a8420f' }, logo: 'stickMrdOrange', wide: .19 },
+  { at: [.348, -.81], turn: -.1, trays: { loft: '#6fb53a', wood: '#3f7a22' }, logo: 'stickBall', wide: .165 },
 ];
 // The low sun of the workshop falls right on them, so the white and the trays are painted deeper there.
 const replayPitWhites = { loft: '#dcdbd6', wood: '#a29d92' };
 const replayPitBox = { half: .132, tall: .264, top: .113 };
 const replayPitTire = { radius: .055, wide: .044 };
-const replayPitDrivers = [{ from: [2.36, 6.22], turn: .1, ring: true }, { from: [2.98, 6.46], turn: 3.2 }];
-const replayPitVise = { at: [1.69, 5.8], turn: -.14 };
-// The transmitter stands on its foot, and turns the wheel at its side to whoever comes from the course.
-const replayPitSender = { at: [1.05, 6.2], turn: -.35 };
+const replayPitVise = { at: [.746, -.78], turn: .1 };
+// The transmitter stands on its foot behind the corner of the mat, where from the sofa it is before none of its logos, and
+// turns the wheel at its side to whoever comes from the course. The drivers lie at the low end, so far back that whoever
+// walks up sees the logos over them. Where the mat was moved so far to the wall that the sofa is in the way of the
+// transmitter, they change places.
+const replayPitSender = depth => depth > 5.575 ? { at: [-.63, -.77], turn: -.12 } : { at: [-.995, -.57], turn: Math.PI / 2 };
+const replayPitDrivers = depth => depth > 5.575
+  ? [{ from: [-.935, -.5], turn: Math.PI / 2 + .02, ring: true }, { from: [-1.07, .09], turn: -Math.PI / 2 + .09 }]
+  : [{ from: [-.84, -.7], turn: .06, ring: true }, { from: [-.22, -.84], turn: 3.2 }];
 // Where the pictures of the wheels are on the sheet of the garage.
 const replayPitPictures = { steer: [910, 1530, 200, 200], tire: [910, 1740, 200, 200] };
-
-// The dark under each thing is part of the picture of the rug.
-function paintReplayPitShades(c, w, h) {
-  const { half, from, to } = replayPitRug, dark = ([x, z], rx, rz = rx, deep = .8) =>
-    glowGarage(c, (x + half) / half / 2 * w, (z - from) / (to - from) * h, rx / half / 2 * w, rz / (to - from) * h, '0,0,0', deep);
-  for (const { at } of replayPitBoxes) dark(at, .27, .27, 1);
-  dark(replayPitVise.at, .3, .24, 1);
-  dark([replayPitSender.at[0] + .1, replayPitSender.at[1] - .03], .4, .3, 1);
-  for (const { from: [x, , z] } of replayPitTires()) dark([x, z], .1);
-  for (const { from: [x, z], turn } of replayPitDrivers) for (const along of [.08, .2, .32]) dark([x + Math.cos(turn) * along, z + Math.sin(turn) * along], .075, .06, .6);
-}
 
 // A pen for discs about the middle of a square picture.
 function replayPitDiscs(c, w, h) {
@@ -79,13 +75,13 @@ const replayPitColors = { loft: { rim: '#2f74d8', caliper: '#d8412f' }, wood: { 
 // Four tires as they came off: two on each other, one beside them, and one that leans on the box for the cells. Each is
 // told by the middle of its lower side and the way it faces.
 function replayPitTires() {
-  const { radius, wide } = replayPitTire, { at: [x, z], turn } = replayPitBoxes[0], y = replayPitRug.y, lean = .36;
+  const { radius, wide } = replayPitTire, { at: [x, z], turn } = replayPitBoxes[1], lean = .36;
   const out = [-Math.sin(turn), Math.cos(turn)], away = replayPitBox.half + .003 + radius * Math.sin(lean), aside = -.07;
   return [
-    { from: [1.7, y, 6.52], way: [0, 1, 0] },
-    { from: [1.706, y + wide, 6.516], way: [0, 1, 0], turned: .5 },
-    { from: [1.88, y, 6.74], way: [0, 1, 0], turned: .2 },
-    { from: [x + Math.cos(turn) * aside + out[0] * away, y + radius * Math.cos(lean), z + Math.sin(turn) * aside + out[1] * away],
+    { from: [1.047, 0, -.7], way: [0, 1, 0] },
+    { from: [1.053, wide, -.704], way: [0, 1, 0], turned: .5 },
+    { from: [1.09, 0, -.86], way: [0, 1, 0], turned: .2 },
+    { from: [x + Math.cos(turn) * aside + out[0] * away, radius * Math.cos(lean), z + Math.sin(turn) * aside + out[1] * away],
       way: [out[0] * Math.cos(lean), Math.sin(lean), out[1] * Math.cos(lean)], both: true },
   ];
 }
@@ -94,10 +90,10 @@ function replayPitTires() {
 function replayPitMaker({ tri, quad, art, hex }) {
   const unit = v => { const long = Math.hypot(...v); return v.map(value => value / long); };
   const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-  // A place of its own on the rug: from there, `on` leads into the room and `way` only turns.
-  const standing = ([x, z], turn) => {
+  // A place of its own on the floor: from there, `on` leads into the room and `way` only turns.
+  const standing = ([x, z], turn, up = 0) => {
     const c = Math.cos(turn), s = Math.sin(turn), way = ([a, b, d]) => [a * c - d * s, b, a * s + d * c];
-    return { way, on: p => { const [a, b, d] = way(p); return [x + a, replayPitRug.y + b, z + d]; } };
+    return { way, on: p => { const [a, b, d] = way(p); return [x + a, up + b, z + d]; } };
   };
   // A square tower through rings of [half its width, height], each stretch in a color of its own.
   const tower = ({ on, way }, rings, gloss = .25) => {
@@ -193,19 +189,29 @@ function addReplaySofaSender(kit, [x, y, z], color) {
   addReplayPitSender(kit, { way, on: p => { const [a, b, d] = way(p); return [x + a, y + 4 * .044 * c + b, z + d]; } }, color);
 }
 
-// `x` is the middle of the rug, and `kind` the garage it lies in.
-function furnishReplayPit(kit, x, kind) {
-  const { quad, art } = kit, { standing, tower, block, turned } = replayPitMaker(kit), y = replayPitRug.y, move = ([a, b]) => [x + a, b];
-  addReplayPitSender(kit, standing(move(replayPitSender.at), replayPitSender.turn), replayPitColors[kind].rim);
+// `x` and `z` are the middle of the mat, and `kind` the garage it lies in.
+function furnishReplayPit(kit, [x, z], kind) {
+  const { quad, art } = kit, { standing, tower, block, turned } = replayPitMaker(kit), move = ([a, b]) => [x + a, z + b], sender = replayPitSender(z);
+  // The rug of the sofa reaches out to here, and what stands farther in stands on it.
+  const rug = 5.2, under = at => z + at[1] < rug ? .022 : 0;
+  const dark = (at, wide, deep = wide) => kit.shadow(...move(at), wide, deep, .8, rug);
+  addReplayPitSender(kit, standing(move(sender.at), sender.turn, under(sender.at)), replayPitColors[kind].rim);
+  {
+    // Its foot reaches farther ahead of the grip than behind it.
+    const ahead = [Math.cos(sender.turn), Math.sin(sender.turn)];
+    dark(sender.at.map((value, k) => value + ahead[k] * .09), ...ahead[1] > .7 ? [.62, .8] : [.8, .62]);
+  }
   for (const { at, turn, trays, logo, wide } of replayPitBoxes) {
-    const place = standing(move(at), turn), { half, tall, top } = replayPitBox, [u0, v0, u1, v1] = art[logo], deep = wide * (v1 - v0) / (u1 - u0);
+    dark(at, .5);
+    const place = standing(move(at), turn, under(at)), { half, tall, top } = replayPitBox, [u0, v0, u1, v1] = art[logo], deep = wide * (v1 - v0) / (u1 - u0);
     tower(place, [[half - .006, 0], [half - .003, .168, replayPitWhites[kind]], [half + .001, .168, trays[kind]], [half + .001, .184, trays[kind]], [half + .006, .184, '#1a1b1d'], [half + .006, tall - .026, '#1a1b1d'], [top, tall, '#1a1b1d']]);
     quad('plain', ...[[-1, 1], [1, 1], [1, -1], [-1, -1]].map(([a, b]) => place.on([a * top, tall, b * top])), [0, 1, 0], [0, 0, 1, 1], kit.hex('#1a1b1d'), .25);
     quad('art', ...[[-1, 1], [1, 1], [1, -1], [-1, -1]].map(([a, b]) => place.on([a * wide / 2, tall + .002, b * deep / 2])), [0, 1, 0], [u0, v1, u1, v0], [1, 1, 1], .1);
     block(place, [0, .15, half + .008], [.07, .06, .016], '#1a1b1d');
   }
   {
-    const place = standing(move(replayPitVise.at), replayPitVise.turn), black = '#1c1d20', steel = '#c3c5c4', [nx, , nz] = place.way([1, 0, 0]);
+    dark(replayPitVise.at, .56, .46);
+    const place = standing(move(replayPitVise.at), replayPitVise.turn, under(replayPitVise.at)), black = '#1c1d20', steel = '#c3c5c4', [nx, , nz] = place.way([1, 0, 0]);
     block(place, [-.03, 0, 0], [.3, .05, .25], black);
     block(place, [-.12, .05, 0], [.08, .2, .2], black);
     block(place, [.045, .07, 0], [.07, .18, .2], black);
@@ -218,15 +224,17 @@ function furnishReplayPit(kit, x, kind) {
     knob.face(.048, .05, '#c9281f', 1, .6);
   }
   for (const { from: [a, b, c], way, turned: spin = 0, both } of replayPitTires()) {
-    const { radius, wide } = replayPitTire, tire = turned([x + a, b, c], way, 12, spin);
+    if (!b) dark([a, c], .2);
+    const { radius, wide } = replayPitTire, tire = turned([x + a, b + under([a, c]), z + c], way, 12, spin);
     tire.rings([[0, radius, null, -.35], [wide, radius, '#1b1c1e', .35]], 'plain', .1);
     tire.face(wide, radius, 'tire', 1, .1);
     if (both) tire.face(0, radius, 'tire', -1, .1);
   }
-  for (const { from, turn, ring } of replayPitDrivers) {
-    const [a, b] = move(from), green = '#6cc22f', way = [Math.cos(turn), 0, Math.sin(turn)], grip = turned([a, y + .031, b], way, 7);
+  for (const { from, turn, ring } of replayPitDrivers(z)) {
+    dark([from[0] + Math.cos(turn) * .3, from[1] + Math.sin(turn) * .3], ...Math.abs(Math.sin(turn)) > .7 ? [.14, .8] : [.8, .14]);
+    const [a, b] = move(from), green = '#6cc22f', way = [Math.cos(turn), 0, Math.sin(turn)], up = .031 + under([a, Math.min(from[1], from[1] + Math.sin(turn) * .62)]), grip = turned([a, up, b], way, 7);
     grip.rings([[0, .031], ...ring ? [[.27, .031, green], [.32, .031, '#d5d7d6']] : [[.32, .031, green]], [.375, .013, green]], 'steel', .7);
     grip.face(0, .031, green, -1, .7);
-    turned([a, y + .031, b], way, 3).rings([[.37, .008], [.62, .008, '#8f9294']], 'steel', .8);
+    turned([a, up, b], way, 3).rings([[.37, .008], [.62, .008, '#8f9294']], 'steel', .8);
   }
 }
