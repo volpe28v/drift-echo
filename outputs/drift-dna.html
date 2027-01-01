@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-zSXmAu38CcHEU1VJLek3fI5QS90RGFxI5KMAp6ukxu4='; style-src 'sha256-rYzC77IxAo3uB9gWXFLCvCa0twt3mXp6aEB8ZZxsa+o='; img-src 'self' data: blob:; media-src blob:; worker-src blob:; child-src blob:; frame-src 'none'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-151XZvkQulu/eQfv7J7mAUv/myNxEuzgqaTi1RyZ2JM='; style-src 'sha256-rYzC77IxAo3uB9gWXFLCvCa0twt3mXp6aEB8ZZxsa+o='; img-src 'self' data: blob:; media-src blob:; worker-src blob:; child-src blob:; frame-src 'none'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title data-i18n="pageTitle">DRIFT ECHO — ローカル動画解析</title>
 <meta name="description" content="ラジコンのドリフトを、煙や残像で演出。走った軌跡を、あなただけの作品に。" data-i18n-content="description">
 <meta property="og:type" content="website">
@@ -1515,7 +1515,7 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
 </section>
 </div>
 <div class="localNote">
-  <span class="version">v0.4.2</span>
+  <span class="version">v0.4.3</span>
   <select id="uiLanguage" aria-label="表示言語" data-i18n-aria-label="language">
     <option value="ja" lang="en">Japanese</option>
     <option value="en" lang="en">English</option>
@@ -1524,11 +1524,12 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
 <section class="releaseHistory" aria-labelledby="releaseHistoryTitle">
   <h2 id="releaseHistoryTitle" data-i18n="releases">更新履歴</h2>
   <ul role="list">
-    <li><strong>v0.4.2</strong> <span data-i18n="r042">ガレージに「自分の車」の展示台ができました！写真から作った車が、新しい順に5台まで並びます。触れるとカメラがぐっと寄って、指でくるくる回して眺められます。そのままエアロのあり・なしとウイングも付け替えOK。床は「ドリフトトラック」も選べるようになりました。自分の走りのラインから、DDLABOのマット風のコースができあがります。ヤリス風は運転席からの見晴らしがよくなって、コースの先まで見やすく。背の高い車を撮るときに屋根が切れていたのも直りました（前に登録したヤリス風は、横・前・後ろを撮り直してみて）。</span></li>
+    <li><strong>v0.4.3</strong> <span data-i18n="r043">FD3S風が仲間入り！ノーマルと、峠仕様のワイドボディから選べます。FD3S風の運転席に乗り込むと「リトラを開く」ボタンが出て、ドライバーがスイッチを入れるとライトがパカッと起き上がります。ピットマットのまわりには、工具やタイヤ、送信機が並びました。「実写 → 3D → 実写」の動画では「3Dの背景」を選べるようになり、たとえば撮った場所から夜のサーキットへ、走りながら景色が入れ替わります。動画を作る画面で、2回目の再生から音が出なくなることがある不具合も直しました。</span></li>
   </ul>
   <details>
     <summary data-i18n="olderReleases">過去の更新履歴</summary>
     <ul role="list">
+        <li><strong>v0.4.2</strong> <span data-i18n="r042">ガレージに「自分の車」の展示台ができました！写真から作った車が、新しい順に5台まで並びます。触れるとカメラがぐっと寄って、指でくるくる回して眺められます。そのままエアロのあり・なしとウイングも付け替えOK。床は「ドリフトトラック」も選べるようになりました。自分の走りのラインから、DDLABOのマット風のコースができあがります。ヤリス風は運転席からの見晴らしがよくなって、コースの先まで見やすく。背の高い車を撮るときに屋根が切れていたのも直りました（前に登録したヤリス風は、横・前・後ろを撮り直してみて）。</span></li>
         <li><strong>v0.4.1</strong> <span data-i18n="r041">ヤリス風・シルビア風・スープラ風・180SX風・シルエイティ風の5台が、DDLABOのワイドボディキットをお手本にしたキレキレの姿に生まれ変わりました。ヤリスは目つきまでキリッと、180SXとシルエイティは横一文字のテールランプもばっちり。MRDのレーシングカラーはロゴを増やして、ぐっと本物らしくなりました。ガレージには「ドライバーの目線」の席が登場、首の振りまで一緒に味わえます。3Dの動画では「カメラをなめらかにつなぐ」にチェックを入れると、カメラがすーっと飛んで次のアングルへ。ドリフトの音も、直6ターボのうなりとタイヤの鳴きを作り直しました。タイヤ痕はお好みでオンにどうぞ（走り切るまで残ります）。ピットマットとメニューも整理して、探しものが見つけやすくなりました。</span></li>
         <li><strong>v0.4.0</strong> <span data-i18n="r040">ついにガレージ、オープン！車体を選んだら「ガレージで見る」を押してみて。自分の走りが3Dになって、好きな場所から何度でも眺められます。ソファでくつろいで観戦するもよし、コーナーの外で待ちかまえるもよし、運転席に乗り込むもよし、ドローンを飛ばすのもアリ。エンジン音とタイヤの音も鳴らせます。自分の車を撮って3Dの車に着せたり、気に入った走りを保存してまた入ったりもできちゃいます。さらに、カメラが車を追いかける動画にも対応しはじめました（まだ試作）。煙とタイヤ痕、タイヤとエンジンの音が付きます！</span></li>
         <li><strong>v0.3.3</strong> <span data-i18n="r033">3Dの車が大変身！AE86風やR34風など、ぜんぶで10車種が勢ぞろい。エアロ付きもノーマルも、ウイングも、MRDロゴ入りのレーシングカラーも選べちゃいます。選んだ車は目の前でくるくる回るので、動画を作る前にじっくり悩んでください！車体をタップすれば、実車の色もその場で着せて見せます。車の色も明るくなって、暗く写った車もしっかり見えるようになりました。</span></li>
@@ -2165,6 +2166,7 @@ const uiStrings = {
   readjust: ["設定を調整して作り直す", "Adjust settings and remake"],
   releases: ["更新履歴", "What's new"],
   olderReleases: ["過去の更新履歴", "Earlier releases"],
+  r043: ["FD3S風が仲間入り！ノーマルと、峠仕様のワイドボディから選べます。FD3S風の運転席に乗り込むと「リトラを開く」ボタンが出て、ドライバーがスイッチを入れるとライトがパカッと起き上がります。ピットマットのまわりには、工具やタイヤ、送信機が並びました。「実写 → 3D → 実写」の動画では「3Dの背景」を選べるようになり、たとえば撮った場所から夜のサーキットへ、走りながら景色が入れ替わります。動画を作る画面で、2回目の再生から音が出なくなることがある不具合も直しました。", "The FD3S style joins the garage, stock or as a wide-bodied mountain drift car. Climb into its driver’s seat and a “Raise pop-ups” button appears: the driver flicks the switch and the lamps pop up out of the hood. Tools, tires and a transmitter now sit around the pit mat. In an “Original → 3D → Original” video you can pick a “3D background”, so the place you filmed gives way to, say, the circuit at night as the car drives on. Also fixed: on the “Make a video” screen, the sound could go silent from the second time the preview played."],
   r042: ["ガレージに「自分の車」の展示台ができました！写真から作った車が、新しい順に5台まで並びます。触れるとカメラがぐっと寄って、指でくるくる回して眺められます。そのままエアロのあり・なしとウイングも付け替えOK。床は「ドリフトトラック」も選べるようになりました。自分の走りのラインから、DDLABOのマット風のコースができあがります。ヤリス風は運転席からの見晴らしがよくなって、コースの先まで見やすく。背の高い車を撮るときに屋根が切れていたのも直りました（前に登録したヤリス風は、横・前・後ろを撮り直してみて）。", "The garage has a new stand, “My cars”! The cars you made from photos line up there, the newest five. Touch one and the camera comes in close, so you can spin it around with a finger. While you are there, switch its aero on or off and swap its wing. The floor can now be a “Drift Track” too: a course in the style of DDLABO's mats, laid out from your own line. The Yaris style seats you a little higher, so you can see further down the course. And tall cars no longer lose their roof when you photograph them (if you made a Yaris style before, take both sides, the front and the rear again)."],
   r041: ["ヤリス風・シルビア風・スープラ風・180SX風・シルエイティ風の5台が、DDLABOのワイドボディキットをお手本にしたキレキレの姿に生まれ変わりました。ヤリスは目つきまでキリッと、180SXとシルエイティは横一文字のテールランプもばっちり。MRDのレーシングカラーはロゴを増やして、ぐっと本物らしくなりました。ガレージには「ドライバーの目線」の席が登場、首の振りまで一緒に味わえます。3Dの動画では「カメラをなめらかにつなぐ」にチェックを入れると、カメラがすーっと飛んで次のアングルへ。ドリフトの音も、直6ターボのうなりとタイヤの鳴きを作り直しました。タイヤ痕はお好みでオンにどうぞ（走り切るまで残ります）。ピットマットとメニューも整理して、探しものが見つけやすくなりました。", "The Yaris, Silvia, Supra, 180SX and Sileighty styles are reborn with sharp wide bodies modeled on DDLABO's kits. The Yaris gets its keen eyes, and the 180SX and Sileighty get their one long band of tail lamps. The MRD racing colors carry more logos and look closer to the real thing. The garage has a new seat, “Driver's eyes”, that turns its head right along with the driver. In 3D videos, tick “Fly between cameras” and the camera glides off to the next angle. The drift sound is rebuilt too, with a straight-six turbo's growl and howling tires. Turn on tire marks if you like (they stay until the drive is done). And the pit mat and the menu are tidied up, so things are easier to find."],
   r040: ["ついにガレージ、オープン！車体を選んだら「ガレージで見る」を押してみて。自分の走りが3Dになって、好きな場所から何度でも眺められます。ソファでくつろいで観戦するもよし、コーナーの外で待ちかまえるもよし、運転席に乗り込むもよし、ドローンを飛ばすのもアリ。エンジン音とタイヤの音も鳴らせます。自分の車を撮って3Dの車に着せたり、気に入った走りを保存してまた入ったりもできちゃいます。さらに、カメラが車を追いかける動画にも対応しはじめました（まだ試作）。煙とタイヤ痕、タイヤとエンジンの音が付きます！", "The garage is open at last! Choose your car, then tap “Watch in the garage”. Your drive turns into 3D, and you can watch it from wherever you like, as often as you like. Lean back on the sofa, wait outside a corner, climb into the driver's seat, or send up a drone. Turn on the engine and the tires to hear them, too. You can even shoot your own car to dress the 3D one in it, and keep the drives you love to come back to. And videos whose camera follows the car are starting to work (still a trial): they get smoke, tire marks, and the sound of tires and an engine!"],

@@ -2,6 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; style-src 'sha256-MoPnBl3yd5/lmdEkAhgRqpXukyYGHDaCJg5o/k54g3U='; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ガレージの使い方 — DRIFT ECHO</title>
 <meta name="description" content="DRIFT ECHO のガレージの使い方。3D になった自分の走りを、歩いて、乗って、撮って楽しむ。">
@@ -156,7 +157,7 @@ footer { margin-top: 48px; padding-top: 18px; border-top: 1px solid var(--line);
 <h2 id="pit"><small>STEP 5</small>車と背景を変える</h2>
 <p><span class="key">メニュー</span> の <span class="key">ピットマット</span> を押すか、ピットマットまで歩きます。設定は <span class="key">車体</span> と <span class="key">音と演出</span> の 2 つのタブに分かれています。終わったら、いつも下に出ている <span class="key">走行に戻る</span> で、元いた場所に戻ります。</p>
 <table>
-  <tr><th>車のタイプ</th><td>10 種類から選べます。AE86、コルベット、スープラ、シルビア、ヤリス、180SX、シルエイティ、R34、GR86、F430 をイメージした形です。車の絵を左右になぞっても切り替わります。</td></tr>
+  <tr><th>車のタイプ</th><td>11 種類から選べます。AE86、コルベット、スープラ、シルビア、ヤリス、180SX、シルエイティ、R34、GR86、F430、FD3S をイメージした形です。車の絵を左右になぞっても切り替わります。</td></tr>
   <tr><th>エアロ</th><td><span class="key">エアロ付き</span> はウイングや広げたフェンダーのドリフト仕様、<span class="key">ノーマル</span> は市販車の姿です。どの車でも選べます。</td></tr>
   <tr><th>ウイング</th><td><span class="key">標準</span> はその車のもの、<span class="key">なし</span> は取り外した姿です。ほかに <span class="key">3D GT</span>、<span class="key">フラット</span>、<span class="key">アーチ</span>、<span class="key">ダック</span> に付け替えられます。GRヤリス風は標準となしの 2 つです。</td></tr>
   <tr><th>自分の車</th><td><span class="key">自分の車を撮って作る</span> を押すと、右・左・前・後ろ・上の順に撮り方が出ます。黄色い線に車を重ねて撮り、指で位置を合わせると、色や柄が 3D の車に貼られます。形は選んだ車のままなので、近い車種を先に選んでおくのがコツです。名前を付けて保存でき、写真も車もこの端末の中だけに残ります。</td></tr>
@@ -167,6 +168,7 @@ footer { margin-top: 48px; padding-top: 18px; border-top: 1px solid var(--line);
   <tr><th>エンジン音</th><td><span class="key">直6ターボ</span> か <span class="key">ラリー（3気筒ターボ）</span> を選ぶと、撮った音の強弱に合わせて、実車風のエンジン音が鳴ります。直6ターボは、踏み続けると回転が上限に当たって「バババ」と刻み、アクセルを戻すとターボの「ストゥトゥトゥ」という音が出ます。ラリーは、アクセルを戻すと「パパン！」と破裂音が鳴ります。元の音は小さく残ります。ガレージで保存する 3D 動画にも入ります。</td></tr>
   <tr><th>タイヤの音</th><td>オンにすると、滑りの角度と速さに合わせて、タイヤがアスファルトを擦る「キャーッ」という音が鳴ります。滑りが深いほど音の高さが動きます。場所がダートのときは、砂利をかく音に変わります。エンジン音とは別に選べて、保存する 3D 動画にも入ります。</td></tr>
   <tr><th>ライト</th><td>ヘッドライトとテールライトの点灯。夜のサーキットによく合います。</td></tr>
+  <tr><th>リトラを開く</th><td>FD3S 風だけに出ます。ボンネットに隠れたヘッドライトを起こします。運転席とドライバーの目線では、右上の <span class="key">リトラを開く</span> を押すと、ドライバーがスイッチに手を伸ばして開けます。開けたままにした姿は、作る動画にもそのまま出ます。明かりを点けるかどうかは <span class="key">ライト</span> で別に選びます。</td></tr>
   <tr><th>ラリーの煙</th><td>白煙の代わりに土ぼこりを上げます。滑っているときだけでなく、直線でも上がります。ダートでは最初からこちらになります。</td></tr>
   <tr><th>追走の車</th><td>後ろを走る追走車を出します。</td></tr>
 </table>
@@ -191,6 +193,7 @@ footer { margin-top: 48px; padding-top: 18px; border-top: 1px solid var(--line);
   <li>3D カメラを選びます。外から撮るカメラは、回り込み、ドローン、モニター放送、ソファ、分析画面。車載のカメラは、コックピット、ドライバーの目線、車なし、後方視点です。</li>
   <li><span class="key">＋ カメラを追加</span> でカメラを増やすと、3D の区間を等分して切り替わります。1 つなら 1 カットです。</li>
   <li>カメラが 2 つ以上あると <span class="key">カメラをなめらかにつなぐ</span> を選べます。チェックを入れると、カットで切り替わる代わりに、カメラが次の場所まで飛んでいきます。分析画面への切り替わりはカットのままです。</li>
+  <li><b>実写 → 3D → 実写</b> では、3D の区間の景色を <span class="key">3Dの背景</span> で選べます。選んだ背景は、ガレージにも反映されます。<b>撮った場所のまま</b> なら、景色は変わりません。</li>
   <li>車、背景、煙（白煙・ラリー煙・煙なし）を確かめて <span class="key">動画を作る</span>。</li>
   <li>できあがったら <span class="key">3D動画を保存</span> で端末に保存します。</li>
 </ol>
