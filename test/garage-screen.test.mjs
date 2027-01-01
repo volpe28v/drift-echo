@@ -27,6 +27,7 @@ function createNode(made = []) {
 function openGarage({ places = [], floors = [], indexedDB, ...options } = {}) {
   const made = [], found = {}, acts = [], saved = [], paints = [], calls = [];
   let studio, reader;
+  const heardNow = () => 'blob:tires';
   const capture = { open: false, asked: [], start(asked) { this.asked.push(asked); return Promise.resolve(this.made ?? null); } };
   const find = id => found[id] ??= createNode(made);
   const viewer = {
@@ -40,7 +41,7 @@ function openGarage({ places = [], floors = [], indexedDB, ...options } = {}) {
   const context = {
     setUiText(element, key) { element.textContent = key; }, bindUiText(_element, render) { render(); }, uiText: key => key,
     createAnalysisScreen: given => reader = { open: false, show() { this.open = true; calls.push(['analysis']); }, close() { if (this.open) given.closed(); this.open = false; } },
-    createShiftEditor: given => studio = { ...given, done: createNode(made), open() { calls.push(['studio']); }, dismiss() { calls.push(['dismiss']); } },
+    createShiftEditor: given => studio = { ...given, done: createNode(made), open(...given) { studio.given = given; calls.push(['studio']); }, dismiss() { calls.push(['dismiss']); } },
     createCaptureScreen: () => capture, getComputedStyle: () => ({ transform: 'none' }), setTimeout: () => 1, clearTimeout() {}, replayCarTypes: {}, replayCarOf: type => type === 'fd3s' ? { pods: {} } : {}, readLiveryMesh: () => [], findReplayWing: () => [],
     replayCarWings: ['own', 'none', 'gt3d', 'flat', 'hoop', 'duck'], replayWingsFor: type => type === 'yaris' ? ['own', 'none'] : ['own', 'none', 'gt3d', 'flat', 'hoop', 'duck'], uiLanguage: 'en', console, replayGarageStyles: { loft: {}, wood: {} }, indexedDB,
   };
@@ -55,7 +56,7 @@ function openGarage({ places = [], floors = [], indexedDB, ...options } = {}) {
   Object.assign(find('replayFloor'), { value: floors[0], options: floors.map(value => ({ value })) });
   const garage = api.createGarageScreen({
     find, viewer, clock, fullscreen, save: choice => saved.push({ ...choice }), makeMovie() {}, isExporting: () => false,
-    source: () => ({ url: 'blob:drive', start: 0 }), pauseOutput: () => calls.push(['output paused']),
+    source: () => ({ url: 'blob:drive', start: 0, engine: heardNow }), pauseOutput: () => calls.push(['output paused']),
     sheet: { createElement: () => createNode(made) }, ...options,
   });
   const named = name => made.find(node => node.className.split(' ').includes(name));
@@ -171,6 +172,8 @@ test('the first visit chooses a car before the drive starts, and later visits st
   assert.equal(made.find(node => node.className === 'gPage map').hidden, true);
   assert.deepEqual(calls.at(-1), ['studio']);
   assert.deepEqual(studio.done.children, [find('replaySave'), status]);
+  // It is told where to ask for the sound of the garage, which changes while it is open.
+  assert.equal(studio.given[4](), 'blob:tires');
   studio.close(false);
   assert.equal(saving.children.at(-1), status);
 

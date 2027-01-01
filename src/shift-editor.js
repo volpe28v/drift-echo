@@ -187,7 +187,7 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
   node('span', glideLine, '', 'shiftGlide');
   glide.onchange = () => { gliding = glide.checked; refresh(); };
   node('p', controls, 'shiftHint', 'shiftCamerasHint');
-  let source, offset, comparing, smoky, garageSmoke, frame, last, resume, engine, kind = 'solid', making = false, gliding = false, picked = null, smokePicked = false, cameras = ['orbit'];
+  let source, offset, comparing, smoky, garageSmoke, frame, last, resume, voice, engine = null, heard = null, kind = 'solid', making = false, gliding = false, picked = null, smokePicked = false, cameras = ['orbit'];
   // While a movie is made the picture rests on its last frame, and nothing here can be changed.
   function busy(on) {
     making = on;
@@ -293,12 +293,27 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
     video.pause();
     jump(viewer.shiftTime(i, cameras.length, footage()));
   }
+  // The engine of the garage is made anew where its place is changed, here as well, and the one before is gone at once. The
+  // footage's own sound is heard until then, as in the garage. A phone lets a sound start by itself only where it was started
+  // by a tap before: the one there is takes up what is made, and the first is made in a tap alone.
+  function listen(tapped) {
+    const url = voice() ?? null;
+    if (url === heard || (url && !engine && !tapped)) return;
+    heard = url;
+    misses = 0;
+    engine?.pause();
+    video.muted = Boolean(url);
+    if (!url) return;
+    engine ??= Object.assign(new Audio(), { loop: true });
+    engine.src = url;
+  }
   // The engine of the garage, where there is one, is heard in place of the footage's own sound and keeps to its time.
   // Finding a place in a sound takes a phone a while, and nothing is heard meanwhile. It is left to get there, is sent ahead
   // by what it came late before, and each miss allows it more: one that is sent again at once would never be heard.
   let lead = 0, misses = 0;
-  function hum() {
-    if (!engine) return;
+  function hum(tapped = false) {
+    listen(tapped);
+    if (!heard) return;
     if (!engine.seeking) {
       // Both go round, and one may have done so before the other: the end is next to the start. A sound that is not read yet
       // has no length, is no number of seconds late, and is not sent anywhere.
@@ -315,7 +330,7 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
     if (!video.paused) return video.pause();
     refresh();
     misses = 0;
-    hum();
+    hum(true);
     video.play().catch(() => { if (!root.hidden) { note.hidden=false; setUiText(note,'replayPlayFailed'); } });
   }
   video.onloadedmetadata = arrange;
@@ -339,7 +354,7 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
     cancelAnimationFrame(frame);
     video.pause();
     engine?.pause();
-    engine = null;
+    engine = heard = null;
     video.removeAttribute('src');
     video.load();
     canvas.width = canvas.height = 0;
@@ -351,8 +366,8 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
     done,
     // `filmed` tells whether `url` is the footage. A drive shown without its video has its sound alone to keep the
     // time by, and only the movie of 3D alone can be made of it.
-    // `sound` is the engine to hear with it, or null for the sound it has.
-    open(url, start, playing, filmed = true, sound = null) {
+    // `sound` tells the engine to hear with it now, or null for the sound it has.
+    open(url, start, playing, filmed = true, sound = () => null) {
       if (!url || !viewer.duration) return;
       if (url !== source) {
         source = url;
@@ -375,8 +390,8 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
       arrange();
       note.hidden = true;
       delete note.dataset.key;
-      video.muted = Boolean(sound);
-      engine = sound && Object.assign(new Audio(sound), { loop: true });
+      voice = sound;
+      video.muted = false;
       video.src = url;
       video.load();
       refresh();

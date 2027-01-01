@@ -102,7 +102,7 @@ $('analyzeOutput').onclick = () => outputAnalysis.show();
 const garage = createGarageScreen({
   find: $, viewer: driveReplayViewer, filmedCar: model => glimpseFilmedCar(model), clock: replayClock, fullscreen: garageScreen,
   save: choice => saveReplayChoice(choice), makeMovie: (settings, progress) => makeReplayVideo(settings, null, progress), isExporting: () => isExporting(),
-  source: () => ({ url: replayClockUrl, start: outputSourceStart, filmed: !keptDrive, engine: engineVoice.url }), pauseOutput: () => outputVideo.pause(),
+  source: () => ({ url: replayClockUrl, start: outputSourceStart, filmed: !keptDrive, engine: () => engineVoice.url }), pauseOutput: () => outputVideo.pause(),
   prepare: () => prepareGarage(),
   album: {
     available: driveCollection.available,

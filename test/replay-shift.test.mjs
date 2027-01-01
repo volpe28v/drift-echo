@@ -372,7 +372,9 @@ test('the 3D part is shared evenly among the cameras: the middle between the foo
 function phoneSound(slow, load) {
   return class {
     paused = true; at = 0; left = 0; seeks = 0; unread = load;
-    constructor() { phoneSound.last = this; }
+    constructor() { phoneSound.last = this; phoneSound.count = (phoneSound.count ?? 0) + 1; }
+    get src() { return this.url; }
+    set src(url) { Object.assign(this, { url, paused: true, at: 0, left: 0, unread: load }); }
     get readyState() { return this.unread > 0 ? 0 : 4; }
     get duration() { return this.unread > 0 ? NaN : 10; }
     get currentTime() { return this.at; }
@@ -400,7 +402,7 @@ function phoneSound(slow, load) {
 // and how far it is from the video at the end. The video takes `turn` frames to go round.
 function watchTires(slow, load = 0, turn = 9) {
   const { editor, made, step } = openShiftEditor(phoneSound(slow, load));
-  editor.open('blob:drive', 0, false, true, 'blob:tires');
+  editor.open('blob:drive', 0, false, true, () => 'blob:tires');
   const sound = phoneSound.last, { video } = made;
   return { made, sound, video, watch(seconds) {
     let heard = 0;
@@ -496,6 +498,152 @@ test('tires that are off are set right as the movie is played again', () => {
   made.replayPlay.onclick();
   made.replayPlay.onclick();
   assert.ok(watch(2).off < .1);
+});
+
+// The editor over the garage's own voice, as the page has them: changing the place to or from earth changes the ground.
+// `finish` ends the making of a sound that was asked for, the oldest first.
+function voicedEditor(kind, tires) {
+  const works = [], gone = [];
+  let urls = 0;
+  const { createEngineVoice } = runInNewContext(readPageScripts('engine-sound.js') + '\n({ createEngineVoice })', { console: { warn() {} }, Blob,
+    URL: { createObjectURL: () => `blob:${++urls}`, revokeObjectURL: url => gone.push(url) } });
+  const clock = { duration: 10, paused: true, currentTime: 0, playbackRate: 1, addEventListener() {}, play: async () => {} };
+  const voice = createEngineVoice({ clock, tell() {}, read: async () => new Float32Array(8),
+    work: (_filmed, engine, slide) => new Promise((resolve, reject) => works.push({ engine, ground: slide?.ground, resolve, reject })) });
+  const opened = openShiftEditor(phoneSound(() => .2, .1)), { editor, made, step } = opened;
+  const settle = () => new Promise(resolve => setTimeout(resolve, 2));
+  const ground = place => voice.chooseTires(!tires ? 'off' : place === 'dirt' ? 'gravel' : 'asphalt');
+  made.garage.onchange = ({ target }) => { ground(target.value); };
+  phoneSound.count = 0;
+  return { ...opened, voice, works, gone, clock, settle,
+    async start() {
+      voice.show('file', 'blob:drive', async () => ({}));
+      voice.choose(kind);
+      ground('loft');
+      await settle();
+    },
+    async finish(fail = false) { const work = works.shift(); fail ? work.reject(new Error('no')) : work.resolve(new ArrayBuffer(4)); await settle(); return work; },
+    open() { editor.open('blob:drive', 0, false, true, () => voice.url); },
+    async choose(row, place) {
+      const menu = made.all.find(part => part.parentElement === made[row].parentElement && part.tag === 'select');
+      menu.value = place;
+      menu.onchange();
+      await settle();
+    },
+    play(seconds) { for (let i = 0; i < seconds * 60; i++) { made.video.currentTime += 1 / 60; phoneSound.last?.run(1 / 60); step(); } },
+  };
+}
+
+for (const [row, tab] of [['shiftScene', 'shiftKindSolid'], ['shiftPlace', 'shiftKindShift']]) {
+  test(`tires are heard on the new ground where the place is changed by ${row}, and keep to the movie that plays on`, async () => {
+    const it = voicedEditor('off', true), { made, voice } = it;
+    await it.start();
+    assert.equal((await it.finish()).ground, 'asphalt');
+    it.open();
+    made[tab].onclick();
+    const sound = phoneSound.last, first = sound.src;
+    it.play(2);
+    assert.deepEqual([first, sound.paused, made.video.muted], [voice.url, false, true]);
+    for (const [place, ground] of [['dirt', 'gravel'], ['wood', 'asphalt']]) {
+      const before = sound.src;
+      await it.choose(row, place);
+      // What was heard is gone. Until the new one is made the footage is heard.
+      assert.ok(it.gone.includes(before));
+      it.play(.5);
+      assert.deepEqual([sound.paused, sound.src, made.video.muted, made.video.paused], [true, before, false, false]);
+      assert.equal((await it.finish()).ground, ground);
+      it.play(2);
+      assert.notEqual(sound.src, before);
+      assert.deepEqual([sound.src, sound.paused, made.video.muted, made.video.paused], [voice.url, false, true, false]);
+      assert.ok(Math.abs(sound.currentTime - made.video.currentTime) < .1);
+    }
+    // The one that was started by a tap is the one that is heard all along.
+    assert.equal(phoneSound.count, 1);
+    // A place with the same ground makes nothing anew.
+    await it.choose(row, 'loft');
+    it.play(.5);
+    assert.deepEqual([it.works.length, sound.paused, sound.src], [0, false, voice.url]);
+  });
+}
+
+test('only the sound of the last place is taken up, and none once the editor is closed', async () => {
+  const it = voicedEditor('off', true), { made, voice } = it;
+  await it.start();
+  await it.finish();
+  it.open();
+  const sound = phoneSound.last;
+  await it.choose('shiftScene', 'dirt');
+  await it.choose('shiftScene', 'wood');
+  await it.finish();
+  it.play(.5);
+  assert.deepEqual([sound.paused, made.video.muted], [true, false]);
+  await it.finish();
+  it.play(1);
+  assert.deepEqual([sound.src, sound.paused], [voice.url, false]);
+  // Closed while the next one is made.
+  await it.choose('shiftScene', 'dirt');
+  const kept = sound.src;
+  made.shiftBack.onclick();
+  await it.finish();
+  it.step();
+  assert.deepEqual([sound.src, sound.paused, phoneSound.count], [kept, true, 1]);
+  // Opened again it starts with the one that was made, and so it does the next time.
+  for (let time = 0; time < 2; time++) {
+    it.open();
+    assert.deepEqual([phoneSound.last.src, phoneSound.last.paused, made.video.muted], [voice.url, false, true]);
+    made.shiftBack.onclick();
+  }
+});
+
+test('a still movie takes up the new sound as it is played, and the footage is heard where none could be made', async () => {
+  const it = voicedEditor('off', true), { made, voice } = it;
+  await it.start();
+  await it.finish();
+  it.open();
+  const sound = phoneSound.last;
+  made.replayPlay.onclick();
+  await it.choose('shiftScene', 'dirt');
+  await it.finish();
+  assert.equal(sound.paused, true);
+  made.replayPlay.onclick();
+  assert.deepEqual([sound.src, sound.paused, made.video.muted], [voice.url, false, true]);
+  await it.choose('shiftScene', 'wood');
+  await it.finish(true);
+  it.play(.5);
+  assert.deepEqual([sound.paused, made.video.muted, made.video.paused], [true, false, false]);
+  made.replayPlay.onclick();
+  made.replayPlay.onclick();
+  assert.deepEqual([sound.paused, made.video.muted, made.video.paused], [true, false, false]);
+});
+
+test('opened while the tires are made it has the sound of the footage, until it is played by a tap', async () => {
+  const it = voicedEditor('off', true), { made, voice } = it;
+  await it.start();
+  it.open();
+  await it.finish();
+  it.play(.5);
+  // A phone would not let a first sound start here.
+  assert.deepEqual([phoneSound.count, made.video.muted], [0, false]);
+  made.replayPlay.onclick();
+  made.replayPlay.onclick();
+  assert.deepEqual([phoneSound.last.src, phoneSound.last.paused, made.video.muted], [voice.url, false, true]);
+});
+
+test('an engine alone goes on as the place is changed, and without either the footage is heard', async () => {
+  const engine = voicedEditor('six', false);
+  await engine.start();
+  await engine.finish();
+  engine.open();
+  const sound = phoneSound.last, { src } = sound;
+  await engine.choose('shiftScene', 'dirt');
+  engine.play(1);
+  assert.deepEqual([engine.works.length, sound.src, sound.paused, engine.made.video.muted], [0, src, false, true]);
+  const none = voicedEditor('off', false);
+  await none.start();
+  none.open();
+  await none.choose('shiftScene', 'dirt');
+  none.play(1);
+  assert.deepEqual([none.works.length, phoneSound.count, none.made.video.muted], [0, 0, false]);
 });
 
 test('a movie starts with the smoke the garage shows, takes the new one when the place is changed, and keeps a choice made after', () => {

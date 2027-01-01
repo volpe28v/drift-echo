@@ -241,3 +241,12 @@ test('a drive without sound has tires but no engine', async () => {
   await both;
   assert.deepEqual([works[1].kind, told.at(-1), clock.source], ['off', 'replayEngineNone', voice.url]);
 });
+
+test('the page tells the studio the sound of the garage as it is at the time it asks', () => {
+  const page = readFileSync(new URL('../src/drift-dna.js', import.meta.url), 'utf8'), [, given] = page.match(/\n  source: (\(\) => \(\{ url: replayClockUrl.*?\}\)), pauseOutput/);
+  const engineVoice = { url: 'blob:asphalt' };
+  const { engine } = runInNewContext(given, { replayClockUrl: 'blob:drive', outputSourceStart: 0, keptDrive: null, engineVoice })();
+  assert.equal(engine(), 'blob:asphalt');
+  engineVoice.url = null;
+  assert.equal(engine(), null);
+});

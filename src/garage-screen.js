@@ -737,7 +737,7 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
     exportMovie: (settings, progress) => makeMovie(settings, progress),
   });
   find('replayShift').onclick = () => {
-    const playing = !clock.paused, { url, start: driveStart, filmed = true, engine = null } = source();
+    const playing = !clock.paused, { url, start: driveStart, filmed = true, engine } = source();
     clock.pause();
     show(null);
     editor.done.append(...made);
