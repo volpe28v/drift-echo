@@ -204,6 +204,104 @@ const replayNightLook = `
   }
 `;
 
+// Where the blocks of people lie on the sheet: [x, y, wide, tall].
+const replayCrowdPlaces = [...[0, 1, 2, 3, 4, 5].map(i => [i % 2 * 256, 256 + (i >> 1) * 64, 256, 64]), [768, 0, 256, 64],
+  ...[0, 1, 2, 3].map(i => [i * 256, 928, 256, 96])];
+
+// Where the stairs of a stand are, along it from its middle.
+const replayStandAisles = [-.66, .66];
+
+// A row of people at night, seen from the road: dark coats, and the floodlights along their hair and shoulders. No face
+// is told. 64 of the picture is as high as someone who sits, so a taller one has room for people on their feet.
+function paintReplayCrowd(pen, w, h, random) {
+  const pick = list => list[Math.floor(random() * list.length)], upright = h > 64;
+  const coats = ['#353c50', '#5e2f33', '#263c66', '#5f4c34', '#2a4d46', '#463757', '#666b76', '#22252f', '#2d3138', '#7d4130', '#85806f'];
+  const rim = 'rgba(196,212,246,.8)', limb = (color, wide, ...way) => {
+    pen.strokeStyle = color;
+    pen.lineWidth = wide;
+    pen.beginPath();
+    way.forEach(([x, y], i) => pen[i ? 'lineTo' : 'moveTo'](x, y));
+    pen.stroke();
+  };
+  pen.lineCap = pen.lineJoin = 'round';
+  for (let x = 12; x < w - 11; x += 14.5 + random() * 8) {
+    // The back of a seat where nobody sits.
+    if (random() < .13) {
+      pen.fillStyle = '#26324c';
+      pen.fillRect(x - 8, h - 24, 16, 24);
+      pen.fillStyle = '#5d6c8c';
+      pen.fillRect(x - 8, h - 24, 16, 2);
+      continue;
+    }
+    const stands = upright && random() < .6, top = h - (stands ? 70 + random() * 15 : 46 + random() * 11), half = 8.6 + random() * 3.4, head = 4.8 + random() * 1.1;
+    const coat = pick(coats), neck = top + head * 2 + 1, lean = (random() - .5) * 3, hx = x + lean, arm = random();
+    const shade = pen.createLinearGradient(0, neck, 0, neck + 34);
+    shade.addColorStop(0, coat);
+    shade.addColorStop(1, '#10121a');
+    pen.fillStyle = shade;
+    pen.beginPath();
+    pen.moveTo(x - half, h);
+    pen.lineTo(x - half, neck + 7);
+    pen.quadraticCurveTo(x - half, neck + 1, hx - 3, neck);
+    pen.lineTo(hx + 3, neck);
+    pen.quadraticCurveTo(x + half, neck + 1, x + half, neck + 7);
+    pen.lineTo(x + half, h);
+    pen.fill();
+    // Where the arms lie against the body, and the coat that is open over a shirt. Who stands has legs under it.
+    for (const side of [-1, 1]) limb('rgba(6,7,12,.5)', 1.3, [x + side * (half - 3.4), neck + 9], [x + side * (half - 3), neck + 27]);
+    if (random() < .3) limb(pick(['#7d7a72', '#5d6880', '#14161d']), 4.4, [hx, neck + 2.5], [x, neck + 6]);
+    if (stands) {
+      pen.fillStyle = '#0b0c12';
+      pen.fillRect(x - half, neck + 33, half * 2, h);
+      limb('#262a36', 1.2, [x, neck + 37], [x, h]);
+    }
+    pen.strokeStyle = rim;
+    pen.lineWidth = 1.2;
+    for (const side of [-1, 1]) {
+      pen.beginPath();
+      pen.moveTo(x + side * half, neck + 10);
+      pen.quadraticCurveTo(x + side * half, neck + 1, hx + side * 4, neck + .5);
+      pen.stroke();
+    }
+    pen.fillStyle = pick(['#5e473b', '#6e5345', '#4a372f']);
+    pen.beginPath();
+    pen.arc(hx, top + head, head, 0, Math.PI * 2);
+    pen.fill();
+    // Hair, or a cap, with the light on top of it.
+    pen.fillStyle = random() < .3 ? pick(coats) : pick(['#15131a', '#1d1715', '#2c211b']);
+    pen.beginPath();
+    pen.arc(hx, top + head - .6, head + .7, Math.PI * .93, Math.PI * 2.07);
+    pen.fill();
+    pen.strokeStyle = rim;
+    pen.beginPath();
+    pen.arc(hx, top + head - .4, head + .2, Math.PI * 1.25, Math.PI * 1.75);
+    pen.stroke();
+    const side = random() < .5 ? -1 : 1, shoulder = [x + side * (half - 1.5), neck + 5], high = Math.max(4, top - 5 - random() * 5);
+    if (arm < .1) {
+      // A telephone held up to take a picture, its screen lit.
+      limb(coat, 3.6, shoulder, [x + side * (half + 2), neck - 1], [hx + side * 5, top + 2]);
+      pen.fillStyle = '#e9f6ff';
+      pen.fillRect(hx + side * 5 - 3.5, top - 4, 7, 5);
+    } else if (arm < .2) {
+      limb(coat, 3.8, shoulder, [x + side * (half + 1.5), high + 3]);
+      limb(rim, 1.1, [x + side * (half + 2.6), neck], [x + side * (half + 2.6), high + 3]);
+    } else if (arm < .235) {
+      // A towel stretched over the head.
+      for (const to of [-1, 1]) limb(coat, 3.4, [x + to * (half - 1), neck + 5], [x + to * (half + 1), high + 4]);
+      pen.fillStyle = pick(['#9a3a3a', '#3b7c86', '#a8a290']);
+      pen.fillRect(x - half - 3, high, half * 2 + 6, 5.5);
+    } else if (arm < .275) {
+      // A small flag.
+      limb(coat, 3.4, shoulder, [x + side * (half + 1), top + 4]);
+      limb('#8d919b', 1.4, [x + side * (half + 1), top + 8], [x + side * (half + 2), 2]);
+      pen.fillStyle = pick(['#a8442f', '#2f7f8c', '#b0913a']);
+      pen.beginPath();
+      pen.moveTo(x + side * (half + 2), 2); pen.lineTo(x + side * (half + 15), 5.5); pen.lineTo(x + side * (half + 2), 11);
+      pen.fill();
+    }
+  }
+}
+
 // The pictures that what stands about the circuit is dressed in, all on one sheet of 1024. Each is told by where it
 // lies: from the left, from the top, to the right and to the bottom, in shares of the sheet.
 function paintReplayNightSheet() {
@@ -313,24 +411,8 @@ function paintReplayNightSheet() {
     paintReplayLogoBoard(pen, w, h, board, .94);
     speckle(w, h, 120, ['rgba(20,18,18,.12)']);
   }));
-  // The people of the stands: rows of heads and shoulders, some with an arm up or a light in the hand.
-  for (let row = 0; row < 3; row++) {
-    part(`people${row}`, 0, 256 + row * 64, 512, 64, (w, h) => {
-      const coats = ['#c9423a', '#e8e2d2', '#33507e', '#d99a2b', '#3f7d5a', '#7a4a8c', '#222730', '#8fa6b8', '#b5563c'];
-      for (let x = 6; x < w - 8; x += 11 + random() * 9) {
-        const tall = h * (.62 + random() * .22), wide = 9 + random() * 3, y = h - tall;
-        pen.fillStyle = coats[Math.floor(random() * coats.length)];
-        pen.fillRect(x - wide / 2, y + 11, wide, tall);
-        if (random() < .3) pen.fillRect(x + (random() < .5 ? -1 : .6) * wide / 1.6, y - 5, 3, 20);
-        pen.fillStyle = ['#e2b592', '#c98f68', '#8f5f43'][Math.floor(random() * 3)];
-        pen.beginPath();
-        pen.arc(x, y + 6, 4.6, 0, Math.PI * 2);
-        pen.fill();
-        pen.fillStyle = random() < .4 ? coats[Math.floor(random() * coats.length)] : '#1c1614';
-        pen.fillRect(x - 5, y, 10, 5);
-      }
-    });
-  }
+  // The people of the stands, a block of seats to a picture: some sit low, and in the taller ones many are on their feet.
+  replayCrowdPlaces.forEach(([x, y, w, h], i) => part(`people${i}`, x, y, w, h, () => paintReplayCrowd(pen, w, h, random)));
   part('gantry', 512, 256, 512, 96, (w, h) => {
     pen.fillStyle = '#0b0d12';
     pen.fillRect(0, 0, w, h);
@@ -539,19 +621,65 @@ function createReplayRoad(course) {
     blockers.push({ x, z, reach: .1 });
   }
 
-  for (const { x, z, away, along } of stands) {
+  for (const [n, { x, z, away, along }] of stands.entries()) {
     const yaw = Math.atan2(along[1], along[0]), spot = (a, b) => [x + along[0] * a + away[0] * b, z + along[1] * a + away[1] * b], wide = 3.8, rows = 6;
     const front = [-away[0], 0, -away[1]];
+    // A piece of the stand, its corners told along it, away from the road, and up.
+    const face = (corners, name, light, turned = false) => {
+      const [u0, v0, u1, v1] = parts[name];
+      mesh.quad('sheet', corners.map(([a, b, y]) => { const [px, pz] = spot(a, b); return [px, y, pz]; }), turned ? [u1, v0, u0, v1] : [u0, v0, u1, v1], light);
+    };
+    const toward = (tint, [nx, ny, nz], more = 1) => { const light = lit(tint, more); return (px, py, pz) => light(px, py, pz, nx, ny, nz); };
+    // How far from the road a place of the stand is: what is deep under the roof has less of the floodlights.
+    const depth = (px, pz) => (px - x) * away[0] + (pz - z) * away[1];
+    const end = wide / 2, riser = toward([.42, .44, .5], front), tread = toward([.5, .52, .58], [0, 1, 0]), stair = toward([.3, .31, .34], front), stairTop = toward([.5, .46, .32], [0, 1, 0]);
     for (let row = 0; row < rows; row++) {
-      const out = -.72 + row * .24, high = .2 + row * .17, [cx, cz] = spot(0, out + .12);
-      mesh.block('sheet', cx, cz, yaw, wide, .24, 0, high, parts.concrete, parts.plain, lit([.42, .44, .5]));
-      const a = spot(-wide / 2, out + .13), b = spot(wide / 2, out + .13), [u0, v0, u1, v1] = parts[`people${row % 3}`], shift = row % 2 ? 1 : 0;
-      mesh.quad('sheet', [[a[0], high, a[1]], [b[0], high, b[1]], [b[0], high + .3, b[1]], [a[0], high + .3, a[1]]], shift ? [u1, v0, u0, v1] : [u0, v0, u1, v1],
-        (px, py, pz) => lit([1, 1, 1], 1.25)(px, py, pz, ...front));
+      const out = -.72 + row * .24, high = .2 + row * .17, below = row ? high - .17 : 0, half = high - .085;
+      face([[-end, out, below], [end, out, below], [end, out, high], [-end, out, high]], 'concrete', riser);
+      face([[-end, out, high], [end, out, high], [end, out + .24, high], [-end, out + .24, high]], 'plain', tread);
+      // Two stairs part the people into three blocks. Each has a step between one row and the next.
+      for (const a of replayStandAisles) {
+        face([[a - .1, out - .12, below], [a + .1, out - .12, below], [a + .1, out - .12, half], [a - .1, out - .12, half]], 'plain', stair);
+        face([[a - .1, out - .12, half], [a + .1, out - .12, half], [a + .1, out, half], [a - .1, out, half]], 'plain', stairTop);
+      }
+      const level = [2.3, 2, 1.7, 1.4, 1.15, .95][row];
+      [[-1.87, -.77], [-.55, .55], [.77, 1.87]].forEach(([from, to], block) => {
+        // Only in the last row are people on their feet: lower down they would stand before the boards on the fence.
+        // No picture is next to itself, nor shown the same way round close by.
+        const turn = row * 3 + block, k = row < 5 ? (turn * 3 + n * 2) % 7 : 7 + (block + n) % 4, turned = turn % 14 >= 7 !== n % 2 > 0, tall = (row < 3 ? .24 : .27) * replayCrowdPlaces[k][3] / 64;
+        const light = toward([1, 1, 1], front, level);
+        face([[from, out + .13, high], [to, out + .13, high], [to, out + .13, high + tall], [from, out + .13, high + tall]], `people${k}`,
+          (px, py, pz) => light(px, py, pz).map(value => value * (py > high ? 1 : .45)), turned);
+        // From behind, over the wall, the rows at the back are seen against the light: the same people, as dark shapes.
+        if (row > 2) face([[from, out + .14, high], [to, out + .14, high], [to, out + .14, high + tall], [from, out + .14, high + tall]], `people${k}`, [.3, .32, .42], turned);
+      });
     }
-    for (const a of [-wide / 2, 0, wide / 2]) pole(...spot(a, .8), 1.95, .05, [.6, .62, .68]);
-    const roof = [[-wide / 2 - .15, -.75, 2.05], [wide / 2 + .15, -.75, 2.05], [wide / 2 + .15, .9, 1.82], [-wide / 2 - .15, .9, 1.82]].map(([a, b, y]) => { const [px, pz] = spot(a, b); return [px, y, pz]; });
-    mesh.quad('sheet', roof, parts.steel, own(.13));
+    // The stand is closed at both ends, along the edges of its rows, and behind as high as the last row. Over that it is open
+    // to the roof, so that a camera behind it looks past the people at the road and the lights of the town.
+    const sill = 1.05, back = toward([.4, .43, .52], [away[0], 0, away[1]], 1.6);
+    for (const side of [-1, 1]) for (let row = 0; row < rows; row++) {
+      const from = -.72 + row * .24, high = .2 + row * .17;
+      face([[end * side, from, 0], [end * side, from + .24, 0], [end * side, from + .24, high], [end * side, from, high]], 'concrete', toward([.5, .52, .58], [along[0] * side, 0, along[1] * side]));
+    }
+    const roofAt = b => 2.05 - (b + .75) / 1.65 * .23, warm = [1, .8, .56], lampAt = .2;
+    // Lamps lie in a line in the roof, and light it. It is of one thin sheet, and some of that comes through.
+    const under = (px, py, pz) => { const level = .07 + .24 * Math.exp(-(((depth(px, pz) - lampAt) / .5) ** 2)); return warm.map(value => value * level); };
+    // The sheets of the wall go in three, each as wide as its waves ask for, and every other one turned to go on from the last.
+    for (let k = 0; k < 3; k++) { const [from, to] = [-end + wide * k / 3, -end + wide * (k + 1) / 3]; face([[from, .72, 0], [to, .72, 0], [to, .72, sill], [from, .72, sill]], 'steel', back, k === 1); }
+    for (const a of [-end, 0, end]) pole(...spot(a, .8), roofAt(.82), .05, [.6, .62, .68]);
+    // The roof is no thicker than a sheet: its beams are bands of it, and its lamps are bright places in it. The crane of the
+    // broadcast looks out from close under it, and all that hung there would be before the boards of logos. Nor do the lamps
+    // glow, for from behind the stand that would lie over the sign and the boards.
+    const edge = end + .15, beams = [-1.24, -.41, .41, 1.24].flatMap(a => [a - .025, a + .025]), lamps = [-.825, 0, .825].flatMap(a => [a - .28, a + .28]);
+    const roof = (cuts, from, to, [one, other]) => { for (let k = 0; k + 1 < cuts.length; k++)
+      face([[cuts[k], from, roofAt(from)], [cuts[k + 1], from, roofAt(from)], [cuts[k + 1], to, roofAt(to)], [cuts[k], to, roofAt(to)]], ...(k % 2 ? other : one)); };
+    for (const [from, to] of [[-.75, lampAt - .025], [lampAt + .025, .9]]) roof([-edge, ...beams, edge], from, to, [['steel', under], ['plain', own(.1)]]);
+    roof([-edge, ...lamps, edge], lampAt - .026, lampAt + .026, [['plain', own(.1)], ['plain', () => [2.4, 1.9, 1.3]]]);
+    // A rail before the first row, lower than their heads and behind the boards on the fence.
+    const metal = toward([.9, .94, 1], front);
+    const [[lx, lz], [rx, rz]] = [spot(-end, -.7), spot(end, -.7)];
+    for (const y of [.3, .39]) beam([lx, y, lz], [rx, y, rz], .016, metal);
+    for (let k = 0; k <= 6; k++) { const a = -end + .03 + (wide - .06) * k / 6; face([[a - .01, -.7, .2], [a + .01, -.7, .2], [a + .01, -.7, .39], [a - .01, -.7, .39]], 'plain', metal); }
     const sign = [spot(-1.25, -.76), spot(1.25, -.76)];
     // The sign reads from the road, whichever way round the stand was put up.
     const area = parts.gantry, [u0, v0, u1, v1] = area;
@@ -688,7 +816,9 @@ function createReplayRoad(course) {
       const chance = garageRandom(1 + beat * 31 + n * 977);
       chance();
       if (chance() > .6) return;
-      const row = Math.floor(chance() * 6), a = (chance() - .5) * 3.6, b = -.62 + row * .24;
+      const row = Math.floor(chance() * 6), seat = (chance() - .5) * 3.6, b = -.62 + row * .24;
+      // Nobody sits on a stair: it comes from the seat beside it.
+      const stair = replayStandAisles.find(at => Math.abs(seat - at) < .14), a = stair === undefined ? seat : stair + (seat < stair ? -.14 : .14);
       flashes.push([x + along[0] * a + away[0] * b, .44 + row * .17, z + along[1] * a + away[1] * b, .34, [4.2, 4.6, 5.4]]);
     });
     return flashes;
