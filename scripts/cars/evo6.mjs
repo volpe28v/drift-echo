@@ -129,7 +129,7 @@ const rears = (() => {
 
 // The skin of the side as one round that goes on over the shoulder: a place on it by how far along and how high it is, where what
 // is higher than the shoulder runs on inward over the wing, and the way it looks there.
-const skinOf = ({ skin, section }) => {
+export const skinOf = ({ skin, section }) => {
   const at = (x, up) => {
     const rows = section(x), top = rows[5][0] - .004;
     if (up <= top) return [x, up, skin(x, up)];

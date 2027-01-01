@@ -332,19 +332,19 @@ export function shapeCoupe({ axles, track, beltline, door, cabinRise, wheel, arc
     put(k === 1 && glazed.includes(i) ? glass : paint, [side(i, k), side(i + 1, k), side(i + 1, k + 1), side(i, k + 1)], [side(i, k)[0], .15, 0], 11);
   }
   const shares = [1, .70, .36, 0];
-  // A window that bows out in the middle, from the pillar to the middle of the car.
-  function window(i, ahead, lift, way) {
+  // A window that bows out in the middle, from the pillar to the middle of the car. Half way up it stands out by its `puff` more.
+  function window(i, { bow: ahead, puff = 0 }, lift) {
     // It has its corners where the pillar has its own, or a crack would open between the two.
     const levels = [0, 1, 2, 3].map(k => side(i, k)), [low, , , high] = heights(i);
     const grid = levels.map((point, row) => shares.map(share => {
       const bow = 1 - share * share, t = (heights(i)[row] - low) / (high - low);
-      return [point[0] + bow * (ahead[0] + (ahead[1] - ahead[0]) * t), point[1] + bow * lift * t, point[2] * share];
+      return [point[0] + bow * (ahead[0] + (ahead[1] - ahead[0]) * t), point[1] + bow * (lift * t + puff * Math.sin(t * Math.PI)), point[2] * share];
     }));
     for (let row = 0; row < 3; row++) for (let k = 0; k < 3; k++) put(glass, [grid[row][k], grid[row][k + 1], grid[row + 1][k + 1], grid[row + 1][k]], [-.08, .1, 0], 12);
     panes.push(grid);
     return grid[3];
   }
-  const panes = [], start = window(0, rear.bow, crown.rear, -1), end = window(last, screen.bow, crown.front, 1);
+  const panes = [], start = window(0, rear, crown.rear), end = window(last, screen, crown.front);
   // A place on the windscreen: from its foot (0) to its top (1), and from its middle (0) to a pillar (1 or -1), a little off it.
   function onScreen(up, out, off = .003) {
     const [low, high] = [panes[1][1], panes[1][2]], share = Math.abs(out), k = Math.max(1, shares.findIndex(value => value <= share)), t = (shares[k - 1] - share) / (shares[k - 1] - shares[k]);
@@ -472,10 +472,11 @@ export function shapeCoupe({ axles, track, beltline, door, cabinRise, wheel, arc
     }
     return skin;
   }
-  // Where a point that flies along `way` meets the painted skin, and a little out from there.
+  // Where a point that flies along `way` meets the painted skin, and a little out from there. It may be a skin of other `stuff`, or
+  // of several.
   function lay(from, way, off, stuff = paint) {
     let best = null;
-    for (const [a, b, c] of skinOf(stuff)) {
+    for (const [a, b, c] of Array.isArray(stuff) ? stuff.flatMap(each => skinOf(each)) : skinOf(stuff)) {
       const u = minus(b, a), v = minus(c, a), p = cross(way, v), size = dot(u, p);
       if (Math.abs(size) < 1e-12) continue;
       const t = minus(from, a), q = cross(t, u), s = dot(t, p) / size, r = dot(way, q) / size, far = dot(v, q) / size;
@@ -564,8 +565,9 @@ export function shapeCoupe({ axles, track, beltline, door, cabinRise, wheel, arc
 
 // A wheel with its outside toward positive across: a tire with round shoulders, a deep barrel, a brake disc in the dark
 // behind, and spokes that fall in toward the hub.
-// `ring` is how far in a flat ring reaches that the spokes run out into, and `bolt` the size of a nut that stands on the hub.
-function shapeWheel({ radius, rim: share, breadth, spokes, hub = .30, dish, ring, bolt }) {
+// A spoke has its bend `bend` of the way out, and a `ridge` down its middle where that is told.
+// `ring` is how far in a flat ring reaches that the spokes run out into, and `bolt` the size of a nut of the stuff `nut` that stands on the hub.
+function shapeWheel({ radius, rim: share, breadth, spokes, hub = .30, dish, ring, bolt, nut: nutKind = rim, bend = .62, ridge = 0 }) {
   const faces = [], out = breadth / 2, lip = radius * share, sides = 24;
   const turn = (i, r, z, count = sides) => [Math.cos(i * 2 * Math.PI / count) * r, Math.sin(i * 2 * Math.PI / count) * r, z];
   const add = (id, points, away, group) => {
@@ -592,22 +594,23 @@ function shapeWheel({ radius, rim: share, breadth, spokes, hub = .30, dish, ring
   // Between thick spokes it is dark, and the disc is not seen.
   if (!ring) revolve(rim, [[lip * .34, out * .05], [lip * .78, out * .05]], 5, () => away);
   // Each spoke has a face and two flanks, and bends once on its way.
-  const deep = out * .88 - dish, reach = [[hub * .8, deep], [.62, deep + dish * .42], [.965, out * .86]];
+  const deep = out * .88 - dish, reach = [[hub * .8, deep], [bend, deep + dish * .42], [.965, out * .86]];
   for (const { at, wide, lean = 0 } of spokes) {
     const edge = (k, s, down = 0) => {
       const [r, z] = reach[k], angle = at + lean * k / 2, x = r * lip, y = s * wide[k] * lip / 2;
       return [Math.cos(angle) * x - Math.sin(angle) * y, Math.sin(angle) * x + Math.cos(angle) * y, z - down];
     };
     for (let k = 0; k < 2; k++) {
-      add(rim, [edge(k, -1), edge(k, 1), edge(k + 1, 1), edge(k + 1, -1)], away, 6);
+      if (ridge) for (const s of [-1, 1]) add(rim, [edge(k, s), edge(k, 0, -ridge), edge(k + 1, 0, -ridge), edge(k + 1, s)], away, 20 + s);
+      else add(rim, [edge(k, -1), edge(k, 1), edge(k + 1, 1), edge(k + 1, -1)], away, 6);
       for (const s of [-1, 1]) add(rim, [edge(k, s), edge(k + 1, s), edge(k + 1, s * 1.25, .0065), edge(k, s * 1.25, .0065)], edge(k, 0), 7 + s);
     }
   }
   if (bolt) {
     const at = (i, z) => turn(i, bolt * lip, z, 6), top = deep + .0072;
-    for (let i = 0; i < 6; i++) add(rim, [at(i, deep), at(i + 1, deep), at(i + 1, top), at(i, top)], [0, 0, (deep + top) / 2], 12 + i);
-    add(rim, [0, 1, 2, 3, 4, 5].map(i => at(i, top)), away, 18);
-    add(tire, [0, 1, 2, 3].map(i => turn(i, bolt * lip * .42, top + .0003, 4)), away, 19);
+    for (let i = 0; i < 6; i++) add(nutKind, [at(i, deep), at(i + 1, deep), at(i + 1, top), at(i, top)], [0, 0, (deep + top) / 2], 12 + i);
+    add(nutKind, [0, 1, 2, 3, 4, 5].map(i => at(i, top)), away, 18);
+    add(nutKind === rim ? tire : rim, [0, 1, 2, 3].map(i => turn(i, bolt * lip * .42, top + .0003, 4)), away, 19);
   }
   const nut = 10, cap = [[hub * lip, deep - .001], [hub * lip * .86, deep + .0022]];
   for (let i = 0; i < nut; i++) {

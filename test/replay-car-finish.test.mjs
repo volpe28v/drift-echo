@@ -75,7 +75,9 @@ test('the shaped cars have no hole to look into from above, where the faces unde
       // The dark box inside ends at .124. The nose is the lowest part of the skin, and that of a car with its engine behind is lower still.
       // The box is not there ahead of .36, so a hole would show far lower than the skin at the tip.
       // A car that tells where its `hood` ends has a bumper that steps out below the headlamps, and that step, at its very front, is lower.
-      assert.ok(top > (x > .37 ? page.replayCarTypes[name].hood && x > .44 ? .102 : .120 : x > .30 ? .125 : .155), `${name} is open at ${x.toFixed(2)}, ${z.toFixed(3)}: ${top.toFixed(3)}`);
+      // The bonnet of the DDS28 is rounder at its corners, where the step begins farther back.
+      const step = name.startsWith('dds28') ? .41 : .44;
+      assert.ok(top > (x > .37 ? page.replayCarTypes[name].hood && x > step ? .102 : .120 : x > .30 ? .125 : .155), `${name} is open at ${x.toFixed(2)}, ${z.toFixed(3)}: ${top.toFixed(3)}`);
     }
   }
 });
@@ -107,7 +109,7 @@ test('fenders bolted over the ends of the bumpers hide the gaps there, and no ot
       return lines.filter(at => Math.hypot(at[0] - x, at[1] - y) < .01).length;
     });
   };
-  const bolted = ['supra', 'silvia', 'yaris', '180sx', 'sileighty', 'fd3s'];
+  const bolted = ['supra', 'silvia', 'yaris', '180sx', 'sileighty', 'fd3s', 'dds28'];
   assert.deepEqual(Object.keys(page.replayCarTypes).filter(name => page.replayCarTypes[name].bolted), bolted);
   for (const [name, model] of Object.entries(page.replayCarTypes)) for (const count of gaps(model)) assert.equal(count > 0, !bolted.includes(name), name);
   assert.ok(gaps({ ...page.replayCarTypes.yaris, bolted: false }).every(count => count > 0));

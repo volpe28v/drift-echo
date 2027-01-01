@@ -119,8 +119,8 @@ test('the sky stands where the ground puts it, also for a lens that is between t
 
 test('the rims take the color of the design, or else the one of the car, or else none of their own', () => {
   const { yaris, yarisStock, fd3s, fd3sStock, evo6, evo6Stock } = app.replayCarTypes, target = pen({ width: 960, height: 540 });
-  // White wheels are of the wide bodies alone.
-  assert.deepEqual(Object.keys(app.replayCarTypes).filter(name => app.replayCarTypes[name].rimColor), ['yaris', 'fd3s', 'evo6']);
+  // White wheels are of the wide bodies alone, and of the DDS28, whose narrow body stands on the same ones.
+  assert.deepEqual(Object.keys(app.replayCarTypes).filter(name => app.replayCarTypes[name].rimColor), ['yaris', 'fd3s', 'evo6', 'dds28', 'dds28Stock']);
   assert.ok(Math.min(...yaris.rimColor) > 1.3 && Math.max(...yaris.rimColor) - Math.min(...yaris.rimColor) < .05);
   const rims = (model, racing) => {
     const car = app.createReplayCar(model), { gl } = surfaces.at(-1), set = gl.uniform3fv, seen = [];

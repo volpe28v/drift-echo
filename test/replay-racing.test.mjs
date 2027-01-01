@@ -101,7 +101,8 @@ test('no gap and no crease that a car tells of its side runs through a logo ther
   assert.ok(told.length);
   for (const [car, model] of told) for (const [id, design] of Object.entries(app.replayRacingDesigns)) {
     const logos = app.planRacingLogos(model, null, design.above).logos.filter(({ on }) => on === 'side');
-    for (const role of ['door', 'row']) assert.ok(logos.some(logo => logo.role === role), `${car} has no ${role}`);
+    // Where the door itself is folded there is no room for a whole row.
+    for (const role of model.seams.folds?.length ? ['door'] : ['door', 'row']) assert.ok(logos.some(logo => logo.role === role), `${car} has no ${role}`);
     for (const line of [...model.seams.gaps, ...model.seams.creases]) for (let i = 1; i < line.length; i++) for (let t = 0; t <= 1; t += .02) {
       const [x, y] = [0, 1].map(k => line[i - 1][k] + (line[i][k] - line[i - 1][k]) * t);
       for (const logo of logos) {

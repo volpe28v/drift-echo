@@ -69,12 +69,12 @@ test('only the wing differs between the choices: every other face of the car sta
   assert.ok(split(app.replayCarOf('gr86', 'aero')).wing.every(({ kind }) => kind === stuff.gear || kind === stuff.bare));
 });
 
-test('a wing stands no higher than the roof and no wider than the car', () => {
-  every((model, name) => {
+test('a wing stands no higher than the roof and no wider than the car, but for the tall one that the DDS28 came with', () => {
+  every((model, name, { type, wing: kind }) => {
     const { rest, wing } = split(model);
     if (!wing.length) return;
     const roof = Math.max(...pointsOf(rest).filter(([x]) => x > -.25 && x < .1).map(([, up]) => up)), half = Math.max(...pointsOf(rest).map(([, , z]) => Math.abs(z)));
-    assert.ok(Math.max(...pointsOf(wing).map(([, up]) => up)) <= roof, name);
+    assert.ok(Math.max(...pointsOf(wing).map(([, up]) => up)) <= roof + (type === 'dds28' && kind === 'own' ? .020 : 0), name);
     assert.ok(Math.max(...pointsOf(wing).map(([, , z]) => Math.abs(z))) < half - .02, name);
   });
 });
@@ -185,5 +185,6 @@ test('the wings on the page are those that their files describe, and stay small'
     const spec = (await import(`../scripts/cars/${type}.mjs`)).default, made = shapeWings(spec);
     assert.equal(JSON.stringify(app.replayCarWingMeshes[type] ?? null), JSON.stringify(made), type);
   }
-  assert.ok(JSON.stringify(app.replayCarWingMeshes).length < 126_000);
+  // So much for each car that has them: 115,000 for the first ten, 126,000 with the eleventh.
+  for (const [type, made] of Object.entries(app.replayCarWingMeshes)) assert.ok(JSON.stringify(made).length < 11_500, type);
 });
