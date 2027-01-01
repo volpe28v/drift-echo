@@ -113,7 +113,7 @@ test('fenders bolted over the ends of the bumpers hide the gaps there, and no ot
   assert.ok(gaps({ ...page.replayCarTypes.yaris, bolted: false }).every(count => count > 0));
 });
 
-test('the bonnet of the FD3S ends between the lids of its lamps, and both are drawn on no other car', () => {
+test('the bonnet of a car that folds its lamps away ends between their lids, and both are drawn on no other car', () => {
   const points = [], add = (...at) => points.push(at), pen = new Proxy({ moveTo: add, lineTo: add, arcTo: add, createRadialGradient: () => ({ addColorStop() {} }), createLinearGradient: () => ({ addColorStop() {} }) },
     { get: (own, name) => own[name] ?? (() => {}), set: () => true });
   const { paint, sheet, reach } = runInNewContext(source + '\n({ paint: paintReplayCarDetails, sheet: replayDetailSheet, reach: liveryReach })', { atob, document: { createElement: () => ({ getContext: () => pen }) } });
@@ -123,16 +123,20 @@ test('the bonnet of the FD3S ends between the lids of its lamps, and both are dr
     assert.ok(paint(model));
     return corners.filter(([along, across]) => points.some(at => Math.hypot(at[0] - (along + reach.along / 2) * sheet.scale, at[1] - across * sheet.scale) < .01)).length;
   };
-  const { bonnet, lids: [lid] } = page.replayCarTypes.fd3s, usual = [[.40, .1368], [.452, .0836]];
-  assert.ok(bonnet.length >= 5 && lid.length >= 4);
-  for (const [name, model] of Object.entries(page.replayCarTypes)) {
-    const own = name === 'fd3s' || name === 'fd3sStock';
-    assert.equal(drawn(model, bonnet), own ? bonnet.length : 0, `${name}: bonnet`);
-    assert.equal(drawn(model, lid), own ? lid.length : 0, `${name}: lids`);
+  const usual = [[.40, .1368], [.452, .0836]], cars = Object.entries(page.replayCarTypes), folding = cars.filter(([, { pods }]) => pods);
+  assert.equal(folding.length, 6);
+  for (const [name, model] of cars) {
+    if (model.pods) {
+      const { bonnet, lids: [lid] } = model;
+      assert.ok(bonnet.length >= 5 && lid.length >= 4);
+      assert.deepEqual([drawn(model, bonnet), drawn(model, lid), drawn(model, usual)], [bonnet.length, lid.length, 0], name);
+      continue;
+    }
     // The others keep the line they had.
-    const before = own ? [] : model.hood ?? usual;
+    const before = model.hood ?? usual;
     assert.equal(drawn(model, before), before.length, name);
-    if (own) assert.equal(drawn(model, usual), 0, name);
+    // It may begin or end at the same place as one of those, as on a car of the same body, but never goes their way.
+    for (const [other, { bonnet, lids: [lid] }] of folding) assert.ok(drawn(model, bonnet) < 3 && drawn(model, lid) === 0, `${name}: as on the ${other}`);
   }
 });
 

@@ -57,9 +57,16 @@ function readCarCaptureSide(faces, name, parts = new Set(), reachUp = liveryReac
   return { width, height, kinds, wing };
 }
 
+// A car whose headlamps fold away is photographed with them up, or folded. Its card tells which, as `lamps`. Cars kept before
+// there was a choice do not: the outlines of two types had them up then, and the one of the third had them folded.
+const ownLampsOf = ({ carType, lamps }) => ['up', 'folded'].includes(lamps) ? lamps : ['sedan', '180sx'].includes(carType) ? 'up' : 'folded';
+// The body as it was photographed. Only the type the photos were taken of can have its lamps up in them.
+const standsOwnUp = (design, model) => Boolean(model?.pods && design?.up && design.up === replayCarNameOf(model).replace(/Stock$/, ''));
+const readOwnMesh = (model, up) => up ? [...readLiveryMesh(model), ...readRaisedLamps(model)] : readLiveryMesh(model);
+
 // The outline a photo is taken to: the edge of the car and of its windows, lamps and wheels, as seen from a side.
-function drawCarCaptureGuide(model, name, color = '#ffd23f') {
-  const { width, height, kinds } = readCarCaptureSide(readLiveryMesh(model), name, undefined, liveryReachOf(model).up);
+function drawCarCaptureGuide(model, name, color = '#ffd23f', up = false) {
+  const { width, height, kinds } = readCarCaptureSide(readOwnMesh(model, up), name, undefined, liveryReachOf(model).up);
   const canvas = Object.assign(document.createElement('canvas'), { width, height }), c = canvas.getContext('2d');
   const stuff = replayCarStuff, wheel = kind => kind === stuff.tire || kind === stuff.rim;
   // Panels of one color with the body are no line to look for on a real car.
@@ -216,6 +223,165 @@ function fillCarCapture(pixels, keep, width, height, spare = [128, 128, 128]) {
   }
 }
 
+// Lays the lids of headlamps that were up in the photo from above back into the bonnet: what the photo has on a lid is stretched to
+// where that lies when it is folded away. All around it, where the photo looks at the lens or down into the hole, or may do so
+// as it was laid by hand, nothing is kept, and the colors beside it go on. A lid that leaned away from the light gets the
+// shine of the bonnet around it, unless the two are so far apart that it must have a color of its own.
+// How much around the lamps is let go of, in pixels of the picture, which is as wide whatever size the photo had: enough for one that
+// is off by half a hundredth, and mostly for twice that. More would break the patterns of the bonnet, and reach past the car.
+const carCaptureSlip = 20;
+function foldCarCaptureLids(model, { width, height, pixels, keep }, reachUp) {
+  const place = carCapturePlace('top', reachUp), lamps = [0, 1].map(raised => readRaisedLamps(model, raised).map(face => ({ ...face, right: face.corners[0][2] > 0, corners: face.corners.map(place) })));
+  const photo = pixels.slice(), known = keep.slice(), high = new Float32Array(width * height).fill(-Infinity);
+  const over = (corners, paint) => {
+    const [a, b, c] = corners, area = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]), [xs, ys] = [0, 1].map(k => corners.map(corner => corner[k]));
+    if (Math.abs(area) < 1e-6) return;
+    for (let y = Math.max(0, Math.floor(Math.min(...ys))); y <= Math.min(height - 1, Math.max(...ys)); y++) for (let x = Math.max(0, Math.floor(Math.min(...xs))); x <= Math.min(width - 1, Math.max(...xs)); x++) {
+      const px = x + .5 - a[0], py = y + .5 - a[1], s = (px * (c[1] - a[1]) - (c[0] - a[0]) * py) / area, t = ((b[0] - a[0]) * py - px * (b[1] - a[1])) / area;
+      if (s >= -.001 && t >= -.001 && s + t <= 1.001) paint(x, y, s, t);
+    }
+  };
+  // A mask of the pixels within a reach of some faces.
+  const around = (faces, reach) => {
+    let mask = new Uint8Array(width * height);
+    for (const { corners } of faces) over(corners, (x, y) => { mask[y * width + x] = 1; });
+    for (const [count, step, lines, across] of [[width, 1, height, width], [height, width, width, 1]]) {
+      const next = new Uint8Array(width * height);
+      for (let line = 0; line < lines; line++) for (let i = 0, last = -Infinity; i < count + reach; i++) {
+        if (i < count && mask[line * across + i * step]) last = i;
+        if (i >= reach && i - last <= 2 * reach) next[line * across + (i - reach) * step] = 1;
+      }
+      mask = next;
+    }
+    return mask;
+  };
+  const far = (i, color, by) => [0, 1, 2].some(k => Math.abs(photo[i * 4 + k] - color[k]) > by);
+  const colorAt = i => photo.subarray(i * 4, i * 4 + 3);
+  // Close to the lamps nothing is kept. Farther off only what goes on there from beyond: the bonnet, or the wing beside it where
+  // that has another color, but not a lens that the photo has there.
+  const near = around(lamps.flat(), carCaptureSlip), close = around(lamps.flat(), 6), edge = [];
+  const beside = i => [i % width ? i - 1 : -1, i % width < width - 1 ? i + 1 : -1, i - width, i + width].filter(to => to >= 0 && to < near.length);
+  // Which pixel of those beyond each of the others goes on from.
+  const origin = new Int32Array(width * height).fill(-1);
+  const spread = (queue, goesOn) => {
+    for (let at = 0; at < queue.length; at++) for (const to of beside(queue[at])) {
+      if (!near[to] || origin[to] >= 0 || !goesOn(to, origin[queue[at]])) continue;
+      origin[to] = origin[queue[at]];
+      queue.push(to);
+    }
+    return queue;
+  };
+  near.forEach((is, i) => { if (is) keep[i] = 0; });
+  around(lamps.flat(), carCaptureSlip + 1).forEach((is, i) => { if (is && !near[i] && keep[i] && beside(i).some(to => near[to])) { origin[i] = i; edge.push(i); } });
+  const going = spread(edge, (to, from) => known[to] && !close[to] && !far(to, colorAt(from), 30));
+  for (const i of going) keep[i] = 1;
+  spread([...going], () => true);
+  // The bonnet is what lies behind the lids and between them. Beside them there may be a wing, and before them a bumper.
+  const middle = place([0, 0, 0])[1], rings = [[], []], bonnets = [true, false].map(right => {
+    const faces = lamps[0].filter(face => face.right === right), points = faces.flatMap(({ corners }) => corners), front = Math.max(...points.map(([x]) => x)), out = Math.max(...points.map(([, y]) => Math.abs(y - middle)));
+    const beyond = rings[right ? 0 : 1];
+    around(faces, carCaptureSlip + 12).forEach((is, i) => { if (is && !near[i] && keep[i] && i % width < front - 6 && Math.abs(Math.floor(i / width) - middle) < out - 6) beyond.push(i); });
+    return beyond.length ? [0, 1, 2].map(k => middleOf(beyond.map(i => photo[i * 4 + k]))) : null;
+  });
+  const sideOf = i => (Math.floor(i / width) < middle) === (lamps[0].find(face => face.right).corners[0][1] < middle) ? 0 : 1;
+  const lids = [new Map(), new Map()];
+  const painted = [replayCarStuff.paint, replayCarStuff.dark, replayCarStuff.gear, replayCarStuff.bare];
+  // Of a lid only what lies well inside it is taken: at its edge the photo may have the bonnet beside it already.
+  const seen = new Uint8Array(width * height);
+  for (const { corners, kind } of lamps[1]) if (painted.includes(kind)) over(corners, (x, y) => { seen[y * width + x] = known[y * width + x]; });
+  const inside = shrinkCarCapture(seen, width, height, 8);
+  // What is a wall of a lamp when it is up lies under the bonnet when it is folded: only what faces up in both is a lid.
+  const source = new Int32Array(width * height).fill(-1);
+  const spanOf = ([a, b, c]) => Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]));
+  lamps[0].forEach(({ corners, right }, face) => spanOf(lamps[1][face].corners) > spanOf(corners) / 2 && over(corners, (x, y, s, t) => {
+    const i = y * width + x, [up, [fromX, fromY]] = [corners, lamps[1][face].corners].map(([a, b, c]) => a.map((value, k) => value + s * (b[k] - value) + t * (c[k] - value)));
+    if (up[2] <= high[i]) return;
+    high[i] = up[2];
+    const from = Math.floor(fromY) * width + Math.floor(fromX);
+    source[i] = from;
+    keep[i] = inside[from];
+    if (keep[i]) lids[right ? 0 : 1].set(i, from);
+    else lids[right ? 0 : 1].delete(i);
+    for (let k = 0; k < 3; k++) pixels[i * 4 + k] = photo[from * 4 + k];
+  }));
+  const plain = lids.map(lid => lid.size ? [0, 1, 2].map(k => middleOf([...lid.values()].map(from => photo[from * 4 + k]))) : null);
+  // How far a color is on the way from that of a lid to white, or to black: the same for red, green and blue, as a shine is.
+  const shineOf = (color, lid) => middleOf([...color].map((value, k) => value > lid[k] ? (value - lid[k]) / (255 - lid[k]) : (value - lid[k]) / Math.max(1, lid[k])));
+  const shone = (value, shine) => value + shine * (shine > 0 ? 255 - value : value);
+  const apart = plain.map((lid, side) => lid && bonnets[side] ? Math.abs(middleOf(lid.map((value, k) => bonnets[side][k] - value))) : Infinity), alike = Math.min(...apart) < 80;
+  // The bonnet has the color of its lids with more or less shine on it. A white wing beside a black one would be far too much of that.
+  const isBonnet = i => {
+    const side = sideOf(i), lid = plain[side], bonnet = bonnets[side];
+    if (!alike || !lid || !bonnet) return Boolean(bonnet) && !far(i, bonnet, 60);
+    const shine = shineOf(colorAt(i), lid), usual = shineOf(bonnet, lid);
+    return Math.abs(shine - usual) < Math.max(.35, usual + .1) && !far(i, lid.map(value => shone(value, shine)), 45);
+  };
+  // Beside stripes and logos there is no bonnet of one color to go on over the lids: some of it has the color of the lid and some another.
+  const isOfLid = (i, lid, by, shine = shineOf(colorAt(i), lid)) => Math.abs(shine) < .6 && !far(i, lid.map(value => shone(value, shine)), by);
+  const patterned = rings.some((ring, side) => {
+    const [both, lid, bonnet, none] = [[true, true], [true, false], [false, true], [false, false]].map(([ofLid, ofBonnet]) =>
+      plain[side] ? ring.filter(i => isOfLid(i, plain[side], 60) === ofLid && !far(i, bonnets[side], 60) === ofBonnet).length / ring.length : 0);
+    return none > .12 || lid > .12 && bonnet > .12;
+  });
+  if (patterned) {
+    // Around them all stays that has a color of what is beyond: a stripe may begin there, but the photo has a lens there too.
+    const colors = new Set();
+    around(lamps.flat(), carCaptureSlip + 12).forEach((is, i) => { if (is && !near[i] && known[i]) for (let k = 0; k < 27; k++) colors.add([1, 3, 9].map((step, c) => (photo[i * 4 + c] >> 4) + Math.floor(k / step) % 3 - 1).join()); });
+    near.forEach((is, i) => { if (is && known[i] && !close[i] && high[i] === -Infinity && colors.has([0, 1, 2].map(c => photo[i * 4 + c] >> 4).join())) keep[i] = 1; });
+    // What is painted on a lid goes on to its edge, and all of the lid has as much shine as the bonnet has where it is of the same color.
+    const within = shrinkCarCapture(seen, width, height, 2);
+    lids.forEach((lid, side) => {
+      if (!plain[side]) return;
+      const shine = middleOf(rings[side].filter(i => isOfLid(i, plain[side], 30)).map(i => shineOf(colorAt(i), plain[side]))) ?? 0;
+      for (const [i, from] of lid) for (const to of beside(i)) if (!keep[to] && within[source[to]] && !far(source[to], colorAt(from), 30)) {
+        keep[to] = 1;
+        lid.set(to, source[to]);
+      }
+      for (const i of lid.keys()) for (let k = 0; k < 3; k++) pixels[i * 4 + k] = shone(pixels[i * 4 + k], shine);
+    });
+    return;
+  }
+  // The bonnet as it would go on where the lids are, and close around them: its shine runs on over them.
+  const columns = lamps.flat().flatMap(({ corners }) => corners.map(([x]) => x)), left = Math.max(0, Math.floor(Math.min(...columns)) - carCaptureSlip * 3), wide = Math.min(width, Math.ceil(Math.max(...columns)) + carCaptureSlip * 3) - left;
+  const under = new Uint8ClampedArray(wide * height * 4), shown = new Uint8Array(wide * height);
+  for (let y = 0; y < height; y++) for (let x = 0; x < wide; x++) {
+    const i = y * width + left + x, to = y * wide + x;
+    shown[to] = keep[i] && !lids.some(lid => lid.has(i)) && isBonnet(i) ? 1 : 0;
+    for (let k = 0; k < 3; k++) under[to * 4 + k] = photo[i * 4 + k];
+  }
+  fillCarCapture(under, shown, wide, height);
+  const underAt = i => (Math.floor(i / width) * wide + i % width - left) * 4;
+  near.forEach((is, i) => {
+    // A lid of the same color has the bonnet up to its edge, whatever is beside it.
+    if (!is || keep[i] || (high[i] > -Infinity ? !alike : origin[i] < 0 || !isBonnet(origin[i]))) return;
+    keep[i] = 1;
+    for (let k = 0; k < 3; k++) pixels[i * 4 + k] = under[underAt(i) + k];
+  });
+  // A lid of a color of its own has that up to its edge, where the photo may have the bonnet if it was laid too far off.
+  if (!alike) {
+    const deep = shrinkCarCapture(seen, width, height, 16);
+    lids.forEach((lid, side) => {
+      for (const [i, from] of lid) if (!deep[from] && far(from, plain[side], 45)) {
+        keep[i] = 0;
+        lid.delete(i);
+      }
+      for (const [i] of lid) for (const to of beside(i)) if (high[to] > -Infinity && !keep[to]) {
+        keep[to] = 1;
+        lid.set(to, i);
+        for (let k = 0; k < 3; k++) pixels[to * 4 + k] = pixels[i * 4 + k];
+      }
+    });
+  }
+  if (alike) lids.forEach((lid, side) => {
+    for (const i of lid.keys()) {
+      const to = underAt(i);
+      // Patterns on the lid are not tinted by it.
+      const shine = shineOf(under.subarray(to, to + 3), plain[side]);
+      for (let k = 0; k < 3; k++) pixels[i * 4 + k] = shone(pixels[i * 4 + k], shine);
+    }
+  });
+}
+
 const middleOf = values => values.length ? values.sort((a, b) => a - b)[values.length >> 1] : null;
 
 // The color most of the kept pixels have, or null for none.
@@ -317,7 +483,7 @@ function paintOwnBody(design, model) {
   }
   const canvas = globalThis.document?.createElement?.('canvas'), c = canvas?.getContext?.('2d');
   if (!c?.getImageData) return null;
-  const faces = readLiveryMesh(model), wing = findReplayWing(faces, model), stuff = replayCarStuff, { up: reachUp } = liveryReachOf(model);
+  const faces = readOwnMesh(model, standsOwnUp(design, model)), wing = findReplayWing(faces, model), stuff = replayCarStuff, { up: reachUp } = liveryReachOf(model);
   const parts = new Set(wing.filter(({ kind }) => kind === stuff.gear || kind === stuff.bare));
   const painted = new Set([stuff.paint, stuff.dark, stuff.gear, stuff.bare]);
   const shots = {}, pictures = {}, surfaces = {};
@@ -387,6 +553,8 @@ function paintOwnBody(design, model) {
     c.drawImage(place, 0, 0, width, height, 0, 0, wide, tall);
     c.restore();
   }
+  // The bonnet is drawn as it is with its lamps folded away. Where they come up out of it, the walls they stand on are in the other photos.
+  if (pictures.top && standsOwnUp(design, model)) foldCarCaptureLids(model, pictures.top, reachUp);
   if (pictures.top) lay('top', pictures.top.keep, 0, sheet.top[0], sheet.width, sheet.top[1]);
   // A side that was not taken is the other one, seen in a mirror.
   for (const [part, own, spare] of [['side', 'side', 'other'], ['other', 'other', 'side']]) {
@@ -418,7 +586,7 @@ function paintOwnBody(design, model) {
 // The card of a kept car as it was read from the storage, which other pages can write to as well. What is not as it is
 // written here is left out, so that the car is still shown and can be taken down.
 function soundOwnCard(card) {
-  const broken = ['name', 'carType', 'carKit', 'carWing', 'photo'].filter(name => card[name] != null && typeof card[name] !== 'string');
+  const broken = ['name', 'carType', 'carKit', 'carWing', 'lamps', 'photo'].filter(name => card[name] != null && typeof card[name] !== 'string');
   if (card.color != null && !(Array.isArray(card.color) && card.color.length === 3 && card.color.every(Number.isFinite))) broken.push('color');
   return broken.length ? { ...card, ...Object.fromEntries(broken.map(name => [name, undefined])) } : card;
 }
@@ -494,13 +662,17 @@ function createOwnBodies(platform) {
   // The pictures of a kept car. They are handed over, and not held on to: a car that is driven keeps its own.
   async function read(id) {
     if (worn.has(id)) return worn.get(id);
+    // The card may be asked for before the cards are read.
+    const card = api.card(id) ?? (storage && await run('readonly', bodies => bodies.get(id)));
     const kept = storage && await run('readonly', (_bodies, pictures) => pictures.get(id));
     if (!kept || kept.version !== ownBodyVersion) return null;
     const views = {};
     // A side whose photo is broken is one that was not taken.
     for (const name of carCaptureNames) if (carCaptureHolds(kept.views?.[name])) views[name] = await picture(kept.views[name], name);
-    return { views, light: kept.light == null || Number.isFinite(kept.light) ? kept.light : 1 };
+    return { views, light: kept.light == null || Number.isFinite(kept.light) ? kept.light : 1, up: upOf(card) };
   }
+  // The type whose lamps are up in the photos of a car, or null where they are not.
+  const upOf = card => card && ownLampsOf(card) === 'up' ? card.carType : null;
   const api = {
     get cards() { return cards; },
     read,
@@ -521,6 +693,9 @@ function createOwnBodies(platform) {
       loaded = true;
       changed();
     },
+    // Whether a paint is a car that was photographed with its headlamps up, and is worn by its own type: it has them up when it is
+    // chosen. It is told of by its pictures too, as { views, light, up }.
+    standsUp: (id, model) => standsOwnUp(id?.views ? id : isOwnBody(id) ? worn.get(id) ?? { up: upOf(api.card(id)) } : null, model),
     // The pictures of a car as they are now, or null while they are not read yet.
     worn: id => worn.get(id) ?? null,
     // Reads the pictures of a kept car, and tells whether it can be worn.
@@ -564,7 +739,7 @@ function createOwnBodies(platform) {
       });
       cards = [record, ...cards.filter(card => card.id !== older)];
       worn.delete(older);
-      hold(id, { views, light });
+      hold(id, { views, light, up: upOf(record) });
       changed();
       return id;
     },

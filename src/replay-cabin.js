@@ -911,22 +911,25 @@ function buildReplayCabinHand(pointing = false) {
 // rim to where the thumb points, and its place. `which` is -1 for the left hand and 1 for the right.
 function replayCabinHandPart(which, hand) {
   const part = replayCabinHeldPart(which, hand);
-  return hand.press && which < 0 ? replayCabinPressPart(part, hand) : part;
+  return hand.press ? replayCabinPressPart(which, part, hand) : part;
 }
-// The left hand on its way to the switch of the lamps, `press` of the way from where it is held. The finger goes under the
-// switch to push it up, and over it to push it down, and goes along with it. `rising` is 1 under it and 0 over it: between the two the
-// finger goes around the end of the switch.
-function replayCabinPressPart(part, { press, flip = 0, rising = 1 }) {
+// A hand on its way to the switch of the lamps, `press` of the way from where it is held: `at` names the switch. The finger goes to the
+// side of it that it has to push, under a lever to push it up and over it to push it down, and goes along with it. `rising` is 1 on
+// the one side and 0 on the other: between the two the finger goes around the end of the switch.
+function replayCabinPressPart(which, part, { angle = 0, press, flip = 0, rising = 1, at = 'lever' }) {
   const { add, cross, dot, unit } = replayVector, { from, way, long } = replayCabinFinger;
-  const [along, up] = [[1, -.10, -.06], [.10, 1, 0]].map(unit), high = unit(add(up, along, -dot(up, along)));
+  const [along, up] = [[1, -.10, .06 * which], [.10, 1, 0]].map(unit), high = unit(add(up, along, -dot(up, along)));
   // The way of the finger and the back of the hand, in the frame of the hand and in the cabin.
-  const finger = unit(way), back = unit(add([1, 0, 0], finger, -finger[0])), own = [finger, back, cross(finger, back)], there = [along, high, cross(along, high)];
+  const finger = unit(way), back = unit(add([1, 0, 0], finger, -finger[0])), own = [finger, back, cross(finger, back)], there = [along, high, cross(along, high).map(value => value * -which)];
   const turned = local => own.reduce((sum, axis, i) => add(sum, there[i], dot(local, axis)), [0, 0, 0]);
-  const tip = add(replayCabinSwitchTip(flip), [-.0060 * Math.sin(rising * Math.PI), .0042 * (1 - 2 * rising), 0]), goal = add(tip, turned(add(from, way, long)), -1);
+  const tip = add(add(replayCabinSwitchTip(flip, at), [-.0060 * Math.sin(rising * Math.PI), 0, 0]), replayCabinSwitches[at].push, .0042 * (1 - 2 * rising)), goal = add(tip, turned(add(from, way, long)), -1);
   const axis = i => part.slice(i * 4, i * 4 + 3), mixed = (a, b) => a.map((value, k) => value + (b[k] - value) * press);
   const points = unit(mixed(axis(2), turned([0, 0, 1]))), held = mixed(axis(1), turned([0, 1, 0])), toward = unit(add(held, points, -dot(held, points)));
-  // It leaves the rim to the outside, and comes a little toward the driver on its way.
-  return [...cross(toward, points), 0, ...toward, 0, ...points, 0, ...add(mixed(axis(3), goal), [-.5, .3, -.6], Math.sin(press * Math.PI) * .010), 1];
+  // It leaves the rim to the outside, and comes a little toward the driver on its way, as far as its switch asks for. From the top
+  // of the rim, or from across it, the right hand passes before the wheel.
+  const { around, before = 0 } = replayCabinSwitches[at], over = Math.max(0, Math.min(1, (.86 - Math.sin(angle) * which) / .6));
+  const detour = add(around.map(value => value * Math.sin(press * Math.PI)), [-1, 0, 0], before * over * Math.sin(press ** 1.1 * Math.PI));
+  return [...cross(toward, points).map(value => value * -which), 0, ...toward, 0, ...points, 0, ...add(mixed(axis(3), goal), detour), 1];
 }
 function replayCabinHeldPart(which, { angle, off, lever = 0, shift = 0, pull = 0, gear = -1 }) {
   const { add, cross, dot, unit } = replayVector, { at, up, out, side, radius } = replayCabinWheel;
@@ -954,29 +957,66 @@ function replayCabinHeldPart(which, { angle, off, lever = 0, shift = 0, pull = 0
   const holds = add(mix(grip, knob, shift), [-.7, .7, 0], Math.sin(shift * Math.PI) * .012);
   return [...cross(toward, along), 0, ...toward, 0, ...along, 0, ...add(mix(place, holds, lever), [-1, .3, 0], Math.sin(lever * Math.PI) * .012), 1];
 }
-// The switch that lifts the headlamps of a car that folds them away: on the face of the dash beside the cowl, where the left hand
-// finds it past the wheel. The hand that is at it just clears the handbrake beside it. It stands up while they are up. `flip` tells how far it is, from 0 to 1.
-const replayCabinSwitch = { at: [.0960, .1880, .0220], long: .0135, turn: .42 };
-function replayCabinSwitchPart(flip) {
-  const { at: [x, y, z], turn } = replayCabinSwitch, angle = turn * (1 - 2 * flip), c = Math.cos(angle), s = Math.sin(angle);
-  return [c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, x, y, z, 1];
+// The switches that lift the headlamps of a car that folds them away, each where the real car has it. `side` tells the hand for it, `at`
+// is its place, `tip` the end of it that the finger meets, as it lies before it is moved, and `push` the way the finger pushes that. On its way
+// there the hand goes `around` the rim of the wheel.
+// A `lever` on the face of the dash beside the cowl, where the left hand finds it past the wheel. The hand that is at it just clears the handbrake beside it.
+// It stands up while they are up. A `dial` in a case to the right of the cowl, turned to the right for them. And a broad `button`
+// under the vent to the right of the column, which stays in while they are up.
+const replayCabinSwitches = {
+  lever: { side: -1, at: [.0960, .1880, .0220], tip: [-.0135, 0, 0], push: [0, 1, 0], around: [-.0050, .0030, -.0060], turn: .42 },
+  dial: { side: 1, at: [.0950, .1995, .1445], tip: [-.0040, .0046, 0], push: [0, 0, 1], around: [-.0080, .0030, .0100], before: .052, turn: 1.05 },
+  button: { side: 1, at: [.1040, .1860, .1470], tip: [-.0010, 0, 0], push: [0, 0, 0], around: [-.0120, .0030, .0185], before: .052, deep: .0014 },
+};
+// The one of them that switches the headlamps of every other car on, up, and off again, down.
+const replayLightSwitch = 'lever';
+// `flip` tells how far it is from where the lamps are folded away to where they are up, from 0 to 1.
+function replayCabinSwitchPart(flip, name = 'lever') {
+  const { at: [x, y, z], turn, deep } = replayCabinSwitches[name];
+  // It goes in further than it stays, both ways.
+  if (name === 'button') return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x + deep * (flip + .4 * Math.sin(flip * Math.PI)), y, z, 1];
+  const angle = name === 'dial' ? turn * flip : turn * (1 - 2 * flip), c = Math.cos(angle), s = Math.sin(angle);
+  return name === 'dial' ? [1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, x, y, z, 1] : [c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, x, y, z, 1];
 }
-const replayCabinSwitchTip = flip => replayCabinMoved(replayCabinSwitchPart(flip), [-replayCabinSwitch.long, 0, 0]);
-function buildReplayCabinSwitchPlate() {
-  const mesh = createReplayCabinMesh(), { rubber, metal, anodized } = replayCabinStuff, { at: [x, y, z] } = replayCabinSwitch;
-  mesh.box([x, y - .0120, z - .0090], [.108, y + .0120, z + .0090], rubber, false);
-  mesh.tube([[x, y, z], [x - .0012, y, z]], .0064, anodized, { sides: 12, capped: true });
-  mesh.tube([[x, y, z], [x - .0035, y, z]], .0040, metal, { sides: 8, capped: true });
+const replayCabinSwitchTip = (flip, name = 'lever') => replayCabinMoved(replayCabinSwitchPart(flip, name), replayCabinSwitches[name].tip);
+function buildReplayCabinSwitchPlate(name = 'lever') {
+  const mesh = createReplayCabinMesh(), { rubber, metal, anodized, vinyl, mark } = replayCabinStuff, { at: [x, y, z] } = replayCabinSwitches[name];
+  if (name === 'lever') {
+    mesh.box([x, y - .0120, z - .0090], [.108, y + .0120, z + .0090], rubber, false);
+    mesh.tube([[x, y, z], [x - .0012, y, z]], .0064, anodized, { sides: 12, capped: true });
+    mesh.tube([[x, y, z], [x - .0035, y, z]], .0040, metal, { sides: 8, capped: true });
+  } else if (name === 'dial') {
+    // The case stands on the dash, and the marks are where it is off and where the lamps are on.
+    mesh.box([x + .0006, y - .0095, z - .0080], [.126, y + .0095, z + .0080], vinyl, false);
+    mesh.tube([[x + .0008, y, z], [x - .0002, y, z]], .0070, rubber, { sides: 18, capped: true });
+    for (const angle of [0, replayCabinSwitches.dial.turn]) mesh.tube([.0073, .0085].map(r => [x + .0002, y + Math.cos(angle) * r, z + Math.sin(angle) * r]), .0005, mark, { sides: 5, capped: true });
+  } else {
+    // Two of them side by side in one frame: the one nearer to the column is for the lamps.
+    mesh.box([x + .0026, y - .0090, z - .0068], [.1260, y + .0090, z + .0182], vinyl, false);
+    mesh.flat([[x + .0023, y + .0072, z - .0054], [x + .0023, y + .0072, z + .0168], [x + .0023, y - .0072, z + .0168], [x + .0023, y - .0072, z - .0054]], rubber);
+    mesh.box([x + .0002, y - .0066, z + .0064], [x + .0026, y + .0066, z + .0162], rubber, false);
+  }
   return mesh;
 }
-function buildReplayCabinSwitchLever() {
-  const mesh = createReplayCabinMesh(), { metal } = replayCabinStuff;
-  mesh.tube([[0, 0, 0], [-replayCabinSwitch.long, 0, 0]], share => { const r = .0013 + .0011 * share; return [r, r]; }, metal, { sides: 7, capped: true });
+// What of it moves.
+function buildReplayCabinSwitchLever(name = 'lever') {
+  const mesh = createReplayCabinMesh(), { metal, rubber, mark } = replayCabinStuff;
+  if (name === 'lever') mesh.tube([[0, 0, 0], replayCabinSwitches.lever.tip], share => { const r = .0013 + .0011 * share; return [r, r]; }, metal, { sides: 7, capped: true });
+  else if (name === 'dial') {
+    mesh.tube([[0, 0, 0], [-.0014, 0, 0]], .0056, rubber, { sides: 16, capped: true });
+    mesh.box([-.0058, -.0056, -.0013], [-.0010, .0056, .0013], rubber, false);
+    mesh.box([-.0060, .0026, -.0003], [-.0057, .0054, .0003], mark, false);
+  } else {
+    mesh.box([0, -.0066, -.0048], [.0030, .0066, .0048], rubber, false);
+    // A lamp and its rays, as such switches have it.
+    mesh.box([-.0002, .0012, -.0004], [.0001, .0044, .0002], mark, false);
+    for (const up of [.0016, .0027, .0038]) mesh.box([-.0002, up, -.0022], [.0001, up + .0004, -.0009], mark, false);
+  }
   return mesh;
 }
 
 // How headlamps that fold away come up or go down, `since` seconds after they were asked to: `raised` is how far up they are, on
-// their way `from` there `to` 0 or 1. When it is the driver who does it, the left hand reaches for the switch first, `press` of
+// their way `from` there `to` 0 or 1. When it is the driver who does it, the hand reaches for the switch first, `press` of
 // the way, and is back at the wheel when all is `over`. Asked again before that, everything goes on from where it was `then`: a hand
 // that has not touched the switch yet goes back, and one that has sets it the other way.
 const replayFolding = { reach: .40, flip: .12, stay: .10, back: .45, takes: .80 };
@@ -1002,10 +1042,10 @@ function replayHandFree(course, time, long) {
   }
   return best;
 }
-// The driver with the left hand at the switch of the lamps.
-function replaySwitching(driver, { press = 0, flip = 0, rising = 1 }) {
-  const { left } = driver.hands;
-  return { ...driver, flip, hands: { ...driver.hands, left: press ? { ...left, press, flip, rising } : left } };
+// The driver with a hand at the switch of the lamps: `at` names the switch.
+function replaySwitching(driver, { press = 0, flip = 0, rising = 1 }, at = 'lever') {
+  const hand = replayCabinSwitches[at].side < 0 ? 'left' : 'right';
+  return { ...driver, flip, hands: press ? { ...driver.hands, [hand]: { ...driver.hands[hand], press, flip, rising, at } } : driver.hands };
 }
 const replayCabinMoved = (part, [x, y, z], w = 1) => [0, 1, 2].map(k => part[k] * x + part[4 + k] * y + part[8 + k] * z + part[12 + k] * w);
 // The handbrake turns about its foot, toward the driver as it is pulled.
@@ -1610,13 +1650,15 @@ function createReplayCabin(gl) {
   };
   const rest = { left: { angle: -75 * Math.PI / 180, off: 0 }, right: { angle: 75 * Math.PI / 180, off: 0 } };
   const parts = { cabin: put(buildReplayCabin()), wheel: put(buildReplayCabinWheel(), wheelPart(0)), hand: put(buildReplayCabinHand(), replayCabinHandPart(1, rest.right)), glass: put(buildReplayCabinGlass()), handbrake: put(buildReplayCabinBrake()), shift: put(buildReplayCabinShift()), head: put(buildReplayCabinHead()) };
-  // A car whose lamps fold away has the switch for them, and the left hand can point at it. Made when it is first needed.
+  // A car whose lamps fold away has the switch for them, named by `at`, and the hand on its side can point at it. Made when it is first needed.
   let folding = null;
-  const fold = () => {
+  const fold = at => {
     if (folding) return folding;
-    const plate = put(buildReplayCabinSwitchPlate()), lever = put(buildReplayCabinSwitchLever(), replayCabinSwitchPart(0));
-    const [closed, open] = [false, true].map(pointing => { const mesh = buildReplayCabinHand(pointing); return [mesh, put(mesh, replayCabinHandPart(-1, rest.left))]; });
-    return folding = { plate, lever, closed: closed[0].values, open: open[0].values, hand: closed[1], bent: new Float32Array(closed[0].values.length) };
+    const { side } = replayCabinSwitches[at], plate = put(buildReplayCabinSwitchPlate(at)), lever = put(buildReplayCabinSwitchLever(at), replayCabinSwitchPart(0, at));
+    // Both shapes of the hand share the buffers that it is bent in.
+    const [open, closed] = [true, false].map(buildReplayCabinHand), held = replayCabinHandPart(side, side < 0 ? rest.left : rest.right), hand = put(open, held);
+    put(closed, held, { corners: hand.corners, order: hand.order });
+    return folding = { plate, lever, closed: closed.values, open: open.values, hand, bent: new Float32Array(closed.values.length) };
   };
   // The legs move too little for the light on them to change: it is told once, for a driver who sits still.
   const standing = replayCabinFeet({ ready: 1 }), legs = buildReplayCabinLegs(standing);
@@ -1692,9 +1734,9 @@ function createReplayCabin(gl) {
     // The pen for the picture that the mirror shows.
     mirror,
     triangles: (parts.cabin.count + parts.wheel.count + parts.handbrake.count + parts.shift.count + parts.head.count + parts.legs.count + parts.torso.count + parts.pedals.clutch.count * 3 + (parts.hand.count + parts.shoe.count) * 2) / 3,
-    // `driver` is all that the driver does at the moment, as replayCourseDriverAt tells it. None of it may be missing.
+    // `folds` names the switch for the headlamps. `driver` is all that the driver does at the moment, as replayCourseDriverAt tells it. None of it may be missing.
     // Seen with the driver's `own` eyes, the helmet they are in is left out.
-    draw({ projection, origin, axes, eye, driver: { turn, hands, feet, head, flip = 0 }, dial, paint, light, air, place, heading, sun, own = false, folds = false }) {
+    draw({ projection, origin, axes, eye, driver: { turn, hands, feet, head, flip = 0 }, dial, paint, light, air, place, heading, sun, own = false, folds = null }) {
       const left = replayCabinHandPart(-1, hands.left), right = replayCabinHandPart(1, hands.right), shoes = replayCabinFeet(feet);
       const cloth = buildReplayCabinLegs(shoes).values;
       for (let i = 0; i < legLight.length; i++) cloth[i * 10 + 9] = legLight[i];
@@ -1714,9 +1756,9 @@ function createReplayCabin(gl) {
         gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(order), gl.STATIC_DRAW);
         arms.count = order.length;
       }
-      const pressing = folds && hands.left.press > 0;
+      const presser = folds ? replayCabinSwitches[folds].side < 0 ? hands.left : hands.right : null, pressing = presser?.press > 0;
       if (pressing) {
-        const { closed, open, bent: hand, hand: { corners } } = fold(), straight = Math.min(1, hands.left.press * 1.6);
+        const { closed, open, bent: hand, hand: { corners } } = fold(folds), straight = Math.min(1, presser.press * 1.6);
         for (let i = 0; i < hand.length; i++) hand[i] = closed[i] + (open[i] - closed[i]) * straight;
         gl.bindBuffer(gl.ARRAY_BUFFER, corners);
         gl.bufferData(gl.ARRAY_BUFFER, hand, gl.DYNAMIC_DRAW);
@@ -1744,8 +1786,8 @@ function createReplayCabin(gl) {
       gl.uniform3fv(shader.at('colors[0]'), lamps.flatMap(({ color }) => color));
       // What is nearest goes first, so that little is painted only to be covered.
       draw(arms, still);
-      draw(pressing ? folding.hand : parts.hand, left);
-      draw(parts.hand, right);
+      draw(pressing && presser === hands.left ? folding.hand : parts.hand, left);
+      draw(pressing && presser === hands.right ? folding.hand : parts.hand, right);
       if (!own) draw(parts.head, replayCabinHeadPart(head));
       draw(parts.legs, still);
       draw(parts.torso, still);
@@ -1756,8 +1798,8 @@ function createReplayCabin(gl) {
       draw(parts.handbrake, replayCabinBrakePart(hands.left.pull ?? 0));
       draw(parts.shift, replayCabinShiftPart(hands.left.gear ?? -1));
       if (folds) {
-        draw(fold().plate, still);
-        draw(folding.lever, replayCabinSwitchPart(flip));
+        draw(fold(folds).plate, still);
+        draw(folding.lever, replayCabinSwitchPart(flip, folds));
       }
       draw(parts.cabin, still);
       // The panes come last, over what is seen through them.

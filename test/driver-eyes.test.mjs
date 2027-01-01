@@ -381,6 +381,22 @@ test('the rim of the helmet is laid over the picture from the driver\'s eyes alo
   }
 });
 
+test('the switch in the cabin stands as its lamps do: lifted, or lit where they do not fold away', () => {
+  const driverOf = (folds, options) => {
+    let driver;
+    app.drawDriveReplay(new Proxy({ canvas: { width: 800, height: 450 } }, { get: (own, name) => own[name] ?? (() => {}), set: () => true }), circle, 3, 'cockpit', { look: { yaw: 0, pitch: 0 }, ...options,
+      car: { folds, paint: () => true, paintBeams() {}, mirror: null, paintCabin: (_ctx, _point, given) => { driver = given.driver; return true; } } });
+    return driver;
+  };
+  for (const on of [0, 1]) {
+    assert.equal(driverOf(null, { lights: Boolean(on), raised: 0 }).flip, on);
+    assert.equal(driverOf('dial', { lights: !on, raised: on }).flip, on);
+  }
+  // The left hand goes to it, and the other stays at the wheel.
+  const { hands: { left, right } } = driverOf(null, { lights: false, switching: { press: .5, flip: 0, rising: 1 } });
+  assert.deepEqual([left.press, left.at, right.press], [.5, 'lever', undefined]);
+});
+
 test('the rim leaves the picture open, is drawn once for a size, and costs one picture laid over each after that', () => {
   const { top, low, side, bow, soft } = app.replayVisor;
   // The opening: most of the picture, with the brow and the chin bar no thicker than a twelfth of it each.

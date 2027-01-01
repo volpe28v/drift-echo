@@ -1173,6 +1173,10 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
 .captureHint { margin:0 0 8px; color:#d5dade; font-size:14px; }
 .captureSlider { display:grid; grid-template-columns:5em minmax(0,1fr); align-items:center; min-height:36px; }
 .captureSlider input { width:100%; margin:0; accent-color:#ffca76; }
+.captureLamps { display:grid; grid-template-columns:5em 1fr 1fr; gap:8px; align-items:center; margin-bottom:4px; }
+.captureLamps small { color:#aeb6bc; font-size:12px; line-height:1.35; }
+.captureScreen .captureLamps button:disabled { opacity:1; }
+.captureScreen .captureLamps button[aria-pressed=true] { border-color:#ffca76; background:#ffca7626; color:#ffdca6; }
 .captureButtons { display:grid; grid-template-columns:1fr auto 1fr; gap:8px; align-items:center; margin-top:8px; }
 .captureFitting .captureButtons { grid-template-columns:auto auto 1fr; }
 .captureChoose { position:relative; }

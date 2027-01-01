@@ -50,13 +50,16 @@ const replayCarVertexShader = `
     p = vec3(p.x, camber.x * p.y + camber.y * mirror * p.z, camber.x * p.z - camber.y * mirror * p.y);
     return vec3(steer.x * p.x - steer.y * p.z, p.y, steer.y * p.x + steer.x * p.z);
   }
+  // Over zero for lamps that come up out of the bonnet: made for the right side, they have the colors of the side they are on.
+  uniform float podded;
   void main() {
     const vec3 pivot = vec3(0., ${replayLeanPivot.toFixed(3)}, 0.);
     at = lean * (place(position / positionScale) + center - pivot) + pivot;
     facing = lean * place(normal);
     kind = material;
-    panel = position / positionScale;
-    outward = normal;
+    vec3 side = vec3(1., 1., podded > .5 ? mirror : 1.);
+    panel = position / positionScale * side;
+    outward = normal * side;
     vec3 camera = origin + axes * at;
     gl_Position = vec4(camera.xy * projection.xy, projection.z * camera.z + projection.w, camera.z);
   }
@@ -90,9 +93,11 @@ const replayCarFragmentShader = `
   uniform float depth;
   uniform vec3 headlamp;
   uniform float lensed;
-  // While the lamps of the bonnet are up, and over one for those lamps themselves: the edges of the lid that has left it, each as a line on the car seen from above.
+  // While the lamps of the bonnet are up, over one for those lamps themselves, and over two where the photos the car wears had them up: the edges of the lid that has left it, each as a line on the car seen from above.
   uniform float raised;
   uniform vec3 lid[5];
+  // How they turn from where they lie folded to where they stood in the photos, and how far they go with it.
+  uniform vec4 stood;
   uniform vec3 taillamp;
   // How far apart the two bulbs of a tail lamp are, halved, and how large.
   uniform vec2 bulbs;
@@ -116,7 +121,7 @@ const replayCarFragmentShader = `
   bool is(float stuff) { return abs(kind - stuff) < .5; }
   // Whether this is the skin of the bonnet where a lid has come up out of it. What is left there is a dark hole.
   bool uncovered() {
-    if (raised < .5 || !is(STUFF_PAINT) || outward.y < .3) return false;
+    if (raised < .5 || raised > 1.5 || !(is(STUFF_PAINT) || is(STUFF_DARK)) || outward.y < .3) return false;
     for (int i = 0; i < 5; i++) if (dot(lid[i], vec3(panel.x, abs(panel.z), 1.)) < 0.) return false;
     return true;
   }
@@ -128,6 +133,14 @@ const replayCarFragmentShader = `
   vec4 racingOver() {
     return racingAt(panel.x / liveryReach.x + .5, panel.z / liveryReach.y + .5, vec2(${replayRacingSheet.over.map(value => value.toFixed(1))}));
   }
+  // What the photos have on the walls of a lamp that was up in them, wherever it stands now.
+  vec3 stoodColor(vec3 n) {
+    vec3 p = vec3(stood.x * panel.x + stood.y * panel.y + stood.z, stood.x * panel.y - stood.y * panel.x + stood.w, panel.z);
+    float ahead = stood.x * n.x + stood.y * n.y, down = 1. - p.y / liveryReach.z, across = p.z / liveryReach.y + .5;
+    vec3 side = racingAt(p.x / liveryReach.x + .5, down, p.z > 0. ? vec2(${replayRacingSheet.side.map(value => value.toFixed(1))}) : vec2(${replayRacingSheet.other.map(value => value.toFixed(1))})).rgb;
+    vec3 end = racingAt(ahead > 0. ? (1. - across) * .5 : .5 + across * .5, down, vec2(${replayRacingSheet.ends.map(value => value.toFixed(1))})).rgb;
+    return mix(side, end, smoothstep(.60, .72, abs(ahead)));
+  }
   vec3 racingColor() {
     vec3 n = normalize(outward);
     float along = panel.x / liveryReach.x + .5, across = panel.z / liveryReach.y + .5, down = 1. - panel.y / liveryReach.z;
@@ -137,7 +150,7 @@ const replayCarFragmentShader = `
     bool added = is(STUFF_GEAR);
     vec3 side = racingAt(along, added && panel.y < .07 ? .97 : down, flank).rgb;
     vec3 end = racingAt(n.x > 0. ? (1. - across) * .5 : .5 + across * .5, down, vec2(${replayRacingSheet.ends.map(value => value.toFixed(1))})).rgb;
-    if (added || is(STUFF_BARE)) {
+    if (added || is(STUFF_BARE) || raised > 1.5) {
       vec4 over = racingOver();
       // The wing is painted by itself: what lies under it has a drawing of its own. Its plates have a logo on the outside,
       // and what stands between them must not show pieces of that, nor of the stripes of the body.
@@ -146,8 +159,9 @@ const replayCarFragmentShader = `
         if (abs(panel.z) < plates.z || (eye.z - at.z) * panel.z < 0.) side = end;
         top = mix(end, over.rgb, over.a);
       // A raised lid goes on with the bonnet.
-      } else top = mix(added ? side : top, over.rgb, panel.x < -.34 ? 0. : over.a);
+      } else top = mix(added && raised < 1.5 ? side : top, over.rgb, panel.x < -.34 ? 0. : over.a);
       // Down its walls as well: what the side of the car has at their height would not go with it.
+      if (raised > 2.5) top = mix(stoodColor(n), top, smoothstep(.38, .86, n.y));
       if (raised > 1.5) return pow(top, vec3(2.2));
     }
     return pow(mix(mix(side, end, smoothstep(.60, .72, abs(n.x))), top, smoothstep(.38, .86, n.y) * smoothstep(.07, .10, panel.y)), vec3(2.2));
@@ -330,6 +344,8 @@ const replayBeamFragmentShader = `
   precision highp float;
   uniform vec3 headlamp;
   uniform vec3 taillamp;
+  // How much of the light ahead there is.
+  uniform float bright;
   varying vec2 at;
   float beam(float side) {
     vec2 ray = at - vec2(headlamp.x, side * headlamp.z);
@@ -339,7 +355,7 @@ const replayBeamFragmentShader = `
     return spread * smoothstep(.0, .9, reach) * pow(1. - smoothstep(.6, 4.2, reach), 1.3);
   }
   void main() {
-    float ahead = step(headlamp.x, at.x) * (beam(1.) + beam(-1.));
+    float ahead = bright * step(headlamp.x, at.x) * (beam(1.) + beam(-1.));
     vec2 behind = (at - vec2(taillamp.x - .10, 0.)) / vec2(.62, .46);
     float red = step(at.x, taillamp.x) * pow(max(0., 1. - dot(behind, behind)), 1.5);
     // Two beams add up where they cross, but never enough to wash out the markings.
@@ -502,17 +518,20 @@ function replayLamps(vertices, scale) {
     }
     return count ? total.map(value => value / count / scale) : null;
   }
-  return { head: middle(replayCarStuff.headlight, 1) ?? [.45, .12, .15], tail: middle(replayCarStuff.taillight, -1) ?? [-.49, .17, .14] };
+  const head = middle(replayCarStuff.headlight, 1);
+  return { head: head ?? [.45, .12, .15], lit: Boolean(head), tail: middle(replayCarStuff.taillight, -1) ?? [-.49, .17, .14] };
 }
 
 // Where the light of a car comes from while its lamps stand `raised` out of the bonnet, from 0 to 1: from where they lie folded away
-// it goes over to the lenses as they come up. The turn is about the back edge of the lids.
+// it goes over to the lenses as they come up. A car that has no other lamps ahead is dark there until they do: `bright` is how much
+// of their light there is. The turn is about the back edge of the lids.
 function replayRaisedLamps(lamps, model, raised) {
-  if (!raised || !model.pods) return lamps;
+  if (!model.pods || (!raised && lamps.lit)) return lamps;
+  if (!raised) return { ...lamps, bright: 0 };
   const bytes = Uint8Array.from(atob(model.pods.vertices), letter => letter.charCodeAt(0));
   const { head: [x, y, z] } = replayLamps(bytes, model.positionScale), { hinge: [along, up], up: turn } = model.pods;
   const c = Math.cos(turn * raised), s = Math.sin(turn * raised), to = [along + c * (x - along) - s * (y - up), up + s * (x - along) + c * (y - up), z];
-  return { ...lamps, head: lamps.head.map((value, i) => value + (to[i] - value) * raised) };
+  return lamps.lit ? { ...lamps, head: lamps.head.map((value, i) => value + (to[i] - value) * raised) } : { ...lamps, head: to, bright: raised };
 }
 // The edges of a lid as lines on the car seen from above, each with its inner side over nothing.
 function replayLidEdges(lid) {
@@ -602,8 +621,9 @@ function createReplayCar(model, antialias = true) {
   const ground = upload(gl.ARRAY_BUFFER, new Float32Array([-.75, -.5, .75, -.5, -.75, .5, .75, .5]));
   const beamGround = upload(gl.ARRAY_BUFFER, new Float32Array([-1.5, -2, 4.7, -2, -1.5, 2, 4.7, 2]));
   const square = upload(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]));
-  const folded = replayLamps(decode(model.body.vertices), model.positionScale), up = replayRaisedLamps(folded, model, 1);
-  const lampsAt = raised => !raised ? folded : raised === 1 ? up : replayRaisedLamps(folded, model, raised);
+  const own = replayLamps(decode(model.body.vertices), model.positionScale), [folded, up] = [0, 1].map(raised => replayRaisedLamps(own, model, raised));
+  const folds = model.pods ? model.pods.by ?? 'lever' : null;
+  const lampsAt = raised => !raised ? folded : raised === 1 ? up : replayRaisedLamps(own, model, raised);
   const smokeVertices = gl.createBuffer();
   const livery = gl.createTexture();
   let filmed = null, liveried = false, pictured = null, dressed = null, cabin;
@@ -626,6 +646,7 @@ function createReplayCar(model, antialias = true) {
     gl.bindTexture(gl.TEXTURE_2D, texture);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, picture);
     texture.plates = picture.plates;
+    texture.risen = Boolean(own && standsOwnUp(own, model));
     texture.rim = own ? picture.rim : replayRacingDesigns[id].rim;
     gl.generateMipmap(gl.TEXTURE_2D);
     for (const side of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, side, gl.CLAMP_TO_EDGE);
@@ -709,8 +730,8 @@ function createReplayCar(model, antialias = true) {
     gl.bindBuffer(gl.ARRAY_BUFFER, square);
     attribute(halo, 'corner', 2, gl.FLOAT, false, 8, 0);
     gl.depthMask(false);
-    for (const [place, end, radius, color, strength] of [[lamps.head, 1, .30, [1, .95, .82], .95], [lamps.tail, -1, .20, [1, .16, .10], .8]]) {
-      for (const side of [-1, 1]) {
+    for (const [place, end, radius, color, strength] of [[lamps.head, 1, .30, [1, .95, .82], .95 * (lamps.bright ?? 1)], [lamps.tail, -1, .20, [1, .16, .10], .8]]) {
+      if (strength) for (const side of [-1, 1]) {
         const lamp = [place[0], place[1], place[2] * side];
         const ray = eye.map((value, i) => value - lamp[i]);
         // A lamp dazzles whoever it points at and fades to nothing seen from the side.
@@ -749,10 +770,11 @@ function createReplayCar(model, antialias = true) {
   }
 
   return {
+    model,
     // Where the lamps are, for a place that throws their light on its floor by itself, and where they are while they stand up.
     lamps: folded, lampsAt,
-    // Whether its headlamps come up out of the bonnet.
-    folds: Boolean(pods),
+    // The switch in it for headlamps that come up out of the bonnet. Null where they do not.
+    folds,
     // How much higher than in other cars the cabin stands in this one, in car lengths.
     cabinRise: model.cabinRise ?? 0,
     // Pass null to return to the plain paint.
@@ -784,6 +806,7 @@ function createReplayCar(model, antialias = true) {
       gl.uniformMatrix3fv(beam.at('axes'), false, axes.flat());
       gl.uniform3fv(beam.at('headlamp'), lamps.head);
       gl.uniform3fv(beam.at('taillamp'), lamps.tail);
+      gl.uniform1f(beam.at('bright'), lamps.bright ?? 1);
       gl.bindBuffer(gl.ARRAY_BUFFER, beamGround);
       attribute(beam, 'corner', 2, gl.FLOAT, false, 8, 0);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -876,10 +899,14 @@ function createReplayCar(model, antialias = true) {
       drawMesh(body, [0, 0, 0], 1, 0, 0, 0, wingFrom);
       if (standing) {
         // They turn about the back edge of their lids, and keep the colors of where they lay.
-        const { hinge: [along, high], up: most } = model.pods, turn = -most * raised, c = Math.cos(turn), s = Math.sin(turn);
-        gl.uniform1f(car.at('raised'), 2);
-        for (const side of [1, -1]) drawMesh(pods, [along - c * along - s * high, high - c * high + s * along, 0], side, 0, turn);
+        const { hinge: [along, high], up: most } = model.pods, turn = -most * raised;
+        const shifted = turn => [along - Math.cos(turn) * along - Math.sin(turn) * high, high - Math.cos(turn) * high + Math.sin(turn) * along];
+        gl.uniform1f(car.at('raised'), worn?.risen ? 3 : 2);
+        gl.uniform1f(car.at('podded'), 1);
+        gl.uniform4f(car.at('stood'), Math.cos(-most), Math.sin(-most), ...shifted(-most));
+        for (const side of [1, -1]) drawMesh(pods, [...shifted(turn), 0], side, 0, turn);
         gl.uniform1f(car.at('raised'), 0);
+        gl.uniform1f(car.at('podded'), 0);
       }
       // The wheels stay flat on the ground.
       gl.uniformMatrix3fv(car.at('lean'), false, [1, 0, 0, 0, 1, 0, 0, 0, 1]);
@@ -911,7 +938,7 @@ function createReplayCar(model, antialias = true) {
       const { origin, axes } = measure(carPoint);
       const eye = axes.map(axis => -axis.reduce((sum, value, i) => sum + value * origin[i], 0) / axis.reduce((sum, value) => sum + value * value, 0));
       cabin.draw({ projection: lens({ focal, near: near * scale, reach: scale }, width, height), origin, axes, eye, driver, dial,
-        paint: replayPaintColor(paint), light, air, place, heading, sun, own, folds: Boolean(pods) });
+        paint: replayPaintColor(paint), light, air, place, heading, sun, own, folds: folds ?? replayLightSwitch });
       // The camera is set for the dim cabin, so what is outside comes out brighter, and its lights burn out.
       ctx.save();
       ctx.globalCompositeOperation = 'color-dodge';

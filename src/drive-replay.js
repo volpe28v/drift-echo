@@ -97,31 +97,94 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       .sort((a, b) => Math.hypot(a.x - x * points, a.y - y * points) - Math.hypot(b.x - x * points, b.y - y * points))[0];
   }
   // The headlamps of a car that folds them away, on their way up or down: since when, from how far up, and whether the driver does it.
-  let folding = null, lifted = false;
+  // `lampsTold` is whether how they stand was ever chosen: an older drive of the FD3S has them folded without that.
+  let folding = null, lifted = Boolean(carPods?.checked), lampsTold = true;
   const isRaised = () => Boolean(lifted && carModel().pods);
+  // A car somebody made of photos that have its lamps up has them up when it is chosen, and on its stand.
+  const standsUp = (paint, model = carModel()) => typeof ownBodies !== 'undefined' && Boolean(ownBodies.standsUp?.(paint?.racing, model));
+  // How the headlamps stand, whether they are lit, and what the hand does at the switch. In a car that does not fold them away the
+  // switch is for the light itself, which comes on, or goes out, as it is set.
+  const lampsNow = () => {
+    const moment = foldingNow();
+    return carModel().pods ? { ...moment, lit: carLights.checked } : { ...moment, raised: 0, lit: folding ? moment.flip > .5 : carLights.checked };
+  };
+  const isSwitchUp = () => carModel().pods ? isRaised() : carLights.checked;
   function foldingNow() {
-    const to = isRaised() ? 1 : 0;
+    const to = isSwitchUp() ? 1 : 0;
     if (!folding) return { raised: to, flip: to };
     const moment = replayFoldingAt(Math.max(0, (performance.now() - folding.at) / 1000), folding.from, to, folding.driven, folding.then);
     if (moment.over) folding = null;
     return moment;
   }
-  // Whether somebody sits in a car whose driver has a switch for them.
-  const canFold = () => view === 'onboard' && ['onboard', 'eyes', 'tandem', 'tandemEyes'].includes(seat) && Boolean(carModel().pods);
-  const tellFolding = () => host?.foldingChanged?.(canFold() ? { raised: isRaised() } : null);
-  function setLifted(up) {
+  // Whether somebody sits where the driver is seen at the switch: it lifts the lamps, or lights those that do not fold away.
+  const canSwitch = () => view === 'onboard' && ['onboard', 'eyes', 'tandem', 'tandemEyes'].includes(seat);
+  const tellFolding = () => host?.foldingChanged?.(!canSwitch() ? null : carModel().pods ? { raised: isRaised() } : { lit: carLights.checked });
+  // Which car was chosen last, and how the lamps stood before one came that has them up in its photos. Another car has them so again,
+  // unless somebody touched them meanwhile.
+  let chosen = null, beforeUp = null;
+  const ownLamps = up => lampsTold ? up : carType.value !== 'fd3s' && carLights.checked;
+  function wearLamps(id, choosing = true) {
+    const name = `${id} ${carType.value}`;
+    if (name === chosen) return;
+    chosen = name;
+    if (!choosing) return;
+    const before = beforeUp;
+    if (before) {
+      lampsTold = before.told;
+      setLifted(ownLamps(before.up), before.told);
+    }
+    if (!standsUp({ racing: id })) return;
+    const now = before ?? { up: lifted, told: lampsTold };
+    setLifted(true);
+    beforeUp = now;
+  }
+  // How the lamps are, to have them so again where a choice of cars is called off.
+  function keepLamps() {
+    const was = { lifted, lampsTold, beforeUp, chosen }, asked = touched;
+    return () => {
+      chosen = was.chosen;
+      if (touched !== asked) return;
+      setLifted(was.lifted, was.lampsTold);
+      beforeUp = was.beforeUp;
+      paint(true);
+    };
+  }
+  let touched = 0;
+  function setLifted(up, told = true) {
+    beforeUp = null;
     lifted = up;
+    lampsTold = told;
     if (carPods) carPods.checked = up;
     folding = null;
     tellFolding();
   }
-  // Lifts the lamps or folds them away. `driven` has the driver do it, when the left hand is free.
+  // Lifts the lamps or folds them away. `driven` has the driver do it, when the left hand is off the levers.
   function foldLamps(up, driven = false) {
-    const before = foldingNow(), rate = video.playbackRate || 1;
+    const before = foldingNow();
+    touched++;
     setLifted(up);
-    if ((before.raised !== Number(isRaised()) || before.press) && !isStill()) {
-      const { reach, flip, stay, back } = replayFolding, time = driveTime();
-      const wait = driven && isPlaying() && !before.press ? replayHandFree(course, inChaser() ? replayChaserAt(course, time, carScaleFor(course)).at : time, (reach + flip + stay + back) * rate) / rate : 0;
+    moveSwitch(before, driven);
+  }
+  // The light was switched in a car that does not fold its lamps away. The next one that does has them up with it, as if it was lit
+  // there. Switched off it tells nothing of lamps that nobody chose: they stay folded in the FD3S, and elsewhere go with the light.
+  function rememberLight() {
+    if (carLights.checked || lampsTold) setLifted(carLights.checked || lifted);
+    else setLifted(false, false);
+  }
+  // Has the driver of a car that does not fold its lamps away switch them on or off: the same choice as on the pit mat.
+  function switchLights(on) {
+    const before = foldingNow();
+    carLights.checked = on;
+    touched++;
+    rememberLight();
+    moveSwitch(before, true);
+  }
+  // From how it was `before` to how it is asked for now.
+  function moveSwitch(before, driven) {
+    const rate = video.playbackRate || 1;
+    if ((before.raised !== Number(isSwitchUp()) || before.press) && !isStill()) {
+      const { reach, flip, stay, back } = replayFolding, time = course ? driveTime() : 0;
+      const wait = driven && course && isPlaying() && !before.press ? replayHandFree(course, inChaser() ? replayChaserAt(course, time, carScaleFor(course)).at : time, (reach + flip + stay + back) * rate) / rate : 0;
       folding = { at: performance.now() + wait * 1000, from: before.raised, driven, then: before.press ? before : {} };
     }
     paint(true);
@@ -418,7 +481,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     } else if (!between && viewed.car === undefined && viewed.design) viewed.car = createReplayCar(viewed.model) ?? null;
     if (viewed?.car && isViewing() && viewed.fade < 1) viewed.fade = Math.min(1, viewed.fade + step);
     return viewed?.car && stand ? { car: viewed.car, design: viewed.design, index: viewed.index, at: stand.at, heading: stand.heading + viewed.turn, turn: viewed.turn,
-      paint: replayUnreadPaint[4], light: replayDisplayTone(stand.light), fade: viewed.fade } : null;
+      paint: replayUnreadPaint[4], light: replayDisplayTone(stand.light), fade: viewed.fade, raised: standsUp({ racing: viewed.design }, viewed.model) ? 1 : 0 } : null;
   }
 
   // Sets the newest of the kept cars on the stand. Each is made once, with a pause between two so that the picture goes on.
@@ -441,7 +504,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
               lightCars.set(key, { model, picture: shrinkReplayDisplayCar(picture) });
               picture.width = picture.height = 0;
             }
-            lightCars.get(key).corners = carveReplayDisplayCar(model);
+            lightCars.get(key).corners = carveReplayDisplayCar(model, undefined, standsUp({ racing: card.id }, model));
           } catch (error) {
             console.warn('Could not set a car on the stand:', error);
             continue;
@@ -776,13 +839,13 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     // In the garage the first seat of each car is its driver's, with the cabin around it.
     const seatView = host ? ({ onboard: 'cockpit', tandem: 'tandemCockpit' })[seat] ?? seat : seat;
     const shownView = placed ? placed.view ?? 'placed' : view === 'onboard' ? seatView : view;
-    const lamps = foldingNow();
+    const lamps = lampsNow();
     const options = {
       // On the monitor the dial keeps clear of the screen's rim. A number is how far in.
       meter: onScreen() ? Math.min(canvas.width, canvas.height) * .06 : true,
       orbit: placed?.view ? undefined : placed ?? orbit, look: placed?.view ? null : look,
       // The garage's own picture has smoke whatever the effect of the video is.
-      floor: backdrop?.ground ?? floor, backdrop, car, smoke: smokeOn(smoke ?? roomSmoke), carScale: Number(carSize.value) / 100, lights: carLights.checked, chased: isChased(),
+      floor: backdrop?.ground ?? floor, backdrop, car, smoke: smokeOn(smoke ?? roomSmoke), carScale: Number(carSize.value) / 100, lights: lamps.lit, chased: isChased(),
       parked: parkedNow(), flown: isFlying(), raised: lamps.raised, switching: lamps,
     };
     const shownCar = bodyPaint ? { ...shownCourse, paint:bodyPaint } : shownCourse;
@@ -1155,6 +1218,8 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     const known = Object.hasOwn(replayCarTypes, name) && !name.endsWith('Stock') ? name : 'sedan';
     if (carType.value === known) return;
     carType.value = known;
+    // Nobody chose to have them folded, so another car has them as its lights want them, and the FD3S as it had them.
+    if (!lampsTold) setLifted(known !== 'fd3s' && carLights.checked, false);
     showCarType();
   }
   // With its aero, unless the car is asked for as it left the works.
@@ -1560,7 +1625,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     if (picture) drawn?.setLivery(picture);
     const shown = drawn?.paint(ctx, ([x, y, z]) => camera.camera(x * cos - z * sin, y * size, x * sin + z * cos), {
       focal, near:.03, reach:10, heading:turn, paint:color[4], steer:-.18, distance:0,
-      open:false, hidden:false, roll:0, pitch:0, smoke:[], light:[1,1,1], lit:carLights.checked, racing:color.racing, plain:plain && !picture, raised: folded ? 0 : foldingNow().raised,
+      open:false, hidden:false, roll:0, pitch:0, smoke:[], light:[1,1,1], lit:carLights.checked, racing:color.racing, plain:plain && !picture, raised: folded ? Number(standsUp(color, drawn?.model)) : foldingNow().raised,
     });
     if (picture) drawn?.setLivery(worn);
     if (!shown) {
@@ -1685,7 +1750,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
           // they shine, and so come up with it, when the change of the cars is long over.
           smoke: shift.mix === 1 ? there && puffs && raisesDust() ? smokeOf('dust') : puffs : null, lights: carLights.checked && (solid || there) && !options.compare, flown: true,
           // Lamps that fold away are part of the shape that was chosen, as its wing is, and stand as they were left throughout.
-          raised: isRaised() && !options.compare ? 1 : 0,
+          raised: !options.compare && isRaised() ? 1 : 0,
           meter: true,
           // Laid over the footage, the car must not look like the car under it: its own color, without the filmed picture.
           plain: Boolean(options.compare || options.plain),
@@ -1858,6 +1923,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     },
     setPaint(palette) {
       bodyPaint = palette;
+      tellFolding();
       paint(true);
     },
     // The car on its pit mat. `turn` is how far it has come round, and `size` its size beside the mat.
@@ -1919,15 +1985,33 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     },
     setLights(chosen) {
       carLights.checked = chosen;
+      if (!carModel().pods) folding = null;
+      tellFolding();
       paint(true);
     },
-    showLights: () => paint(true),
     // The headlamps of a car that folds them away: as they were left, turned from outside, or by the driver at the switch.
-    setPods(up) {
-      setLifted(up);
+    setPods(up, told) {
+      setLifted(up, told);
       paint(true);
     },
+    get lampsTold() { return lampsTold; },
     foldLamps,
+    wearLamps,
+    keepLamps,
+    switchLights,
+    standsUp,
+    // Headlamps that are switched on come up. Switched off they stay as they are. In a car without any it is remembered for the
+    // next one that has them.
+    liftForLights() {
+      touched++;
+      if (!carModel().pods) rememberLight();
+      else if (carLights.checked && !lifted) return foldLamps(true);
+      else {
+        lampsTold = true;
+        beforeUp = null;
+      }
+      paint(true);
+    },
     carScaleFor,
     isCarSizeChosen: () => sizeChosen,
     sync,

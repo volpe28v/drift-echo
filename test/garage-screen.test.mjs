@@ -24,7 +24,7 @@ function createNode(made = []) {
 }
 
 // `places` are the surroundings the page offers, where a test is about choosing among them.
-function openGarage({ places = [], floors = [], indexedDB, ...options } = {}) {
+function openGarage({ cards = [], places = [], floors = [], indexedDB, ...options } = {}) {
   const made = [], found = {}, acts = [], saved = [], paints = [], calls = [];
   let studio, reader;
   const heardNow = () => 'blob:tires';
@@ -54,6 +54,7 @@ function openGarage({ places = [], floors = [], indexedDB, ...options } = {}) {
   find('driveReplay').ontoggle = () => {};
   Object.assign(find('replayBackdrop'), { value: places[0], options: places.map(value => ({ value })) });
   Object.assign(find('replayFloor'), { value: floors[0], options: floors.map(value => ({ value })) });
+  api.ownBodies.cards.push(...cards);
   const garage = api.createGarageScreen({
     find, viewer, clock, fullscreen, save: choice => saved.push({ ...choice }), makeMovie() {}, isExporting: () => false,
     source: () => ({ url: 'blob:drive', start: 0, engine: heardNow }), pauseOutput: () => calls.push(['output paused']),
@@ -749,6 +750,29 @@ test('the car that drives changes with the same car on the stand, and no other d
   assert.deepEqual([find('replayCarKit').value, find('replayCarWing').value], ['stock', 'duck']);
 });
 
+test('a car that is chosen is told to its lamps, and one that is put back has them as they were', () => {
+  const { garage, viewer, find, made } = openGarage({ cards: [{ id: 'own-b-1', name: 'two', carType: 'silvia', carKit: 'stock', photo: '' }] }), worn = [];
+  viewer.wearLamps = id => worn.push(id);
+  viewer.keepLamps = () => () => worn.push('back');
+  // What a saved drive holds is no choice.
+  garage.restorePaint('own-a-1');
+  assert.deepEqual(worn, []);
+  viewer.garage.openBench();
+  assert.equal(worn.pop(), 'own-a-1');
+  garage.leave();
+  assert.equal(worn.pop(), 'back');
+  viewer.garage.openBench();
+  made.find(node => node.dataset.paint === 'red').onclick();
+  assert.equal(worn.at(-1), 'red');
+  // The effect has its own row of colors.
+  find('shiftPaints').children.find(child => child.dataset.paint === 'auto').onclick();
+  assert.equal(worn.at(-1), 'auto');
+  // So have the cars of photos there, once the car has the shape they were made for.
+  viewer.setCarType = type => worn.push(type);
+  find('shiftOwn').children.flatMap(node => [node, ...node.children]).find(node => node.dataset?.paint === 'own-b-1').onclick();
+  assert.deepEqual(worn.slice(-2), ['silvia', 'own-b-1']);
+});
+
 test('a movie waits for the stand in the garage, and is made without its cars where they cannot be set', async () => {
   const { garage, viewer } = openGarage();
   let set, ready = false;
@@ -772,6 +796,15 @@ test('the driver\'s seat of a car that folds its lamps away has a button for the
   assert.deepEqual([asked.at(-1), button.textContent, saved.at(-1)], [[true, true], 'garagePodsDown', { replayCarPods: true }]);
   button.onclick();
   assert.deepEqual([asked.at(-1), button.textContent, saved.at(-1)], [[false, true], 'garagePodsUp', { replayCarPods: false }]);
+  // In any other car it is for the light itself.
+  viewer.switchLights = on => { asked.push(on); viewer.garage.foldingChanged({ lit: on }); };
+  viewer.garage.foldingChanged({ lit: true });
+  for (const [on, label] of [[false, 'garageLightsOn'], [true, 'garageLightsOff']]) {
+    button.onclick();
+    assert.deepEqual([asked.at(-1), button.textContent, saved.at(-1)], [on, label, { replayCarLights: on }]);
+  }
+  viewer.garage.foldingChanged({ raised: true });
+  assert.equal(button.textContent, 'garagePodsDown');
   viewer.garage.foldingChanged(null);
   assert.equal(button.hidden, true);
   const model = find('replayCarType');
@@ -782,4 +815,8 @@ test('the driver\'s seat of a car that folds its lamps away has a button for the
     viewer.garage.leave?.();
     named('startDrive').onclick();
   }
+  // So it does about a car that was photographed with them up.
+  viewer.standsUp = (paint, shape) => Boolean(shape.pods);
+  viewer.garage.openBench();
+  assert.equal(find('replayCarPods').hidden, false);
 });

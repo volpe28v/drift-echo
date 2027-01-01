@@ -1,10 +1,30 @@
-import { mix, every } from './common.mjs';
+import { mix, every, radians, foldedAway } from './common.mjs';
 import { materials } from '../car-mesh.mjs';
 
 const { paint, trim, dark, gear, plate, headlight, taillight, amber, reflector, bare } = materials;
 
 const wheel = { radius: .0725, rim: .715, breadth: .056, camber: { front: .08, rear: .03 }, dish: .013, hub: .34,
   spokes: every(8, at => ({ at, wide: [.25, .17, .25] })) };
+
+// The lamps that come up out of the bonnet: a square lens deep in a black housing, whose lid was the corner of the bonnet. They
+// stand as they are told here when they are up. Folded away their lid lies in the skin of the bonnet, from its front edge back.
+const hinge = [.3759, .1879], up = radians(26.62);
+const pods = { hinge, up, by: 'dial', hides: true, shape({ put: place, lid: skin }) {
+  const inBonnet = foldedAway(hinge, up), [inner, outer] = [.090, .152], heart = [.43, .175, .121];
+  const put = (id, corners, inside, ...rest) => place(id, corners.map(inBonnet), inBonnet(inside), ...rest);
+  const side = z => [[.472, .150, z], [.468, .206, z], [.396, .185, z], [.396, .165, z]];
+  put(gear, side(inner), heart); put(gear, side(outer), heart);
+  put(gear, [side(inner)[2], side(outer)[2], side(outer)[3], side(inner)[3]], heart);
+  const pane = (wide, low, high, cut, off) => [[-wide, low + cut], [cut - wide, low], [wide - cut, low], [wide, low + cut], [wide, high - cut], [wide - cut, high], [cut - wide, high], [-wide, high - cut]]
+    .map(([z, y]) => [.472 - (y - .150) * .07 + off, y, .121 + z]);
+  put(trim, pane(.031, .150, .206, .002, 0), heart);
+  put(plate, pane(.0262, .1635, .2025, .005, .0012), heart);
+  put(headlight, pane(.0240, .1655, .2005, .004, .0026), heart);
+  const lid = [[.394, .087], [.394, .155], [.466, .155], [.474, .150], [.474, .092], [.466, .087]].map(([x, z]) => [x, .2065 + (x - .468) * .29, z]);
+  const raised = lid.map(([x, y, z]) => [x, y + .004, z]);
+  put(skin, raised, heart, 50);
+  lid.forEach((point, i) => put(i === 0 ? skin : trim, [point, lid[(i + 1) % 6], raised[(i + 1) % 6], raised[i]], heart, 51));
+} };
 
 // Length, breadth, height and wheelbase of the Trueno of the AE86 are 4205, 1625, 1335 and 2400 mm. A small light
 // hatchback of straight lines in two tones: black below the waist, with bumpers whose upper halves are white, square
@@ -51,7 +71,11 @@ export default {
   // Between the glass of its hatch and the tail there is only a short lid to stand on.
   mount: { along: -.456, ground: [-.463, -.442], legs: .152 },
   mirror: { at: [.130, .214, .198], dark: true }, exhausts: [[[-.500, .050, -.105], .0125]],
-  extras({ kit, asWing, addBox, addBolts, addSide, addTail, face, put, front, back, skin, section }) {
+  // Their lids, and the bonnet between them.
+  lids: [[[.3920, .0865], [.3920, .1555], [.4650, .1555], [.4708, .1420], [.4738, .0865]]],
+  bonnet: [[.24, .152], [.3862, .1381], [.3862, .0805], [.4740, .0805], [.4750, 0]],
+  pods,
+  extras({ kit, lay, asWing, addBox, addBolts, addSide, addTail, face, put, front, back, skin, section }) {
     // A place on a bumper: how many columns from the wheel toward the middle, or how far along the side, and how high.
     const spot = (grid, way, k, up) => {
       if (k < 0) { const x = (way > 0 ? .43 : -.44) + way * k; return [x, up, skin(x, up)]; }
@@ -96,20 +120,13 @@ export default {
     wrap(gear, front, 1, [0, 1, 2, 5], kit ? [[.062, .0005], [.056, .006], [.036, .013], [.031, .013]] : [[.056, .0005], [.052, .005], [.034, .006]], 44);
     if (!kit) addBox(plate, [.4985, .068, 0], [.003, .038, .078]);
 
-    // The lamps are up: a square lens deep in a black housing, whose lid was the corner of the bonnet.
-    const [inner, outer] = [.090, .152], heart = [.43, .175, .121];
-    const side = z => [[.472, .150, z], [.468, .206, z], [.396, .185, z], [.396, .165, z]];
-    put(gear, side(inner), heart); put(gear, side(outer), heart);
-    put(gear, [side(inner)[2], side(outer)[2], side(outer)[3], side(inner)[3]], heart);
-    const pane = (wide, low, high, cut, off) => [[-wide, low + cut], [cut - wide, low], [wide - cut, low], [wide, low + cut], [wide, high - cut], [wide - cut, high], [cut - wide, high], [-wide, high - cut]]
-      .map(([z, up]) => [.472 - (up - .150) * .07 + off, up, .121 + z]);
-    put(trim, pane(.031, .150, .206, .002, 0), heart);
-    put(plate, pane(.0262, .1635, .2025, .005, .0012), heart);
-    put(headlight, pane(.0240, .1655, .2005, .004, .0026), heart);
-    const lid = [[.394, .087], [.394, .155], [.466, .155], [.474, .150], [.474, .092], [.466, .087]].map(([x, z]) => [x, .2065 + (x - .468) * .29, z]);
-    const raised = lid.map(([x, up, z]) => [x, up + .004, z]);
-    put(bare, raised, heart, 50);
-    lid.forEach((point, i) => put(i === 0 ? bare : trim, [point, lid[(i + 1) % 6], raised[(i + 1) % 6], raised[i]], heart, 51));
+    // The drawing of the panels goes over paint alone. In the black bonnet of the kit a thin seam runs round the lids instead.
+    if (kit) {
+      const ring = grow => { const round = .012 + grow, [inner, outer, rear] = [.0865 - grow, .1555 + grow, .3920 - grow], arc = (x, z, from) => [0, 1, 2, 3].map(i => { const t = radians(from + i * 30); return [x + Math.cos(t) * round, z + Math.sin(t) * round]; });
+        return [...arc(.4650 - .012, outer - round, 0), ...arc(rear + round, outer - round, 90), ...arc(rear + round, inner + round, 180), ...arc(.4738 - .012, inner + round, 270), [.4708 + grow, .1420]]; };
+      const [within, beyond] = [-.0004, .0009].map(grow => ring(grow).map(([x, z]) => { const [at, up] = lay([x, 1, z], [0, -1, 0], 0, dark); return [at, up + .0008, z]; }));
+      within.forEach((point, i) => { const next = (i + 1) % within.length; put(trim, [point, within[next], beyond[next], beyond[i]], [.43, .1, .121], 90); });
+    }
 
     // The tail: a red strip from side to side, lamps with a clear one among them under it, and the number plate.
     wrap(reflector, back, -1, [1.06, 2, 3, 5], [[.1605, .0018], [.1695, .0018]]);

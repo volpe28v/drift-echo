@@ -16,7 +16,7 @@ const createElement = () => {
   return canvas;
 };
 const app = runInNewContext(readPageScripts(...pageScripts.filter(name => !['i18n.js', 'drift-dna.js'].includes(name))) +
-  '\n({ createReplayCar, createReplayRoad, createReplayDirt, createReplayTrackMat, createReplaySmoke, drawDriveReplay, replayCarModel, replayCarTypes, replayRacingDesigns, replayCourseDriverAt, replayShiftAt, replayShiftCamera })',
+  '\n  createReplayRoomLight = () => () => [.5, .6, .7]; replayRoomBlocked = () => false;\n({ createReplayGarage, replayCarOf, createReplayCar, createReplayRoad, createReplayDirt, createReplayTrackMat, createReplaySmoke, drawDriveReplay, replayCarModel, replayCarTypes, replayRacingDesigns, replayCourseDriverAt, replayShiftAt, replayShiftCamera })',
 { document: { createElement }, console, Path2D: class { addPath() {} }, performance, atob });
 
 // Round a circle, sliding, once in five seconds.
@@ -47,6 +47,8 @@ test('all of the car, its cabin, the road and the track of earth is drawn, and e
       app.drawDriveReplay(target, course, time, view, { car, backdrop, smoke, lights: true, meter: true, chased: true, look: { yaw: 0, pitch: 0 }, orbit: { yaw: .5, pitch: .3, distance: 3 } });
     }
   }
+  // The lamps of its bonnet come up, from outside and by the hand of the driver.
+  for (const view of ['orbit', 'cockpit']) app.drawDriveReplay(target, course, 2, view, { car, lights: true, raised: .5, switching: { raised: .5, press: .9, flip: .5, rising: 1 }, look: { yaw: 0, pitch: 0 }, orbit: { yaw: .5, pitch: .3, distance: 3 } });
   // The racing liveries bring a picture of their own to the same shader.
   for (const racing of ['mrdBlade', 'mrdStripe']) {
     app.drawDriveReplay(target, { ...course, paint: Object.assign([...course.paint], { racing }) }, 2, 'orbit', { car, orbit: { yaw: .5, pitch: .3, distance: 3 } });
@@ -55,6 +57,34 @@ test('all of the car, its cabin, the road and the track of earth is drawn, and e
   for (const { faults, shaders } of surfaces) {
     assert.ok(shaders() > 5);
     assert.deepEqual(faults(), []);
+  }
+});
+
+test('headlamps that are folded away throw no light: none at the lamps, none on the ground and none on the floor of a garage', () => {
+  // All that a picture has of them: the glow that is drawn at each, and how bright they are where they shine on something.
+  const seen = { heads: 0, tails: 0, bright: [] }, watch = gl => {
+    const { uniform1f, uniform4f } = gl;
+    gl.uniform1f = (at, value) => { if (at?.name === 'bright') seen.bright.push(value); uniform1f(at, value); };
+    gl.uniform4f = (at, ...value) => { if (at?.name === 'glow') seen[value[1] > .5 ? 'heads' : 'tails']++; uniform4f(at, ...value); };
+  };
+  const before = surfaces.length, garage = app.createReplayGarage(course, 'loft', true, () => false), target = pen({ width: 960, height: 540 });
+  assert.ok(garage.room);
+  // The course lies on the floor of the garage there, and the room lights the two together.
+  const floor = { paint: () => false, image: { pixels: new Uint8Array(4), w: 1, h: 1, corners: [[-1, -1], [1, -1], [-1, 1], [1, 1]] } };
+  const look = (car, backdrop, raised, pitch, yaw) => {
+    Object.assign(seen, { heads: 0, tails: 0, bright: [] });
+    app.drawDriveReplay(target, course, 2, 'orbit', { car, backdrop, floor, lights: true, raised, orbit: { yaw, pitch, distance: 3 } });
+    return { ...seen };
+  };
+  for (const [type, small] of [['sedan', false], ['180sx', false], ['fd3s', true], ['supra', true]]) {
+    const car = app.createReplayCar(app.replayCarOf(type, 'aero'));
+    for (const { gl } of surfaces.splice(before)) watch(gl);
+    for (const [name, backdrop] of [['plain', null], ['garage', garage]]) for (const raised of [0, .5, 1]) {
+      const all = [0, 1, 2, 3].map(quarter => look(car, backdrop, raised, .3, quarter * Math.PI / 2)), wanted = small ? 1 : raised;
+      assert.ok(all.every(({ bright }) => bright.length && bright.every(value => value === wanted)), `${type} ${name} ${raised}: ${all.map(({ bright }) => bright)}`);
+      assert.equal(all.some(({ heads }) => heads > 0), wanted > 0, `${type} ${name} ${raised}`);
+      assert.ok(all.some(({ tails }) => tails > 0), `${type} ${name}: the tail lamps`);
+    }
   }
 });
 

@@ -1832,6 +1832,20 @@ $('shiftSize').oninput = event => {
 const editEffectSliders = ['trailLen', 'trailDensity', 'strobeLen', 'strobeTime', 'chaseCount', 'chaseDist',
   'smokeAmount', 'smokeSensitivity', 'shiftSize'];
 
+// Headlamps that fold away come up as the lights are switched on, and can be folded by hand after that. What was stored before
+// that was so has no `replayCarPodsSet`. It held a no for everybody, which only the FD3S had asked for: the lamps of the others
+// were always up. Where nobody has told, they are up if the lights are on.
+// An FD3S that holds such a no stays folded, and goes on being stored so, until somebody touches its lamps or its lights.
+const lampChoice = () => driveReplayViewer.lampsTold ? { replayCarPods: $('replayCarPods').checked, replayCarPodsSet: true } : { replayCarPods: false, replayCarPodsSet: undefined };
+const isLampNoOld = ({ replayCarPods: up, replayCarPodsSet: set, replayCarType: type }) => set !== true && type === 'fd3s' && up === false;
+function podsUpIn(effects) {
+  const { replayCarPods: up, replayCarPodsSet: set, replayCarLights: lights } = effects;
+  if (set === true || up === true) return up === true;
+  const { mode, shiftPaintId, replayPaintId, replayCarType, replayCarKit } = effects;
+  // A car of photos that have them up was shown so, whatever its lights were.
+  if (ownBodies.standsUp(mode === 'shift' ? shiftPaintId : replayPaintId, replayCarOf(replayCarType, replayCarKit))) return true;
+  return isLampNoOld(effects) ? false : lights ?? true;
+}
 function readEditEffects() {
   return {
     mode: $('visualMode').value,
@@ -1847,7 +1861,7 @@ function readEditEffects() {
     replayPaintId: garage.paintId,
     replayRealColor: $('replayRealColor').checked,
     replayCarLights: $('replayCarLights').checked,
-    replayCarPods: $('replayCarPods').checked,
+    ...lampChoice(),
     replayBackdrop: $('replayBackdrop').value,
     replayFloor: $('replayFloor').value,
     replayPitMat: $('replayPitMat').value,
@@ -1904,7 +1918,8 @@ function applyGarageChoices(effects) {
   driveReplayViewer.setCarWing(effects.replayCarWing);
   driveReplayViewer.setRealColor(effects.replayRealColor ?? false);
   driveReplayViewer.setLights(effects.replayCarLights ?? true);
-  driveReplayViewer.setPods(effects.replayCarPods === true);
+  driveReplayViewer.setPods(podsUpIn(effects), !isLampNoOld(effects));
+  driveReplayViewer.wearLamps(garage.paintId, false);
   driveReplayViewer.setBackdrop(effects.replayBackdrop);
   driveReplayViewer.setFloor(effects.replayFloor);
   showPitMat(effects.replayPitMat);
@@ -2482,6 +2497,8 @@ function saveFinishedEdit(edit) {
 }
 
 function saveReplayChoice(choice) {
+  // How the headlamps stand goes with every choice: an older drive does not tell it in the way it is read now.
+  choice = { ...choice, ...lampChoice() };
   // In the garage of a kept drive the choices belong to that drive, not to the video in the page.
   askDrivePhoto();
   if (keptDrive) return driveCollection.choose(keptDrive.id, choice).catch(error => console.warn('Could not keep the choice:', error));
@@ -2542,7 +2559,7 @@ const tireSlideOf = loadCourse => seconds => {
   return course ? readTireSlide(course, seconds, outputSourceStart) : null;
 };
 $('replayCarLights').onchange = event => {
-  driveReplayViewer.showLights();
+  driveReplayViewer.liftForLights();
   return saveReplayChoice({ replayCarLights: event.target.checked });
 };
 $('replayCarPods').onchange = event => {
@@ -3942,7 +3959,7 @@ async function showKeptDrive(id) {
   replayReady = null;
   outputSourceStart = 0;
   keptDrive = { id, restore, sound, car, course, background: reading.background };
-  applyGarageChoices({ ...defaultEditEffects, ...reading.effects });
+  applyGarageChoices({ ...defaultEditEffects, replayCarPods: undefined, replayCarPodsSet: undefined, ...reading.effects });
   const liveries = reading.liveries ?? {};
   driveReplayViewer.setCourse(() => course, reading.background, reading.smoke ?? null,
     model => Promise.resolve(liveries[replayCarNameOf(model)] ?? liveries.cutout ?? null),

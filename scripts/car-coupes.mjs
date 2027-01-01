@@ -456,25 +456,26 @@ export function shapeCoupe({ axles, track, beltline, door, cabinRise, wheel, arc
       }
     }
   });
-  // The painted skin as the page will draw it.
-  let swollen = null;
-  function paintedSkin() {
-    if (swollen) return swollen;
+  // The skin of one material as the page will draw it.
+  const swollen = new Map();
+  function skinOf(stuff) {
+    if (swollen.has(stuff)) return swollen.get(stuff);
+    const skin = [];
+    swollen.set(stuff, skin);
     const { vertices, indices } = pack(body.map(part => ({ ...part }))), read = text => new Uint8Array(Buffer.from(text, 'base64'));
     const round = roundReplayBody(read(vertices), new Uint16Array(read(indices).buffer), true), view = new DataView(round.vertices.buffer);
     const point = i => [0, 2, 4].map(k => view.getInt16(i * 10 + k, true) / positionScale);
-    swollen = [];
     for (let i = 0; i < round.order.length; i += 3) {
-      if (round.vertices[round.order[i] * 10 + 9] !== paint) continue;
+      if (round.vertices[round.order[i] * 10 + 9] !== stuff) continue;
       const corners = [0, 1, 2].map(k => point(round.order[i + k]));
-      if (corners.every(([, , z]) => z > -.001)) swollen.push(corners);
+      if (corners.every(([, , z]) => z > -.001)) skin.push(corners);
     }
-    return swollen;
+    return skin;
   }
-  // Where a point that flies along `way` meets the skin, and a little out from there.
-  function lay(from, way, off) {
+  // Where a point that flies along `way` meets the painted skin, and a little out from there.
+  function lay(from, way, off, stuff = paint) {
     let best = null;
-    for (const [a, b, c] of paintedSkin()) {
+    for (const [a, b, c] of skinOf(stuff)) {
       const u = minus(b, a), v = minus(c, a), p = cross(way, v), size = dot(u, p);
       if (Math.abs(size) < 1e-12) continue;
       const t = minus(from, a), q = cross(t, u), s = dot(t, p) / size, r = dot(way, q) / size, far = dot(v, q) / size;
@@ -537,9 +538,11 @@ export function shapeCoupe({ axles, track, beltline, door, cabinRise, wheel, arc
   extras?.({ kit, look, lay, asWing, addBolts, addRod, addSide, addSlab, face, onScreen, addInlay, addBox, addPipe, addMark, addTop, addTail, put, front, back, skin, section, deck });
 
   // Headlamps that come up out of the bonnet are a mesh of their own, of the right one alone: the car is drawn without it while
-  // they are folded away. They are told where they lie then, and turn about `hinge`, up to the angle `up`.
+  // they are folded away. They are told where they lie then, and turn about `hinge`, up to the angle `up`. `lid` is what
+  // their lids are of: the same as the bonnet they lie in. `by` names their switch in
+  // the cabin, and no logo of a racing livery stands behind one that `hides` it.
   const closed = body.length;
-  pods?.shape({ put, lay });
+  pods?.shape({ put, lay, lid: tone(shoulder + 1, .43) === paint ? materials.bare : tone(shoulder + 1, .43) });
   for (const part of body.slice(closed)) part.pod = part.corners[0][2] > 0 ? 1 : -1;
 
   // Without its kit a car is as slim as it left the works.
@@ -555,7 +558,7 @@ export function shapeCoupe({ axles, track, beltline, door, cabinRise, wheel, arc
   const [rest, own] = [false, true].map(wanted => pack(body.filter(part => !part.pod && Boolean(part.wing) === wanted)));
   const from = Buffer.from(rest.indices, 'base64').length / 6;
   return { positionScale, wheelRadius: radius, rim: wheel.radius * wheel.rim, axles, track, beltline, camber: wheel.camber, shaped: true, ...(cabinRise && { cabinRise }), ...(lensed && { lensed }), ...(smoked && { smoked }), ...(bulbs && { bulbs }), ...(door !== undefined && { door }), ...(seams && { seams }), ...(arches.shaped && !arches.flush && { bolted: true }), ...(wheel.color && { rimColor: wheel.color }), ...(hood && { hood }), ...(bonnet && { bonnet }), ...(lids && { lids }),
-    ...(pods && { pods: { hinge: pods.hinge, up: pods.up, ...pack(body.filter(part => part.pod > 0)) } }),
+    ...(pods && { pods: { hinge: pods.hinge, up: pods.up, ...(pods.by && { by: pods.by }), ...(pods.hides && { hides: true }), ...pack(body.filter(part => part.pod > 0)) } }),
     ...(own.indices && { wing: { from } }), body: joinMeshes(rest, own), wheel: pack(shapeWheel(wheel)) };
 }
 

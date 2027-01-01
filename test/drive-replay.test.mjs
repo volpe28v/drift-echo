@@ -1171,6 +1171,8 @@ test('every car type stands on the ground with unit length and valid mesh data',
     assert.ok(Math.abs(wheel.range(1)[1] - model.wheelRadius) < .001);
     // Indicators, reflectors, bare paint and black paint are on some cars only.
     const own = new Set(body.points.map(p => p.material));
+    // Headlamps that fold away are a mesh of their own.
+    if (!own.has(4) && model.pods) for (const { material } of read(model.pods).points) own.add(material);
     assert.ok([0, 1, 2, 3, 4, 5].every(kind => own.has(kind)));
     assert.ok([...own].every(kind => kind < 6 || (kind > 7 && kind < 13)));
     assert.deepEqual([...new Set(wheel.points.map(p => p.material))].sort(), [6, 7]);
@@ -3480,12 +3482,17 @@ test('the lamps of a car that folds them away are lifted from its cabin by the d
     createReplayGarage = () => null;
     createReplayCar = model => ({ model, setLivery() {}, paint: (_ctx, _point, { raised }) => painted.push(raised), dispose() {} });
     drawDriveReplay = (...args) => { drawn.push(args[4]); };
+    ownBodies.standsUp = (id, model) => id === 'own-up' && Boolean(model.pods);
     createDriveReplayViewer`, { drawn, painted, atob, btoa, performance: { now: () => clock }, setUiText() {}, bindUiText() {}, formatTimelineTime: String, requestAnimationFrame: () => 1, cancelAnimationFrame() {}, matchMedia: () => ({ matches: false }) });
   const control = () => ({ dataset: {}, classList: { toggle() {} }, setAttribute() {}, removeAttribute() {}, getBoundingClientRect: () => ({ left: 0, top: 0, right: 400, width: 400, height: 225 }) });
-  const panel = control(), carPods = control(), carType = { ...control(), value: 'supra' };
-  const viewer = viewerFactory(replayViewerParts(control, { panel, carPods, carType, carKit: { ...control(), value: 'aero' }, carWing: { ...control(), value: 'own' }, canvas: { ...control(), width: 800, height: 450, getContext: () => blankSurface() },
+  const panel = control(), carPods = control(), carLights = control(), carType = { ...control(), value: 'supra' };
+  const viewer = viewerFactory(replayViewerParts(control, { panel, carPods, carLights, carType, carKit: { ...control(), value: 'aero' }, carWing: { ...control(), value: 'own' }, canvas: { ...control(), width: 800, height: 450, getContext: () => blankSurface() },
     video: { currentTime: 1, duration: 3, paused: true, ended: false }, driveStart: () => 0 }));
-  viewer.attach({ entering: () => false, choosing: () => false, viewChanged() {}, trackingChanged() {}, liveryChanged() {}, foldingChanged: state => told.push(state && state.raised) });
+  viewer.attach({ entering: () => false, choosing: () => false, viewChanged() {}, trackingChanged() {}, liveryChanged() {}, foldingChanged: state => told.push(state && (state.raised ?? { lit: state.lit })) });
+  // On the pit mat they are there to choose before there is a drive.
+  viewer.setCarType('fd3s');
+  for (const up of [true, false]) { viewer.foldLamps(up); assert.equal(carPods.checked, up); }
+  viewer.setCarType('supra');
   const course = createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3);
   viewer.setCourse(() => course, { p: new Uint8ClampedArray(4), W: 1, H: 1 });
   panel.open = true;
@@ -3493,14 +3500,17 @@ test('the lamps of a car that folds them away are lifted from its cabin by the d
   viewer.act('ride');
   clock += 2000;
   // Another car takes no notice, whatever is asked of it.
-  viewer.foldLamps(true, true);
-  assert.deepEqual([told.at(-1), drawn.at(-1).raised], [null, 0]);
+  for (const lit of [true, false]) {
+    carLights.checked = lit;
+    viewer.foldLamps(true, true);
+    assert.deepEqual([told.at(-1), drawn.at(-1).raised, drawn.at(-1).lights, drawn.at(-1).switching.press ?? 0], [{ lit }, 0, lit, 0]);
+  }
   viewer.foldLamps(false);
   viewer.setCarType('fd3s');
   assert.deepEqual([told.at(-1), drawn.at(-1).raised], [false, 0]);
   viewer.foldLamps(true, true);
   assert.deepEqual([told.at(-1), carPods.checked, drawn.at(-1).raised], [true, true, 0]);
-  const at = later => { clock += later; viewer.showLights(); return drawn.at(-1); };
+  const at = later => { clock += later; viewer.setDroneReadings(true); return drawn.at(-1); };
   assert.ok(at(250).switching.press > .3);
   assert.equal(drawn.at(-1).raised, 0);
   const rising = at(600);
@@ -3540,6 +3550,108 @@ test('the lamps of a car that folds them away are lifted from its cabin by the d
   // The car on the pit mat has them so too, and the one that was just photographed as its outlines have it.
   const surface = { width: 80, height: 40, getContext: () => blankSurface() }, sample = (...more) => { viewer.previewCar(surface, null, 0, 1, false, null, ...more); return painted.at(-1); };
   assert.deepEqual([sample(), sample(null, true), sample({ setLivery() {}, paint: (_ctx, _point, { raised }) => painted.push(raised) })], [1, 0, 0]);
+  // Switched on, the lights bring them up, as on the real car. Switched off they leave them, and so does a car without any.
+  for (const [type, on, before, after] of [['fd3s', true, false, true], ['sedan', true, false, true], ['sedan', true, true, true], ['sedan', false, false, false], ['sedan', false, true, true], ['supra', true, false, true], ['supra', false, false, false]]) {
+    viewer.setCarType(type);
+    viewer.setPods(before);
+    carLights.checked = on;
+    viewer.liftForLights();
+    assert.equal(carPods.checked, after, `${type} ${on} ${before}`);
+    assert.equal(at(0).raised, type === 'supra' ? 0 : Number(before), 'they are on their way');
+    assert.equal(at(3000).raised, type === 'supra' ? 0 : Number(after));
+  }
+  // What was switched on in a car without them holds for the next one that has them, and folded by hand they stay so in any.
+  const after = (type, told, ...then) => { viewer.setCarType(type); carLights.checked = true; viewer.setPods(false, told); return then.map(next => { next === 'lights' ? viewer.liftForLights() : viewer.setCarType(next); return [at(3000).raised, viewer.lampsTold]; }); };
+  assert.deepEqual(after('supra', true, 'lights', 'sedan'), [[0, true], [1, true]]);
+  assert.deepEqual(after('fd3s', true, 'sedan', 'supra', '180sx'), [[0, true], [0, true], [0, true]]);
+  // Folded though nobody chose that, the FD3S stays so, and the next car has them as the lights want them.
+  assert.deepEqual(after('fd3s', false, 'fd3s', 'sedan', 'fd3s'), [[0, false], [1, false], [0, false]]);
+  assert.deepEqual(after('fd3s', false, 'supra', '180sx', 'lights', 'fd3s'), [[0, false], [1, false], [1, true], [1, true]]);
+  assert.deepEqual(after('fd3s', false, 'lights'), [[1, true]]);
+  // Switched off in a car without them, on the mat or by its driver, the lights do not open those of the FD3S that nobody touched.
+  for (const off of [() => { carLights.checked = false; viewer.liftForLights(); }, () => viewer.switchLights(false)]) for (const told of [false, true]) {
+    after('fd3s', told, 'supra');
+    if (told) viewer.setPods(true);
+    off();
+    for (const type of ['fd3s', 'sedan', 'fd3s']) { viewer.setCarType(type); assert.deepEqual([at(3000).raised, viewer.lampsTold], [Number(told), told], type); }
+  }
+  // A car of photos that have them up has them up when it is chosen, and its driver folds them as those of any other.
+  viewer.setCarType('sedan');
+  viewer.setPods(false);
+  viewer.act('ride');
+  assert.equal(told.at(-1), false);
+  const own = Object.assign(['#111', '#222', '#333', '#444', '#555'], { racing: 'own-up' }), wear = id => { viewer.wearLamps(id); viewer.setPaint(id === 'own-up' ? own : null); };
+  const shown = folded => { viewer.previewCar(surface, own, 0, 1, false, null, null, folded); return painted.at(-1); };
+  wear('own-up');
+  assert.deepEqual([told.at(-1), at(0).raised, movie().raised, shown()], [true, 1, 1, 1]);
+  viewer.foldLamps(false, true);
+  const sinking = at(850).raised;
+  assert.ok(sinking > 0 && sinking < 1);
+  assert.deepEqual([at(3000).raised, movie().raised, shown(), told.at(-1)], [0, 0, 0, false]);
+  // While it is photographed, and on its stand, it is as it was taken. Chosen again without another between, it stays as it was left.
+  assert.equal(shown(true), 1);
+  wear('own-up');
+  assert.equal(at(0).raised, 0);
+  // Left alone, the next car has its lamps as they were before. Touched, they stay as they were put.
+  wear(null);
+  wear('own-up');
+  assert.equal(at(0).raised, 1);
+  wear(null);
+  assert.deepEqual([told.at(-1), at(0).raised, movie().raised], [false, 0, 0]);
+  wear('own-up');
+  viewer.foldLamps(false);
+  viewer.foldLamps(true);
+  wear(null);
+  assert.equal(at(0).raised, 1);
+  // A choice that is called off leaves no trace, but for what was done to the lamps by hand.
+  viewer.setPods(false);
+  let back = viewer.keepLamps();
+  wear('own-up');
+  back();
+  viewer.setPaint(null);
+  assert.equal(at(0).raised, 0);
+  back = viewer.keepLamps();
+  wear('own-up');
+  viewer.foldLamps(false);
+  viewer.foldLamps(true);
+  back();
+  assert.equal(at(0).raised, 1);
+  // A saved drive has them as they were saved.
+  viewer.setPods(false);
+  viewer.wearLamps('own-up', false);
+  wear('own-up');
+  assert.equal(at(0).raised, 0);
+  wear(null);
   viewer.setCarType('supra');
   assert.equal(movie().raised, 0);
+  // In a car without such lamps the driver switches the light itself, on the same choice as the pit mat has, and it changes as the switch does.
+  for (const ride of [['ride'], ['ride', 'next'], ['tandem'], ['tandem', 'next']]) for (const on of [true, false]) {
+    viewer.setLights(!on);
+    viewer.setPods(false);
+    ride.forEach(viewer.act);
+    clock += 3000;
+    assert.deepEqual(told.at(-1), { lit: !on }, ride.join());
+    viewer.switchLights(on);
+    assert.deepEqual([told.at(-1), carLights.checked, carPods.checked, drawn.at(-1).lights], [{ lit: on }, on, on, !on], ride.join());
+    const reached = at(390);
+    assert.ok(reached.switching.press > .9);
+    assert.deepEqual([reached.lights, reached.raised], [!on, 0]);
+    assert.deepEqual([at(140).lights, drawn.at(-1).raised, drawn.at(-1).switching.press], [on, 0, 1]);
+    assert.deepEqual([at(3000).lights, drawn.at(-1).switching.press ?? 0, drawn.at(-1).switching.flip], [on, 0, Number(on)]);
+    assert.equal(movie().lights, on);
+  }
+  // Asked again before the switch is touched, the light never changes. Changed on the pit mat it does at once, and the button tells it.
+  viewer.switchLights(true);
+  at(200);
+  viewer.switchLights(false);
+  for (let i = 0; i < 12; i++) assert.equal(at(100).lights, false);
+  viewer.switchLights(true);
+  at(100);
+  carLights.checked = false;
+  viewer.liftForLights();
+  assert.deepEqual([told.at(-1), drawn.at(-1).lights, drawn.at(-1).switching.press ?? 0], [{ lit: false }, false, 0]);
+  viewer.setLights(true);
+  assert.deepEqual([told.at(-1), drawn.at(-1).lights], [{ lit: true }, true]);
+  viewer.act('sofa');
+  assert.equal(told.at(-1), null);
 });

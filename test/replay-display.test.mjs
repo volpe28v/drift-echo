@@ -563,3 +563,27 @@ test('the light car stays on the stand under the one that is only coming, which 
   assert.deepEqual(plain(told), [[.4, [.8, .9, 1]], [1, [.8, .9, 1]]]);
   assert.equal(target.globalAlpha, 1);
 });
+
+test('a car that was photographed with its headlamps up stands so, and the one that was not has them folded', async () => {
+  for (const type of ['sedan', '180sx', 'fd3s']) {
+    const model = app.replayCarOf(type, 'aero', 'own'), high = up => Math.max(...app.carveReplayDisplayCar(model, undefined, up).filter(([x, , z]) => x > .36 && Math.abs(z) > .08 && Math.abs(z) < .16).map(([, y]) => y));
+    assert.ok(high(true) > high(false) + .015, `${type}: ${high(false)} ${high(true)}`);
+    // Both of them, each looking away from itself.
+    const lens = app.carveReplayDisplayCar(model, undefined, true).filter(([x, , , , , , kind]) => kind === app.replayCarStuff.headlight && x > .36);
+    for (const side of [1, -1]) assert.ok(lens.some(([, y, z, nx]) => z * side > 0 && nx > .8 && y > .15), `${type} ${side}`);
+  }
+  // Looked at closely it is as it is on the stand.
+  for (const [lamps, raised] of [['up', 1], ['folded', 0], [undefined, 1]]) {
+    const { viewer, ownBodies, last, open, settle, seenAt, tap } = enterRoom();
+    open();
+    await ownBodies.save({ name: 'a', carType: 'sedan', carKit: 'aero', carWing: 'own', views: {}, ...(lamps && { lamps }) });
+    viewer.showDisplay();
+    await viewer.displayReady();
+    viewer.act('sofa');
+    await settle();
+    tap(seenAt(0, .34, 9));
+    await settle();
+    assert.equal(last().shown?.car.model.pods !== undefined, true);
+    assert.equal(last().shown.raised, raised, String(lamps));
+  }
+});

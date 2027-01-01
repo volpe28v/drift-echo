@@ -1998,7 +1998,7 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
   const beamProgram = createReplayCarProgram(gl, replayBeamVertexShader, '#define TWICE\n' + replayBeamFragmentShader), beamGround = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, beamGround);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1.5, -2, 4.7, -2, -1.5, 2, 4.7, 2]), gl.STATIC_DRAW);
-  function shineOnFloor({ head, tail, point }, projection) {
+  function shineOnFloor({ head, tail, bright = 1, point }, projection) {
     if (!beamProgram) return;
     const { at, attributeAt } = beamProgram, origin = point([0, 0, 0]);
     gl.useProgram(beamProgram.program);
@@ -2008,6 +2008,7 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
     gl.uniformMatrix3fv(at('axes'), false, [[1, 0, 0], [0, 1, 0], [0, 0, 1]].flatMap(axis => point(axis).map((value, i) => value - origin[i])));
     gl.uniform3fv(at('headlamp'), head);
     gl.uniform3fv(at('taillamp'), tail);
+    gl.uniform1f(at('bright'), bright);
     gl.bindBuffer(gl.ARRAY_BUFFER, beamGround);
     gl.enableVertexAttribArray(attributeAt('corner'));
     gl.vertexAttribPointer(attributeAt('corner'), 2, gl.FLOAT, false, 8, 0);

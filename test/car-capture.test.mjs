@@ -5,7 +5,7 @@ import { readPageScripts } from '../test-support/page-scripts.mjs';
 
 const source = readPageScripts('replay-car-model.js', 'replay-car-types.js', 'replay-livery.js', 'replay-car-finish.js', 'replay-cabin-logos.js',
   'replay-logos.js', 'replay-racing.js', 'replay-cabin.js', 'replay-car.js', 'car-capture.js', 'capture-screen.js')
-  + '\n({ carCaptureViews, carCaptureNames, carCaptureReach, carCapturePlace, readCarCaptureSide, moveCarCapturePhoto, insideCarCapture, shrinkCarCapture, fillCarCapture, matchCarCaptures, layCarCapture, cutCarCapture, createOwnBodies, isOwnBody, readLiveryMesh, replayCarOf, replayCarStuff, liveryReach, liveryReachOf, drawCarCaptureGuide, fitCarCapture, squareCarCapture, replayCarTypes, replayWingsFor, replayDetailSheet, replayDetailSheetOf, paintOwnBody, createCaptureScreen, paintRacingLivery, createReplayCar, replayRacingSheet, replayCarFragmentShader })';
+  + '\n({ carCaptureViews, carCaptureNames, carCaptureReach, carCapturePlace, readCarCaptureSide, moveCarCapturePhoto, insideCarCapture, shrinkCarCapture, fillCarCapture, matchCarCaptures, layCarCapture, cutCarCapture, createOwnBodies, isOwnBody, readLiveryMesh, replayCarOf, replayCarStuff, liveryReach, liveryReachOf, drawCarCaptureGuide, fitCarCapture, squareCarCapture, replayCarTypes, replayWingsFor, replayDetailSheet, replayDetailSheetOf, paintOwnBody, createCaptureScreen, paintRacingLivery, createReplayCar, replayRacingSheet, replayCarFragmentShader, replayCarVertexShader, ownLampsOf, readOwnMesh, readRaisedLamps, foldCarCaptureLids, ownBodies })';
 const load = (extra = {}, more = '') => runInNewContext(more + source, { atob, btoa, setTimeout, console, ...extra });
 const app = load();
 const near = (value, wanted, by = 1e-9) => assert.ok(Math.abs(value - wanted) <= by, `${value} is not ${wanted}`);
@@ -231,8 +231,8 @@ test('a tall car wears its photos at the height they were taken, those from befo
 });
 
 // A page that can put a car together, and a photo of a tall car whose every pixel is as bright as `light` tells for its height.
-const drawingPage = () => load({ document: { createElement: () => pixelCanvas() }, Uint8ClampedArray,
-  ImageData: class { constructor(width, height) { Object.assign(this, { width, height, data: new Uint8ClampedArray(width * height * 4) }); } } });
+const drawingPage = (more = {}, script = '') => load({ ...more, document: { createElement: () => pixelCanvas() }, Uint8ClampedArray,
+  ImageData: class { constructor(width, height) { Object.assign(this, { width, height, data: new Uint8ClampedArray(width * height * 4) }); } } }, script);
 function photoByHeight(page, name, heightAt, up, light) {
   const { width, height } = page.carCaptureViews[name], image = Object.assign(pixelCanvas(), { width, height }), pixels = image.pixels();
   for (let i = 0; i < width * height; i++) { const value = light(heightAt(i, width, height)); pixels.set([value, value, value, 255], i * 4); }
@@ -465,4 +465,308 @@ test('a card that another page broke meanwhile is looked at when the car is chan
 test('only a car of one\'s own has its kind of name', () => {
   for (const id of ['own-abc-1', 'own-draft']) assert.equal(app.isOwnBody(id), true);
   for (const id of [null, undefined, 'mrdBlade', 'original', 'own-', 'own-<b>', {}]) assert.equal(app.isOwnBody(id), false);
+});
+
+test('a car whose headlamps fold away is photographed with them folded or up, and is remembered so', async () => {
+  // Cars from before there was a choice were laid to the outline of their day.
+  const at = record => app.ownLampsOf(record);
+  assert.deepEqual(['sedan', '180sx', 'fd3s', 'supra'].map(carType => at({ carType })), ['up', 'up', 'folded', 'folded']);
+  assert.deepEqual([at({ carType: 'sedan', lamps: 'folded' }), at({ carType: 'fd3s', lamps: 'up' }), at({ carType: 'sedan', lamps: 'ajar' })], ['folded', 'up', 'up']);
+  const card = (id, carType, lamps) => ({ id, version: 1, saved: 1, name: id, carType, carKit: 'aero', color: [1, 2, 3], photo: 'data:', ...(lamps && { lamps }) });
+  const cards = [card('own-a', 'sedan'), card('own-b', 'sedan', 'folded'), card('own-c', 'fd3s'), card('own-d', 'fd3s', 'up'), card('own-e', '180sx', 7), card('own-f', 'supra', 'up')];
+  const { bodies, kept, page } = await openKept(cards, cards.map(({ id }) => ({ id, version: 1, light: 1, views: {} })));
+  const up = { 'own-a': 'sedan', 'own-b': null, 'own-c': null, 'own-d': 'fd3s', 'own-e': '180sx', 'own-f': 'supra' };
+  // Told by the card before the photos are read, and by those after that. Another type that wears the car is left as it is.
+  for (const read of [false, true]) for (const { id, carType } of cards) {
+    if (read) { assert.equal(await bodies.ready(id), true); assert.equal(bodies.worn(id).up, up[id]); }
+    for (const kit of ['aero', 'stock']) assert.equal(bodies.standsUp(id, page.replayCarOf(carType, kit, 'duck')), Boolean(up[id]) && carType !== 'supra', `${id} ${read}`);
+    assert.equal(bodies.standsUp(id, page.replayCarOf(carType === 'sedan' ? '180sx' : 'sedan', 'aero')), false);
+  }
+  assert.equal(bodies.standsUp('mrdBlade', page.replayCarOf('sedan', 'aero')), false);
+  // Photos may be asked for before the cards are known, and a new setting changes nothing of this.
+  const early = page.createOwnBodies({ indexedDB: fakeStorage(kept) });
+  assert.equal((await early.read('own-a')).up, 'sedan');
+  await bodies.change('own-d', { carKit: 'stock' });
+  assert.deepEqual([kept.get('bodies').get('own-d').lamps, bodies.standsUp('own-d', page.replayCarOf('fd3s', 'stock'))], ['up', true]);
+});
+
+test('with the headlamps up the outline has them, and so has the picture that the car wears', () => {
+  for (const type of ['sedan', '180sx', 'fd3s']) {
+    const model = app.replayCarOf(type, 'aero'), { headlight } = app.replayCarStuff, { up } = app.liveryReachOf(model);
+    const lamps = raised => { const { kinds } = app.readCarCaptureSide(app.readOwnMesh(model, raised), 'nose', undefined, up); return kinds.reduce((sum, kind) => sum + (kind === headlight ? 1 : 0), 0); };
+    assert.ok(lamps(true) > lamps(false) + 400, `${type}: ${lamps(false)} ${lamps(true)}`);
+  }
+  // What is taken from the photo follows it, for the type of the photo alone.
+  const page = drawingPage(), model = page.replayCarOf('sedan', 'stock'), { up } = page.liveryReachOf(model);
+  const painted = raised => Buffer.from(page.paintOwnBody({ views: { nose: photoByHeight(page, 'nose', besideHeight(up), up, high => high * 700) }, up: raised }, model).pixels());
+  assert.ok(!painted('sedan').equals(painted(null)));
+  assert.ok(painted('fd3s').equals(painted(null)));
+});
+
+test('the screen for the photos asks a car that folds its headlamps away which way they are, and keeps the answer', async () => {
+  const nodes = [], guides = [], tried = [], saved = [], folded = [], quiet = () => {};
+  const createElement = tag => {
+    const node = { ...notedCanvas([]), tag, children: [], dataset: {}, style: {}, told: {}, clientWidth: 375, clientHeight: 400, setAttribute(name, value) { node.told[name] = value; }, addEventListener: quiet, append: quiet, replaceChildren: quiet, showModal() { node.open = true; },
+      close: quiet, toDataURL: () => 'data:', toBlob: done => done(new Blob(['photo'], { type: 'image/jpeg' })) };
+    nodes.push(node);
+    return node;
+  };
+  const page = load({ document: { createElement, addEventListener: quiet, body: createElement('body') }, setUiText: (node, key) => { node.key = key; }, bindUiText: quiet, uiText: key => key, garageShades: () => ({}), requestAnimationFrame: quiet, cancelAnimationFrame: quiet,
+    Blob, URL: { createObjectURL: () => 'blob:', revokeObjectURL: quiet }, Image: class { naturalWidth = 800; naturalHeight = 600; async decode() {} }, guides, tried, saved }, `
+    drawCarCaptureGuide = (model, name, color, up) => { guides.push([name, up]); return {}; };
+    paintOwnBody = design => (tried.push(design.up), { color: [1, 2, 3] });\n`);
+  Object.assign(page.ownBodies, { tryOn: design => tried.push(design.up), save: async card => { saved.push(card); return 'own-x'; } });
+  const screen = page.createCaptureScreen({ viewer: { previewCar: (...given) => { folded.push(given[7]); return true; } } });
+  screen.start({ carType: 'sedan', carKit: 'aero', carWing: 'own' });
+  const choice = nodes.find(({ className }) => className === 'captureLamps'), on = key => nodes.find(node => node.key === key), pressed = () => ['captureLampsFolded', 'captureLampsUp'].map(key => on(key).told['aria-pressed']);
+  assert.deepEqual([choice.hidden, ...pressed()], [false, 'true', 'false']);
+  on('captureLampsUp').onclick();
+  assert.deepEqual([...pressed(), on('captureLampsUp').disabled, on('captureLampsFixed').hidden], ['false', 'true', false, true]);
+  const file = nodes.find(node => node.type === 'file'), go = nodes.find(node => node.className === 'captureGo');
+  for (const name of page.carCaptureNames) {
+    file.files = [{}];
+    file.onchange();
+    await new Promise(resolve => setTimeout(resolve));
+    assert.deepEqual([...guides.at(-1)], [name, true]);
+    go.onclick();
+  }
+  // To take one again changes nothing of that: the others show them as they were.
+  nodes.findLast(node => node.tag === 'button' && node.onclick && node.className === '').onclick();
+  assert.deepEqual(['captureLampsFolded', 'captureLampsUp'].map(key => [on(key).disabled, on(key).hidden]), [[true, true], [true, false]]);
+  assert.equal(on('captureLampsFixed').hidden, false);
+  file.files = [{}];
+  file.onchange();
+  await new Promise(resolve => setTimeout(resolve));
+  go.onclick();
+  assert.deepEqual(tried.slice(-2), ['sedan', 'sedan']);
+  await on('captureSave').onclick();
+  assert.deepEqual([saved.at(-1).lamps, saved.at(-1).carType], ['up', 'sedan']);
+  // A kept car opens as it was taken, one from before the choice as its outline was, and a car without such lamps is not asked.
+  for (const [carType, lamps, hidden, wanted] of [['sedan', undefined, false, 'up'], ['sedan', 'folded', false, 'folded'], ['fd3s', undefined, false, 'folded'], ['fd3s', 'up', false, 'up'], ['supra', undefined, true, undefined]]) {
+    screen.start({ carType, carKit: 'aero', carWing: 'own', card: { id: 'own-x', carType, lamps }, views: { side: { image: {}, corners: [], up: .36 } } });
+    assert.equal(choice.hidden, hidden, carType);
+    await on('captureSave').onclick();
+    assert.equal(saved.at(-1).lamps, wanted, `${carType} ${lamps}`);
+  }
+  // Begun anew there is a choice again.
+  screen.start({ carType: 'sedan', carKit: 'aero', carWing: 'own' });
+  assert.deepEqual([...pressed(), on('captureLampsUp').disabled, on('captureLampsUp').hidden, on('captureLampsFixed').hidden], ['true', 'false', false, false, true]);
+});
+
+test('folded away, lamps that were up in the photos leave nothing of themselves on the bonnet but their lids', () => {
+  const page = drawingPage();
+  for (const type of ['sedan', '180sx', 'fd3s']) {
+    const model = page.replayCarOf(type, 'aero'), { up } = page.liveryReachOf(model), { headlight } = page.replayCarStuff;
+    const { width, height, kinds } = page.readCarCaptureSide(page.readOwnMesh(model, true), 'top', undefined, up), count = width * height;
+    // A grey car on green, whose lamps are blue from above wherever they are not painted, and whose lids are darker than its bonnet.
+    const folded = page.readCarCaptureSide(page.readOwnMesh(model, false), 'top', undefined, up).kinds;
+    const pixels = new Uint8ClampedArray(count * 4), keep = new Uint8Array(count);
+    for (let i = 0; i < count; i++) {
+      keep[i] = kinds[i] >= 0 ? 1 : 0;
+      pixels.set(!keep[i] ? [0, 255, 0, 255] : kinds[i] === headlight && folded[i] !== headlight ? [0, 0, 255, 255] : [200, 200, 200, 255], i * 4);
+    }
+    const place = page.carCapturePlace('top', up), over = (faces, mark) => {
+      for (const { corners } of faces) {
+        const [a, b, c] = corners.map(place), turn = ([ax, ay], [bx, by], x, y) => (bx - ax) * (y - ay) - (by - ay) * (x - ax), [xs, ys] = [0, 1].map(k => [a[k], b[k], c[k]]);
+        for (let y = Math.max(0, Math.floor(Math.min(...ys))); y <= Math.min(height - 1, Math.max(...ys)); y++) for (let x = Math.max(0, Math.floor(Math.min(...xs))); x <= Math.min(width - 1, Math.max(...xs)); x++) {
+          const sides = [[a, b], [b, c], [c, a]].map(([from, to]) => turn(from, to, x + .5, y + .5));
+          if (sides.every(value => value >= 0) || sides.every(value => value <= 0)) mark(y * width + x);
+        }
+      }
+    };
+    over(page.readRaisedLamps(model).filter(({ kind }) => kind !== headlight), i => { if (pixels[i * 4] === 200) pixels.fill(140, i * 4, i * 4 + 3); });
+    const lids = new Uint8Array(count);
+    over(page.readRaisedLamps(model, 0), i => { lids[i] = 1; });
+    // Laid by hand a photo is some pixels off: half a hundredth of its width leaves no more of them there than
+    // none, and twice that none around the lids.
+    const taken = page.shrinkCarCapture(keep, width, height, 5);
+    for (const [right, down] of [[0, 0], [5, 5], [-5, 5], [5, -5], [-5, -5], [10, 10], [-10, 10], [10, -10], [-10, -10]]) {
+      const photo = new Uint8ClampedArray(count * 4), kept = taken.slice();
+      for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+        const from = (Math.min(height - 1, Math.max(0, y - down)) * width + Math.min(width - 1, Math.max(0, x - right))) * 4;
+        photo.set(pixels.subarray(from, from + 4), (y * width + x) * 4);
+      }
+      // What is off at the edges of the car is another matter.
+      for (let i = 0; i < count; i++) if (photo[i * 4 + 1] === 255) kept[i] = 0;
+      const before = photo.slice();
+      page.foldCarCaptureLids(model, { width, height, pixels: photo, keep: kept }, up);
+      let gone = 0, left = [];
+      for (let i = 0; i < count; i++) {
+        if (taken[i] && before[i * 4] !== 200) gone++;
+        if (!kept[i]) continue;
+        if (!(lids[i] && Math.abs(right) > 5) && ![0, 1, 2].every(k => photo[i * 4 + k] > 190 && photo[i * 4 + k] < 210)) left.push([i % width, Math.floor(i / width), ...photo.slice(i * 4, i * 4 + 3)].join());
+      }
+      assert.ok(!left.length && gone > 50, `${type} ${right} ${down}: ${left.join(' ')} ${gone}`);
+    }
+  }
+});
+
+test('a wing of another color than the bonnet does not run into it or the lids, wherever the lamps were laid by hand', () => {
+  const page = drawingPage(), model = page.replayCarOf('sedan', 'aero'), { up } = page.liveryReachOf(model), { paint, dark } = page.replayCarStuff;
+  const [stood, folded] = [true, false].map(raised => page.readCarCaptureSide(page.readOwnMesh(model, raised), 'top', undefined, up)), { width, height, kinds } = stood, count = width * height;
+  for (const wing of [[235, 235, 235], [200, 40, 40]]) for (const [right, down] of [[0, 0], [5, 5], [-5, 5], [5, -5], [-5, -5]]) {
+    // Wings of their own color beside a bonnet and lids that are black.
+    const photo = new Uint8ClampedArray(count * 4).fill(255), keep = new Uint8Array(count);
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+      const i = y * width + x, from = Math.min(height - 1, Math.max(0, y - down)) * width + Math.min(width - 1, Math.max(0, x - right));
+      keep[i] = kinds[i] >= 0 && kinds[from] >= 0 ? 1 : 0;
+      photo.set(kinds[from] === paint ? wing : [40, 40, 40], i * 4);
+    }
+    const kept = page.shrinkCarCapture(keep, width, height, 5);
+    page.foldCarCaptureLids(model, { width, height, pixels: photo, keep: kept }, up);
+    page.fillCarCapture(photo, kept, width, height);
+    // Well inside what is dark with the lamps folded, and about them.
+    const place = page.carCapturePlace('top', up), ys = page.readRaisedLamps(model, 0).flatMap(({ corners }) => corners.map(corner => place(corner)[1])), xs = page.readRaisedLamps(model, 0).flatMap(({ corners }) => corners.map(corner => place(corner)[0]));
+    const black = page.shrinkCarCapture(folded.kinds.map(kind => kind === dark ? 1 : 0), width, height, 8);
+    // The wing is still one, up to the lamps.
+    const plain = page.shrinkCarCapture(folded.kinds.map((kind, i) => kind === paint ? 1 : 0), width, height, 8);
+    let seen = 0, wrong = 0, wings = 0, faded = 0;
+    for (let y = Math.floor(Math.min(...ys)) - 20; y < Math.max(...ys) + 20; y++) for (let x = Math.floor(Math.min(...xs)) - 30; x < Math.max(...xs); x++) {
+      const i = y * width + x;
+      if (plain[i]) {
+        wings++;
+        if (wing.some((value, k) => Math.abs(photo[i * 4 + k] - value) > 30)) faded++;
+      }
+      if (!black[i]) continue;
+      seen++;
+      if (photo[i * 4] > 60) wrong++;
+    }
+    assert.ok(seen > 5000 && wrong < seen * .005, `${wing} ${right} ${down}: ${wrong} of ${seen}`);
+    assert.ok(wings > 500 && faded < wings * .02, `${wing} ${right} ${down}: ${faded} of ${wings} of the wings`);
+  }
+});
+
+test('a lid of another color than the bonnet has that up to its edge, also from a photo that was laid far off', () => {
+  const page = drawingPage(), model = page.replayCarOf('sedan', 'aero'), { up } = page.liveryReachOf(model), { width, height } = page.carCaptureViews.top, count = width * height, place = page.carCapturePlace('top', up);
+  const boundsOf = raised => [1, -1].map(side => {
+    const points = page.readRaisedLamps(model, raised).filter(({ kind, corners }) => kind === page.replayCarStuff.dark && corners[0][2] * side > 0).flatMap(({ corners }) => corners.map(place));
+    return [0, 1].flatMap(k => [Math.min(...points.map(point => point[k])), Math.max(...points.map(point => point[k]))]);
+  });
+  for (const [right, down] of [[0, 0], [10, 10], [-10, 10], [10, -10], [-10, -10]]) {
+    const pixels = new Uint8ClampedArray(count * 4).fill(40), keep = new Uint8Array(count).fill(1);
+    // Soft at the edge, as a photo is.
+    for (const [value, by] of [[140, 0], [235, 2]]) for (const [x0, x1, y0, y1] of boundsOf(1)) for (let y = Math.ceil(y0) + down + by; y < y1 + down - by; y++) {
+      pixels.fill(value, (y * width + Math.ceil(x0) + right + by) * 4, (y * width + Math.floor(x1) + right - by) * 4);
+    }
+    page.foldCarCaptureLids(model, { width, height, pixels, keep }, up);
+    // Its corners are cut off.
+    for (const [x0, x1, y0, y1] of boundsOf(0)) for (let y = Math.ceil(y0) + 10; y < y1 - 10; y++) for (let x = Math.ceil(x0) + 4; x < x1 - 10; x++) {
+      const i = y * width + x;
+      assert.ok(keep[i] && pixels[i * 4] > 200, `${right} ${down}: ${pixels[i * 4]} at ${x} ${y}`);
+    }
+    // What was a wall of the lamp lies under the bonnet, and nothing of its lid is seen there.
+    for (const [x0, , y0, y1] of boundsOf(0)) for (let y = Math.ceil(y0) + 10; y < y1 - 10; y++) for (let x = Math.floor(x0) - 8; x < x0 - 1; x++) {
+      const i = y * width + x;
+      assert.ok(pixels[i * 4] < 60, `${right} ${down}: ${pixels[i * 4]} behind the lid at ${x} ${y}`);
+    }
+  }
+});
+
+test('stripes that run past the lamps and over their lids are whole again when they are folded', () => {
+  const page = drawingPage(), { headlight } = page.replayCarStuff;
+  for (const type of ['sedan', '180sx', 'fd3s']) {
+    const model = page.replayCarOf(type, 'aero'), { up } = page.liveryReachOf(model), { width, height, kinds } = page.readCarCaptureSide(page.readOwnMesh(model, true), 'top', undefined, up), count = width * height;
+    const corners = page.readRaisedLamps(model, 0).flatMap(face => face.corners.map(page.carCapturePlace('top', up))), [xs, ys] = [0, 1].map(k => corners.map(corner => corner[k]));
+    const inner = Math.min(...ys.map(y => Math.abs(y - height / 2)));
+    // Along the car from its nose to its tail, on both sides: a lid that folds stays as far from the middle of the car as it was.
+    const paintAt = y => {
+      const out = Math.abs(y + .5 - height / 2) - inner;
+      return out > -8 && out < 22 ? [40, 42, 46] : out > -14 && out < -8 ? [240, 200, 60] : [220, 42, 56];
+    };
+    const pixels = new Uint8ClampedArray(count * 4).fill(255), keep = new Uint8Array(count);
+    for (let i = 0; i < count; i++) {
+      keep[i] = kinds[i] >= 0 ? 1 : 0;
+      pixels.set(kinds[i] === headlight ? [150, 150, 150] : paintAt(Math.floor(i / width)), i * 4);
+    }
+    const kept = page.shrinkCarCapture(keep, width, height, 5), known = kept.slice();
+    page.foldCarCaptureLids(model, { width, height, pixels, keep: kept }, up);
+    page.fillCarCapture(pixels, kept, width, height);
+    let seen = 0, wrong = 0;
+    for (let y = Math.floor(Math.min(...ys)); y < Math.max(...ys); y++) for (let x = Math.floor(Math.min(...xs)) - 24; x < Math.max(...xs) - 10; x++) {
+      const i = y * width + x, wanted = paintAt(y);
+      if (!known[i] || [-3, 3].some(step => paintAt(y + step).join() !== wanted.join())) continue;
+      seen++;
+      if (wanted.some((value, k) => Math.abs(pixels[i * 4 + k] - value) > 60)) wrong++;
+    }
+    assert.ok(seen > 3000 && wrong < seen * .03, `${type}: ${wrong} of ${seen}`);
+  }
+});
+
+test('a wing that begins close beside the lamps keeps its color there, and the bonnet does not go on over it', () => {
+  const page = drawingPage(), model = page.replayCarOf('sedan', 'aero'), { up } = page.liveryReachOf(model), { width, height } = page.carCaptureViews.top, count = width * height, place = page.carCapturePlace('top', up);
+  const corners = [0, 1].flatMap(raised => page.readRaisedLamps(model, raised)).flatMap(face => face.corners.map(place)), out = Math.max(...corners.map(([, y]) => Math.abs(y - height / 2)));
+  const xs = page.readRaisedLamps(model, 0).flatMap(face => face.corners.map(corner => place(corner)[0]));
+  const pixels = new Uint8ClampedArray(count * 4), keep = new Uint8Array(count).fill(1), besideOf = i => Math.abs(Math.floor(i / width) + .5 - height / 2) - out;
+  for (let i = 0; i < count; i++) pixels.fill(besideOf(i) > 2 ? 235 : 40, i * 4, i * 4 + 3);
+  page.foldCarCaptureLids(model, { width, height, pixels, keep }, up);
+  page.fillCarCapture(pixels, keep, width, height);
+  for (let i = 0; i < count; i++) {
+    const x = i % width;
+    if (x > Math.min(...xs) + 10 && x < Math.max(...xs) - 10 && besideOf(i) > 4) assert.ok(pixels[i * 4] > 140, `${pixels[i * 4]} at ${x} ${Math.floor(i / width)}`);
+  }
+});
+
+test('the shine of the bonnet runs on over a lid that is folded away, but for a lid of another color', () => {
+  const page = drawingPage(), { width, height } = page.carCaptureViews.top, count = width * height;
+  for (const type of ['sedan', '180sx', 'fd3s']) {
+    const model = page.replayCarOf(type, 'aero'), { up } = page.liveryReachOf(model), place = page.carCapturePlace('top', up);
+    // The walls of a lamp lie under the bonnet when it is folded: its lid is what faces up in both.
+    const span = ({ corners }) => { const [a, b, c] = corners.map(place); return Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])); }, raised = page.readRaisedLamps(model);
+    const middles = page.readRaisedLamps(model, 0).filter((face, i) => span(raised[i]) > span(face) / 2).map(({ corners }) => corners.map(place).reduce(([x, y], [u, v]) => [x + u / 3, y + v / 3], [0, 0]).map(Math.floor));
+    for (const [lid, runsOn] of [[120, true], [20, false]]) {
+      // Brighter and brighter to the front, with lids of a single color.
+      const bonnet = i => 110 + (i % width - width * .8) * .4, pixels = new Uint8ClampedArray(count * 4), keep = new Uint8Array(count).fill(1);
+      for (let i = 0; i < count; i++) pixels.fill(bonnet(i), i * 4, i * 4 + 3);
+      for (const { corners } of page.readRaisedLamps(model)) {
+        const [xs, ys] = [0, 1].map(k => corners.map(corner => place(corner)[k]));
+        for (let y = Math.floor(Math.min(...ys)); y <= Math.max(...ys); y++) pixels.fill(lid, (y * width + Math.floor(Math.min(...xs))) * 4, (y * width + Math.ceil(Math.max(...xs))) * 4);
+      }
+      page.foldCarCaptureLids(model, { width, height, pixels, keep }, up);
+      const shown = middles.map(([x, y]) => y * width + x).filter(i => keep[i]);
+      assert.ok(shown.length, type);
+      for (const i of shown) assert.ok(Math.abs(pixels[i * 4] - (runsOn ? bonnet(i) : lid)) < 12, `${type} ${lid}: ${pixels[i * 4]} ${bonnet(i)}`);
+    }
+  }
+});
+
+test('the picture of a car has the lids laid back where its photos had the lamps up, and only there', () => {
+  const folded = [], page = drawingPage({ folded }, 'foldCarCaptureLids = (model, picture) => folded.push(picture.width);\n');
+  for (const [type, up, wanted] of [['sedan', 'sedan', [1024]], ['sedan', null, []], ['sedan', 'fd3s', []], ['supra', 'supra', []]]) {
+    const model = page.replayCarOf(type, 'aero'), { up: reachUp } = page.liveryReachOf(model);
+    folded.length = 0;
+    page.paintOwnBody({ views: { top: photoByHeight(page, 'top', besideHeight(reachUp), reachUp, () => 128) }, up }, model);
+    assert.deepEqual([...folded], wanted, `${type} ${up}`);
+  }
+});
+
+test('the left lamp has the colors of the left side, and the walls of one that was up those of where it stood', () => {
+  const shader = app.replayCarFragmentShader + app.replayCarVertexShader;
+  assert.match(shader, /vec3 side = vec3\(1\., 1\., podded > \.5 \? mirror : 1\.\);\s*panel = position \/ positionScale \* side;\s*outward = normal \* side;/);
+  assert.match(shader, /if \(raised > 2\.5\) top = mix\(stoodColor\(n\), top, smoothstep\(\.38, \.86, n\.y\)\);\s*if \(raised > 1\.5\) return/);
+});
+
+test('lamps that were up in the photos take their walls from where they stood, and other ones all from where they fold to', () => {
+  const values = {}, sent = [];
+  const gl = new Proxy({ isContextLost: () => false, getProgramParameter: () => true, getUniformLocation: (_program, name) => name, getAttribLocation: () => 0, createProgram: () => ({}), createTexture: () => ({}), createBuffer: () => ({}), getExtension: () => null,
+    drawElements: () => { sent.push([values.podded ?? 0, values.raised ?? 0]); } }, { get: (own, name) => own[name] ?? (/^uniform/.test(name) ? (at, value) => { values[at] = value; } : () => {}) });
+  const page = load({ document: { createElement: () => { const canvas = notedCanvas([]), { getContext } = canvas; return Object.assign(canvas, { getContext: kind => kind === 'webgl' ? gl : getContext() }); } } }, 'paintOwnBody = () => ({ plates: [0, 0, 2] });\n');
+  const car = page.createReplayCar(page.replayCarOf('sedan', 'aero'));
+  const lamps = up => {
+    sent.length = 0;
+    car.paint({ canvas: { width: 100, height: 60 }, drawImage() {} }, ([x, y, z]) => [x, y, z + 3], { focal: 100, near: .1, reach: 10, heading: 0, paint: 'rgb(9,9,9)', steer: 0, distance: 0, roll: 0, pitch: 0, smoke: [], light: [1, 1, 1], raised: 1, racing: { views: {}, up, mark: `m${up}` } });
+    return JSON.stringify(sent.filter(([podded, raised]) => podded || raised > 1));
+  };
+  assert.equal(lamps('sedan'), '[[1,3],[1,3]]');
+  for (const up of [null, 'fd3s']) assert.equal(lamps(up), '[[1,2],[1,2]]');
+  // The body and the wheels never do.
+  assert.equal(sent.at(-1)[0], 0);
+});
+
+test('every car has a switch for its headlamps in the cabin', () => {
+  const gl = new Proxy({ isContextLost: () => false, getProgramParameter: () => true, createProgram: () => ({}), createTexture: () => ({}), createBuffer: () => ({}), getExtension: () => null }, { get: (own, name) => own[name] ?? (() => {}) });
+  const switches = [], page = load({ switches, document: { createElement: () => { const canvas = notedCanvas([]), { getContext } = canvas; return Object.assign(canvas, { getContext: kind => kind === 'webgl' ? gl : getContext() }); } } }, 'createReplayCabin = () => ({ mirror: null, draw: ({ folds }) => switches.push(folds) });\n');
+  for (const [type, at] of [['fd3s', 'lever'], ['sedan', 'dial'], ['180sx', 'button'], ['supra', 'lever'], ['f430', 'lever']]) {
+    page.createReplayCar(page.replayCarOf(type, 'aero')).paintCabin(new Proxy({ canvas: { width: 100, height: 60 } }, { get: (own, name) => own[name] ?? (() => {}), set: () => true }), ([x, y, z]) => [x, y, z + 3], { focal: 100, scale: 1, driver: {}, dial: {}, paint: 'rgb(9,9,9)', light: [1, 1, 1], place: [0, 0], heading: 0 });
+    assert.equal(switches.at(-1), at, type);
+  }
 });

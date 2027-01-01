@@ -371,10 +371,10 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
   // The car on the stand that somebody looks at closely, in full: { car, design, paint, index, at, heading, turn, light },
   // and with `fade` how much of it is there yet.
   const paintShown = () => {
-    const { at: [x, y, z], heading, car: own, design, paint, light = [1, 1, 1], fade = 1 } = shown, cos = Math.cos(heading), sin = Math.sin(heading);
+    const { at: [x, y, z], heading, car: own, design, paint, light = [1, 1, 1], fade = 1, raised = 0 } = shown, cos = Math.cos(heading), sin = Math.sin(heading);
     ctx.globalAlpha = fade;
     own.paint(ctx, ([along, up, across]) => camera(x + cos * along - sin * across, y + up, z + sin * along + cos * across), {
-      focal, near, reach, heading, paint, steer: 0, distance: 0, open: false, hidden: false, roll: 0, pitch: 0, smoke: [], light, lit: false,
+      focal, near, reach, heading, paint, steer: 0, distance: 0, open: false, hidden: false, roll: 0, pitch: 0, smoke: [], light, lit: false, raised,
       racing: design, place: [x, z], air: garage?.air });
     ctx.globalAlpha = 1;
   };
@@ -417,7 +417,7 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
       return camera(ridden.x + (cos * along - sin * across) * carScale, y * carScale, ridden.z + (sin * along + cos * across) * carScale);
     };
     const dial = rider ? replayDialAt(course, time, carScale, moment => replayChaserAt(course, moment, carScale)) : replayDialAt(course, time, carScale);
-    if (!car?.paintCabin?.(ctx, point, { focal, scale: carScale, driver: replaySwitching(replayCourseDriverAt(course, at), switching ?? { flip: raised }), dial,
+    if (!car?.paintCabin?.(ctx, point, { focal, scale: carScale, driver: replaySwitching(replayCourseDriverAt(course, at), switching ?? { flip: car.folds ? raised : Number(lights) }, car.folds ?? replayLightSwitch), dial,
       paint: rider ? replayChaserPaint : course.paint[4], light: garage ? garage.lightAt(ridden.x, ridden.z) : [1, 1, 1], air: air ?? garage?.air, sun: garage?.sunAt?.(ridden.x, ridden.z),
       place: [ridden.x / carScale, ridden.z / carScale], heading: ridden.heading, ...(own ? { own, near: replayMounts.eyes.near } : null) })) paintCockpit(ctx, point, focal, carScale, course, at, dial);
     // Nobody sees their own helmet, but everybody sees out of its opening.

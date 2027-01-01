@@ -333,6 +333,7 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
   }
   function choosePaint(id) {
     paintId = id;
+    viewer.wearLamps?.(id);
     wear();
     viewer.setRealColor(id === 'original');
   }
@@ -545,7 +546,7 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
     refreshCar();
   };
   const colorName = node('div', body, 'paintName');
-  let draft, prior, pit = false, wasPlaying = false;
+  let draft, prior, putLampsBack, pit = false, wasPlaying = false;
   const colors = swatches(body, id => {
     draft = id;
     refreshCar();
@@ -627,7 +628,7 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
     showLineup();
     showKits();
     showWingChoice();
-    podChoice.hidden = !replayCarOf(model.value, draftKit).pods;
+    showPodChoice();
     const original = draft === 'original';
     start.disabled = original;
     notice.hidden = true;
@@ -640,7 +641,9 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
     namePaint(colorName, draft);
     showOwnTools();
     if (original) viewer.setRealColor(true);
-    else drawCar();
+    // A car photographed with its headlamps up comes with them up.
+    viewer.wearLamps?.(draft);
+    if (!original) drawCar();
   }
   model.onchange = refreshCar;
   // Its size is set with the car, once the garage is open. Engine, tires, lamps, dust and the second car have the other sheet.
@@ -649,9 +652,13 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
   const toggles = node('div', pitPanels.drive, 'pitToggles');
   toggles.append(...['replayTires', 'replayCarLights', 'replayCarPods', 'replayRallySmoke', 'replayChaseCar'].map(pagePart));
   // Only a car that folds its headlamps away has something to choose there.
-  const podChoice = pagePart('replayCarPods');
+  const podChoice = pagePart('replayCarPods'), lightChoice = pagePart('replayCarLights');
   // Its shape changes with it, also where the car does not turn. Heard here, the change has been told to the car already.
-  podChoice.addEventListener?.('change', () => { if (!setup.hidden && draft !== 'original') drawCar(); });
+  for (const part of [podChoice, lightChoice]) part.addEventListener?.('change', () => { if (!setup.hidden && draft !== 'original') drawCar(); });
+  function showPodChoice() {
+    const shape = replayCarOf(model.value, draftKit);
+    podChoice.hidden = !shape.pods;
+  }
   // The mat is chosen where it is seen: over the picture of the car that stands on it.
   const matChoice = pagePart('replayPitMat');
   matChoice.classList.add('pitMat');
@@ -689,6 +696,7 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
     viewer.setCarType(prior);
     viewer.setCarKit(priorKit);
     viewer.setCarWing(priorWing);
+    putLampsBack?.();
     closeSetup();
   }
   function openPit() {
@@ -710,6 +718,7 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
     prior = model.value = type.value;
     priorKit = draftKit = kit.value;
     priorWing = draftWing = wing.value;
+    putLampsBack = viewer.keepLamps?.();
     // A painted car is the first offer, as reading the filmed one from the video takes long. In the pit it is the car as
     // it drives.
     draft = pit ? (paintId === 'original' && real.disabled ? 'auto' : paintId ?? 'auto') : 'auto';
@@ -834,6 +843,7 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
     viewer.setCarType(card.carType);
     viewer.setCarKit(card.carKit);
     viewer.setCarWing(card.carWing ?? 'own');
+    viewer.wearLamps?.(card.id);
     syncCarTabs();
   });
   function showShiftPaint() {
@@ -848,9 +858,13 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
     const chosen = shiftPaint;
     if (isOwnBody(chosen)) ownBodies.ready(chosen).then(ready => { if (ready && chosen === shiftPaint) drawShiftCar(); });
   }
+  function pickShiftPaint(name) {
+    viewer.wearLamps?.(name);
+    setShiftPaint(name);
+  }
   for (const name of ['original', ...Object.keys(garagePaints)]) {
-    const swatch = name === 'original' ? button(shiftPaints, '', 'shiftPaintOriginal', () => setShiftPaint(name))
-      : button(shiftPaints, '', null, () => setShiftPaint(name));
+    const swatch = name === 'original' ? button(shiftPaints, '', 'shiftPaintOriginal', () => pickShiftPaint(name))
+      : button(shiftPaints, '', null, () => pickShiftPaint(name));
     swatch.dataset.paint = name;
     if (name !== 'original') {
       swatch.style.setProperty('--body-color', garageSwatch(name));
@@ -919,11 +933,15 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
     viewer.setDroneReadings(readings);
   });
   droneReadings.hidden = true;
-  // In the seat of a car that folds its headlamps away the driver lifts them, at the switch on the dash.
-  let podsUp = false;
+  // In the seat of a car that folds its headlamps away the driver lifts them, at the switch on the dash, and lights them in any other.
+  let podsUp = false, lit = null;
   const pods = button(stage, 'gFloat gReadings gPods', 'garagePodsUp', () => {
-    viewer.foldLamps(!podsUp, true);
-    save({ replayCarPods: podsUp });
+    if (lit === null) {
+      viewer.foldLamps(!podsUp, true);
+      return save({ replayCarPods: podsUp });
+    }
+    viewer.switchLights(!lit);
+    save({ replayCarLights: lit });
   });
   pods.hidden = true;
   // The button that fills the window is above the picture in the page, and over it once the window is filled.
@@ -1033,12 +1051,13 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
       stage.dataset.mode = view === 'watch' ? spot : view;
       stage.dataset.bare = String(bare);
     },
-    // The headlamps can be lifted from here, or folded away again: { raised }. Null where they cannot.
+    // The headlamps can be lifted from here, or folded away again: { raised }, or switched on and off: { lit }. Null where they cannot.
     foldingChanged(state) {
       pods.hidden = !state;
       if (!state) return;
-      podsUp = state.raised;
-      setUiText(pods, podsUp ? 'garagePodsDown' : 'garagePodsUp');
+      lit = state.lit ?? null;
+      podsUp = Boolean(state.raised);
+      setUiText(pods, lit === null ? podsUp ? 'garagePodsDown' : 'garagePodsUp' : lit ? 'garageLightsOff' : 'garageLightsOn');
     },
     trackingChanged(lost) {
       focusCar.hidden = !lost;

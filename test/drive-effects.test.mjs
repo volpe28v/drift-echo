@@ -27,7 +27,7 @@ const appSource = readFileSync(new URL('../src/drift-dna.js', import.meta.url), 
 // Every script the page loads before the one that runs it, in the page's own order: the app is tried as it is built.
 const pageSource = readPageScripts(...pageScripts.filter(name => name !== 'drift-dna.js'));
 
-function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSource, mockEditHistory, mockDriveCollection, Image, indexedDB, onCanvasDraw,
+function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSource, mockEditHistory, mockDriveCollection, savedCourse, Image, indexedDB, onCanvasDraw,
   navigator = {}, localStorage, address = '', DriftAudio, clock = { performance, setTimeout } } = {}) {
   const video = {
     videoWidth: width, videoHeight: height, duration: 20, currentTime: 0, ended: false,
@@ -92,7 +92,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
     querySelector: () => createNode(), querySelectorAll: () => [], cloneNode: () => createNode(),
     ...(id === 'video' ? video : id === 'overlay' || id === 'groundPad' ? createCanvas() :
       {}),
-    checked: id === 'autoZoom' ? autoZoom : !['replayRealColor', 'replayTires', 'replayCarPods', 'movingCamera', 'tireMarks'].includes(id), value: values[id], max: limits[id],
+    checked: id === 'autoZoom' ? autoZoom : !['replayRealColor', 'replayTires', 'movingCamera', 'tireMarks'].includes(id), value: values[id], max: limits[id],
     selectedOptions: [{ label: '煙' }],
     dataset: {},
     style: { setProperty(name, value) { this[name] = value; } },
@@ -142,7 +142,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
       constructor(data, width, height) { Object.assign(this, { data, width, height }); }
     },
     devicePixelRatio: 1, console: { ...console, warn, error: warn },
-    MediaRecorder: Recorder, Blob, File, navigator, ...clock, clearTimeout, AbortController, mockVideoSource, mockEditHistory, mockDriveCollection, ...DriftAudio && { DriftAudio }, ...Image && { Image },
+    MediaRecorder: Recorder, Blob, File, navigator, ...clock, clearTimeout, AbortController, mockVideoSource, mockEditHistory, mockDriveCollection, savedCourse, ...DriftAudio && { DriftAudio }, ...Image && { Image },
     URL: {
       createObjectURL(blob) {
         const url = `blob:video-${nextVideoUrl++}`;
@@ -223,7 +223,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
         }
       },
       updateCameraWork, zoomCropAt, createDriveFrameRenderer, createStillRubber, fadeTrailOut, drawFollowers, drawStrobe,
-      bringPreviewIntoView, shiftEffectSettings,
+      bringPreviewIntoView, shiftEffectSettings, showKeptDrive, ownBodies, driveReplayViewer,
       groundTilt: () => ({ key: groundTiltKey(), direction: groundDirection }),
       appendIntro, appendEndCard,
       setCardWordmark(mark) { cardWordmark = mark; },
@@ -240,7 +240,8 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
   `;
   runInContext([pageSource, 'Math.random = () => 0;', 'if (mockVideoSource) createVideoSource = () => mockVideoSource;',
     'if (mockEditHistory) createEditHistory = () => mockEditHistory;',
-    'if (mockDriveCollection) createDriveCollection = () => mockDriveCollection;'].join('\n') + '\n' +
+    'if (mockDriveCollection) createDriveCollection = () => mockDriveCollection;',
+    'if (savedCourse) savedDriveCourse = () => savedCourse;'].join('\n') + '\n' +
     appSource.replace(/\}\)\(\);\s*$/, hooks + '\n})();'), context);
   return { ...context.app, video: element('video'), overlay: element('overlay'), element, videoUrls,
     downloads, scrollTargets, reads: () => reads, dispatchPointer: (type, event) => windowEvents.get(type)(event) };
@@ -322,6 +323,39 @@ test('the first page shows every kept drive, and fetches no photo from elsewhere
   const [, ...shown] = wall.children;
   assert.deepEqual(shown.map(({ children: [picture, words] }) => [picture.src, words.textContent.split('   ').length]), [['', 2], [photo, 2], [photo, 1]]);
   assert.deepEqual(warned, []);
+});
+
+test('a drive on the wall from before its headlamps came up with the lights is opened as it looked', async () => {
+  const effects = {}, drive = { id: 'one', samples: [], effects };
+  const app = createApp({ mockVideoSource: quietSource, mockEditHistory: noHistory, savedCourse: { duration: 5 }, Image: class {},
+    mockDriveCollection: { available: true, list: async () => [], read: async () => drive, choose: async () => {} } });
+  for (const [type, lights, pods, set, up] of [['sedan', true, false, undefined, true], ['sedan', true, undefined, undefined, true], ['sedan', false, false, undefined, false],
+    ['fd3s', true, false, undefined, false], ['sedan', true, false, true, false], ['180sx', false, true, true, true]]) {
+    for (const key of Object.keys(effects)) delete effects[key];
+    Object.assign(effects, { replayCarType: type, replayCarLights: lights }, pods !== undefined && { replayCarPods: pods }, set && { replayCarPodsSet: set });
+    await app.showKeptDrive('one');
+    assert.equal(app.element('replayCarPods').checked, up, `${type} ${lights} ${pods} ${set}`);
+  }
+  // A car of photos that have them up was shown so without its lights too, until somebody told how they are.
+  app.ownBodies.standsUp = id => id === 'own-up';
+  for (const [paint, set, up] of [['own-up', undefined, true], ['red', undefined, false], ['own-up', true, false]]) {
+    Object.assign(effects, { replayCarType: 'sedan', replayCarLights: false, replayCarPods: false, replayCarPodsSet: set, replayPaintId: paint });
+    await app.showKeptDrive('one');
+    assert.equal(app.element('replayCarPods').checked, up, `${paint} ${set}`);
+  }
+  // Folded by hand and kept so, it opens folded, and the pit, where it is the car that is worn already, leaves it so. A car that is
+  // chosen there has them up.
+  for (const id of ['own-one', 'own-two']) {
+    app.ownBodies.card = asked => asked.startsWith('own-') ? { id: asked } : null;
+    app.ownBodies.standsUp = asked => asked?.startsWith('own-') ?? false;
+    Object.assign(effects, { replayCarPods: false, replayCarPodsSet: true, replayPaintId: id });
+    await app.showKeptDrive('one');
+    assert.deepEqual([app.readEditEffects().replayPaintId, app.element('replayCarPods').checked], [id, false]);
+    app.driveReplayViewer.wearLamps(id);
+    assert.equal(app.element('replayCarPods').checked, false, id);
+  }
+  app.driveReplayViewer.wearLamps('own-one');
+  assert.equal(app.element('replayCarPods').checked, true);
 });
 
 test('the edit fingerprint uses the whole video and ignores its filename', async () => {
@@ -635,11 +669,20 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   lights.checked = false;
   await lights.onchange({ target: lights });
   assert.equal(saved.effects.replayCarLights, false);
+  // The lamps of the sedan come up with the lights, and stay up without them until they are folded by hand.
   const pods = first.element('replayCarPods');
-  assert.equal(saved.effects.replayCarPods, false);
-  pods.checked = true;
-  await pods.onchange({ target: pods });
   assert.equal(saved.effects.replayCarPods, true);
+  for (const up of [false, true, false]) {
+    pods.checked = up;
+    await pods.onchange({ target: pods });
+    assert.deepEqual([saved.effects.replayCarPods, saved.effects.replayCarPodsSet], [up, true]);
+  }
+  lights.checked = true;
+  await lights.onchange({ target: lights });
+  assert.deepEqual([pods.checked, saved.effects.replayCarLights, saved.effects.replayCarPods], [true, true, true]);
+  lights.checked = false;
+  await lights.onchange({ target: lights });
+  assert.deepEqual([pods.checked, saved.effects.replayCarLights, saved.effects.replayCarPods], [true, false, true]);
   const carType = first.element('replayCarType');
   carType.value = 'yaris';
   await carType.onchange({ target: carType });
@@ -741,6 +784,21 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
     await load(replay, 'renamed.mp4');
     await replay.element('restoreEdit').onclick();
     assert.equal(replay.element('replayCarSizeValue').textContent, shown);
+  }
+
+  // An edit from before the lights brought the headlamps up holds a no that only the FD3S had asked for. The other cars looked as
+  // if theirs were up, and go on so where the lights are on. What was told since then is kept to the letter.
+  for (const [type, lights, pods, set, up] of [
+    ['sedan', true, false, undefined, true], ['sedan', false, false, undefined, false], ['180sx', true, undefined, undefined, true], ['180sx', false, undefined, undefined, false],
+    ['supra', true, false, undefined, true], ['fd3s', true, false, undefined, false], ['fd3s', true, true, undefined, true], ['fd3s', false, true, undefined, true],
+    ['sedan', undefined, undefined, undefined, true], ['sedan', true, false, true, false], ['180sx', false, true, true, true], ['fd3s', true, false, true, false]]) {
+    Object.assign(saved.effects, { replayCarType: type, replayCarLights: lights, replayCarPods: pods, replayCarPodsSet: set });
+    await load(replay, 'renamed.mp4');
+    await replay.element('restoreEdit').onclick();
+    assert.equal(replay.element('replayCarPods').checked, up, `${type} ${lights} ${pods} ${set}`);
+    // Kept again untouched, it is read the same way the next time.
+    const { replayCarPods, replayCarPodsSet } = replay.readEditEffects();
+    assert.deepEqual([replayCarPods, replayCarPodsSet], type === 'fd3s' && pods === false && !set ? [false, undefined] : [up, true]);
   }
 
   delete saved.effects.replayCarSize;

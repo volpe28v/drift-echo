@@ -137,7 +137,7 @@ function replayDisplaySpot([x, y, z], flat, kind, winged, reachUp) {
 }
 
 // A car for the stand: [x, y, z, nx, ny, nz, kind, u, v] for each corner, a car long, with its place on the small copy.
-function carveReplayDisplayCar(model, most = replayDisplayFaces) {
+function carveReplayDisplayCar(model, most = replayDisplayFaces, up = false) {
   const packed = readReplayMesh(model.body, model.positionScale), stuff = replayCarStuff, faces = [], wing = model.wing?.from ?? Infinity, { up: reachUp } = liveryReachOf(model);
   const flatOf = ([a, b, c]) => {
     const u = b.map((value, k) => value - a[k]), w = c.map((value, k) => value - a[k]);
@@ -151,6 +151,18 @@ function carveReplayDisplayCar(model, most = replayDisplayFaces) {
     // What looks at the stand is not seen.
     if (own[0][4] < -.8 && corners.every(corner => corner[1] < .09)) continue;
     faces.push({ corners, kind: own[0][6], part: i / 3 >= wing ? 1 : 0 });
+  }
+  // One that was photographed with its headlamps up has them as solid parts, which look away from their own middle.
+  if (up) {
+    const raised = readRaisedLamps(model), middle = [1, -1].map(side => {
+      const all = raised.flatMap(({ corners }) => corners).filter(([, , z]) => z * side > 0);
+      return [0, 1, 2].map(k => all.reduce((sum, corner) => sum + corner[k], 0) / all.length);
+    });
+    for (const { corners, kind } of raised) {
+      const heart = middle[corners[0][2] > 0 ? 0 : 1];
+      if (flatOf(corners).reduce((sum, value, k) => sum + value * (corners[0][k] + corners[1][k] + corners[2][k] - 3 * heart[k]), 0) < 0) corners.reverse();
+      faces.push({ corners, kind, part: 0 });
+    }
   }
   const thin = thinReplayFaces(faces, most), crease = Math.cos(46 * Math.PI / 180), around = new Map(), out = [];
   const nameOf = ({ kind, part }, corner) => `${kind} ${part} ${corner.map(value => value.toFixed(4))}`;

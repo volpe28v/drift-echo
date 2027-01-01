@@ -7,3 +7,9 @@ export const every = (count, make) => Array.from({ length: count }, (_, i) => ma
 
 // The upper and the lower half of a disc, as the two lines of a band.
 export const disc = (x, y, r) => [1, -1].map(s => Array.from({ length: 7 }, (_, i) => [x + Math.cos(i * Math.PI / 6) * r, y + s * Math.sin(i * Math.PI / 6) * r]));
+
+// Headlamps that fold away are told as they stand when they are up, and lie in the bonnet turned back by that angle about `hinge`.
+export const foldedAway = ([along, high], angle) => ([x, up, z]) => {
+  const c = Math.cos(angle), s = Math.sin(angle);
+  return [along + c * (x - along) + s * (up - high), high - s * (x - along) + c * (up - high), z];
+};

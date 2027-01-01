@@ -278,11 +278,21 @@ function findReplayWing(faces, model) {
   return model.wing ? faces.slice(model.wing.from, atob(model.body.indices).length / 6) : [];
 }
 
+// The faces of headlamps that come up out of the bonnet, on both sides: as they stand when they are up, or `raised` less far.
+function readRaisedLamps({ pods, positionScale }, raised = 1) {
+  if (!pods) return [];
+  const { hinge: [along, high], up } = pods, c = Math.cos(up * raised), s = Math.sin(up * raised);
+  return readLiveryMesh({ body: pods, positionScale, axles: {} }).filter(({ kind }) => kind !== replayCarStuff.tire).flatMap(({ corners, kind }) => [1, -1].map(side => ({ kind,
+    corners: corners.map(([x, y, z]) => [along + c * (x - along) - s * (y - high), high + s * (x - along) + c * (y - high), side * z]) })));
+}
+// Logos keep clear of those that `hides` is told of alone: the ones of the FD3S were laid with its lamps folded away.
+const readRacingLamps = model => model.pods?.hides ? readRaisedLamps(model) : [];
 // The logos of a car, each at a place where it is whole. `drawn` is as for the space, told apart by where it is seen from.
 // A row stays together: [name, how far from its middle, wide].
 const replayRacingRow = [['zero', -.0985, .038], ['smileWhite', -.0285, .086], ['laboWord', .0505, .056], ['hrd', .098, .030]];
 function planRacingLogos(model, drawn, above = {}) {
-  const own = readLiveryMesh(model), stuff = replayCarStuff, painted = [stuff.paint, stuff.dark], parts = [stuff.gear, stuff.bare], round = readRacingRound(model), { up: reachUp } = liveryReachOf(model);
+  // Lamps that are folded away can come up at any time, and no logo may be behind them then.
+  const own = [...readLiveryMesh(model), ...readRacingLamps(model)], stuff = replayCarStuff, painted = [stuff.paint, stuff.dark], parts = [stuff.gear, stuff.bare], round = readRacingRound(model), { up: reachUp } = liveryReachOf(model);
   // What is stuck on the body keeps off the wing, painted or not: it would be cut at its edge.
   const wing = findReplayWing(own, model), winged = new Set(wing), faces = own.map(face => winged.has(face) ? { ...face, kind: null } : face);
   const seen = from => (x, y) => drawn?.(from, x, y) ?? 0;

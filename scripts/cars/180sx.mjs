@@ -1,4 +1,4 @@
-import { every, mix, radians } from './common.mjs';
+import { every, mix, radians, foldedAway } from './common.mjs';
 import { materials } from '../car-mesh.mjs';
 import { hatch, hatchLamps, hatchRear, moulding, pillars, skirts, spoiler, towEye } from './hatch.mjs';
 
@@ -217,9 +217,25 @@ function canard({ put }) {
   for (const [i, x] of [[0, .45], [7, .40]]) put(gear, [outer[i], over[i], within[i], inner[i]], [x, .05, .16], 64);
 }
 
+// The lamps that come up out of the bonnet. The lid hangs at its rear edge and carries the lamp under its front one. They stand as
+// they are told here when they are up. Folded away the lid lies in the skin of the bonnet.
+const hinge = [.3799, .1598], up = radians(38.73);
+const pods = { hinge, up, by: 'button', hides: true, shape({ put: place }) {
+  const inBonnet = foldedAway(hinge, up), heart = [.40, .16, .118], lid = (x, y) => [[x, y, .0825], [x, y, .1535]], [rear, edge, lip] = [lid(.374, .1665), lid(.434, .1895), lid(.4345, .1850)];
+  const put = (id, corners, group) => place(id, corners.map(inBonnet), inBonnet(heart), group);
+  put(bare, [...rear, edge[1], edge[0]], 41);
+  put(bare, [...edge, lip[1], lip[0]], 42);
+  for (const i of [0, 1]) put(gear, [rear[i], edge[i], [.431, .140, edge[i][2]], [.374, .140, edge[i][2]]]);
+  put(gear, [...lid(.431, .187), ...lid(.431, .140).reverse()]);
+  put(headlight, [[.4325, .1820, .0885], [.4325, .1820, .1475], [.4325, .1570, .1475], [.4325, .1570, .0885]]);
+} };
+// Their lids as they lie, and the bonnet between them, for a car as broad as that.
+const lidsOf = broad => ({ lids: [[[.3770, .0800], [.3770, .1560], [.4180, .1560], [.4460, .1500], [.4460, .0800]]].map(lid => lid.map(([x, z]) => [x, z * broad])),
+  bonnet: [[.273, .152], [.3712, .1403], [.3712, .0742], [.4440, .0742], [.4560, 0]].map(([x, z]) => [x, z * broad]) });
+
 export default {
-  stock: { arches: { front: .211, rear: .213, shaped: false }, tone: undefined, slim: .95, curves: hatch.curves },
-  ...hatch,
+  stock: { arches: { front: .211, rear: .213, shaped: false }, tone: undefined, slim: .95, curves: hatch.curves, ...lidsOf(.95) },
+  ...hatch, ...lidsOf(1), pods,
   arches: { ...hatch.arches, shaped: true }, curves: { ...hatch.curves, ...cutBack }, plain: true, skirt: -.022, tone: shell,
   wheel: { radius: .0715, rim: .735, breadth: .060, camber: { front: .10, rear: .035 }, dish: .016, hub: .28,
     spokes: every(9, at => ({ at, wide: [.20, .13, .17] })) },
@@ -249,14 +265,6 @@ export default {
     hatchRear({ addBox, addTail, addRod });
     moulding(kit ? (id, lines, ...rest) => addSide(id, lines.map(line => line.map(([x, up]) => [Math.max(-.111, Math.min(.160, x)), up])), ...rest) : addSide, .0022);
     if (!kit) skirts(put, skin);
-    // The lamps are up. The lid hangs at its rear edge and carries the lamp under its front one, over the dark well it left.
-    addTop(trim, [[[.455, .082], [.430, .080], [.400, .079], [.376, .079]], [[.450, .150], [.430, .155], [.400, .157], [.376, .157]]], 3, .0016);
-    const lid = (x, up) => [[x, up, .0825], [x, up, .1535]], [hinge, edge, lip] = [lid(.374, .1665), lid(.434, .1895), lid(.4345, .1850)], heart = [.40, .16, .118];
-    put(bare, [...hinge, edge[1], edge[0]], heart, 41);
-    put(bare, [...edge, lip[1], lip[0]], heart, 42);
-    for (const i of [0, 1]) put(gear, [hinge[i], edge[i], [.431, .140, edge[i][2]], [.374, .140, edge[i][2]]], heart);
-    put(gear, [...lid(.431, .187), ...lid(.431, .140).reverse()], heart);
-    put(headlight, [[.4325, .1820, .0885], [.4325, .1820, .1475], [.4325, .1570, .1475], [.4325, .1570, .0885]], heart);
     if (!kit) return asWing(() => spoiler(put));
     towEye(addRod, [.505, .044, .102], trim);
     addTop(trim, [[[.262, .030], [.260, .052], [.256, .074]], [[.246, .030], [.244, .052], [.240, .074]]], 1, .0022);

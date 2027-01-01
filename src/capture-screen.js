@@ -20,7 +20,7 @@ function cutCarCapture(video, screen, laid) {
 
 function createCaptureScreen({ viewer, sheet = document }) {
   let dialog, ui, resolveStart = null, model, setting, views, light, at, mode, photo, laid, stream = null, asking = 0, frame = null, dressing = null, returning = false;
-  let zoom = 2, turn = 0, turnedAt, dirty = false, busy = false, base = null;
+  let zoom = 2, turn = 0, turnedAt, dirty = false, busy = false, base = null, up = false;
   const guides = new Map();
 
   function node(tag, parent, name, key) {
@@ -66,6 +66,14 @@ function createCaptureScreen({ viewer, sheet = document }) {
 
     const taking = node('div', panel, 'captureTaking');
     const zoomed = slider(taking, 'captureZoom', 1, 6, .05, value => { zoom = value; });
+    // A car whose headlamps fold away can be photographed with them up as well.
+    const lamps = node('div', taking, 'captureLamps');
+    lamps.setAttribute('role', 'group');
+    node('span', lamps, '', 'captureLamps');
+    const poses = [['captureLampsFolded', false], ['captureLampsUp', true]].map(([key, raised]) =>
+      Object.assign(button(lamps, '', key, () => choosePose(raised)), { raised }));
+    const posed = node('small', lamps, '', 'captureLampsFixed');
+    bindUiText(lamps, () => lamps.setAttribute('aria-label', uiText('captureLamps')));
     const shoot = node('div', taking, 'captureButtons');
     const choose = node('label', shoot, 'captureChoose');
     node('span', choose, '', 'captureChoose');
@@ -102,7 +110,7 @@ function createCaptureScreen({ viewer, sheet = document }) {
     const name = node('input', named, '');
     Object.assign(name, { type: 'text', maxLength: 20, autocomplete: 'off' });
     const save = button(finishing, 'captureGo', 'captureSave', keepCar);
-    ui = { title, step, close, place, canvas, note, video, car, hint, taking, zoomed, shutter, skip, fitting, size, lean, stretch, finishing, shots, bright, name, save };
+    ui = { title, step, close, place, canvas, note, video, car, hint, taking, lamps, poses, posed, zoomed, shutter, skip, fitting, size, lean, stretch, finishing, shots, bright, name, save };
 
     // One finger moves the photo, two also turn it and change its size.
     const fingers = new Map();
@@ -166,8 +174,24 @@ function createCaptureScreen({ viewer, sheet = document }) {
 
   function guide() {
     const name = carCaptureNames[at];
-    if (!guides.has(name)) guides.set(name, drawCarCaptureGuide(model, name));
+    if (!guides.has(name)) guides.set(name, drawCarCaptureGuide(model, name, undefined, up));
     return guides.get(name);
+  }
+
+  function choosePose(raised) {
+    up = raised;
+    guides.clear();
+    showPose();
+  }
+  // All photos of a car have to show its headlamps the same way. From the first one on a word stands where the other way was.
+  function showPose() {
+    const fixed = Object.keys(views).length > 0;
+    for (const pose of ui.poses) {
+      pose.setAttribute('aria-pressed', String(pose.raised === up));
+      pose.disabled = fixed;
+      pose.hidden = fixed && pose.raised !== up;
+    }
+    ui.posed.hidden = !fixed;
   }
 
   function paint() {
@@ -189,7 +213,7 @@ function createCaptureScreen({ viewer, sheet = document }) {
     c.shadowBlur = 0;
   }
 
-  // The car as it was photographed: with its headlamps folded away, as the outlines have it.
+  // The car as it was photographed: with its headlamps folded away, unless the outlines had them up.
   const showOwn = turn => viewer.previewCar(ui.car, dressing, turn, 1, false, null, null, true);
 
   function run(now) {
@@ -331,6 +355,7 @@ function createCaptureScreen({ viewer, sheet = document }) {
       setUiText(ui.hint, name === 'top' ? 'captureHintTop' : 'captureHint');
       setUiText(ui.skip, returning ? 'captureBack' : 'captureSkip');
       ui.zoomed.value = zoom;
+      showPose();
       openCamera();
     } else {
       setUiText(ui.hint, 'captureFitHint');
@@ -362,10 +387,10 @@ function createCaptureScreen({ viewer, sheet = document }) {
     ui.save.disabled = !any;
     setUiText(ui.hint, any ? 'captureDoneHint' : 'captureNothing');
     if (!any) return ui.car.getContext('2d').clearRect(0, 0, ui.car.width, ui.car.height);
-    const picture = paintOwnBody({ views, light }, model);
+    const shape = { views, light, up: up ? setting.carType : null }, picture = paintOwnBody(shape, model);
     if (!picture) return setUiText(ui.hint, 'captureFailed');
     base = picture.color;
-    ownBodies.tryOn({ views, light, drawn: { picture, model } });
+    ownBodies.tryOn({ ...shape, drawn: { picture, model } });
     dressing = garageShades(base, 'own-draft');
   }
 
@@ -377,7 +402,7 @@ function createCaptureScreen({ viewer, sheet = document }) {
       showOwn(.5);
       const small = Object.assign(sheet.createElement('canvas'), { width: 190, height: 105 });
       small.getContext('2d').drawImage(ui.car, 0, 0, small.width, small.height);
-      const id = await ownBodies.save({ name: ui.name.value.trim(), carType: setting.carType, carKit: setting.carKit, carWing: setting.carWing, color: base,
+      const id = await ownBodies.save({ name: ui.name.value.trim(), carType: setting.carType, carKit: setting.carKit, carWing: setting.carWing, ...(model.pods && { lamps: up ? 'up' : 'folded' }), color: base,
         photo: small.toDataURL('image/png'), views, light }, setting.card?.id ?? null);
       finish(id);
     } catch (error) {
@@ -426,6 +451,8 @@ function createCaptureScreen({ viewer, sheet = document }) {
       views = { ...asked.views };
       light = asked.light ?? 1;
       at = turn = 0;
+      ui.lamps.hidden = !model.pods;
+      choosePose(Boolean(model.pods && asked.card && ownLampsOf(asked.card) === 'up'));
       turnedAt = undefined;
       dirty = false;
       returning = Boolean(asked.card);
