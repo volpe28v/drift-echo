@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-QyqgnpLU9yKtTgdQ4y3pLdRjOVOBvlprFO21DnNJw6A='; style-src 'sha256-rYzC77IxAo3uB9gWXFLCvCa0twt3mXp6aEB8ZZxsa+o='; img-src 'self' data: blob:; media-src blob:; worker-src blob:; child-src blob:; frame-src 'none'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-5lvZXYiLyqdINFlzJmqDEClugceksvdMVGeX4bgJmU4='; style-src 'sha256-rYzC77IxAo3uB9gWXFLCvCa0twt3mXp6aEB8ZZxsa+o='; img-src 'self' data: blob:; media-src blob:; worker-src blob:; child-src blob:; frame-src 'none'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title data-i18n="pageTitle">DRIFT ECHO — ローカル動画解析</title>
 <meta name="description" content="ラジコンのドリフトを、煙や残像で演出。走った軌跡を、あなただけの作品に。" data-i18n-content="description">
 <meta property="og:type" content="website">
@@ -20766,19 +20766,34 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
     jump(viewer.shiftTime(i, cameras.length, footage()));
   }
   // The engine of the garage, where there is one, is heard in place of the footage's own sound and keeps to its time.
+  // Finding a place in a sound takes a phone a while, and nothing is heard meanwhile. It is left to get there, is sent ahead
+  // by what it came late before, and each miss allows it more: one that is sent again at once would never be heard.
+  let lead = 0, misses = 0;
   function hum() {
     if (!engine) return;
-    if (Math.abs(engine.currentTime - video.currentTime) > .08) engine.currentTime = video.currentTime;
+    if (!engine.seeking) {
+      // Both go round, and one may have done so before the other: the end is next to the start. A sound that is not read yet
+      // has no length, is no number of seconds late, and is not sent anywhere.
+      const round = engine.duration, apart = video.currentTime - engine.currentTime, late = apart - Math.round(apart / round) * round;
+      if (Math.abs(late) > .08 * 2 ** misses) {
+        if (misses) lead = Math.max(0, Math.min(1, lead + late));
+        misses++;
+        engine.currentTime = (video.currentTime + lead) % round;
+      }
+    }
     if (engine.paused) engine.play().catch(() => {});
   }
   function toggle() {
     if (!video.paused) return video.pause();
     refresh();
+    misses = 0;
     hum();
     video.play().catch(() => { if (!root.hidden) { note.hidden=false; setUiText(note,'replayPlayFailed'); } });
   }
   video.onloadedmetadata = arrange;
-  video.onloadeddata = video.onseeked = refresh;
+  video.onloadeddata = refresh;
+  // Going round again is a seek as well.
+  video.onseeked = () => { misses = 0; refresh(); };
   video.onerror = () => { if (!root.hidden) { note.hidden = false; setUiText(note,'replayShiftFailedAt',`preview / ${video.error?.code ?? '?'} ${video.error?.message ?? ''}`.trim()); } };
   video.onplay = () => { setUiText(play,'replayPause'); cancelAnimationFrame(frame); tick(); };
   video.onpause = () => { engine?.pause(); setUiText(play,'replayPlay'); cancelAnimationFrame(frame); refresh(); };

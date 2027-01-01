@@ -294,19 +294,34 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
     jump(viewer.shiftTime(i, cameras.length, footage()));
   }
   // The engine of the garage, where there is one, is heard in place of the footage's own sound and keeps to its time.
+  // Finding a place in a sound takes a phone a while, and nothing is heard meanwhile. It is left to get there, is sent ahead
+  // by what it came late before, and each miss allows it more: one that is sent again at once would never be heard.
+  let lead = 0, misses = 0;
   function hum() {
     if (!engine) return;
-    if (Math.abs(engine.currentTime - video.currentTime) > .08) engine.currentTime = video.currentTime;
+    if (!engine.seeking) {
+      // Both go round, and one may have done so before the other: the end is next to the start. A sound that is not read yet
+      // has no length, is no number of seconds late, and is not sent anywhere.
+      const round = engine.duration, apart = video.currentTime - engine.currentTime, late = apart - Math.round(apart / round) * round;
+      if (Math.abs(late) > .08 * 2 ** misses) {
+        if (misses) lead = Math.max(0, Math.min(1, lead + late));
+        misses++;
+        engine.currentTime = (video.currentTime + lead) % round;
+      }
+    }
     if (engine.paused) engine.play().catch(() => {});
   }
   function toggle() {
     if (!video.paused) return video.pause();
     refresh();
+    misses = 0;
     hum();
     video.play().catch(() => { if (!root.hidden) { note.hidden=false; setUiText(note,'replayPlayFailed'); } });
   }
   video.onloadedmetadata = arrange;
-  video.onloadeddata = video.onseeked = refresh;
+  video.onloadeddata = refresh;
+  // Going round again is a seek as well.
+  video.onseeked = () => { misses = 0; refresh(); };
   video.onerror = () => { if (!root.hidden) { note.hidden = false; setUiText(note,'replayShiftFailedAt',`preview / ${video.error?.code ?? '?'} ${video.error?.message ?? ''}`.trim()); } };
   video.onplay = () => { setUiText(play,'replayPause'); cancelAnimationFrame(frame); tick(); };
   video.onpause = () => { engine?.pause(); setUiText(play,'replayPlay'); cancelAnimationFrame(frame); refresh(); };

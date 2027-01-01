@@ -86,7 +86,7 @@ test('direct size matches the selected silhouette and falls back when unreliable
 });
 
 // Enough of the editor's screen to press its buttons and play its video.
-function openShiftEditor() {
+function openShiftEditor(Audio) {
   const made = {}, drawn = [], exported = [];
   let frame;
   function node(tag, parent, name, key) {
@@ -108,7 +108,7 @@ function openShiftEditor() {
     drawShiftTo(_ctx, time, _video, options) { drawn.push({ time, ...options }); return { gap: false }; } };
   const create = runInNewContext(readPageScripts('replay-shift.js', 'shift-editor.js') + '\ncreateShiftEditor', { replayGarageStyles: { loft: {}, wood: {} }, replayLaidPlaces: { dirt: { dusty: true } },
     uiText: key => key, bindUiText(_element, render) { render(); }, setUiText(element, key) { element.textContent = key; },
-    formatTimelineTime: String, requestAnimationFrame(next) { frame = next; return 1; }, cancelAnimationFrame() { frame = undefined; },
+    Audio, formatTimelineTime: String, requestAnimationFrame(next) { frame = next; return 1; }, cancelAnimationFrame() { frame = undefined; },
   });
   const editor = create({ stage: {}, node, button, viewer, close() {}, exportMovie: (settings, progress) => { exported.push(settings); made.progress = progress; }, sizeInput: { value: '100' },
     backdropInput: made.garage = { value: 'loft', onchange({ target }) { this.chosen = target.value; },
@@ -365,6 +365,137 @@ test('the 3D part is shared evenly among the cameras: the middle between the foo
   assert.equal(api.replayShiftShotTime(lap, 1, 4, false), 37.5);
   // Alone, the 3D is there from the first frame and the lens circles once over the drive.
   assert.deepEqual({ ...api.replaySolidAt(lap, 25) }, { mix: 1, lift: 1, orbit: .25 });
+});
+
+// A sound of 10 s as a phone has it: read only after `load` seconds, and silent while it finds a place, telling the place it
+// is going to meanwhile. Going round is a seek too. `slow` tells how long the next one takes.
+function phoneSound(slow, load) {
+  return class {
+    paused = true; at = 0; left = 0; seeks = 0; unread = load;
+    constructor() { phoneSound.last = this; }
+    get readyState() { return this.unread > 0 ? 0 : 4; }
+    get duration() { return this.unread > 0 ? NaN : 10; }
+    get currentTime() { return this.at; }
+    set currentTime(at) {
+      this.at = Math.min(10, at);
+      this.seeks++;
+      if (this.readyState) this.left = slow();
+    }
+    get seeking() { return this.left > 0; }
+    play() { this.paused = false; return Promise.resolve(); }
+    pause() { this.paused = true; }
+    // Whether it was heard for this long.
+    run(seconds) {
+      if (this.unread > 0) { this.unread -= seconds; return false; }
+      if (this.left > 0) { this.left -= seconds; return false; }
+      if (this.paused) return false;
+      this.at += seconds;
+      if (this.at >= 10) { this.at = 0; this.left = slow(); }
+      return true;
+    }
+  };
+}
+
+// Opens the editor with such a sound. `watch` plays on for some seconds, and tells for what part of them the sound was heard
+// and how far it is from the video at the end. The video takes `turn` frames to go round.
+function watchTires(slow, load = 0, turn = 9) {
+  const { editor, made, step } = openShiftEditor(phoneSound(slow, load));
+  editor.open('blob:drive', 0, false, true, 'blob:tires');
+  const sound = phoneSound.last, { video } = made;
+  return { made, sound, video, watch(seconds) {
+    let heard = 0;
+    for (let i = 0; i < seconds * 60; i++) {
+      video.currentTime += 1 / 60;
+      if (video.currentTime >= 10) {
+        // The sound runs on meanwhile.
+        video.currentTime = 0;
+        for (let wait = 0; wait < turn; wait++) sound.run(1 / 60);
+        video.onseeked();
+      }
+      if (sound.run(1 / 60)) heard++;
+      step();
+    }
+    const apart = Math.abs(video.currentTime - sound.currentTime);
+    return { heard: heard / (seconds * 60), off: Math.min(apart, 10 - apart) };
+  } };
+}
+
+for (const slow of [0, .05, .2, .5]) for (const load of [0, .6, 2]) {
+  test(`the tires are heard the second time as well, where a sound takes ${load} s to be read and ${slow} s to find a place`, () => {
+    const { made, sound, video, watch } = watchTires(() => slow, load);
+    const heard = (part, { heard, off }) => assert.ok(heard >= part && off < .1, `heard ${heard}, ${off} s off`);
+    watch(5);
+    heard(.99, watch(4));
+    // Round again by itself, twice.
+    watch(3);
+    heard(.99, watch(7));
+    watch(3);
+    heard(.99, watch(6));
+    // Stopped, moved and played again.
+    made.replayPlay.onclick();
+    assert.equal(sound.paused, true);
+    video.currentTime = 1;
+    video.onseeked();
+    made.replayPlay.onclick();
+    watch(3);
+    heard(.99, watch(4));
+  });
+}
+
+test('the tires are heard in every round where the time to find a place is never the same', () => {
+  for (let seed = 1; seed <= 20; seed++) {
+    let state = seed;
+    const slow = () => .2 + 1.3 * ((state = state * 48271 % 2147483647) / 2147483647);
+    const { watch } = watchTires(slow);
+    for (let round = 0; round < 8; round++) {
+      const { heard } = watch(10);
+      assert.ok(heard > .4, `seed ${seed}, round ${round}: heard ${heard}`);
+    }
+  }
+});
+
+test('the tires are not sent back where they go round just before the movie', () => {
+  const { sound, watch } = watchTires(() => 0, 0, 0);
+  sound.at = .05;
+  watch(12);
+  assert.equal(sound.seeks, 0);
+});
+
+test('tires that are sent ahead past the end come in at the start', () => {
+  const { made, sound, video, watch } = watchTires(() => .5, 0, 0);
+  // Learns how long it takes.
+  video.currentTime = 2;
+  watch(3);
+  made.replayPlay.onclick();
+  video.currentTime = 9.7;
+  video.onseeked();
+  const before = sound.seeks;
+  made.replayPlay.onclick();
+  assert.ok(watch(2).off < .1);
+  assert.equal(sound.seeks - before, 1);
+});
+
+// After places that were found at a very uneven pace the sound is let be though it is off. That is for then alone.
+function unevenTires() {
+  const times = [.2, .9, .2, .9], tires = watchTires(() => times.shift() ?? .2);
+  tires.sound.at = 5;
+  tires.watch(6);
+  return tires;
+}
+
+test('tires that are off are set right as the movie goes round', () => {
+  const { watch } = unevenTires();
+  assert.ok(watch(1).off > .1);
+  watch(5);
+  assert.ok(watch(1).off < .1);
+});
+
+test('tires that are off are set right as the movie is played again', () => {
+  const { made, watch } = unevenTires();
+  assert.ok(watch(1).off > .1);
+  made.replayPlay.onclick();
+  made.replayPlay.onclick();
+  assert.ok(watch(2).off < .1);
 });
 
 test('a movie starts with the smoke the garage shows, takes the new one when the place is changed, and keeps a choice made after', () => {
