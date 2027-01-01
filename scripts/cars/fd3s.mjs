@@ -299,6 +299,23 @@ function hoop({ put, deck, section }) {
   for (const [end, x] of [[lines[0], -.45], [lines[3], -.40]]) put(paint, end, [x, .215, .145], 70);
 }
 
+// The lamps that come up out of the bonnet. The lid is the skin of the bonnet itself, by its places along and across, with walls of
+// its color down its sides, and under its front edge lies a dark housing with one wide lens. It turns up about its back edge.
+const pods = { hinge: [.3640, .1540], up: radians(30), shape({ put, lay }) {
+  const lid = [[[.3620, .1010], [.3660, .1310], [.3680, .1600]], [[.4060, .0997], [.4110, .1290], [.4160, .1562]], [[.4500, .0980], [.4480, .1190], [.4440, .1380]]].map(row => row.map(([x, z]) => lay([x, 1, z], [0, -1, 0], .0008)));
+  const under = [.41, .08, .127], drop = (point, down, back = down * .10) => [point[0] - back, point[1] - down, point[2]];
+  for (let i = 1; i < 3; i++) for (let k = 1; k < 3; k++) put(bare, [lid[i - 1][k - 1], lid[i][k - 1], lid[i][k], lid[i - 1][k]], under, 100, true);
+  // The lid is as thick as a sheet that is folded over, and the housing under it is set back a little.
+  const edge = lid[2], fold = edge.map(point => drop(point, .0042));
+  for (let k = 1; k < 3; k++) put(bare, [edge[k - 1], edge[k], fold[k], fold[k - 1]], [.40, .12, .12], 101);
+  const [a, b] = [fold[0], fold[2]].map(([x, up, z]) => [x - .0025, up + .0010, z]), low = [drop(a, .0400), drop(b, .0400)];
+  put(trim, [a, b, low[1], low[0]], [.40, .10, .12], 102);
+  for (const k of [0, 2]) put(bare, [lid[0][k], lid[1][k], drop(edge[k], .0032), k ? low[1] : low[0]].map(([x, up, z]) => [x, up - .0006, z + (k ? -.0008 : .0008)]), [.41, .10, .12], 103 + k);
+  // The lens stands before the housing, as wide as that lets it.
+  const at = (u, v) => { const top = mix(a, b, u), foot = mix(low[0], low[1], u); return mix(top, foot, v).map((value, i) => value + [.0016, 0, .0004][i]); };
+  put(headlight, [[.13, .08], [.87, .08], [.95, .17], [.95, .55], [.87, .64], [.13, .64], [.05, .55], [.05, .17]].map(point => at(...point)), [.40, .10, .12], 106);
+} };
+
 const wheel = { radius, rim: .760, breadth: .062, camber: { front: .08, rear: .03 }, dish: .012, hub: .25, ring: .84, bolt: .12, color: [1.5, 1.5, 1.48],
   spokes: every(6, at => ({ at, wide: [.26, .19, .25] })) };
 
@@ -323,6 +340,7 @@ export default {
   seams: { gaps: [[[.112, .176], [.131, .160], [.133, .110], [.126, .050], [.050, .049], [-.024, .057], [-.087, .076], [-.1220, .0985], [-.1325, .1055]], ...shells.flatMap(shellEdge)], creases: [] },
   // The bonnet between the lids of the lamps, and those lids.
   bonnet: [[.200, .150], [.300, .148], [.352, .120], [.374, .092], [.440, .080], [.452, .055], [.455, 0]],
+  pods,
   lids: [[[.362, .101], [.368, .160], [.418, .156], [.444, .138], [.450, .098]]],
   wheel, arches: { front: .229, rear: .231, shaped: true }, lining: .90,
   top: { upper: .972, drop: .012, out: [.905, .81, .67, .50, .33, .16, 0], rise: [0, .40, .70, .88, .97, 1] },

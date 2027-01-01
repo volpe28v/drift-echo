@@ -37,7 +37,7 @@ const driveReplayViewer = createDriveReplayViewer({
   play: $('replayPlay'), seek: $('replaySeek'), timeLabel: $('replayTime'), status: $('replayStatus'),
   carSize: $('replayCarSize'), carSizeValue: $('replayCarSizeValue'),
   carType: $('replayCarType'), carKit: $('replayCarKit'), carWing: $('replayCarWing'), realColor: $('replayRealColor'), realColorStatus: $('replayRealColorStatus'),
-  carLights: $('replayCarLights'), chaseCar: $('replayChaseCar'), rallySmoke: $('replayRallySmoke'), getOut: $('replayGetOut'), backdropChoice: $('replayBackdrop'), floorChoice: $('replayFloor'),
+  carLights: $('replayCarLights'), carPods: $('replayCarPods'), chaseCar: $('replayChaseCar'), rallySmoke: $('replayRallySmoke'), getOut: $('replayGetOut'), backdropChoice: $('replayBackdrop'), floorChoice: $('replayFloor'),
   video: replayClock, driveStart: () => outputSourceStart,
 });
 // Only one of the two plays at a time: the finished video, or the 3D replay with the sound of the original.
@@ -1845,6 +1845,7 @@ function readEditEffects() {
     replayPaintId: garage.paintId,
     replayRealColor: $('replayRealColor').checked,
     replayCarLights: $('replayCarLights').checked,
+    replayCarPods: $('replayCarPods').checked,
     replayBackdrop: $('replayBackdrop').value,
     replayFloor: $('replayFloor').value,
     replayPitMat: $('replayPitMat').value,
@@ -1901,6 +1902,7 @@ function applyGarageChoices(effects) {
   driveReplayViewer.setCarWing(effects.replayCarWing);
   driveReplayViewer.setRealColor(effects.replayRealColor ?? false);
   driveReplayViewer.setLights(effects.replayCarLights ?? true);
+  driveReplayViewer.setPods(effects.replayCarPods === true);
   driveReplayViewer.setBackdrop(effects.replayBackdrop);
   driveReplayViewer.setFloor(effects.replayFloor);
   showPitMat(effects.replayPitMat);
@@ -2540,6 +2542,10 @@ const tireSlideOf = loadCourse => seconds => {
 $('replayCarLights').onchange = event => {
   driveReplayViewer.showLights();
   return saveReplayChoice({ replayCarLights: event.target.checked });
+};
+$('replayCarPods').onchange = event => {
+  driveReplayViewer.foldLamps(event.target.checked);
+  return saveReplayChoice({ replayCarPods: event.target.checked });
 };
 $('replayRealColor').onchange = event => garage.changeOriginal(event.target.checked);
 

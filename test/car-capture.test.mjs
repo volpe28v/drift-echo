@@ -309,18 +309,18 @@ test('the car is drawn with its pictures as high as they were made', () => {
 });
 
 test('the screen for the photos shows the whole height of a tall car, and keeps it with each photo', async () => {
-  const drawn = [], designs = [], nodes = [], quiet = () => {};
+  const drawn = [], designs = [], nodes = [], steps = [], quiet = () => {};
   const createElement = tag => {
     const node = { ...notedCanvas([]), tag, children: [], dataset: {}, style: {}, clientWidth: 390, clientHeight: 500, setAttribute: quiet, addEventListener: quiet, append: quiet, replaceChildren: quiet, showModal() { node.open = true; }, close: quiet };
     if (tag === 'canvas') { const plain = node.getContext(); node.getContext = () => new Proxy(plain, { get: (own, name) => name === 'drawImage' ? (...args) => drawn.push([node, ...args]) : own[name], set: () => true }); }
     nodes.push(node);
     return node;
   };
-  const page = load({ document: { createElement, addEventListener: quiet, body: createElement('body') }, setUiText: quiet, bindUiText: quiet, uiText: key => key, garageShades: () => ({}), requestAnimationFrame: () => 1, cancelAnimationFrame: quiet,
+  const page = load({ document: { createElement, addEventListener: quiet, body: createElement('body') }, setUiText: quiet, bindUiText: quiet, uiText: key => key, garageShades: () => ({}), requestAnimationFrame: step => steps.push(step), cancelAnimationFrame: quiet,
     URL: { createObjectURL: () => 'blob:', revokeObjectURL: quiet }, Image: class { naturalWidth = 800; naturalHeight = 600; async decode() {} }, designs },
     // The picture itself is told of above.
     'paintOwnBody = design => (designs.push(design), { color: [1, 2, 3] });\n');
-  const screen = page.createCaptureScreen({ viewer: { previewCar: quiet } });
+  const screen = page.createCaptureScreen({ viewer: { previewCar: (...given) => { folded.push(given[7]); } } }), folded = [];
   const { up } = page.liveryReachOf(page.replayCarOf('yaris', 'aero'));
   screen.start({ carType: 'yaris', carKit: 'aero', carWing: 'own' });
   const file = nodes.find(node => node.type === 'file'), go = nodes.find(node => node.className === 'captureGo'), shown = nodes.find(node => node.className === 'captureCanvas');
@@ -333,6 +333,9 @@ test('the screen for the photos shows the whole height of a tall car, and keeps 
     go.onclick();
   }
   assert.deepEqual(designs.map(({ views }) => page.carCaptureNames.map(name => views[name].up)).at(-1), page.carCaptureNames.map(() => up));
+  // Headlamps that fold away are seen as the outlines had them.
+  for (const step of steps.splice(0)) step(0);
+  assert.ok(folded.length && folded.every(Boolean));
 });
 
 // A stand-in for the browser's storage, as in the test of the kept drives.

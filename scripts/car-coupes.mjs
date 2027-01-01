@@ -28,7 +28,7 @@ export function stockCoupe({ stock, ...spec }) {
     nose: { ...spec.nose, lip: { reach: .002 }, canards: [] }, wheel: { ...spec.wheel, camber: { front: .02, rear: .015 } }, arches: wide, ...own };
 }
 
-export function shapeCoupe({ axles, track, beltline, door, cabinRise, wheel, arches, curves, nose, tail, cabin, mirror, wing, exhausts, bulbs, skirt = 0, hood, plain = false, kit = true, slim = 1, tone = () => paint, lamps = [], lensed, smoked, top: over = flatTop, fit, flank, seams, extras, bonnet, lids, lining = .955 }) {
+export function shapeCoupe({ axles, track, beltline, door, cabinRise, wheel, arches, curves, nose, tail, cabin, mirror, wing, exhausts, bulbs, skirt = 0, hood, plain = false, kit = true, slim = 1, tone = () => paint, lamps = [], lensed, smoked, top: over = flatTop, fit, flank, seams, extras, bonnet, lids, pods, lining = .955 }) {
   const { body, addBox, addSlab, face } = createCarBody();
   // The bonnet runs on past the end of the body to the edge of the nose. Told where that is, its curves arrive there with the
   // right slope, and leave no dent at the seam.
@@ -536,6 +536,12 @@ export function shapeCoupe({ axles, track, beltline, door, cabinRise, wheel, arc
   const look = (group, point, way) => { const long = Math.hypot(...way); bent.set(group + ':' + point, way.map(value => value / long)); };
   extras?.({ kit, look, lay, asWing, addBolts, addRod, addSide, addSlab, face, onScreen, addInlay, addBox, addPipe, addMark, addTop, addTail, put, front, back, skin, section, deck });
 
+  // Headlamps that come up out of the bonnet are a mesh of their own, of the right one alone: the car is drawn without it while
+  // they are folded away. They are told where they lie then, and turn about `hinge`, up to the angle `up`.
+  const closed = body.length;
+  pods?.shape({ put, lay });
+  for (const part of body.slice(closed)) part.pod = part.corners[0][2] > 0 ? 1 : -1;
+
   // Without its kit a car is as slim as it left the works.
   for (const part of body) part.corners = part.corners.map(([x, y, z]) => [x, y, z * slim]);
   // Brings the finished car to other overhangs: what lies behind the first number of `tail` is drawn in to that share of its
@@ -546,9 +552,10 @@ export function shapeCoupe({ axles, track, beltline, door, cabinRise, wheel, arc
     axles = { front: place(axles.front), rear: place(axles.rear) };
   }
   // The wing comes after everything else, and `from` tells the first of its faces.
-  const [rest, own] = [false, true].map(wanted => pack(body.filter(part => Boolean(part.wing) === wanted)));
+  const [rest, own] = [false, true].map(wanted => pack(body.filter(part => !part.pod && Boolean(part.wing) === wanted)));
   const from = Buffer.from(rest.indices, 'base64').length / 6;
   return { positionScale, wheelRadius: radius, rim: wheel.radius * wheel.rim, axles, track, beltline, camber: wheel.camber, shaped: true, ...(cabinRise && { cabinRise }), ...(lensed && { lensed }), ...(smoked && { smoked }), ...(bulbs && { bulbs }), ...(door !== undefined && { door }), ...(seams && { seams }), ...(arches.shaped && !arches.flush && { bolted: true }), ...(wheel.color && { rimColor: wheel.color }), ...(hood && { hood }), ...(bonnet && { bonnet }), ...(lids && { lids }),
+    ...(pods && { pods: { hinge: pods.hinge, up: pods.up, ...pack(body.filter(part => part.pod > 0)) } }),
     ...(own.indices && { wing: { from } }), body: joinMeshes(rest, own), wheel: pack(shapeWheel(wheel)) };
 }
 

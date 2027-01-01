@@ -41,7 +41,7 @@ function openGarage({ places = [], floors = [], indexedDB, ...options } = {}) {
     setUiText(element, key) { element.textContent = key; }, bindUiText(_element, render) { render(); }, uiText: key => key,
     createAnalysisScreen: given => reader = { open: false, show() { this.open = true; calls.push(['analysis']); }, close() { if (this.open) given.closed(); this.open = false; } },
     createShiftEditor: given => studio = { ...given, done: createNode(made), open() { calls.push(['studio']); }, dismiss() { calls.push(['dismiss']); } },
-    createCaptureScreen: () => capture, getComputedStyle: () => ({ transform: 'none' }), setTimeout: () => 1, clearTimeout() {}, replayCarTypes: {}, replayCarOf() {}, readLiveryMesh: () => [], findReplayWing: () => [],
+    createCaptureScreen: () => capture, getComputedStyle: () => ({ transform: 'none' }), setTimeout: () => 1, clearTimeout() {}, replayCarTypes: {}, replayCarOf: type => type === 'fd3s' ? { pods: {} } : {}, readLiveryMesh: () => [], findReplayWing: () => [],
     replayCarWings: ['own', 'none', 'gt3d', 'flat', 'hoop', 'duck'], replayWingsFor: type => type === 'yaris' ? ['own', 'none'] : ['own', 'none', 'gt3d', 'flat', 'hoop', 'duck'], uiLanguage: 'en', console, replayGarageStyles: { loft: {}, wood: {} }, indexedDB,
   };
   const api = runInNewContext(readPageScripts('drive-collection.js', 'car-capture.js', 'garage-screen.js') +
@@ -594,7 +594,7 @@ test('the parts of the page that are set in the pit are the page\'s own, each on
   // What listens to them and reads them finds them by their names, so they are moved and never copied.
   assert.equal(body.children.at(-1), find('replayCarSize'));
   assert.deepEqual(drive.children, [find('replayEngine'), find('replayEngineStatus'), named('pitToggles')]);
-  assert.deepEqual(named('pitToggles').children, ['replayTires', 'replayCarLights', 'replayRallySmoke', 'replayChaseCar'].map(find));
+  assert.deepEqual(named('pitToggles').children, ['replayTires', 'replayCarLights', 'replayCarPods', 'replayRallySmoke', 'replayChaseCar'].map(find));
   assert.ok(named('carDisplay').children.includes(find('replayPitMat')));
   assert.ok(find('replayPitMat').classList.names.has('pitMat'));
   // The surroundings are not set in the pit: they are on the map.
@@ -610,6 +610,9 @@ test('the parts of the page that are set in the pit are the page\'s own, each on
   assert.equal(drawn, before + 1);
   find('replayPitMat').listeners.change();
   assert.equal(drawn, before + 2);
+  // And so it does its headlamps, also where it does not turn.
+  find('replayCarPods').listeners.change();
+  assert.equal(drawn, before + 3);
 });
 
 test('the floor is chosen on the map as well, where the place is a garage', () => {
@@ -754,4 +757,26 @@ test('a movie waits for the stand in the garage, and is made without its cars wh
   await waiting;
   viewer.displayReady = () => Promise.reject(new Error('no room'));
   await garage.readyPaints();
+});
+
+test('the driver\'s seat of a car that folds its lamps away has a button for them, and the pit a choice', () => {
+  const { find, viewer, named, saved } = openGarage(), button = named('gPods'), asked = [];
+  viewer.foldLamps = (up, driven) => { asked.push([up, driven]); viewer.garage.foldingChanged({ raised: up }); };
+  assert.equal(button.hidden, true);
+  viewer.garage.foldingChanged({ raised: false });
+  assert.deepEqual([button.hidden, button.textContent], [false, 'garagePodsUp']);
+  button.onclick();
+  assert.deepEqual([asked.at(-1), button.textContent, saved.at(-1)], [[true, true], 'garagePodsDown', { replayCarPods: true }]);
+  button.onclick();
+  assert.deepEqual([asked.at(-1), button.textContent, saved.at(-1)], [[false, true], 'garagePodsUp', { replayCarPods: false }]);
+  viewer.garage.foldingChanged(null);
+  assert.equal(button.hidden, true);
+  const model = find('replayCarType');
+  for (const [type, hidden] of [['supra', true], ['fd3s', false]]) {
+    model.value = type;
+    viewer.garage.openBench();
+    assert.equal(find('replayCarPods').hidden, hidden, type);
+    viewer.garage.leave?.();
+    named('startDrive').onclick();
+  }
 });

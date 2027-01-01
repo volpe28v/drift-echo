@@ -189,6 +189,9 @@ function createCaptureScreen({ viewer, sheet = document }) {
     c.shadowBlur = 0;
   }
 
+  // The car as it was photographed: with its headlamps folded away, as the outlines have it.
+  const showOwn = turn => viewer.previewCar(ui.car, dressing, turn, 1, false, null, null, true);
+
   function run(now) {
     frame = null;
     if (!dialog.open) return;
@@ -198,7 +201,7 @@ function createCaptureScreen({ viewer, sheet = document }) {
         turn += turnedAt === undefined ? 0 : Math.min(.1, (now - turnedAt) / 1000) * .6;
         turnedAt = now;
       }
-      viewer.previewCar(ui.car, dressing, turn, 1);
+      showOwn(turn);
     }
     frame = requestAnimationFrame(run);
   }
@@ -371,7 +374,7 @@ function createCaptureScreen({ viewer, sheet = document }) {
     busy = ui.save.disabled = true;
     try {
       // The card of the car shows it as it stands on its mat.
-      viewer.previewCar(ui.car, dressing, .5, 1);
+      showOwn(.5);
       const small = Object.assign(sheet.createElement('canvas'), { width: 190, height: 105 });
       small.getContext('2d').drawImage(ui.car, 0, 0, small.width, small.height);
       const id = await ownBodies.save({ name: ui.name.value.trim(), carType: setting.carType, carKit: setting.carKit, carWing: setting.carWing, color: base,

@@ -92,7 +92,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
     querySelector: () => createNode(), querySelectorAll: () => [], cloneNode: () => createNode(),
     ...(id === 'video' ? video : id === 'overlay' || id === 'groundPad' ? createCanvas() :
       {}),
-    checked: id === 'autoZoom' ? autoZoom : !['replayRealColor', 'replayTires', 'movingCamera', 'tireMarks'].includes(id), value: values[id], max: limits[id],
+    checked: id === 'autoZoom' ? autoZoom : !['replayRealColor', 'replayTires', 'replayCarPods', 'movingCamera', 'tireMarks'].includes(id), value: values[id], max: limits[id],
     selectedOptions: [{ label: '煙' }],
     dataset: {},
     style: { setProperty(name, value) { this[name] = value; } },
@@ -635,6 +635,11 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   lights.checked = false;
   await lights.onchange({ target: lights });
   assert.equal(saved.effects.replayCarLights, false);
+  const pods = first.element('replayCarPods');
+  assert.equal(saved.effects.replayCarPods, false);
+  pods.checked = true;
+  await pods.onchange({ target: pods });
+  assert.equal(saved.effects.replayCarPods, true);
   const carType = first.element('replayCarType');
   carType.value = 'yaris';
   await carType.onchange({ target: carType });
@@ -685,6 +690,7 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   assert.equal(replay.element('replayCarSize').value, '75');
   assert.equal(replay.element('replayRealColor').checked, true);
   assert.equal(replay.element('replayCarLights').checked, false);
+  assert.equal(replay.element('replayCarPods').checked, true);
   assert.equal(replay.element('replayCarType').value, 'yaris');
   assert.equal(replay.element('replayCarKit').value, 'stock');
   assert.equal(replay.element('replayCarWing').value, 'duck');
@@ -744,6 +750,8 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   delete saved.effects.movingTires;
   delete saved.effects.replayRealColor;
   delete saved.effects.replayCarLights;
+  // What another page may have written there is not an answer.
+  saved.effects.replayCarPods = 'yes';
   delete saved.effects.replayCarType;
   delete saved.effects.replayCarKit;
   delete saved.effects.replayCarWing;
@@ -780,6 +788,7 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   await replay.element('restoreEdit').onclick();
   assert.equal(replay.element('replayRealColor').checked, false);
   assert.equal(replay.element('replayCarLights').checked, true);
+  assert.equal(replay.element('replayCarPods').checked, false);
   assert.equal(replay.element('replayBackdrop').value, 'loft');
   assert.equal(replay.element('replayPitMat').value, 'echo');
   assert.equal(replay.element('replayFloor').value, 'video');

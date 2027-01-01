@@ -3360,3 +3360,76 @@ test('the lens flies only between cameras that have a place, and not where the p
   load();
   assert.deepEqual([sheet.width, sheet.height], [0, 0]);
 });
+
+test('the lamps of a car that folds them away are lifted from its cabin by the driver, shown as they were left in a movie, and by no other car', () => {
+  const drawn = [], told = [], painted = [];
+  let clock = 0;
+  const viewerFactory = runInNewContext(source + `
+    createReplayFloor = () => null;
+    createReplayBackdrop = () => ({ strip: null });
+    createReplayGarage = () => null;
+    createReplayCar = model => ({ model, setLivery() {}, paint: (_ctx, _point, { raised }) => painted.push(raised), dispose() {} });
+    drawDriveReplay = (...args) => { drawn.push(args[4]); };
+    createDriveReplayViewer`, { drawn, painted, atob, btoa, performance: { now: () => clock }, setUiText() {}, bindUiText() {}, formatTimelineTime: String, requestAnimationFrame: () => 1, cancelAnimationFrame() {}, matchMedia: () => ({ matches: false }) });
+  const control = () => ({ dataset: {}, classList: { toggle() {} }, setAttribute() {}, removeAttribute() {}, getBoundingClientRect: () => ({ left: 0, top: 0, right: 400, width: 400, height: 225 }) });
+  const panel = control(), carPods = control(), carType = { ...control(), value: 'supra' };
+  const viewer = viewerFactory(replayViewerParts(control, { panel, carPods, carType, carKit: { ...control(), value: 'aero' }, carWing: { ...control(), value: 'own' }, canvas: { ...control(), width: 800, height: 450, getContext: () => blankSurface() },
+    video: { currentTime: 1, duration: 3, paused: true, ended: false }, driveStart: () => 0 }));
+  viewer.attach({ entering: () => false, choosing: () => false, viewChanged() {}, trackingChanged() {}, liveryChanged() {}, foldingChanged: state => told.push(state && state.raised) });
+  const course = createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3);
+  viewer.setCourse(() => course, { p: new Uint8ClampedArray(4), W: 1, H: 1 });
+  panel.open = true;
+  panel.ontoggle();
+  viewer.act('ride');
+  clock += 2000;
+  // Another car takes no notice, whatever is asked of it.
+  viewer.foldLamps(true, true);
+  assert.deepEqual([told.at(-1), drawn.at(-1).raised], [null, 0]);
+  viewer.foldLamps(false);
+  viewer.setCarType('fd3s');
+  assert.deepEqual([told.at(-1), drawn.at(-1).raised], [false, 0]);
+  viewer.foldLamps(true, true);
+  assert.deepEqual([told.at(-1), carPods.checked, drawn.at(-1).raised], [true, true, 0]);
+  const at = later => { clock += later; viewer.showLights(); return drawn.at(-1); };
+  assert.ok(at(250).switching.press > .3);
+  assert.equal(drawn.at(-1).raised, 0);
+  const rising = at(600);
+  assert.ok(rising.raised > .1 && rising.raised < .9);
+  // Pressed again on the way, they turn back from where they are.
+  viewer.foldLamps(false, true);
+  assert.ok(Math.abs(drawn.at(-1).raised - rising.raised) < 1e-9);
+  assert.deepEqual([at(3000).raised, drawn.at(-1).switching.press ?? 0], [0, 0]);
+  // Pressed again while the hand is still on its way, it turns back from there, and the lamps never move.
+  for (const [first, back] of [[true, false], [false, true]]) {
+    if (!first) { viewer.foldLamps(true, true); at(3000); }
+    viewer.foldLamps(first, true);
+    const reaching = at(390).switching;
+    assert.ok(reaching.press > .9);
+    viewer.foldLamps(back, true);
+    assert.ok(Math.abs(drawn.at(-1).switching.press - reaching.press) < .01, 'the hand jumps back to the wheel');
+    assert.equal(drawn.at(-1).switching.flip, reaching.flip);
+    const still = at(100);
+    assert.deepEqual([still.raised, still.switching.press < reaching.press && still.switching.press > .5], [Number(back), true]);
+    at(3000);
+  }
+  viewer.foldLamps(false, true);
+  at(3000);
+  // From the seats that show nothing of the driver there is no button.
+  assert.deepEqual(['next', 'next', 'next', 'next', 'next'].map(name => { viewer.act(name); return told.at(-1); }), [false, null, null, null, false]);
+  viewer.act('sofa');
+  assert.equal(told.at(-1), null);
+  // On the pit mat they move at once, and a movie has them as they were left from its first picture on.
+  viewer.foldLamps(true);
+  assert.equal(at(400).switching.press, 0);
+  const blank = new Proxy({ canvas: { width: 800, height: 450 } }, { get: (target, key) => target[key] ?? (() => {}), set: () => true });
+  const movie = more => { viewer.drawShiftTo(blank, viewer.shiftTime(0, 1, false), null, { cameras: ['orbit'], smoke: false, footage: false, ...more }); return drawn.at(-1); };
+  assert.deepEqual([movie().raised, movie().switching ?? null], [1, null]);
+  viewer.setPods(false);
+  assert.equal(movie().raised, 0);
+  viewer.setPods(true);
+  // The car on the pit mat has them so too, and the one that was just photographed as its outlines have it.
+  const surface = { width: 80, height: 40, getContext: () => blankSurface() }, sample = (...more) => { viewer.previewCar(surface, null, 0, 1, false, null, ...more); return painted.at(-1); };
+  assert.deepEqual([sample(), sample(null, true), sample({ setLivery() {}, paint: (_ctx, _point, { raised }) => painted.push(raised) })], [1, 0, 0]);
+  viewer.setCarType('supra');
+  assert.equal(movie().raised, 0);
+});

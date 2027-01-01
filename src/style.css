@@ -659,6 +659,8 @@ input[type=range] { width: 100%; height: 34px; margin: 0; accent-color: var(--in
 .gReadings{top:calc(max(12px,env(safe-area-inset-top)) + 60px)}
 /* In the page the picture is low, and the distance would lie under it there. The corner of the time is free. */
 .replayStage:not(.replayFull) .gReadings{top:auto;bottom:14px}
+/* On a phone held upright the word that gets one out of the car reaches into that corner. */
+@media (max-width:480px){.replayStage:not(.replayFull) .gPods{bottom:62px}}
 /* Over the bare road the dials lie in the lower corners, so the two buttons there move in beside the one to get out. */
 #replayStage.replayFull[data-bare=true] .gTime{right:auto;left:calc(50% + 52px)}
 #replayStage.replayFull[data-bare=true] .gFull{left:auto;right:calc(50% + 52px)}
