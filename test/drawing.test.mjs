@@ -332,3 +332,31 @@ test('no picture is taken from a stair of the stand, and every one from over a r
 test('a stand keeps to what a phone can draw', () => {
   for (const { boards, rest } of standsOfNight()) assert.ok(boards.length + rest.length < 340, `${boards.length + rest.length}`);
 });
+
+test('the circuit at night is calm, and its boards and kerbs are lit as well as ever', () => {
+  const oval = { ...circle, points: circle.points.map(point => {
+    const turn = point.t / 6 * Math.PI * 2, travel = Math.atan2(3 * Math.cos(turn), -7 * Math.sin(turn));
+    return { ...point, x: 7 * Math.cos(turn), z: 3 * Math.sin(turn), travel, heading: travel + .5 };
+  }) };
+  let mesh, sheet;
+  app.watchMeshes(made => { mesh = made; }, made => { sheet = made; }, null);
+  const road = app.createReplayRoad(oval);
+  app.watchMeshes(null, null, null);
+  surfaces.pop();
+  assert.ok(road);
+  const split = name => { const { values } = mesh.groups.get(name); return Array.from({ length: values.length / 8 }, (_, i) => values.slice(i * 8, i * 8 + 8)); };
+  const solid = split('solid sheet'), glows = split('glow ');
+  const of = (...names) => solid.filter(([, , , u, v]) => names.some(name => { const [u0, v0, u1, v1] = sheet.parts[name]; return u >= u0 && u <= u1 && v >= v0 && v <= v1; }));
+  const reddest = corners => Math.max(...corners.map(corner => corner[5])), low = corner => corner[1] < .21;
+  // The lamps of the street are dim now, and the boards and the kerbs are lit by them at their old strength.
+  const bare = reddest(of('concrete').filter(low));
+  assert.ok(reddest(of('logos0', 'logos1', 'logos2', 'logos4').filter(low)) > bare * 1.4);
+  assert.ok(reddest(of('kerb')) > bare * 1.4);
+  // No bulbs hang on the gate, and its posts are not striped.
+  assert.ok(!glows.some(([x, y, z]) => Math.hypot(x, z) < 15 && y > 1 && y < 1.3));
+  assert.ok(!of('marker').some(([, y]) => y > 1));
+  // The heads of the street lamps are dimmer than the floodlights of the stands.
+  assert.ok(Math.max(...glows.filter(([, y]) => Math.abs(y - 2.09) < 1e-6).map(glow => glow[5])) < 2.6);
+  // A car is never left in the dark between two lamps.
+  for (const { x, z } of oval.points) assert.ok(road.lightAt(x, z).every(part => part >= .6), `${road.lightAt(x, z)}`);
+});

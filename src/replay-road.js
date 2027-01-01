@@ -126,18 +126,18 @@ function replayShowPlaces(course, { line, step, closed }) {
 }
 
 const replayNightLook = `
-  const vec3 mist = vec3(.034, .036, .085);
-  // The sky over a town at night: its lights glow up from the horizon, warm on one side and violet on the other, and
+  const vec3 mist = vec3(.021, .026, .044);
+  // The sky over a town at night: its lights glow up from the horizon, faintly warm on one side and blue on the other, and
   // under the horizon the same sky lies in the water.
   vec3 sky(vec3 way) {
     float up = abs(way.y), side = .5 + .5 * dot(normalize(way.xz + 1e-4), vec2(.8, -.6));
-    vec3 glow = mix(vec3(.17, .055, .20), vec3(.42, .17, .08), side);
-    vec3 color = mix(vec3(.006, .010, .034), vec3(.022, .028, .095), exp(-up * 3.2)) + glow * exp(-up * 9.);
+    vec3 glow = mix(vec3(.030, .038, .066), vec3(.085, .068, .056), side);
+    vec3 color = mix(vec3(.006, .010, .034), vec3(.014, .020, .042), exp(-up * 3.2)) + glow * exp(-up * 9.);
     vec2 over = way.xz / (up + .14);
     float cloud = smoothstep(.5, .8, texture2D(grain, over * .05).b * .65 + texture2D(grain, over * .17 + .3).g * .35);
     color += (glow * .34 + vec3(.012, .014, .034)) * cloud * smoothstep(.02, .25, up) * exp(-up * 1.6);
     float star = texture2D(grain, over * .55).a * texture2D(grain, over * .31 + .5).a;
-    color += vec3(.75, .85, 1.) * smoothstep(.45, .8, star) * (1. - cloud) * smoothstep(.16, .5, up) * .8;
+    color += vec3(.75, .85, 1.) * smoothstep(.45, .8, star) * (1. - cloud) * smoothstep(.16, .5, up) * .4;
     float moon = dot(way * vec3(1., sign(way.y), 1.), normalize(vec3(-.55, .42, .62)));
     color += vec3(1., .93, .8) * smoothstep(.99955, .9997, moon) * 1.6 + vec3(.16, .17, .26) * exp((moon - 1.) * 260.);
     return color;
@@ -183,9 +183,11 @@ const replayNightLook = `
     float pool = smoothstep(.50, .66, mid.b * .5 + wide.g * .5 + (mid.g - .5) * .3);
     float wet = mix(mix(.10, .20, mid.g), mix(.30, .86, pool), road) + rubber * .12;
     wet *= .30 + .70 * grazing;
-    vec3 light = color * (mix(vec3(.30, .34, .54), vec3(.17, .20, .34), road) + lamp) + color * own * 4.6;
+    vec3 light = color * (mix(vec3(.30, .34, .54), vec3(.42, .45, .55), road) + lamp) + color * own * 4.6;
     // The lamps of the car stand in the wet road as streaks.
     light += own * wet * .3;
+    // What else stands in it is barely seen: the road is damp, not under water.
+    wet *= .36;
 
     // Past the quay lies the bay, and the town in it.
     if (shore > -.25) {
@@ -196,7 +198,7 @@ const replayNightLook = `
       vec4 swell = texture2D(grain, p * vec2(.10, .045) + drift), chop = texture2D(grain, p * .31 - drift * 2.);
       float ripple = (swell.g + chop.g - 1.) * (1. - smoothstep(20., 160., far) * .7);
       light = mix(light, vec3(.004, .010, .022) + sky(vec3(way.x, .12, way.z)) * .12 * (1. + ripple * 2.), sea);
-      wet = mix(wet, clamp(.52 + .36 * grazing + ripple * 1.1, .12, .93), sea);
+      wet = mix(wet, clamp(.32 + .24 * grazing + ripple * .6, .08, .62), sea);
       road *= 1. - sea;
     }
     light = mix(light, mist, 1. - exp(-far * .0042));
@@ -446,10 +448,10 @@ function paintReplayTowers() {
   pen.fillStyle = '#07090f';
   pen.fillRect(0, 0, 512, 512);
   for (let row = 0; row < 32; row++) {
-    // Whole floors are lit, or dark.
+    // A floor is busy, or all but dark, or in between: few windows are lit on any of them.
     const floor = random();
     for (let col = 0; col < 32; col++) {
-      const lit = random() < (floor < .2 ? .75 : floor < .55 ? .1 : .36), warm = random();
+      const lit = random() < (floor < .2 ? .28 : floor < .55 ? .04 : .13), warm = random();
       pen.fillStyle = lit ? (warm < .62 ? `rgba(255,${190 + random() * 40},${110 + random() * 60},${.45 + random() * .55})`
         : `rgba(${150 + random() * 60},${205 + random() * 40},255,${.35 + random() * .5})`) : `rgba(70,84,120,${.1 + random() * .12})`;
       pen.fillRect(col * 16 + 3, row * 16 + 4, 10, 8);
@@ -513,15 +515,16 @@ function createReplayRoad(course) {
       break;
     }
   }
-  const lights = lamps.map(({ hx, hz }) => ({ x: hx, y: 2.1, z: hz, reach: 2.5, color: [1, .66, .34] }));
-  const lightOn = (x, y, z, nx = 0, ny = 1, nz = 0) => {
+  const lights = lamps.map(({ hx, hz }) => ({ x: hx, y: 2.1, z: hz, reach: 2.5, color: [.56, .45, .33], full: [1, .66, .34] }));
+  // The boards on the walls and the kerbs are lit in `full`, so that they read as well as ever. All else has the softer light.
+  const lightOn = (x, y, z, nx = 0, ny = 1, nz = 0, full = false) => {
     const color = [0, 0, 0];
     for (const lamp of lights) {
       const dx = lamp.x - x, dy = lamp.y - y, dz = lamp.z - z, apart = dx * dx + dz * dz;
       if (apart > lamp.reach * lamp.reach * 7) continue;
       const facing = Math.max(.12, (dx * nx + dy * ny + dz * nz) / Math.sqrt(apart + dy * dy + 1e-6));
       const level = Math.exp(-apart / (lamp.reach * lamp.reach)) * Math.min(1, facing * 1.15);
-      for (let k = 0; k < 3; k++) color[k] += lamp.color[k] * level;
+      for (let k = 0; k < 3; k++) color[k] += (full && lamp.full || lamp.color)[k] * level;
     }
     return color;
   };
@@ -547,10 +550,10 @@ function createReplayRoad(course) {
     .sort((a, b) => bent(a) - bent(b))[0];
   if (gate !== undefined) for (const shift of [-.5, .5]) {
     const [dx, dz] = [sides[gate][1], -sides[gate][0]];
-    lights.push({ x: line[gate][0] + dx * shift * 1.6, y: 1.1, z: line[gate][1] + dz * shift * 1.6, reach: .95, color: shift < 0 ? [.9, .16, .4] : [.1, .55, .8] });
+    lights.push({ x: line[gate][0] + dx * shift * 1.6, y: 1.1, z: line[gate][1] + dz * shift * 1.6, reach: .95, color: [.3, .3, .32], full: shift < 0 ? [.9, .16, .4] : [.1, .55, .8] });
   }
 
-  const lit = (tint = [1, 1, 1], more = 1) => (x, y, z, nx = 0, ny = 1, nz = 0) => lightOn(x, y, z, nx, ny, nz).map((value, k) => (value * 1.25 + night[k]) * tint[k] * more);
+  const lit = (tint = [1, 1, 1], more = 1, full = false) => (x, y, z, nx = 0, ny = 1, nz = 0) => lightOn(x, y, z, nx, ny, nz, full).map((value, k) => (value * 1.25 + night[k]) * tint[k] * more);
   const own = level => () => [level, level, level];
   // One stretch of an upright strip along the road, seen from the road.
   const strip = (sheetName, a, b, low, high, [u0, v0, u1, v1], from, to, light, kind) => mesh.quad(sheetName,
@@ -578,16 +581,16 @@ function createReplayRoad(course) {
         if (map.inside(...far[0]) > -.12 || map.inside(...far[1]) > -.12) continue;
         const [u0, v0, u1, v1] = parts.kerb, area = i % 4 > 1 ? [u0, v0, (u0 + u1) / 2, v1] : [(u0 + u1) / 2, v0, u1, v1];
         const flat = (p, y) => [p[0], y, p[1]];
-        mesh.quad('sheet', [flat(near[0], .003), flat(near[1], .003), flat(top[1], .035), flat(top[0], .035)], area, lit());
-        mesh.quad('sheet', [flat(top[0], .035), flat(top[1], .035), flat(far[1], .003), flat(far[0], .003)], area, lit([.6, .6, .6]));
+        mesh.quad('sheet', [flat(near[0], .003), flat(near[1], .003), flat(top[1], .035), flat(top[0], .035)], area, lit([1, 1, 1], 1, true));
+        mesh.quad('sheet', [flat(top[0], .035), flat(top[1], .035), flat(far[1], .003), flat(far[0], .003)], area, lit([.6, .6, .6], 1, true));
       }
       if (!wall[i] || !wall[j]) continue;
       const share = i % long / long, ends = side > 0 ? [1 - share, 1 - share - 1 / long] : [share, share + 1 / long];
-      const facing = [-sides[i][0] * side, 0, -sides[i][1] * side], face = (tint, more) => { const light = lit(tint, more); return (x, y, z) => light(x, y, z, ...facing); };
+      const facing = [-sides[i][0] * side, 0, -sides[i][1] * side], face = (tint, more, full) => { const light = lit(tint, more, full); return (x, y, z) => light(x, y, z, ...facing); };
       // Two boards are hung and one is left out, in turn.
       const board = hung[i], dressed = board && (board.n + which) % 3 < 2 ? parts[dress[(board.n + which * 6) % dress.length]] : null;
       if (sharp(i)) strip('sheet', wall[i], wall[j], 0, tall, parts.arrow, i % 8 / 8, i % 8 / 8 + .125, own(.8));
-      else strip('sheet', wall[i], wall[j], 0, tall, dressed ?? parts.concrete, ...(dressed ? board.ends.map(share => side > 0 ? 1 - share : share) : ends), face([1, 1, 1], dressed ? 1.15 : 1));
+      else strip('sheet', wall[i], wall[j], 0, tall, dressed ?? parts.concrete, ...(dressed ? board.ends.map(share => side > 0 ? 1 - share : share) : ends), face([1, 1, 1], dressed ? 1.15 : 1, !!dressed));
       // Where the wall begins and ends, its end is closed.
       for (const [k, beside] of [[i, closed ? (i + count - 1) % count : i - 1], [j, next(j)]]) {
         if (!wall[beside] || (!closed && (k === 0 || k === count - 1))) strip('sheet', wall[k], back(k, .1), 0, tall, parts.marker, 0, 1, lit([1, 1, 1], 1.2));
@@ -596,7 +599,7 @@ function createReplayRoad(course) {
       strip('sheet', back(i, .1), back(j, .1), 0, tall, parts.concrete, ...ends, (x, y, z) => lit([.8, .8, .8])(x, y, z, -facing[0], 0, -facing[2]));
       blockers.push({ x: (wall[i][0] + wall[j][0]) / 2, z: (wall[i][1] + wall[j][1]) / 2, reach: step * .7 });
       // Small lamps run along every wall.
-      if (i % Math.max(1, Math.round(1 / step)) === 0) mesh.glow(wall[i][0] + sides[i][0] * side * .05, tall + .025, wall[i][1] + sides[i][1] * side * .05, .075, outer(i, side) ? [1.6, .22, .12] : [1.5, .85, .3]);
+      if (i % Math.max(1, Math.round(1 / step)) === 0) mesh.glow(wall[i][0] + sides[i][0] * side * .05, tall + .025, wall[i][1] + sides[i][1] * side * .05, .06, outer(i, side) ? [.6, .10, .07] : [.55, .38, .22]);
     }
   });
   const pole = (x, z, high, thick, tint) => mesh.block('sheet', x, z, 0, thick, thick, 0, high, parts.plain, null, lit(tint));
@@ -616,8 +619,8 @@ function createReplayRoad(course) {
       from = to;
     }
     mesh.block('sheet', hx, hz, Math.atan2(hz - z, hx - x), .26, .1, 2.11, 2.16, parts.plain, parts.plain, own(.06));
-    mesh.glow(hx, 2.09, hz, .2, [5, 3.4, 1.9]);
-    mesh.glow(hx, 2.09, hz, 1.05, [.62, .35, .15]);
+    mesh.glow(hx, 2.09, hz, .15, [2.3, 1.85, 1.3]);
+    mesh.glow(hx, 2.09, hz, .6, [.15, .11, .07]);
     blockers.push({ x, z, reach: .1 });
   }
 
@@ -688,7 +691,7 @@ function createReplayRoad(course) {
     board('logos0', spot(-1.8, -.76), spot(1.8, -.76), 2.39, 2.75, away, own(1.05));
     for (const [k, name] of [[-1, 'logos4'], [1, 'logos2']]) {
       const ends = [spot(k * .95 - .9, -1.04), spot(k * .95 + .9, -1.04)];
-      if (ends.every(end => map.inside(...end) < -.3)) board(name, ...ends, .3, .48, away, (px, py, pz) => lit([1, 1, 1], 1.25)(px, py, pz, ...front));
+      if (ends.every(end => map.inside(...end) < -.3)) board(name, ...ends, .3, .48, away, (px, py, pz) => lit([1, 1, 1], 1.25, true)(px, py, pz, ...front));
     }
     for (let k = 0; k <= 12; k++) { const [px, pz] = spot(-wide / 2 + wide * k / 12, -.77); mesh.glow(px, 2.0, pz, .09, k % 2 ? [.3, 1.5, 1.8] : [1.8, .4, .9]); }
     for (const a of [-wide / 2 - .5, wide / 2 + .5]) {
@@ -717,7 +720,7 @@ function createReplayRoad(course) {
     const [a, b] = [-1, 1].map(side => wallAt(gate, side, .5)), yaw = Math.atan2(b[1] - a[1], b[0] - a[0]), wide = Math.hypot(b[0] - a[0], b[1] - a[1]);
     const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], along = [Math.cos(yaw), Math.sin(yaw)], out = [-along[1], along[0]];
     for (const foot of [a, b]) {
-      mesh.block('sheet', foot[0], foot[1], yaw, .14, .14, 0, 1.5, parts.marker, null, lit([.9, .9, .95]));
+      mesh.block('sheet', foot[0], foot[1], yaw, .14, .14, 0, 1.5, parts.plain, null, lit([.3, .32, .36]));
       blockers.push({ x: foot[0], z: foot[1], reach: .15 });
     }
     for (const by of [-.09, .09]) {
@@ -725,9 +728,6 @@ function createReplayRoad(course) {
       mesh.quad('sheet', [[place[0][0], 1.18, place[0][1]], [place[1][0], 1.18, place[1][1]], [place[1][0], 1.56, place[1][1]], [place[0][0], 1.56, place[0][1]]], parts.gantry, own(1.45));
       // The logos stand on top of the gate, as high as their length asks for.
       strip('sheet', ...place, 1.58, 1.58 + wide / 10, parts[by < 0 ? 'logos0' : 'logos2'], 0, 1, own(1.05));
-    }
-    for (let k = 1; k < 8; k++) for (const by of [-.12, .12]) {
-      mesh.glow(a[0] + (b[0] - a[0]) * k / 8 + out[0] * by, 1.14, a[1] + (b[1] - a[1]) * k / 8 + out[1] * by, .12, k < 4 ? [2.2, .5, 1] : [.4, 1.7, 2.3]);
     }
     for (let k = 0; k <= 4; k++) blockers.push({ x: mid[0] + along[0] * wide * (k / 4 - .5), z: mid[1] + along[1] * wide * (k / 4 - .5), reach: .4 });
   }
@@ -759,7 +759,7 @@ function createReplayRoad(course) {
   const [cx, cz, hx, hz] = island;
   for (let k = 0; k < 72; k++) {
     const turn = k / 72 * Math.PI * 2, far = Math.min((hx + 2.7) / Math.max(1e-6, Math.abs(Math.cos(turn))), (hz + 2.7) / Math.max(1e-6, Math.abs(Math.sin(turn))));
-    mesh.glow(cx + Math.cos(turn) * far, .1, cz + Math.sin(turn) * far, .14, [.25, .9, 1.1]);
+    mesh.glow(cx + Math.cos(turn) * far, .1, cz + Math.sin(turn) * far, .11, [.16, .28, .34]);
   }
 
   // The town across the water: towers all around in three rows, each a block with windows, and red lamps on the tallest.
@@ -769,10 +769,14 @@ function createReplayRoad(course) {
     for (let i = 0; i < many; i++) {
       const turn = (i + random() * .7) / many * Math.PI * 2, far = span + [62, 100, 150][ring] + random() * 24;
       const wide = 3.5 + random() * 6, high = [2, 4, 8][ring] + random() ** 2.4 * [13, 30, 50][ring];
-      const x = cx + Math.cos(turn) * far, z = cz + Math.sin(turn) * far, u = Math.floor(random() * 32) / 32, v = Math.floor(random() * 32) / 32, bright = [1.5, 1.2, 1][ring] * (.6 + random() * .8);
+      const x = cx + Math.cos(turn) * far, z = cz + Math.sin(turn) * far, u = Math.floor(random() * 32) / 32, v = Math.floor(random() * 32) / 32, bright = [.75, .6, .5][ring] * (.6 + random() * .8);
       mesh.block('towers', x, z, turn + (random() - .5) * .5, wide, wide * .8, 0, high, (w, h) => [u, v, u + Math.round(w * 2.6) / 32, v + Math.round(h * 2.4) / 32], null, () => [bright, bright, bright]);
-      if (high > 24) mesh.glow(x, high + .5, z, 1.5, [2.2, .12, .1]);
-      else if (random() < .3) mesh.glow(x - Math.cos(turn) * wide * .6, high * (.5 + random() * .4), z - Math.sin(turn) * wide * .6, 1.5, [[2, .3, .9], [.2, 1.3, 1.9], [2, 1, .2]][Math.floor(random() * 3)]);
+      if (high > 24) mesh.glow(x, high + .5, z, 1.3, [.9, .06, .05]);
+      else if (random() < .3) {
+        // Of the signs on the houses one in four is lit, and none is gaudy.
+        const up = high * (.5 + random() * .4), color = [[.5, .36, .22], [.24, .36, .48], [.52, .4, .24]][Math.floor(random() * 3)];
+        if (i % 4 === 1) mesh.glow(x - Math.cos(turn) * wide * .6, up, z - Math.sin(turn) * wide * .6, 1.3, color);
+      }
     }
   }
   // A bridge hung over the bay, and a wheel of lights on the shore.
@@ -781,17 +785,17 @@ function createReplayRoad(course) {
   mesh.block('sheet', ...base, Math.atan2(way[1], way[0]), 110, 1, 3.2, 3.7, parts.plain, parts.plain, () => [.05, .055, .085]);
   for (const k of [-20, 20]) {
     mesh.block('sheet', ...deck(k), Math.atan2(way[1], way[0]), 1, 1.2, 0, 15, parts.plain, parts.plain, () => [.16, .17, .25]);
-    mesh.glow(...[deck(k)].map(([x, z]) => [x, 15.6, z])[0], 1.6, [2.4, .15, .1]);
+    mesh.glow(...[deck(k)].map(([x, z]) => [x, 15.6, z])[0], 1.4, [.9, .06, .05]);
   }
   for (let k = -54; k <= 54; k += 1.5) {
     const [x, z] = deck(k), hang = Math.abs(k) <= 20 ? 4.6 + (k / 20) ** 2 * 10 : Math.max(3.8, 14.6 - (Math.abs(k) - 20) * .36);
-    mesh.glow(x, hang, z, .5, [1.1, 1.25, 1.6]);
-    if (k % 3 === 0) mesh.glow(x, 3.9, z, .55, [2, 1.1, .45]);
+    mesh.glow(x, hang, z, .45, [.34, .38, .46]);
+    if (k % 3 === 0) mesh.glow(x, 3.9, z, .5, [.6, .4, .22]);
   }
   const hub = [cx + Math.cos(bay + 1.5) * (span + 34), 8.6, cz + Math.sin(bay + 1.5) * (span + 34)], around = [-Math.sin(bay + 1.5), Math.cos(bay + 1.5)];
   for (let k = 0; k < 48; k++) {
-    const turn = k / 48 * Math.PI * 2, color = k % 6 < 3 ? [1.7, .35, 1.1] : [.3, 1.2, 1.8];
-    for (const r of k % 4 ? [7.5] : [7.5, 5.6, 3.7, 1.8]) mesh.glow(hub[0] + around[0] * Math.cos(turn) * r, hub[1] + Math.sin(turn) * r, hub[2] + around[1] * Math.cos(turn) * r, .55, color);
+    const turn = k / 48 * Math.PI * 2, color = [.42, .38, .32];
+    for (const r of k % 2 ? [] : k % 8 ? [7.5] : [7.5, 5.6, 3.7, 1.8]) mesh.glow(hub[0] + around[0] * Math.cos(turn) * r, hub[1] + Math.sin(turn) * r, hub[2] + around[1] * Math.cos(turn) * r, .55, color);
   }
   for (const k of [-3, 3]) beam([hub[0] + around[0] * k, 0, hub[2] + around[1] * k], hub, .3, own(.12));
 
@@ -829,9 +833,9 @@ function createReplayRoad(course) {
     // The lamps of the cars are part of the light here.
     ownBeams: true,
     // A dark sky over the lights of the town, and the lamps of the road that run along the body.
-    air: { sky: [.010, .016, .042], horizon: [.30, .20, .24], ground: [.028, .026, .034], lamps: [2.3, 1.55, .85], every: 3.4, high: 1.9, sun: .12, ...replayCarFinish },
+    air: { sky: [.010, .016, .042], horizon: [.19, .165, .175], ground: [.028, .026, .034], lamps: [1.45, 1.15, .82], every: 3.4, high: 1.9, sun: .12, ...replayCarFinish },
     // Under a lamp the car is lit warm, before a stand white, and between them it falls into the dark.
-    lightAt: (x, z) => lightOn(x, .2, z).map((value, k) => Math.min(1.2, [.5, .52, .6][k] + value * [.72, .7, .66][k])),
+    lightAt: (x, z) => lightOn(x, .2, z).map((value, k) => Math.min(1.2, [.62, .60, .62][k] + value * [.72, .7, .66][k])),
     paintGround: (ctx, camera, focal, near, eye, moment) => scene.paint(ctx, camera, focal, eye, moment, flashesAt(moment ?? {})),
     paintRoom() {},
     paintFront: scene.paintFront,
