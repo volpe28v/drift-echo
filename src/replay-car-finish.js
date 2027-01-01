@@ -225,8 +225,10 @@ function paintReplayCarDetails(model) {
     const base = windshield[1], hood = .152;
     // The hood runs from the windshield to the nose, or down to the lamps along a line of the car's own, and the trunk from the rear window to the tail,
     // or to the lamps there, on the same cars: the shelf under them would show the rest.
-    gap(above, [[base + .004, -.02], [base + .004, hood * .82], ...model.hood ?? [[base + .03, hood], [.40, hood * .9], [.452, hood * .55], [.456, 0]]], .03);
+    gap(above, [[base + .004, -.02], [base + .004, hood * .82], ...model.bonnet ?? model.hood ?? [[base + .03, hood], [.40, hood * .9], [.452, hood * .55], [.456, 0]]], .03);
     if (rearGlass[0] > -.4) gap(above, [[rearGlass[0] - .014, -.02], [rearGlass[0] - .014, .132], ...model.hood ? [[-.450, .142]] : [[-.462, .142], [-.49, .142]]], .02);
+    // The lids that a car folds its headlamps away under.
+    for (const lid of model.lids ?? []) gap(above, lid, .012, true);
     // Washer jets, and the wipers at rest under the glass.
     c.fillStyle = 'rgb(200,0,0)';
     c.fillRect(...above([base + .026, .055]), 5, 5);

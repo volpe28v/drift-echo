@@ -5,6 +5,34 @@ const savedDriveVersion = 1;
 // As many as the garage has frames for on its wall.
 const savedDrivePhotos = 8;
 
+// Every page of this address can write to the same storage, and so could another version of this one. What is read from
+// there is looked at before it is used, against bounds that lie well above what is written here.
+// The longest drive that is opened again, in seconds. Its silence takes 8000 bytes for each of them.
+const savedDriveLength = 3600;
+// The reading of such a drive as text, with thirty samples a second of some 1400 letters each.
+const savedTextLength = savedDriveLength * 30 * 2048;
+// As many pixels as a canvas can have on a phone.
+const savedPictureArea = 4096 * 4096;
+
+// The photo of a record as an address for a picture. Only one that lies in the record itself is shown: any other would be
+// fetched from somewhere.
+function savedPhotoAddress(photo) {
+  return typeof photo === 'string' && photo.startsWith('data:image/') ? photo : '';
+}
+
+// Whether pixels are as many as their width and height tell.
+function savedPixelsHold(pixels, width, height) {
+  return Number.isInteger(width) && Number.isInteger(height) && width > 0 && height > 0 && width * height <= savedPictureArea &&
+    ArrayBuffer.isView(pixels) && pixels.length === width * height * 4;
+}
+
+// Whether the garage can be opened on a reading. What is missing altogether is left to the making of the course.
+function savedReadingHolds({ duration, background }, samples) {
+  return (duration === undefined || (Number.isFinite(duration) && duration > 0 && duration <= savedDriveLength)) &&
+    (!background || savedPixelsHold(background.p, background.W, background.H)) &&
+    Array.isArray(samples) && samples.every(sample => sample && typeof sample === 'object' && !(Math.abs(sample.t) > savedDriveLength));
+}
+
 // A reading as text. Pictures and other things that are not plain values are left out, and a value that is not there
 // is told apart from a key that is not there, which the making of a course looks at.
 function savedDriveText(samples) {
@@ -27,9 +55,20 @@ async function packSavedText(text) {
 }
 
 async function unpackSavedText(kept) {
-  if (typeof kept?.text === 'string') return kept.text;
+  if (typeof kept?.text === 'string') return kept.text.length > savedTextLength ? null : kept.text;
   if (!kept?.gzip || typeof DecompressionStream !== 'function') return null;
-  return new Response(new Blob([kept.gzip]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+  // A little that is packed can be a great deal of text, so it is counted as it comes out.
+  const reader = new Blob([kept.gzip]).stream().pipeThrough(new DecompressionStream('gzip')).getReader(), parts = [];
+  let length = 0;
+  for (let part = await reader.read(); !part.done; part = await reader.read()) {
+    length += part.value.byteLength;
+    if (length > savedTextLength) {
+      reader.cancel().catch(() => {});
+      return null;
+    }
+    parts.push(part.value);
+  }
+  return new Response(new Blob(parts)).text();
 }
 
 // A sound of nothing, as long as a drive: what the garage's clock plays where there is no video to play.
@@ -114,11 +153,13 @@ function drawDrivePhotoLine(ctx, course, place) {
   }
 }
 
-// What is written under the photo of a drive: the day it was kept, how long it is, and its widest angle.
+// What is written under the photo of a drive: the day it was kept, how long it is, and its widest angle. A day that is none
+// is left out, so that the photo can still be taken down.
 function drivePhotoCaption(card, language) {
   const day = new Intl.DateTimeFormat(language === 'en' ? 'en' : 'ja', { year: 'numeric', month: 'short', day: 'numeric' });
-  const seconds = Math.round(card.duration || 0);
-  return [day.format(new Date(card.saved)), `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`,
+  const seconds = Math.round(Number.isFinite(card.duration) ? card.duration : 0);
+  const saved = new Date(Number.isFinite(card.saved) ? card.saved : NaN);
+  return [Number.isNaN(saved.getTime()) ? '' : day.format(saved), `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`,
     Number.isFinite(card.peak) ? `${Math.round(card.peak)}°` : ''].filter(Boolean).join('   ');
 }
 
@@ -171,14 +212,21 @@ function createDriveCollection(platform) {
     async list() {
       if (!storage) return [];
       const all = await run('readonly', drives => drives.getAll());
-      return all.filter(drive => drive.version === savedDriveVersion).sort((a, b) => b.saved - a.saved);
+      const time = ({ saved }) => Number.isFinite(saved) ? saved : 0;
+      return all.filter(drive => drive.version === savedDriveVersion).sort((a, b) => time(b) - time(a));
     },
+    // Null for a drive that is not there, or is not as it was written.
     async read(id) {
       if (!storage) return null;
       const reading = await run('readonly', (_drives, readings) => readings.get(id));
       if (!reading || reading.version !== savedDriveVersion) return null;
       const text = await unpackSavedText(reading.samples);
-      return text ? { ...reading, samples: JSON.parse(text) } : null;
+      const samples = text ? JSON.parse(text) : null;
+      if (!savedReadingHolds(reading, samples)) return null;
+      // Without the colors of its video the car can still be driven.
+      const liveries = reading.liveries && Object.fromEntries(Object.entries(reading.liveries)
+        .filter(([, image]) => !image || savedPixelsHold(image.pixels, image.width, image.height)));
+      return { ...reading, samples, ...(liveries && { liveries }) };
     },
     // `card` is what the wall shows, and `reading` all that the garage needs to show the drive again.
     async save(card, reading, samples) {

@@ -27,8 +27,8 @@ const appSource = readFileSync(new URL('../src/drift-dna.js', import.meta.url), 
 // Every script the page loads before the one that runs it, in the page's own order: the app is tried as it is built.
 const pageSource = readPageScripts(...pageScripts.filter(name => name !== 'drift-dna.js'));
 
-function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSource, mockEditHistory, onCanvasDraw,
-  navigator = {}, localStorage, address = '?3d', DriftAudio, clock = { performance, setTimeout } } = {}) {
+function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSource, mockEditHistory, mockDriveCollection, Image, indexedDB, onCanvasDraw,
+  navigator = {}, localStorage, address = '', DriftAudio, clock = { performance, setTimeout } } = {}) {
   const video = {
     videoWidth: width, videoHeight: height, duration: 20, currentTime: 0, ended: false,
     addEventListener() {}, pause() {},
@@ -92,7 +92,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
     querySelector: () => createNode(), querySelectorAll: () => [], cloneNode: () => createNode(),
     ...(id === 'video' ? video : id === 'overlay' || id === 'groundPad' ? createCanvas() :
       {}),
-    checked: id === 'autoZoom' ? autoZoom : !['replayRealColor', 'replayTires', 'movingCamera', 'tireMarks'].includes(id), value: values[id], max: limits[id],
+    checked: id === 'autoZoom' ? autoZoom : !['replayRealColor', 'replayTires', 'replayCarPods', 'movingCamera', 'tireMarks'].includes(id), value: values[id], max: limits[id],
     selectedOptions: [{ label: '煙' }],
     dataset: {},
     style: { setProperty(name, value) { this[name] = value; } },
@@ -136,13 +136,13 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
         return createNode();
       },
     },
-    window: { localStorage, location: { search: address }, innerHeight: height * 2, addEventListener(type, listener) { windowEvents.set(type, listener); } },
+    window: { indexedDB, localStorage, location: { search: address }, innerHeight: height * 2, addEventListener(type, listener) { windowEvents.set(type, listener); } },
     ResizeObserver: class { observe() {} },
     ImageData: class {
       constructor(data, width, height) { Object.assign(this, { data, width, height }); }
     },
     devicePixelRatio: 1, console: { ...console, warn, error: warn },
-    MediaRecorder: Recorder, Blob, File, navigator, ...clock, clearTimeout, AbortController, mockVideoSource, mockEditHistory, ...DriftAudio && { DriftAudio },
+    MediaRecorder: Recorder, Blob, File, navigator, ...clock, clearTimeout, AbortController, mockVideoSource, mockEditHistory, mockDriveCollection, ...DriftAudio && { DriftAudio }, ...Image && { Image },
     URL: {
       createObjectURL(blob) {
         const url = `blob:video-${nextVideoUrl++}`;
@@ -223,7 +223,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
         }
       },
       updateCameraWork, zoomCropAt, createDriveFrameRenderer, createStillRubber, fadeTrailOut, drawFollowers, drawStrobe,
-      bringPreviewIntoView, replayUnlocked, shiftEffectSettings,
+      bringPreviewIntoView, shiftEffectSettings,
       groundTilt: () => ({ key: groundTiltKey(), direction: groundDirection }),
       appendIntro, appendEndCard,
       setCardWordmark(mark) { cardWordmark = mark; },
@@ -239,7 +239,8 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
     };
   `;
   runInContext([pageSource, 'Math.random = () => 0;', 'if (mockVideoSource) createVideoSource = () => mockVideoSource;',
-    'if (mockEditHistory) createEditHistory = () => mockEditHistory;'].join('\n') + '\n' +
+    'if (mockEditHistory) createEditHistory = () => mockEditHistory;',
+    'if (mockDriveCollection) createDriveCollection = () => mockDriveCollection;'].join('\n') + '\n' +
     appSource.replace(/\}\)\(\);\s*$/, hooks + '\n})();'), context);
   return { ...context.app, video: element('video'), overlay: element('overlay'), element, videoUrls,
     downloads, scrollTargets, reads: () => reads, dispatchPointer: (type, event) => windowEvents.get(type)(event) };
@@ -268,6 +269,60 @@ function start(app) {
   app.addCar({ x: x - 33, y: y - 28, w: 66, h: 56 }, shape, heading, null);
   return app.begin({ W: width, H: height, p: background, scale: 1 });
 }
+
+test('a kept background of another size than the video\'s frames is made again, and one of its own size is used', async () => {
+  let saved;
+  const mockEditHistory = { async find() { return saved && { id: 'same', record: structuredClone(saved) }; }, async save(file, id, record) { saved = structuredClone(record); return 'same'; } };
+  const floor = { W: width, H: height, p: background, noise: new Uint8Array(width * height), scale: 1 };
+  let made = 0;
+  const make = app => app.analyzeWith(async () => new Blob(['result']), { prepareBackground: async () => { made++; return floor; } });
+  const open = async () => {
+    const app = createApp({ mockVideoSource: quietSource, mockEditHistory });
+    app.video.pixels = background;
+    app.listenToTilt(() => {});
+    app.listenToMoving({ moves: async () => false });
+    await openVideo(app, 'drive.mp4');
+    return app;
+  };
+  const first = await open();
+  first.addCar(...tapped);
+  await make(first);
+  assert.deepEqual([made, saved.background.frame.W], [1, width]);
+  for (const [frame, wanted] of [[floor, 1], [{ W: 1, H: 1, p: new Uint8ClampedArray(4), noise: new Uint8Array(1), scale: 1 }, 2]]) {
+    saved.background.frame = frame;
+    const app = await open();
+    await app.element('restoreEdit').onclick();
+    await make(app);
+    assert.equal(made, wanted);
+    // What was made in its place is kept, so that the next time is as any other.
+    assert.equal(saved.background.frame.W, width);
+  }
+});
+
+test('the first page shows every kept drive, and fetches no photo from elsewhere', async () => {
+  const photo = 'data:image/jpeg;base64,AA', day = Date.UTC(2026, 0, 2), asked = [], warned = [];
+  const all = [{ id: 'far', version: 1, saved: day, duration: 5, photo: 'https://example.com/seen.png' }, { id: 'when', version: 1, saved: 'today', duration: 5, photo },
+    { id: 'good', version: 1, saved: day - 1, duration: 65, photo }];
+  const indexedDB = { open() {
+    const request = { result: { transaction() {
+      const transaction = { objectStore: () => ({ getAll: () => ({ result: structuredClone(all) }) }) };
+      setTimeout(() => transaction.oncomplete());
+      return transaction;
+    } } };
+    setTimeout(() => request.onsuccess());
+    return request;
+  } };
+  const app = createApp({ indexedDB, warn: (...words) => warned.push(words.join(' ')), mockVideoSource: quietSource, mockEditHistory: noHistory,
+    Image: class { set src(address) { asked.push(address); queueMicrotask(() => this.onerror()); } } });
+  const wall = Object.assign(app.element('keptDrives'), { hidden: true, children: [], append(...added) { this.children.push(...added); }, replaceChildren() { this.children = []; } });
+  await new Promise(resolve => setTimeout(resolve, 20));
+  // The frames in the garage.
+  assert.deepEqual(asked, [photo, photo]);
+  app.element('keptGarage').onclick();
+  const [, ...shown] = wall.children;
+  assert.deepEqual(shown.map(({ children: [picture, words] }) => [picture.src, words.textContent.split('   ').length]), [['', 2], [photo, 2], [photo, 1]]);
+  assert.deepEqual(warned, []);
+});
 
 test('the edit fingerprint uses the whole video and ignores its filename', async () => {
   const hash = runInContext(editHistorySource + '\nhashEditVideo', createContext({}));
@@ -580,6 +635,11 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   lights.checked = false;
   await lights.onchange({ target: lights });
   assert.equal(saved.effects.replayCarLights, false);
+  const pods = first.element('replayCarPods');
+  assert.equal(saved.effects.replayCarPods, false);
+  pods.checked = true;
+  await pods.onchange({ target: pods });
+  assert.equal(saved.effects.replayCarPods, true);
   const carType = first.element('replayCarType');
   carType.value = 'yaris';
   await carType.onchange({ target: carType });
@@ -630,6 +690,7 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   assert.equal(replay.element('replayCarSize').value, '75');
   assert.equal(replay.element('replayRealColor').checked, true);
   assert.equal(replay.element('replayCarLights').checked, false);
+  assert.equal(replay.element('replayCarPods').checked, true);
   assert.equal(replay.element('replayCarType').value, 'yaris');
   assert.equal(replay.element('replayCarKit').value, 'stock');
   assert.equal(replay.element('replayCarWing').value, 'duck');
@@ -689,6 +750,8 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   delete saved.effects.movingTires;
   delete saved.effects.replayRealColor;
   delete saved.effects.replayCarLights;
+  // What another page may have written there is not an answer.
+  saved.effects.replayCarPods = 'yes';
   delete saved.effects.replayCarType;
   delete saved.effects.replayCarKit;
   delete saved.effects.replayCarWing;
@@ -725,6 +788,7 @@ test('a reopened edit restores car and effects, reuses matching analysis, and ca
   await replay.element('restoreEdit').onclick();
   assert.equal(replay.element('replayRealColor').checked, false);
   assert.equal(replay.element('replayCarLights').checked, true);
+  assert.equal(replay.element('replayCarPods').checked, false);
   assert.equal(replay.element('replayBackdrop').value, 'loft');
   assert.equal(replay.element('replayPitMat').value, 'echo');
   assert.equal(replay.element('replayFloor').value, 'video');
@@ -3587,33 +3651,35 @@ test('mobile save opens the device menu for the finished MP4 and respects cancel
   }
 });
 
-test('the 3D replay is shown to everyone, but not on a device that opened the page with ?3d=off, until ?3d', () => {
-  const stored = new Map();
-  const localStorage = { getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, value),
-    removeItem: key => stored.delete(key) };
-  const unlocked = address => createApp({ localStorage, address }).replayUnlocked;
-  assert.equal(unlocked(''), true);
-  assert.equal(unlocked('?3dx=off'), true);
-  assert.equal(unlocked('?lang=en&3d=off'), false);
-  // The device remembers, whatever address it comes back with.
-  assert.equal(unlocked(''), false);
-  assert.equal(unlocked('?3dx'), false);
-  assert.equal(unlocked('?3d'), true);
-  assert.equal(unlocked(''), true);
-  // One that opted in before the garage was for everyone still has it.
-  stored.set('drift-echo-3d', '1');
-  assert.equal(unlocked(''), true);
-  // Without storage the address decides for the one visit.
-  const broken = { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); },
-    removeItem() { throw new Error('blocked'); } };
-  assert.equal(createApp({ localStorage: broken, address: '?3d=off' }).replayUnlocked, false);
-  assert.equal(createApp({ localStorage: broken, address: '' }).replayUnlocked, true);
-  assert.equal(createApp({ address: '' }).replayUnlocked, true);
-  assert.equal(createApp({ address: '?3d=off' }).replayUnlocked, false);
+test('the garage is there for everyone: an address cannot turn it off, and what an older page left on the device is not read', async () => {
+  // The page once kept "off" on a device that was sent to ?3d=off, and hid the garage and the kept drives from then on.
+  const stored = new Map([['drift-echo-3d', 'off']]), asked = [];
+  const localStorage = { getItem: key => (asked.push(key), stored.get(key) ?? null),
+    setItem: (key, value) => (asked.push(key), stored.set(key, value)), removeItem: key => (asked.push(key), stored.delete(key)) };
+  const kept = [{ id: 'one', photo: 'data:image/jpeg;base64,AA==', saved: 1, duration: 9, version: 1 }];
+  for (const address of ['', '?3d=off', '?lang=en&3d=off', '?3d']) {
+    let listed = 0;
+    // The photos of the kept drives are for the wall of the garage, and never arrive here.
+    const app = createApp({ localStorage, address, Image: class {},
+      mockDriveCollection: { available: true, async list() { listed++; return kept; } } });
+    // The drives kept on the device are read, and the way back to them is shown.
+    app.element('keptDrives').hidden = true;
+    await new Promise(resolve => setTimeout(resolve, 0));
+    assert.equal(listed, 1, address);
+    assert.equal(app.element('keptGarage').hidden, false, address);
+    const [x, y] = carPosition(0);
+    app.addCar({ x: x - 33, y: y - 28, w: 66, h: 56 }, shape, heading, null);
+    // The way into the garage is beside the chosen car, as for anyone.
+    assert.equal(app.element('analyze').hidden, false, address);
+    assert.equal(app.element('driveReplay').hidden, false, address);
+    assert.equal(app.element('keptGarage').hidden, false, address);
+  }
+  assert.equal(asked.includes('drift-echo-3d'), false);
+  assert.equal(stored.get('drift-echo-3d'), 'off');
 });
 
-test('the 3D effect is offered to everyone, also where the garage has been turned off', () => {
-  const app = createApp({ address: '?3d' });
+test('the 3D effect is offered to everyone, whatever the address says', () => {
+  const app = createApp();
   assert.notEqual(app.element('shiftTab').hidden, true);
   app.element('shiftTab').onclick();
   assert.equal(app.element('visualMode').value, 'shift');
@@ -3622,10 +3688,9 @@ test('the 3D effect is offered to everyone, also where the garage has been turne
   assert.equal(app.element('visualMode').value, 'auto');
   assert.notEqual(app.element('analyzeLabel').textContent, '動画を作る');
 
-  // Without the garage the tab is there as well, and an edit saved with the effect opens with it.
+  // An address that once turned the garage off changes nothing, and an edit saved with the effect opens with it.
   for (const address of ['?3d=off']) {
     const plain = createApp({ address });
-    assert.equal(plain.replayUnlocked, false);
     assert.notEqual(plain.element('shiftTab').hidden, true);
     plain.element('shiftTab').onclick();
     assert.equal(plain.element('visualMode').value, 'shift');
@@ -3636,7 +3701,7 @@ test('the 3D effect is offered to everyone, also where the garage has been turne
 });
 
 test('the 3D effect sizes the car as a share of the automatic fit, and keeps the share with the edit', () => {
-  const app = createApp({ address: '?3d' });
+  const app = createApp();
   const size = app.element('shiftSize'), shown = app.element('shiftSizeVal');
   const fitted = { scale: .8, surroundings: 'video' }, camera = app.element('shiftCamera');
   // It is one take unless the cuts of the monitor are chosen.

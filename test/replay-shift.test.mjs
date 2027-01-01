@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
+import { hiddenFrom, openGarages } from '../test-support/garage-room.mjs';
 import { readPageScripts } from '../test-support/page-scripts.mjs';
 
 const api = runInNewContext(readPageScripts('perspective.js','replay-course.js','replay-view.js','replay-shift.js') +
@@ -85,7 +86,7 @@ test('direct size matches the selected silhouette and falls back when unreliable
 });
 
 // Enough of the editor's screen to press its buttons and play its video.
-function openShiftEditor() {
+function openShiftEditor(Audio) {
   const made = {}, drawn = [], exported = [];
   let frame;
   function node(tag, parent, name, key) {
@@ -105,9 +106,9 @@ function openShiftEditor() {
   const button = (parent, name, key, run) => Object.assign(node('button', parent, name, key), { onclick: run });
   const viewer = { duration: 10, shiftTime: (i, count, footage) => footage ? 3 + i : (i + .5) * 10 / count, shiftShot: () => -1,
     drawShiftTo(_ctx, time, _video, options) { drawn.push({ time, ...options }); return { gap: false }; } };
-  const create = runInNewContext(readPageScripts('replay-shift.js', 'shift-editor.js') + '\ncreateShiftEditor', { replayGarageStyles: { loft: {}, wood: {} },
+  const create = runInNewContext(readPageScripts('replay-shift.js', 'shift-editor.js') + '\ncreateShiftEditor', { replayGarageStyles: { loft: {}, wood: {} }, replayLaidPlaces: { dirt: { dusty: true } },
     uiText: key => key, bindUiText(_element, render) { render(); }, setUiText(element, key) { element.textContent = key; },
-    formatTimelineTime: String, requestAnimationFrame(next) { frame = next; return 1; }, cancelAnimationFrame() { frame = undefined; },
+    Audio, formatTimelineTime: String, requestAnimationFrame(next) { frame = next; return 1; }, cancelAnimationFrame() { frame = undefined; },
   });
   const editor = create({ stage: {}, node, button, viewer, close() {}, exportMovie: (settings, progress) => { exported.push(settings); made.progress = progress; }, sizeInput: { value: '100' },
     backdropInput: made.garage = { value: 'loft', onchange({ target }) { this.chosen = target.value; },
@@ -366,6 +367,285 @@ test('the 3D part is shared evenly among the cameras: the middle between the foo
   assert.deepEqual({ ...api.replaySolidAt(lap, 25) }, { mix: 1, lift: 1, orbit: .25 });
 });
 
+// A sound of 10 s as a phone has it: read only after `load` seconds, and silent while it finds a place, telling the place it
+// is going to meanwhile. Going round is a seek too. `slow` tells how long the next one takes.
+function phoneSound(slow, load) {
+  return class {
+    paused = true; at = 0; left = 0; seeks = 0; unread = load;
+    constructor() { phoneSound.last = this; phoneSound.count = (phoneSound.count ?? 0) + 1; }
+    get src() { return this.url; }
+    set src(url) { Object.assign(this, { url, paused: true, at: 0, left: 0, unread: load }); }
+    get readyState() { return this.unread > 0 ? 0 : 4; }
+    get duration() { return this.unread > 0 ? NaN : 10; }
+    get currentTime() { return this.at; }
+    set currentTime(at) {
+      this.at = Math.min(10, at);
+      this.seeks++;
+      if (this.readyState) this.left = slow();
+    }
+    get seeking() { return this.left > 0; }
+    play() { this.paused = false; return Promise.resolve(); }
+    pause() { this.paused = true; }
+    // Whether it was heard for this long.
+    run(seconds) {
+      if (this.unread > 0) { this.unread -= seconds; return false; }
+      if (this.left > 0) { this.left -= seconds; return false; }
+      if (this.paused) return false;
+      this.at += seconds;
+      if (this.at >= 10) { this.at = 0; this.left = slow(); }
+      return true;
+    }
+  };
+}
+
+// Opens the editor with such a sound. `watch` plays on for some seconds, and tells for what part of them the sound was heard
+// and how far it is from the video at the end. The video takes `turn` frames to go round.
+function watchTires(slow, load = 0, turn = 9) {
+  const { editor, made, step } = openShiftEditor(phoneSound(slow, load));
+  editor.open('blob:drive', 0, false, true, () => 'blob:tires');
+  const sound = phoneSound.last, { video } = made;
+  return { made, sound, video, watch(seconds) {
+    let heard = 0;
+    for (let i = 0; i < seconds * 60; i++) {
+      video.currentTime += 1 / 60;
+      if (video.currentTime >= 10) {
+        // The sound runs on meanwhile.
+        video.currentTime = 0;
+        for (let wait = 0; wait < turn; wait++) sound.run(1 / 60);
+        video.onseeked();
+      }
+      if (sound.run(1 / 60)) heard++;
+      step();
+    }
+    const apart = Math.abs(video.currentTime - sound.currentTime);
+    return { heard: heard / (seconds * 60), off: Math.min(apart, 10 - apart) };
+  } };
+}
+
+for (const slow of [0, .05, .2, .5]) for (const load of [0, .6, 2]) {
+  test(`the tires are heard the second time as well, where a sound takes ${load} s to be read and ${slow} s to find a place`, () => {
+    const { made, sound, video, watch } = watchTires(() => slow, load);
+    const heard = (part, { heard, off }) => assert.ok(heard >= part && off < .1, `heard ${heard}, ${off} s off`);
+    watch(5);
+    heard(.99, watch(4));
+    // Round again by itself, twice.
+    watch(3);
+    heard(.99, watch(7));
+    watch(3);
+    heard(.99, watch(6));
+    // Stopped, moved and played again.
+    made.replayPlay.onclick();
+    assert.equal(sound.paused, true);
+    video.currentTime = 1;
+    video.onseeked();
+    made.replayPlay.onclick();
+    watch(3);
+    heard(.99, watch(4));
+  });
+}
+
+test('the tires are heard in every round where the time to find a place is never the same', () => {
+  for (let seed = 1; seed <= 20; seed++) {
+    let state = seed;
+    const slow = () => .2 + 1.3 * ((state = state * 48271 % 2147483647) / 2147483647);
+    const { watch } = watchTires(slow);
+    for (let round = 0; round < 8; round++) {
+      const { heard } = watch(10);
+      assert.ok(heard > .4, `seed ${seed}, round ${round}: heard ${heard}`);
+    }
+  }
+});
+
+test('the tires are not sent back where they go round just before the movie', () => {
+  const { sound, watch } = watchTires(() => 0, 0, 0);
+  sound.at = .05;
+  watch(12);
+  assert.equal(sound.seeks, 0);
+});
+
+test('tires that are sent ahead past the end come in at the start', () => {
+  const { made, sound, video, watch } = watchTires(() => .5, 0, 0);
+  // Learns how long it takes.
+  video.currentTime = 2;
+  watch(3);
+  made.replayPlay.onclick();
+  video.currentTime = 9.7;
+  video.onseeked();
+  const before = sound.seeks;
+  made.replayPlay.onclick();
+  assert.ok(watch(2).off < .1);
+  assert.equal(sound.seeks - before, 1);
+});
+
+// After places that were found at a very uneven pace the sound is let be though it is off. That is for then alone.
+function unevenTires() {
+  const times = [.2, .9, .2, .9], tires = watchTires(() => times.shift() ?? .2);
+  tires.sound.at = 5;
+  tires.watch(6);
+  return tires;
+}
+
+test('tires that are off are set right as the movie goes round', () => {
+  const { watch } = unevenTires();
+  assert.ok(watch(1).off > .1);
+  watch(5);
+  assert.ok(watch(1).off < .1);
+});
+
+test('tires that are off are set right as the movie is played again', () => {
+  const { made, watch } = unevenTires();
+  assert.ok(watch(1).off > .1);
+  made.replayPlay.onclick();
+  made.replayPlay.onclick();
+  assert.ok(watch(2).off < .1);
+});
+
+// The editor over the garage's own voice, as the page has them: changing the place to or from earth changes the ground.
+// `finish` ends the making of a sound that was asked for, the oldest first.
+function voicedEditor(kind, tires) {
+  const works = [], gone = [];
+  let urls = 0;
+  const { createEngineVoice } = runInNewContext(readPageScripts('engine-sound.js') + '\n({ createEngineVoice })', { console: { warn() {} }, Blob,
+    URL: { createObjectURL: () => `blob:${++urls}`, revokeObjectURL: url => gone.push(url) } });
+  const clock = { duration: 10, paused: true, currentTime: 0, playbackRate: 1, addEventListener() {}, play: async () => {} };
+  const voice = createEngineVoice({ clock, tell() {}, read: async () => new Float32Array(8),
+    work: (_filmed, engine, slide) => new Promise((resolve, reject) => works.push({ engine, ground: slide?.ground, resolve, reject })) });
+  const opened = openShiftEditor(phoneSound(() => .2, .1)), { editor, made, step } = opened;
+  const settle = () => new Promise(resolve => setTimeout(resolve, 2));
+  const ground = place => voice.chooseTires(!tires ? 'off' : place === 'dirt' ? 'gravel' : 'asphalt');
+  made.garage.onchange = ({ target }) => { ground(target.value); };
+  phoneSound.count = 0;
+  return { ...opened, voice, works, gone, clock, settle,
+    async start() {
+      voice.show('file', 'blob:drive', async () => ({}));
+      voice.choose(kind);
+      ground('loft');
+      await settle();
+    },
+    async finish(fail = false) { const work = works.shift(); fail ? work.reject(new Error('no')) : work.resolve(new ArrayBuffer(4)); await settle(); return work; },
+    open() { editor.open('blob:drive', 0, false, true, () => voice.url); },
+    async choose(row, place) {
+      const menu = made.all.find(part => part.parentElement === made[row].parentElement && part.tag === 'select');
+      menu.value = place;
+      menu.onchange();
+      await settle();
+    },
+    play(seconds) { for (let i = 0; i < seconds * 60; i++) { made.video.currentTime += 1 / 60; phoneSound.last?.run(1 / 60); step(); } },
+  };
+}
+
+for (const [row, tab] of [['shiftScene', 'shiftKindSolid'], ['shiftPlace', 'shiftKindShift']]) {
+  test(`tires are heard on the new ground where the place is changed by ${row}, and keep to the movie that plays on`, async () => {
+    const it = voicedEditor('off', true), { made, voice } = it;
+    await it.start();
+    assert.equal((await it.finish()).ground, 'asphalt');
+    it.open();
+    made[tab].onclick();
+    const sound = phoneSound.last, first = sound.src;
+    it.play(2);
+    assert.deepEqual([first, sound.paused, made.video.muted], [voice.url, false, true]);
+    for (const [place, ground] of [['dirt', 'gravel'], ['wood', 'asphalt']]) {
+      const before = sound.src;
+      await it.choose(row, place);
+      // What was heard is gone. Until the new one is made the footage is heard.
+      assert.ok(it.gone.includes(before));
+      it.play(.5);
+      assert.deepEqual([sound.paused, sound.src, made.video.muted, made.video.paused], [true, before, false, false]);
+      assert.equal((await it.finish()).ground, ground);
+      it.play(2);
+      assert.notEqual(sound.src, before);
+      assert.deepEqual([sound.src, sound.paused, made.video.muted, made.video.paused], [voice.url, false, true, false]);
+      assert.ok(Math.abs(sound.currentTime - made.video.currentTime) < .1);
+    }
+    // The one that was started by a tap is the one that is heard all along.
+    assert.equal(phoneSound.count, 1);
+    // A place with the same ground makes nothing anew.
+    await it.choose(row, 'loft');
+    it.play(.5);
+    assert.deepEqual([it.works.length, sound.paused, sound.src], [0, false, voice.url]);
+  });
+}
+
+test('only the sound of the last place is taken up, and none once the editor is closed', async () => {
+  const it = voicedEditor('off', true), { made, voice } = it;
+  await it.start();
+  await it.finish();
+  it.open();
+  const sound = phoneSound.last;
+  await it.choose('shiftScene', 'dirt');
+  await it.choose('shiftScene', 'wood');
+  await it.finish();
+  it.play(.5);
+  assert.deepEqual([sound.paused, made.video.muted], [true, false]);
+  await it.finish();
+  it.play(1);
+  assert.deepEqual([sound.src, sound.paused], [voice.url, false]);
+  // Closed while the next one is made.
+  await it.choose('shiftScene', 'dirt');
+  const kept = sound.src;
+  made.shiftBack.onclick();
+  await it.finish();
+  it.step();
+  assert.deepEqual([sound.src, sound.paused, phoneSound.count], [kept, true, 1]);
+  // Opened again it starts with the one that was made, and so it does the next time.
+  for (let time = 0; time < 2; time++) {
+    it.open();
+    assert.deepEqual([phoneSound.last.src, phoneSound.last.paused, made.video.muted], [voice.url, false, true]);
+    made.shiftBack.onclick();
+  }
+});
+
+test('a still movie takes up the new sound as it is played, and the footage is heard where none could be made', async () => {
+  const it = voicedEditor('off', true), { made, voice } = it;
+  await it.start();
+  await it.finish();
+  it.open();
+  const sound = phoneSound.last;
+  made.replayPlay.onclick();
+  await it.choose('shiftScene', 'dirt');
+  await it.finish();
+  assert.equal(sound.paused, true);
+  made.replayPlay.onclick();
+  assert.deepEqual([sound.src, sound.paused, made.video.muted], [voice.url, false, true]);
+  await it.choose('shiftScene', 'wood');
+  await it.finish(true);
+  it.play(.5);
+  assert.deepEqual([sound.paused, made.video.muted, made.video.paused], [true, false, false]);
+  made.replayPlay.onclick();
+  made.replayPlay.onclick();
+  assert.deepEqual([sound.paused, made.video.muted, made.video.paused], [true, false, false]);
+});
+
+test('opened while the tires are made it has the sound of the footage, until it is played by a tap', async () => {
+  const it = voicedEditor('off', true), { made, voice } = it;
+  await it.start();
+  it.open();
+  await it.finish();
+  it.play(.5);
+  // A phone would not let a first sound start here.
+  assert.deepEqual([phoneSound.count, made.video.muted], [0, false]);
+  made.replayPlay.onclick();
+  made.replayPlay.onclick();
+  assert.deepEqual([phoneSound.last.src, phoneSound.last.paused, made.video.muted], [voice.url, false, true]);
+});
+
+test('an engine alone goes on as the place is changed, and without either the footage is heard', async () => {
+  const engine = voicedEditor('six', false);
+  await engine.start();
+  await engine.finish();
+  engine.open();
+  const sound = phoneSound.last, { src } = sound;
+  await engine.choose('shiftScene', 'dirt');
+  engine.play(1);
+  assert.deepEqual([engine.works.length, sound.src, sound.paused, engine.made.video.muted], [0, src, false, true]);
+  const none = voicedEditor('off', false);
+  await none.start();
+  none.open();
+  await none.choose('shiftScene', 'dirt');
+  none.play(1);
+  assert.deepEqual([none.works.length, phoneSound.count, none.made.video.muted], [0, 0, false]);
+});
+
 test('a movie starts with the smoke the garage shows, takes the new one when the place is changed, and keeps a choice made after', () => {
   const { editor, made, drawn, viewer } = openShiftEditor();
   // On a track of earth the garage raises dust, and so does the movie from its first picture.
@@ -498,4 +778,256 @@ test('a flight that looks back across a moment the car was lost starts again on 
   assert.deepEqual([...replayGlideMoments(lost, 4.5, 5.15)].map(t => +t.toFixed(3)), [4.9, 5, 5.1]);
   // With the car in sight all the way they go from the cut in steps.
   assert.deepEqual([...replayGlideMoments(lost, 5.6, 5.85)].map(t => +t.toFixed(3)), [5.6, 5.7, 5.8]);
+});
+
+const placed = runInNewContext(readPageScripts('perspective.js', 'replay-course.js', 'replay-view.js', 'replay-shift.js') +
+  '\n({ replayPlaceAt, replayShiftAt, replayShiftShot, replayShiftCamera, replayShiftPassage, planShiftTour, replayTourAt, replayLensBack, spreadReplayPlace })');
+
+test('the chosen place comes once the real car is gone, and is there for every camera', () => {
+  for (const long of [3, 12, 40, 90]) {
+    const drive = { ...course, points: [{ t: .5, x: 1, z: 0, heading: 0 }, { t: .5 + long, x: 0, z: 1, heading: 0 }], duration: long + 1 };
+    let last = 0, between = 0;
+    for (let i = 0; i <= 600; i++) {
+      const time = .5 + long * i / 1200, share = placed.replayPlaceAt(drive, time), { mix, lift } = placed.replayShiftAt(drive, time);
+      if (share > 0) assert.ok(mix === 1 && lift > 0, `${long} ${time}: the lens stands still on the footage`);
+      if (placed.replayShiftShot(drive, time, 3, true) >= 0) assert.equal(share, 1);
+      assert.ok(share >= last - 1e-12);
+      // It goes the way it came.
+      assert.ok(Math.abs(placed.replayPlaceAt(drive, 1 + long - time) - share) < 1e-9);
+      if (share > 0 && share < 1) between++;
+      last = share;
+    }
+    assert.ok(last === 1 && between > 20);
+  }
+});
+
+test('the place spreads from the car without an edge that could cut through a sign', () => {
+  const spread = share => {
+    const stops = [];
+    let over;
+    const pen = { canvas: { width: 1280, height: 720 }, save() {}, restore() {}, fillRect() { over = this.globalCompositeOperation; },
+      createRadialGradient: (...given) => { assert.deepEqual(given.slice(0, 2), [300, 500]); return { addColorStop: (at, color) => stops.push(Number(color.match(/([\d.]+)\)$/)[1])) }; } };
+    placed.spreadReplayPlace(pen, 300, 500, share);
+    assert.equal(over, 'destination-in');
+    return stops;
+  };
+  assert.ok(spread(1).every(value => value === 1));
+  assert.ok(spread(0).every(value => value === 0));
+  for (const share of [.2, .5, .8]) {
+    const stops = spread(share);
+    // The car first, the far corner last, and from one ring to the next never more than a little.
+    stops.forEach((value, i) => assert.ok(!i || (value <= stops[i - 1] && stops[i - 1] - value < .2), `${share}: ${stops}`));
+    assert.ok(stops[0] > stops.at(-1));
+  }
+});
+
+test('a place is told where the eye is while the lens is between the one that filmed and its own', () => {
+  const guide = api.groundGuideForTilt(640, 360, 38), drive = { ...course, projection: api.createGroundProjection(guide.corners, guide.ratio, guide.eye) };
+  for (const lift of [0, .2, .5, .9]) {
+    const { camera, seen } = placed.replayShiftCamera(drive, 5, 640, 360, { mix: 1, lift, orbit: .1 }, 1);
+    assert.ok(camera(...seen).every(value => Math.abs(value) < 1e-9), `${lift}: ${camera(...seen)}`);
+    assert.ok(seen[1] > 0);
+  }
+  // A lens that only turns is handed on as it is, so that the places are drawn as they were.
+  const steps = [[1, 0, 0], [0, 0, 1], [0, 1, 0]];
+  placed.replayLensBack(...steps).forEach((row, i) => assert.equal(row, steps[i]));
+});
+
+test('the movie with footage goes to any place of the garage and back where that is chosen, and stays where it was filmed until then', async () => {
+  const { editor, made, drawn, exported } = openShiftEditor();
+  editor.open('blob:drive', 0, false);
+  made.shiftKindShift.onclick();
+  const row = made.shiftPlace.parentElement, place = made.all.find(node => node.parentElement === row && node.tag === 'select');
+  const floorRow = made.replayFloor.parentElement;
+  assert.deepEqual([row.hidden, place.value, floorRow.hidden, 'place' in drawn.at(-1)], [false, 'video', true, false]);
+  assert.deepEqual(made.all.filter(node => node.parentElement === place).map(({ value, key }) => [value, key]),
+    [['video', 'shiftPlaceFilmed'], ['loft', 'replayGarageLoft'], ['wood', 'replayGarageWood'], ['dirt', 'replayBackdropDirt']]);
+  // The garage is in the one that is picked already, so nothing is built anew. A still movie goes to where it is seen.
+  made.video.pause();
+  place.value = 'loft';
+  place.onchange();
+  assert.deepEqual([made.garage.chosen, drawn.at(-1).place, drawn.at(-1).surroundings, made.video.currentTime, floorRow.hidden], [undefined, true, 'video', 3, false]);
+  place.value = 'wood';
+  place.onchange();
+  assert.deepEqual([made.garage.value, made.garage.chosen, drawn.at(-1).place], ['wood', 'wood', true]);
+  // 3D alone is in the same place, and knows nothing of going there.
+  made.shiftKindSolid.onclick();
+  assert.deepEqual([row.hidden, 'place' in drawn.at(-1)], [true, false]);
+  made.shiftKindShift.onclick();
+  assert.equal(place.value, 'wood');
+  await made.shiftMake.onclick();
+  assert.equal(exported.at(-1).place, true);
+  // Back to the filmed place the garage is left as it is, and another drive starts there.
+  place.value = 'video';
+  place.onchange();
+  assert.deepEqual([made.garage.value, 'place' in drawn.at(-1), floorRow.hidden], ['wood', false, true]);
+  place.value = 'loft';
+  place.onchange();
+  // Where the garage goes to another place from 3D alone, or from outside, the movie with footage was told nothing of it.
+  const scene = made.all.find(node => node.parentElement === made.shiftScene.parentElement && node.tag === 'select');
+  for (const way of [['wood'], ['video', 'wood'], ['video', 'loft']]) {
+    made.shiftKindSolid.onclick();
+    for (const name of way) { scene.value = name; scene.onchange(); }
+    made.shiftKindShift.onclick();
+    assert.deepEqual([place.value, 'place' in drawn.at(-1), floorRow.hidden], ['video', false, true], way.join());
+    place.value = 'loft';
+    place.onchange();
+    assert.deepEqual([made.garage.value, drawn.at(-1).place], ['loft', true]);
+  }
+  made.garage.value = 'wood';
+  editor.open('blob:drive', 0, false);
+  assert.deepEqual([place.value, 'place' in drawn.at(-1)], ['video', false]);
+  place.value = 'loft';
+  place.onchange();
+  editor.open('blob:other', 0, false);
+  assert.deepEqual([place.value, 'place' in drawn.at(-1)], ['video', false]);
+});
+
+test('the dust that comes with a track of earth is not laid over the footage, unless it is asked for', () => {
+  const { editor, made, drawn, viewer } = openShiftEditor();
+  made.garage.onchange = function ({ target }) { viewer.smokeKind = target.value === 'dirt' ? 'dust' : 'white'; };
+  editor.open('blob:drive', 0, false);
+  made.shiftKindShift.onclick();
+  const place = made.all.find(node => node.parentElement === made.shiftPlace.parentElement && node.tag === 'select'), smoke = made.all.find(part => part.name === 'shiftSmoke');
+  place.value = 'dirt';
+  place.onchange();
+  assert.deepEqual([smoke.value, drawn.at(-1).smoke], ['white', 'white']);
+  smoke.value = 'dust';
+  smoke.onchange();
+  assert.deepEqual([smoke.value, drawn.at(-1).smoke], ['dust', 'dust']);
+  // 3D alone on the same earth raises its dust from the start, as ever.
+  const other = openShiftEditor();
+  other.viewer.smokeKind = 'dust';
+  other.made.garage.value = 'dirt';
+  other.editor.open('blob:drive', 0, false);
+  assert.equal(other.drawn.at(-1).smoke, 'dust');
+});
+
+// A drive in a figure of 9 by 5 cars, or 5 by 9, which has the garage around it turned, filmed at `tilt` degrees with the car as `share` of the picture's width.
+function filmedFrom(tilt, share, direction, [wide, deep] = [4.5, 2.5], [width, height] = [1280, 720]) {
+  const guide = api.groundGuideForTilt(width, height, tilt, direction);
+  const projection = api.createGroundProjection(guide.corners, guide.ratio, guide.eye), middle = projection.toGround(width / 2, height / 2);
+  // As long on the floor as it is in the middle of the picture.
+  const a = projection.toGround(width / 2 - 20, height / 2), b = projection.toGround(width / 2 + 20, height / 2), carLength = Math.hypot(a.x - b.x, a.y - b.y) / 40 * share * width;
+  return { width, height, course: { origin: middle, carLength, projection, duration: 30,
+    points: Array.from({ length: 901 }, (_, i) => ({ t: i / 30, x: wide * Math.cos(i / 40), z: deep * Math.sin(i / 40), heading: i / 40 + Math.PI / 2 })) } };
+}
+
+test('a lens that comes in through the ceiling or a wall sees the floor all the way, and the room is whole for any other', () => {
+  const garages = openGarages();
+  for (const kind of ['loft', 'wood']) for (const [tilt, share, direction = 0, size] of [[0, .04], [65, .035], [65, .035, 180], [65, .015, 180], [75, .05], [72, .045, 0, [2.5, 4.5]]]) {
+    const { width, height, course: drive } = filmedFrom(tilt, share, direction, size), { from } = garages.look(drive, kind), focal = width * .9;
+    let outside = false;
+    for (let time = 0; time <= 30; time += .25) {
+      const part = placed.replayPlaceAt(drive, time);
+      if (!part || part === 1) continue;
+      const { camera, seen } = placed.replayShiftCamera(drive, time, width, height, placed.replayShiftAt(drive, time), 1);
+      const way = placed.replayShiftPassage(drive, time, width, height, 1);
+      // The course, as much of it as is in the picture.
+      const spots = drive.points.filter((_, i) => i % 9 === 0 && i < 260).map(({ x, z }) => [x, .01, z]).filter(spot => {
+        const [x, y, z] = camera(...spot);
+        return z > 0 && Math.abs(x) * focal < z * width / 2 && Math.abs(y) * focal < z * height / 2;
+      });
+      const hidden = hiddenFrom(seen, spots, from(camera, focal, seen, way));
+      assert.ok(hidden === 0, `${kind} ${tilt} ${share} ${direction}, ${time.toFixed(2)} s: ${hidden} of ${spots.length} hidden from ${seen.map(v => v.toFixed(1))}`);
+      outside ||= hiddenFrom(seen, spots, from(camera, focal, seen, null)) > spots.length * .5;
+    }
+    // In the whole room, as every other camera has it, something stood before the course.
+    assert.ok(outside, `${kind} ${tilt} ${share} ${direction}`);
+  }
+});
+
+test('what a lens has come in past comes up once and softly, goes the same way, and is the same whichever moment was drawn before', () => {
+  const garages = openGarages(), tall = [720, 1280];
+  let soft = 0;
+  // Filmed from where the way in leads out of the reach of one wall and into that of another.
+  for (const kind of ['loft', 'wood']) for (const [tilt, share, direction, frame] of [[75, .06, 180, tall], [70, .06, 180, tall], [0, .05, 0, tall], [75, .03, 180]]) {
+    const { width, height, course: drive } = filmedFrom(tilt, share, direction, undefined, frame), { paint, room } = garages.look(drive, kind), faces = new Map(), sets = new Map();
+    const middle = [(room.left + room.right) / 2, (room.far + room.close) / 2];
+    // How much of each face is in the picture, for a lens with the eye it has at `time`, but all of the room in sight.
+    const look = time => {
+      const lens = placed.replayShiftCamera(drive, time, width, height, placed.replayShiftAt(drive, time), 1);
+      const pictures = paint((x, y, z) => [x - middle[0], z - middle[1], 400 - y], 1, lens.seen ?? [lens.eyeX, lens.eyeHeight, lens.eyeZ], lens.seen ? placed.replayShiftPassage(drive, time, width, height, 1) : null);
+      const there = pictures.map(({ alpha, drawn }) => {
+        const key = drawn.map(({ name, from, count }) => `${name} ${from} ${count}`).join();
+        if (!sets.has(key)) sets.set(key, new Set(drawn.flatMap(({ name, from, count }) => Array.from({ length: count }, (_, i) => `${name} ${from + i}`).map(face => faces.get(face) ?? (faces.set(face, faces.size), faces.size - 1)))));
+        return { alpha, set: sets.get(key), key };
+      });
+      const sign = there.map(({ alpha, key }) => `${alpha} ${key}`).join(';');
+      return { sign, shares: () => Array.from({ length: faces.size }, (_, i) => there.reduce((sum, { alpha, set }) => sum * (1 - alpha) + (set.has(i) ? alpha : 0), 0)) };
+    };
+    // All of the room first, so that every face has its number.
+    look(15);
+    for (const out of [false, true]) {
+      const signs = [], times = [];
+      for (let i = Math.round(.19 * 900); i <= Math.round(.33 * 900) + 1; i++) times.push(out ? 30 - i / 30 : i / 30);
+      let last = null, was = null, least = 1;
+      for (const time of times) {
+        const { sign, shares } = look(time);
+        signs.push(sign);
+        if (sign === last) continue;
+        const now = shares();
+        least = now.reduce((a, b) => Math.min(a, b), least);
+        soft += now.some(value => value > .01 && value < .99);
+        for (const [i, before] of was?.entries() ?? []) assert.ok(now[i] - before > -1e-9 && now[i] - before < .07, `${kind} ${tilt} ${share} ${width}, ${time.toFixed(2)} s: face ${i} from ${before} to ${now[i]}`);
+        [last, was] = [sign, now];
+      }
+      assert.ok(least === 0 && was.every(value => value > .999), `${kind} ${tilt} ${share} ${width}`);
+      for (const i of [100, 3, 60, 127, 31, 90]) assert.equal(look(times[i]).sign, signs[i]);
+    }
+  }
+  assert.ok(soft > 100);
+});
+
+test('the way of the lens into a place is the one it takes, with the tour that leaves it as well', () => {
+  const { width, height, course: drive } = filmedFrom(65, .035, 0), plan = placed.planShiftTour(drive);
+  for (const tour of [null, plan]) for (const time of [7, 23]) {
+    const way = placed.replayShiftPassage(drive, time, width, height, 1, tour);
+    assert.ok(way.eyes.length > 50 && Math.abs(way.at - 7) < 1e-9);
+    for (const { in: into, eye } of way.eyes) {
+      const at = time > 15 ? 30 - into : into, { seen } = placed.replayShiftCamera(drive, at, width, height, { ...placed.replayShiftAt(drive, at), tour: tour && placed.replayTourAt(tour, at) }, 1);
+      assert.deepEqual([...eye], [...seen]);
+    }
+  }
+  const last = tour => [...placed.replayShiftPassage(drive, 7, width, height, 1, tour).eyes.at(-1).eye];
+  assert.notDeepEqual(last(plan), last(null));
+});
+
+test('what a lens comes in past is there as a whole or not at all, and the pit mat is there all the time', () => {
+  const garages = openGarages(), { course } = filmedFrom(30, .06);
+  // The mat gives way to the filmed floor by up to 23 steps.
+  for (const kind of ['loft', 'wood']) for (let steps = 0; steps < 23; steps += kind === 'loft' ? 2 : 7) {
+    const { room, drawn, facesOf } = garages.look(course, kind, steps), middle = [(room.left + room.right) / 2, (room.far + room.close) / 2];
+    // From so far off that every batch is in the picture.
+    const see = (eye, arriving = true) => drawn((x, y, z) => [x - middle[0], z - middle[1], 400 - y], 1, eye, arriving);
+    // Faces that meet at a corner are of one piece. What goes from one wall to another is the shell of the room.
+    const all = facesOf(see([middle[0], 3, middle[1]], null)), parent = all.map((_, i) => i), corners = new Map();
+    const root = i => { while (parent[i] !== i) i = parent[i] = parent[parent[i]]; return i; };
+    all.forEach((face, i) => face.corners.forEach(corner => {
+      const key = `${face.name.split(' ')[0]} ${corner.map(v => v.toFixed(3))}`;
+      if (corners.has(key)) parent[root(i)] = root(corners.get(key));
+      else corners.set(key, i);
+    }));
+    const pieces = new Map();
+    all.forEach((face, i) => pieces.set(root(i), [...pieces.get(root(i)) ?? [], face]));
+    const whole = [...pieces.values()].filter(faces => [[0, room.left], [0, room.right], [2, room.far], [2, room.close]].filter(([k, at]) => faces.some(face => face.corners.some(p => Math.abs(p[k] - at) < .01))).length < 2);
+    const { bench } = room, mat = whole.filter(faces => faces.length === 2 && faces.every(face => face.corners.every(([x, y, z]) => Math.abs(y - bench.surface) < .001 && Math.abs(Math.abs(x - bench.x) - bench.radiusX) < .01 && Math.abs(Math.abs(z - bench.z) - bench.radiusZ) < .01)));
+    assert.equal(mat.length, 1);
+    // Few are the ways in which the room is drawn, however many places it is seen from.
+    const known = new Set();
+    let least = Infinity;
+    for (let off = -4; off < 16; off += .5) for (const eye of [[room.left + off, 6, middle[1]], [room.right - off, 6, middle[1]], [middle[0], 6, room.far + off], [middle[0], 6, room.close - off], [middle[0], 20 - off, middle[1]], [room.left + off, 20 - off, room.close - off]]) {
+      const ranges = see(eye), key = ranges.map(({ name, from, count }) => `${name} ${from} ${count}`).join();
+      if (known.has(key)) continue;
+      known.add(key);
+      const there = new Set(ranges.flatMap(({ name, from, count }) => Array.from({ length: count }, (_, i) => `${name} ${from + i}`)));
+      least = Math.min(least, there.size);
+      for (const faces of whole) {
+        const count = faces.filter(({ name }) => there.has(name)).length;
+        assert.ok(count === faces.length || count === 0, `${kind} ${steps}, from ${eye.map(v => v.toFixed(1))}: ${count} of ${faces.length} about ${faces[0].corners[0].map(v => v.toFixed(1))}`);
+      }
+      assert.ok(mat[0].every(({ name }) => there.has(name)), `${kind} ${steps}, from ${eye}: no mat`);
+    }
+    assert.ok(least < all.length * .7);
+  }
 });

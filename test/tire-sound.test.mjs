@@ -93,6 +93,24 @@ test('loose earth sounds as it did before the scream on asphalt was made anew, u
   assert.equal(print(works.wav(tires.make(new Float32Array(rate * short), rate, 'off', { ground: 'gravel', slide: sliding }), rate)), 3232275772);
 });
 
+test('a movie that only goes to loose earth for a while is heard on asphalt before it', () => {
+  const { engineSoundWorks, tireSoundWorks } = page(), tires = tireSoundWorks(engineSoundWorks());
+  const all = new Float32Array(seconds * 100), none = all.slice(), turn = Float32Array.from(all, (_, i) => i < 250 ? 0 : i < 300 ? (i - 250) / 50 : 1);
+  all.fill(1);
+  for (const kind of ['off', 'six']) {
+    const make = more => tires.make(motor(seconds), rate, kind, { slide, ...more }).map(ear => ear.slice());
+    const gravel = make({ ground: 'gravel' }), asphalt = make({ ground: 'asphalt' });
+    const near = (a, b, from, to) => { let most = 0; for (let i = from * rate; i < to * rate; i++) most = Math.max(most, Math.abs(a[0][i] - b[0][i])); return most; };
+    assert.ok(near(make({ ground: 'gravel', before: 'asphalt', come: all }), gravel, 0, seconds) < 1e-6);
+    assert.ok(near(make({ ground: 'gravel', before: 'asphalt', come: none }), asphalt, 0, seconds) < 1e-6);
+    // The whole is brought to one loudness at the end, so the parts are told by what they sound like: each has the shape of its own ground.
+    const turned = make({ ground: 'gravel', before: 'asphalt', come: turn });
+    const like = (a, b, from, to) => { let ab = 0, aa = 0, bb = 0; for (let i = from * rate; i < to * rate; i++) { ab += a[0][i] * b[0][i]; aa += a[0][i] ** 2; bb += b[0][i] ** 2; } return ab / Math.sqrt(aa * bb); };
+    assert.ok(like(turned, asphalt, 2.1, 2.5) > .97 && like(turned, asphalt, 2.1, 2.5) > like(turned, gravel, 2.1, 2.5), kind);
+    assert.ok(like(turned, gravel, 3, 4) > .97 && like(turned, gravel, 3, 4) > like(turned, asphalt, 3, 4), kind);
+  }
+});
+
 test('the tires need nothing from the page, so that a worker can have them as text', () => {
   const { engineSoundWorks, tireSoundWorks } = page();
   const alone = runInNewContext(`(${tireSoundWorks})((${engineSoundWorks})())`, {});

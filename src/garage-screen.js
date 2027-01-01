@@ -298,7 +298,7 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
       });
       // The drive of this garage is here already.
       open.disabled = card.id === shown;
-      Object.assign(node('img', open, ''), { src: card.photo, alt: '' });
+      Object.assign(node('img', open, ''), { src: savedPhotoAddress(card.photo), alt: '' });
       node('span', open, '').textContent = drivePhotoCaption(card, uiLanguage);
       // Taking a photo down is asked twice: it cannot be undone.
       const drop = button(item, 'driveDrop', 'garageDrop', async () => {
@@ -344,7 +344,7 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
     ownBodies.ready(id).then(ready => { if (ready && id === paintId) viewer.setPaint(garagePalette(id)); });
   }
   function namePaint(element, id) {
-    if (!isOwnBody(id)) return setUiText(element, `paint_${id}`);
+    if (!isOwnBody(id) && !ownBodies.card(id)) return setUiText(element, `paint_${id}`);
     bindUiText(element, () => { element.textContent = ownBodies.card(id)?.name || uiText('ownBody'); });
   }
   // The cars somebody made of their own, by their pictures. They are laid again whenever one is kept or let go of.
@@ -356,10 +356,11 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
       for (const card of ownBodies.cards) {
         const body = button(row, '', null, () => select(card));
         body.dataset.paint = card.id;
-        if (card.photo) {
+        const address = savedPhotoAddress(card.photo);
+        if (address) {
           const photo = node('img', body, '');
           photo.alt = '';
-          photo.src = card.photo;
+          photo.src = address;
         }
         const name = node('span', body, '');
         bindUiText(name, () => { name.textContent = card.name || uiText('ownBody'); });
@@ -575,7 +576,9 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
     }
   });
   function showOwnTools() {
-    mendOwn.hidden = dropOwn.hidden = !isOwnBody(draft);
+    mendOwn.hidden = !isOwnBody(draft);
+    // A kept car that has no name of its kind cannot be worn, but it can be let go of.
+    dropOwn.hidden = mendOwn.hidden && !ownBodies.card(draft);
     delete dropOwn.dataset.sure;
     setUiText(dropOwn, 'garageDrop');
     mark(own.row, draft);
@@ -624,6 +627,7 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
     showLineup();
     showKits();
     showWingChoice();
+    podChoice.hidden = !replayCarOf(model.value, draftKit).pods;
     const original = draft === 'original';
     start.disabled = original;
     notice.hidden = true;
@@ -643,7 +647,11 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
   body.append(pagePart('replayCarSize'));
   pitPanels.drive.append(pagePart('replayEngine'), find('replayEngineStatus'));
   const toggles = node('div', pitPanels.drive, 'pitToggles');
-  toggles.append(...['replayTires', 'replayCarLights', 'replayRallySmoke', 'replayChaseCar'].map(pagePart));
+  toggles.append(...['replayTires', 'replayCarLights', 'replayCarPods', 'replayRallySmoke', 'replayChaseCar'].map(pagePart));
+  // Only a car that folds its headlamps away has something to choose there.
+  const podChoice = pagePart('replayCarPods');
+  // Its shape changes with it, also where the car does not turn. Heard here, the change has been told to the car already.
+  podChoice.addEventListener?.('change', () => { if (!setup.hidden && draft !== 'original') drawCar(); });
   // The mat is chosen where it is seen: over the picture of the car that stands on it.
   const matChoice = pagePart('replayPitMat');
   matChoice.classList.add('pitMat');
@@ -729,7 +737,7 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
     exportMovie: (settings, progress) => makeMovie(settings, progress),
   });
   find('replayShift').onclick = () => {
-    const playing = !clock.paused, { url, start: driveStart, filmed = true, engine = null } = source();
+    const playing = !clock.paused, { url, start: driveStart, filmed = true, engine } = source();
     clock.pause();
     show(null);
     editor.done.append(...made);
@@ -911,6 +919,13 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
     viewer.setDroneReadings(readings);
   });
   droneReadings.hidden = true;
+  // In the seat of a car that folds its headlamps away the driver lifts them, at the switch on the dash.
+  let podsUp = false;
+  const pods = button(stage, 'gFloat gReadings gPods', 'garagePodsUp', () => {
+    viewer.foldLamps(!podsUp, true);
+    save({ replayCarPods: podsUp });
+  });
+  pods.hidden = true;
   // The button that fills the window is above the picture in the page, and over it once the window is filled.
   const full = find('replayFull');
   full.className = 'gFloat gFull';
@@ -1017,6 +1032,13 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
       setUiText(back, view === 'onboard' ? 'replayGetOut' : view === 'watch' && spot === 'walk' ? 'garageExit' : 'replayStepBack');
       stage.dataset.mode = view === 'watch' ? spot : view;
       stage.dataset.bare = String(bare);
+    },
+    // The headlamps can be lifted from here, or folded away again: { raised }. Null where they cannot.
+    foldingChanged(state) {
+      pods.hidden = !state;
+      if (!state) return;
+      podsUp = state.raised;
+      setUiText(pods, podsUp ? 'garagePodsDown' : 'garagePodsUp');
     },
     trackingChanged(lost) {
       focusCar.hidden = !lost;

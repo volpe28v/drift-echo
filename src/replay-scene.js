@@ -441,9 +441,9 @@ function createReplayScene({ look, sheets, mesh, map, extra = null, mirrored = f
       gl.disable(gl.SCISSOR_TEST);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
-      const above = use(sky, picture);
-      gl.uniformMatrix3fv(above('look'), false, [x, y, z].map(step => step[0] / lens[0])
-        .concat([x, y, z].map(step => step[1] / lens[1]), [x, y, z].map(step => step[2])));
+      const above = use(sky, picture), back = replayLensBack(x, y, z);
+      gl.uniformMatrix3fv(above('look'), false, back.map(step => step[0] / lens[0])
+        .concat(back.map(step => step[1] / lens[1]), back.map(step => step[2])));
       gl.disableVertexAttribArray(1);
       gl.disableVertexAttribArray(2);
       gl.bindBuffer(gl.ARRAY_BUFFER, corner);

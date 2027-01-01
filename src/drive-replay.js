@@ -14,7 +14,7 @@ const replayAfterimage = .1;
 
 function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, orbitButton, watchButton, spots, broadcastSpot, sofaSpot, walkSpot, trackCar,
   orbitHelp, seats, driverSeat, eyesSeat, roadSeat, wheelSeat, rearSeat, tandemSeat,
-  original, corrected, rotationComparison, play, seek, timeLabel, carSize, carSizeValue, carType, carKit, carWing, realColor, realColorStatus, carLights, backdropChoice, floorChoice = null,
+  original, corrected, rotationComparison, play, seek, timeLabel, carSize, carSizeValue, carType, carKit, carWing, realColor, realColorStatus, carLights, carPods = null, backdropChoice, floorChoice = null,
   status, video, driveStart, chaseCar, rallySmoke, getOut }) {
   let starting;
   function cancelStart() {
@@ -95,6 +95,37 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     const { x, y, width } = touchAt(event), points = canvas.width / width;
     return targets.filter(target => target[kind] !== undefined && Math.abs(x * points - target.x) < target.w && Math.abs(y * points - target.y) < target.h)
       .sort((a, b) => Math.hypot(a.x - x * points, a.y - y * points) - Math.hypot(b.x - x * points, b.y - y * points))[0];
+  }
+  // The headlamps of a car that folds them away, on their way up or down: since when, from how far up, and whether the driver does it.
+  let folding = null, lifted = false;
+  const isRaised = () => Boolean(lifted && carModel().pods);
+  function foldingNow() {
+    const to = isRaised() ? 1 : 0;
+    if (!folding) return { raised: to, flip: to };
+    const moment = replayFoldingAt(Math.max(0, (performance.now() - folding.at) / 1000), folding.from, to, folding.driven, folding.then);
+    if (moment.over) folding = null;
+    return moment;
+  }
+  // Whether somebody sits in a car whose driver has a switch for them.
+  const canFold = () => view === 'onboard' && ['onboard', 'eyes', 'tandem', 'tandemEyes'].includes(seat) && Boolean(carModel().pods);
+  const tellFolding = () => host?.foldingChanged?.(canFold() ? { raised: isRaised() } : null);
+  function setLifted(up) {
+    lifted = up;
+    if (carPods) carPods.checked = up;
+    folding = null;
+    tellFolding();
+  }
+  // Lifts the lamps or folds them away. `driven` has the driver do it, when the left hand is free.
+  function foldLamps(up, driven = false) {
+    const before = foldingNow(), rate = video.playbackRate || 1;
+    setLifted(up);
+    if ((before.raised !== Number(isRaised()) || before.press) && !isStill()) {
+      const { reach, flip, stay, back } = replayFolding, time = driveTime();
+      const wait = driven && isPlaying() && !before.press ? replayHandFree(course, inChaser() ? replayChaserAt(course, time, carScaleFor(course)).at : time, (reach + flip + stay + back) * rate) / rate : 0;
+      folding = { at: performance.now() + wait * 1000, from: before.raised, driven, then: before.press ? before : {} };
+    }
+    paint(true);
+    sync();
   }
   const keys = new Set();
   const isWalking = () => view === 'watch' && spot === 'walk';
@@ -745,13 +776,14 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     // In the garage the first seat of each car is its driver's, with the cabin around it.
     const seatView = host ? ({ onboard: 'cockpit', tandem: 'tandemCockpit' })[seat] ?? seat : seat;
     const shownView = placed ? placed.view ?? 'placed' : view === 'onboard' ? seatView : view;
+    const lamps = foldingNow();
     const options = {
       // On the monitor the dial keeps clear of the screen's rim. A number is how far in.
       meter: onScreen() ? Math.min(canvas.width, canvas.height) * .06 : true,
       orbit: placed?.view ? undefined : placed ?? orbit, look: placed?.view ? null : look,
       // The garage's own picture has smoke whatever the effect of the video is.
       floor: backdrop?.ground ?? floor, backdrop, car, smoke: smokeOn(smoke ?? roomSmoke), carScale: Number(carSize.value) / 100, lights: carLights.checked, chased: isChased(),
-      parked: parkedNow(), flown: isFlying(),
+      parked: parkedNow(), flown: isFlying(), raised: lamps.raised, switching: lamps,
     };
     const shownCar = bodyPaint ? { ...shownCourse, paint:bodyPaint } : shownCourse;
     feedScreens(shownCar, trackTime, shownView, options);
@@ -904,7 +936,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   }
 
   function tick(now) {
-    const input = (pointer?.moved && renderedAt === undefined) || stick || keys.size || destination || returning || isDroneMoving() || glide || isFading();
+    const input = (pointer?.moved && renderedAt === undefined) || stick || keys.size || destination || returning || isDroneMoving() || glide || isFading() || folding;
     if ((!input || now-paintedAt < 14) && isWaitingForVideo(now)) {
       frame = requestAnimationFrame(tick);
       feedWaiting();
@@ -913,7 +945,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     frame = undefined;
     paintedAt = now;
     relaxLook(now);
-    if (glide || isFading()) renderedAt = undefined;
+    if (glide || isFading() || folding) renderedAt = undefined;
     if (isWalking()) stepWalk(now);
     else if (isFlying()) flyDrone(now);
     sync();
@@ -934,7 +966,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     }
     // Audio timeupdate and pointer events can coincide with an already queued frame.
     if (!stage.full || !playing || frame === undefined || video.seeking) paint();
-    const moving = playing || returning || (isWalking() && (destination || walkingPush().some(Boolean))) || isDroneMoving() || Boolean(glide) || isFading();
+    const moving = playing || returning || (isWalking() && (destination || walkingPush().some(Boolean))) || isDroneMoving() || Boolean(glide) || isFading() || Boolean(folding);
     if (moving && frame === undefined) frame = requestAnimationFrame(tick);
     if (!moving) {
       started=0;
@@ -957,6 +989,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     pointer = undefined;
     faceForward();
     view = next;
+    tellFolding();
     for (const [name, button] of Object.entries(views)) button.setAttribute('aria-pressed', String(name === view));
     const turnable = view === 'orbit' || view === 'drone' || isSeated() || isWalking() || isViewing();
     seats.hidden = view !== 'onboard';
@@ -983,6 +1016,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     seat = next;
     // Which of the two cars is ridden in is part of where the person is.
     if (view === 'onboard') host?.viewChanged(view, spot, inChaser(), onBareRoad());
+    tellFolding();
     faceForward();
     for (const [name, button] of Object.entries(seatButtons)) button.setAttribute('aria-pressed', String(name === seat));
     paint(true);
@@ -1104,6 +1138,8 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   const measuredModel = () => replayCarOf(carType.value, carKit.value);
 
   function showCarType() {
+    folding = null;
+    tellFolding();
     if (!sizeChosen) setCarSize(null);
     if (!car) return;
     car.dispose();
@@ -1223,6 +1259,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   }
   // The kind that the garage shows: dust where that is asked for, and else the one the drive has.
   const smokeKind = () => rallySmoke?.checked || (smokeSettings ?? roomSmokeSettings)?.dust ? 'dust' : 'white';
+  const raisesDust = () => Boolean(replayLaidPlaces[backdropChoice.value]?.dusty);
   const smokeOn = usual => usual && smokeOf(smokeKind());
   function prepareModels() {
     if (floor === undefined) {
@@ -1259,6 +1296,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     play.disabled = !available;
     carSize.disabled = !available;
     carType.disabled = carKit.disabled = carWing.disabled = realColor.disabled = carLights.disabled = !available || !car;
+    if (carPods) carPods.disabled = carLights.disabled;
     backdropChoice.disabled = !available || !floor;
     if (floorChoice) floorChoice.disabled = backdropChoice.disabled;
     for (const button of [...Object.values(views), ...Object.values(seatButtons), ...Object.values(spotButtons), trackCar, ...(getOut ? [getOut] : [])]) {
@@ -1482,8 +1520,9 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   };
 
   // Without a palette it has the color read from the drive, or a plain gray before a drive is read. `plain` leaves the
-  // filmed car's picture off. Answers whether there was anything to draw it with.
-  function previewCar(surface, palette, turn = 0, size = 1, plain = false, picture = null, own = null) {
+  // filmed car's picture off. A car of one's `own` is drawn as it stands on its stand, with its headlamps `folded` away.
+  // Answers whether there was anything to draw it with.
+  function previewCar(surface, palette, turn = 0, size = 1, plain = false, picture = null, own = null, folded = Boolean(own)) {
     if (!car && !own) car = createReplayCar(carModel());
     if (!car && !own && !course) return false;
     const drawn = own ?? car;
@@ -1521,7 +1560,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     if (picture) drawn?.setLivery(picture);
     const shown = drawn?.paint(ctx, ([x, y, z]) => camera.camera(x * cos - z * sin, y * size, x * sin + z * cos), {
       focal, near:.03, reach:10, heading:turn, paint:color[4], steer:-.18, distance:0,
-      open:false, hidden:false, roll:0, pitch:0, smoke:[], light:[1,1,1], lit:carLights.checked, racing:color.racing, plain:plain && !picture,
+      open:false, hidden:false, roll:0, pitch:0, smoke:[], light:[1,1,1], lit:carLights.checked, racing:color.racing, plain:plain && !picture, raised: folded ? 0 : foldingNow().raised,
     });
     if (picture) drawn?.setLivery(worn);
     if (!shown) {
@@ -1571,9 +1610,13 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
         const part = options.tour || (count === 1 && !solid) ? null
           : { ...replayShiftShotSpan(course, index, count, !solid), solid };
         const key = part ? `${part.start} ${part.span} ${solid}` : '';
-        shift.tour = replayTourAt((tours ??= {})[key] ??= planShiftTour(course, driveSlides(course), part), time);
+        shift.plan = (tours ??= {})[key] ??= planShiftTour(course, driveSlides(course), part);
+        shift.tour = replayTourAt(shift.plan, time);
       }
-      if (pose.gap && !solid) shift.mix = 0;
+      // `place` has the 3D leave the floor that was filmed for the place chosen around the garage's drive, and come back to
+      // it. From its first sign to its last, a moment the car was lost shows no footage: that would tear the place away.
+      const place = options.place && !solid && !options.compare && backdrop && backdropChoice.value !== 'video' ? replayPlaceAt(course, time) : 0;
+      if (pose.gap && !solid && !place) shift.mix = 0;
       if (shift.mix && shot === 'analysis' && !options.compare && typeof paintAnalysisFrame === 'function') {
         // The screen of the analysis as a camera of its own: the numbers of the drive with two views of it.
         if (filmData?.course !== course) {
@@ -1633,30 +1676,47 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
         const filmed = !solid && (!placed || options.surroundings === 'video') && background?.p
           ? (shiftBackdrop ??= createReplayBackdrop(background)) : null;
         const paint = options.compare ? shiftComparePaint : 'paint' in options ? options.paint : bodyPaint;
-        const draw = (pen, view, eye) => drawDriveReplay(pen, paint ? { ...course, paint } : course, time, view, {
-          shift: placed ? null : shift, orbit: placed, floor: (!filmed && (placed || solid) ? backdrop?.ground : null) ?? floor, car, carScale: scale,
+        // `there` draws the chosen place, where the car is as it is in a video that is 3D alone.
+        const draw = (pen, view, eye, there = place === 1) => drawDriveReplay(pen, paint ? { ...course, paint } : course, time, view, {
+          shift: placed ? null : shift, orbit: placed, floor: ((there || !filmed && (placed || solid)) ? backdrop?.ground : null) ?? floor, car, carScale: scale,
           look: mounted ? { yaw: 0, pitch: 0 } : null,
           // The lamps as they are set in the garage, in a video that is 3D alone. Where the footage leads into the
-          // 3D they stay off: the car that was filmed had none, and would seem another car as it changes.
-          smoke: shift.mix === 1 ? puffs : null, lights: carLights.checked && solid && !options.compare, flown: true,
+          // 3D they stay off: the car that was filmed had none, and would seem another car as it changes. In a chosen place
+          // they shine, and so come up with it, when the change of the cars is long over.
+          smoke: shift.mix === 1 ? there && puffs && raisesDust() ? smokeOf('dust') : puffs : null, lights: carLights.checked && (solid || there) && !options.compare, flown: true,
+          // Lamps that fold away are part of the shape that was chosen, as its wing is, and stand as they were left throughout.
+          raised: isRaised() && !options.compare ? 1 : 0,
           meter: true,
           // Laid over the footage, the car must not look like the car under it: its own color, without the filmed picture.
           plain: Boolean(options.compare || options.plain),
-          dimmed: solid || options.compare || options.plain ? null : replayShiftDimmed(car?.filmed, shift.lift),
+          dimmed: solid || there || options.compare || options.plain ? null : replayShiftDimmed(car?.filmed, shift.lift),
           // Between the footage the car keeps the gloss it has there, under the lamps of a room.
-          air: filmed && !options.compare ? replayFilmedAir : null,
-          backdrop: filmed ?? (placed || solid ? backdrop : null),
+          air: filmed && !there && !options.compare ? replayFilmedAir : null,
+          backdrop: there ? backdrop : filmed ?? (placed || solid ? backdrop : null),
           ...eye,
         });
-        if (!dress) draw(target, placed ? placed.view ?? 'placed' : 'shift');
-        else {
+        // A second picture of this moment. It covers the whole sheet, so nothing of the last one is left to wipe off.
+        const second = () => {
+          glideSheet ??= document.createElement('canvas');
+          if (glideSheet.width !== width || glideSheet.height !== height) Object.assign(glideSheet, { width, height });
+          return glideSheet.getContext('2d');
+        };
+        if (!dress) {
+          const view = placed ? placed.view ?? 'placed' : 'shift';
+          draw(target, view);
+          if (place > 0 && place < 1) {
+            // Both pictures have the car at the same spot, so that it stays whole while the place around it changes.
+            const pen = second(), [x, y, z] = replayShiftCamera(course, time, width, height, shift, scale).camera(pose.x, 0, pose.z);
+            const focal = groundFocalLength(width, height);
+            draw(pen, view, null, true);
+            spreadReplayPlace(pen, width / 2 + x * focal / z, height / 2 - y * focal / z, place);
+            target.drawImage(glideSheet, 0, 0);
+          }
+        } else {
           draw(target, dress.view, { eye: placed });
           if (dress.over) {
             // The car as the camera ahead shows it, from the same eye, comes over the car as the one behind showed it.
-            // Its picture covers the whole sheet, so nothing of the last one is left to wipe off.
-            glideSheet ??= document.createElement('canvas');
-            if (glideSheet.width !== width || glideSheet.height !== height) Object.assign(glideSheet, { width, height });
-            draw(glideSheet.getContext('2d'), dress.over, { eye: placed });
+            draw(second(), dress.over, { eye: placed });
             target.save();
             target.globalAlpha = dress.share;
             target.drawImage(glideSheet, 0, 0);
@@ -1682,7 +1742,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
         const top = Math.max(0, Math.min(height-h, (height-h)/2 - y*focal/z));
         if (zoom > 1) target.drawImage(target.canvas, left, top, w, h, 0, 0, width, height);
       }
-      return { gap: pose.gap };
+      return { gap: pose.gap && !place };
     },
     // Called when the picture starts or stops filling the screen, or is turned on its side there.
     fit(shown) {
@@ -1693,6 +1753,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       cancelStart();
       stopDrawing();
       started = 0;
+      folding = null;
       floor?.dispose();
       rollUp();
       car?.dispose();
@@ -1732,7 +1793,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       const asked = photosAsked = addresses;
       // Bare frames are what the wall starts with.
       if (!addresses.length && !photoSheet) return;
-      const pictures = await Promise.all(addresses.map(address => new Promise(resolve => {
+      const pictures = await Promise.all(addresses.map(savedPhotoAddress).map(address => address && new Promise(resolve => {
         const picture = new Image();
         picture.onload = () => resolve(picture);
         picture.onerror = () => resolve(null);
@@ -1762,7 +1823,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       if (!course || !car) return false;
       // Without the car around it: on a screen this small the cabin would hide most of the way ahead.
       drawDriveReplay(target, bodyPaint ? { ...course, paint: bodyPaint } : course, time, 'road', {
-        floor: backdrop?.ground ?? floor, backdrop, car, smoke: smokeOn(smoke ?? roomSmoke), carScale: scale, lights: carLights.checked,
+        floor: backdrop?.ground ?? floor, backdrop, car, smoke: smokeOn(smoke ?? roomSmoke), carScale: scale, lights: carLights.checked, raised: isRaised() ? 1 : 0,
         look: { yaw: 0, pitch: 0 }, meter: false, loadMeter: true,
       });
       return true;
@@ -1773,7 +1834,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       if (!course || !car) return false;
       const placed = replayDroneAt(course, time, roomNow(), { yaw: -.85, pitch: 1.06, distance: 5.4, chase: 0 });
       drawDriveReplay(target, bodyPaint ? { ...course, paint: bodyPaint } : course, time, 'placed', {
-        floor: backdrop?.ground ?? floor, backdrop, car, smoke: smokeOn(smoke ?? roomSmoke), carScale: scale, lights: carLights.checked,
+        floor: backdrop?.ground ?? floor, backdrop, car, smoke: smokeOn(smoke ?? roomSmoke), carScale: scale, lights: carLights.checked, raised: isRaised() ? 1 : 0,
         chased: isChased(), parked: parkedNow(), orbit: placed, look: null, meter: false, flown: true,
       });
       return true;
@@ -1786,7 +1847,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       const { width, height } = target.canvas, whole = replayWholeAt(course, roomNow(), height / width), focal = width * whole.lens;
       const widest = course.points.reduce((most, point) => Math.abs(point.drift ?? 0) > Math.abs(most.drift ?? 0) ? point : most);
       drawDriveReplay(target, bodyPaint ? { ...course, paint: bodyPaint } : course, widest.t, 'placed', {
-        floor: backdrop.ground ?? floor, backdrop, car, carScale: Number(carSize.value) / 100, lights: carLights.checked,
+        floor: backdrop.ground ?? floor, backdrop, car, carScale: Number(carSize.value) / 100, lights: carLights.checked, raised: isRaised() ? 1 : 0,
         parked: roomNow().park ?? null, orbit: whole, look: null, meter: false, flown: true,
       });
       const { camera } = aimedReplayCamera(null, ...whole.eye, whole.yaw, whole.pitch, 0, focal);
@@ -1861,6 +1922,12 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       paint(true);
     },
     showLights: () => paint(true),
+    // The headlamps of a car that folds them away: as they were left, turned from outside, or by the driver at the switch.
+    setPods(up) {
+      setLifted(up);
+      paint(true);
+    },
+    foldLamps,
     carScaleFor,
     isCarSizeChosen: () => sizeChosen,
     sync,

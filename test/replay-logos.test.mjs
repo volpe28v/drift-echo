@@ -21,7 +21,7 @@ test('the logos of a board keep to it and clear of each other, however long it i
 
 test('the pictures of the garages have places of their own on the sheet', () => {
   // What replay-garage.js paints there besides, in either room.
-  const others = [[0, 0, 820, 1160], [840, 0, 250, 1011], [0, 1240, 1200, 260], [1500, 1520, 528, 350], [1120, 660, 900, 200], [0, 1520, 900, 500], [1120, 0, 420, 300], [1560, 0, 256, 256]];
+  const others = [[0, 0, 820, 1160], [840, 0, 250, 1011], [0, 1240, 1200, 260], [1500, 1520, 528, 350], [0, 1520, 900, 500], [1120, 0, 420, 300], [1560, 0, 256, 256]];
   const own = [...Object.values(garage).map(place => place.slice(0, 4)), flag.at], all = [...own, ...others];
   own.forEach(([x, y, w, h], i) => {
     assert.ok(x >= 0 && y >= 0 && x + w <= 2048 && y + h <= 2048);

@@ -86,6 +86,27 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
     arrange();
     refresh();
   };
+  // Between the footage the 3D keeps the floor that was filmed, or goes to one of those places and comes back. Which place
+  // that is, is the garage's choice as well: only one of them is built at a time. Whether it goes is this movie's own, and is
+  // said here alone: where the garage has gone to another place since, the movie stays on the filmed floor.
+  const placeLine = node('label', controls, 'shiftRow shiftScene');
+  node('span', placeLine, '', 'shiftPlace');
+  const place = node('select', placeLine, '');
+  node('option', place, '', 'shiftPlaceFilmed').value = 'video';
+  for (const { value, dataset } of backdropInput.options ?? []) if (value !== 'video') node('option', place, '', dataset.i18n).value = value;
+  place.onchange = () => {
+    picked = place.value === 'video' ? null : place.value;
+    if (picked && backdropInput.value !== place.value) {
+      backdropInput.value = place.value;
+      backdropInput.onchange?.({ target: backdropInput });
+      followGarageSmoke();
+    }
+    arrange();
+    comparing = false;
+    // On the footage nothing of the place is seen: a still movie goes to where it is.
+    if (picked && video.paused && viewer.shiftShot(time(), cameras.length, true) < 0) inspect(0);
+    else refresh();
+  };
   // So is what lies on the floor of a garage. Another place has a ground of its own.
   const floorLine = node('label', controls, 'shiftRow shiftScene');
   node('span', floorLine, '', 'replayFloor');
@@ -118,7 +139,7 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
   const smoke = node('select', row, 'shiftSmoke');
   bindUiText(smoke, () => smoke.setAttribute('aria-label', uiText('smoke')));
   for (const [name, key] of [['white', 'whiteSmoke'], ['dust', 'shiftSmokeRally'], ['none', 'shiftSmokeNone']]) node('option', smoke, '', key).value = name;
-  smoke.onchange = () => { smoky = smoke.value; refresh(); };
+  smoke.onchange = () => { smoky = smoke.value; smokePicked = true; refresh(); };
   button(row, '', 'shiftReset', () => { size.value = sizeInput.value; refresh(); });
   node('strong', controls, '', 'shiftCameras');
   // A line for each camera there can be. The ones not in use are kept out of sight.
@@ -166,14 +187,15 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
   node('span', glideLine, '', 'shiftGlide');
   glide.onchange = () => { gliding = glide.checked; refresh(); };
   node('p', controls, 'shiftHint', 'shiftCamerasHint');
-  let source, offset, comparing, smoky, garageSmoke, frame, last, resume, engine, kind = 'solid', making = false, gliding = false, cameras = ['orbit'];
+  let source, offset, comparing, smoky, garageSmoke, frame, last, resume, voice, engine = null, heard = null, kind = 'solid', making = false, gliding = false, picked = null, smokePicked = false, cameras = ['orbit'];
   // While a movie is made the picture rests on its last frame, and nothing here can be changed.
   function busy(on) {
     making = on;
-    for (const control of [make, play, seek, size, compare, smoke, add, glide, scene, floor, ...Object.values(kinds),
+    for (const control of [make, play, seek, size, compare, smoke, add, glide, scene, place, floor, ...Object.values(kinds),
       ...lines.flatMap(({ menu, remove }) => [menu, remove])]) control.disabled = on;
   }
   const footage = () => kind === 'shift';
+  const goes = () => picked !== null && picked === backdropInput.value;
   let shownAt = 0, cut;
   // Called for each frame of the movie as it is made. The screen follows at a pace that leaves the making its time.
   function shoot({ picture, time: at = 0, done: part = 0 }) {
@@ -200,7 +222,10 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
     compare.hidden = !footage();
     sceneLine.hidden = footage();
     scene.value = backdropInput.value;
-    floorLine.hidden = footage() || !floorInput?.options || !Object.hasOwn(replayGarageStyles, backdropInput.value);
+    placeLine.hidden = !footage();
+    if (!goes()) picked = null;
+    place.value = picked ?? 'video';
+    floorLine.hidden = (footage() && !goes()) || !floorInput?.options || !Object.hasOwn(replayGarageStyles, backdropInput.value);
     if (!floorLine.hidden) floor.value = floorInput.value;
     lines.forEach(({ line, menu, remove }, i) => {
       line.hidden = i >= cameras.length;
@@ -223,16 +248,22 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
   // dust on a track of earth. What is chosen here after that is kept.
   function followGarageSmoke() {
     const shown = viewer.smokeKind ?? 'white';
-    if (shown !== garageSmoke) smoky = garageSmoke = shown;
+    if (shown === garageSmoke) return;
+    smoky = garageSmoke = shown;
+    smokePicked = false;
   }
-  // Between the footage, every camera keeps the floor the video filmed. Alone, the 3D is in the garage.
-  const options = () => ({ scale: Number(size.value)/100, smoke: smoky !== 'none' && smoky, compare: comparing && footage(),
-    cameras: [...cameras], ...(gliding && cameras.length > 1 ? { glide: true } : {}), footage: footage(), surroundings: footage() ? 'video' : undefined });
+  // The dust that came with a track of earth belongs to it. The floor that was filmed before it keeps white smoke, unless
+  // dust is asked for here.
+  const smokeNow = () => footage() && goes() && !smokePicked && smoky === 'dust' && replayLaidPlaces[backdropInput.value]?.dusty ? 'white' : smoky;
+  // Between the footage, every camera keeps the floor the video filmed, or the place it goes to. Alone, the 3D is in the garage.
+  const options = () => ({ scale: Number(size.value)/100, smoke: smokeNow() !== 'none' && smokeNow(), compare: comparing && footage(),
+    cameras: [...cameras], ...(gliding && cameras.length > 1 ? { glide: true } : {}), footage: footage(), surroundings: footage() ? 'video' : undefined,
+    ...(footage() && goes() ? { place: true } : {}) });
 
   function refresh() {
     if (root.hidden) return;
     compare.setAttribute('aria-pressed', String(Boolean(comparing)));
-    smoke.value = smoky;
+    smoke.value = smokeNow();
     percent.textContent = size.value + '%';
     const at = time();
     seek.value = at;
@@ -262,20 +293,50 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
     video.pause();
     jump(viewer.shiftTime(i, cameras.length, footage()));
   }
+  // The engine of the garage is made anew where its place is changed, here as well, and the one before is gone at once. The
+  // footage's own sound is heard until then, as in the garage. A phone lets a sound start by itself only where it was started
+  // by a tap before: the one there is takes up what is made, and the first is made in a tap alone.
+  function listen(tapped) {
+    const url = voice() ?? null;
+    if (url === heard || (url && !engine && !tapped)) return;
+    heard = url;
+    misses = 0;
+    engine?.pause();
+    video.muted = Boolean(url);
+    if (!url) return;
+    engine ??= Object.assign(new Audio(), { loop: true });
+    engine.src = url;
+  }
   // The engine of the garage, where there is one, is heard in place of the footage's own sound and keeps to its time.
-  function hum() {
-    if (!engine) return;
-    if (Math.abs(engine.currentTime - video.currentTime) > .08) engine.currentTime = video.currentTime;
+  // Finding a place in a sound takes a phone a while, and nothing is heard meanwhile. It is left to get there, is sent ahead
+  // by what it came late before, and each miss allows it more: one that is sent again at once would never be heard.
+  let lead = 0, misses = 0;
+  function hum(tapped = false) {
+    listen(tapped);
+    if (!heard) return;
+    if (!engine.seeking) {
+      // Both go round, and one may have done so before the other: the end is next to the start. A sound that is not read yet
+      // has no length, is no number of seconds late, and is not sent anywhere.
+      const round = engine.duration, apart = video.currentTime - engine.currentTime, late = apart - Math.round(apart / round) * round;
+      if (Math.abs(late) > .08 * 2 ** misses) {
+        if (misses) lead = Math.max(0, Math.min(1, lead + late));
+        misses++;
+        engine.currentTime = (video.currentTime + lead) % round;
+      }
+    }
     if (engine.paused) engine.play().catch(() => {});
   }
   function toggle() {
     if (!video.paused) return video.pause();
     refresh();
-    hum();
+    misses = 0;
+    hum(true);
     video.play().catch(() => { if (!root.hidden) { note.hidden=false; setUiText(note,'replayPlayFailed'); } });
   }
   video.onloadedmetadata = arrange;
-  video.onloadeddata = video.onseeked = refresh;
+  video.onloadeddata = refresh;
+  // Going round again is a seek as well.
+  video.onseeked = () => { misses = 0; refresh(); };
   video.onerror = () => { if (!root.hidden) { note.hidden = false; setUiText(note,'replayShiftFailedAt',`preview / ${video.error?.code ?? '?'} ${video.error?.message ?? ''}`.trim()); } };
   video.onplay = () => { setUiText(play,'replayPause'); cancelAnimationFrame(frame); tick(); };
   video.onpause = () => { engine?.pause(); setUiText(play,'replayPlay'); cancelAnimationFrame(frame); refresh(); };
@@ -293,7 +354,7 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
     cancelAnimationFrame(frame);
     video.pause();
     engine?.pause();
-    engine = null;
+    engine = heard = null;
     video.removeAttribute('src');
     video.load();
     canvas.width = canvas.height = 0;
@@ -305,8 +366,8 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
     done,
     // `filmed` tells whether `url` is the footage. A drive shown without its video has its sound alone to keep the
     // time by, and only the movie of 3D alone can be made of it.
-    // `sound` is the engine to hear with it, or null for the sound it has.
-    open(url, start, playing, filmed = true, sound = null) {
+    // `sound` tells the engine to hear with it now, or null for the sound it has.
+    open(url, start, playing, filmed = true, sound = () => null) {
       if (!url || !viewer.duration) return;
       if (url !== source) {
         source = url;
@@ -314,6 +375,7 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
         smoky = garageSmoke = undefined;
         cameras = ['orbit'];
         gliding = false;
+        picked = null;
       }
       followGarageSmoke();
       tabs.hidden = !filmed;
@@ -328,8 +390,8 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
       arrange();
       note.hidden = true;
       delete note.dataset.key;
-      video.muted = Boolean(sound);
-      engine = sound && Object.assign(new Audio(sound), { loop: true });
+      voice = sound;
+      video.muted = false;
       video.src = url;
       video.load();
       refresh();

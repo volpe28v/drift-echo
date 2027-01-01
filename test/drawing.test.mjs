@@ -16,7 +16,7 @@ const createElement = () => {
   return canvas;
 };
 const app = runInNewContext(readPageScripts(...pageScripts.filter(name => !['i18n.js', 'drift-dna.js'].includes(name))) +
-  '\n({ createReplayCar, createReplayRoad, createReplayDirt, createReplayTrackMat, createReplaySmoke, drawDriveReplay, replayCarModel, replayCarTypes, replayRacingDesigns, replayCourseDriverAt })',
+  '\n({ createReplayCar, createReplayRoad, createReplayDirt, createReplayTrackMat, createReplaySmoke, drawDriveReplay, replayCarModel, replayCarTypes, replayRacingDesigns, replayCourseDriverAt, replayShiftAt, replayShiftCamera })',
 { document: { createElement }, console, Path2D: class { addPath() {} }, performance, atob });
 
 // Round a circle, sliding, once in five seconds.
@@ -58,10 +58,26 @@ test('all of the car, its cabin, the road and the track of earth is drawn, and e
   }
 });
 
+test('the sky stands where the ground puts it, also for a lens that is between two cameras', () => {
+  const place = app.createReplayDirt(course), { gl } = surfaces.pop(), set = gl.uniformMatrix3fv, target = pen({ width: 1280, height: 720 });
+  let look;
+  gl.uniformMatrix3fv = (at, flipped, value) => { if (at?.name === 'look') look = [...value]; set(at, flipped, value); };
+  const filmed = { ...course, origin: { x: 640, y: 360 }, carLength: 90, projection: null };
+  for (const lift of [.2, .5, .8, 1]) {
+    const { camera, seen, eyeX, eyeHeight, eyeZ } = app.replayShiftCamera(filmed, 2, 1280, 720, { mix: 1, lift, orbit: .1 }, 1), eye = seen ?? [eyeX, eyeHeight, eyeZ];
+    place.paintGround(target, camera, 1152, .05, eye, {});
+    for (const spot of [[0, 0, 0], [4, 1, -3], [-2, 6, 1]]) {
+      const [x, y, z] = camera(...spot), at = [x / z * 1.8, y / z * 3.2, 1], way = [0, 1, 2].map(row => at.reduce((sum, value, k) => sum + value * look[k * 3 + row], 0)), to = spot.map((value, i) => value - eye[i]);
+      const along = way.reduce((sum, value, i) => sum + value * to[i], 0) / Math.hypot(...way) / Math.hypot(...to);
+      assert.ok(Math.sign(z) * along > 1 - 1e-6, `${lift} ${spot}: ${along}`);
+    }
+  }
+});
+
 test('the rims take the color of the design, or else the one of the car, or else none of their own', () => {
-  const { yaris, yarisStock } = app.replayCarTypes, target = pen({ width: 960, height: 540 });
-  // White wheels are of the wide body alone.
-  assert.deepEqual(Object.keys(app.replayCarTypes).filter(name => app.replayCarTypes[name].rimColor), ['yaris']);
+  const { yaris, yarisStock, fd3s, fd3sStock } = app.replayCarTypes, target = pen({ width: 960, height: 540 });
+  // White wheels are of the wide bodies alone.
+  assert.deepEqual(Object.keys(app.replayCarTypes).filter(name => app.replayCarTypes[name].rimColor), ['yaris', 'fd3s']);
   assert.ok(Math.min(...yaris.rimColor) > 1.3 && Math.max(...yaris.rimColor) - Math.min(...yaris.rimColor) < .05);
   const rims = (model, racing) => {
     const car = app.createReplayCar(model), { gl } = surfaces.at(-1), set = gl.uniform3fv, seen = [];
@@ -71,7 +87,8 @@ test('the rims take the color of the design, or else the one of the car, or else
     return seen.at(-1);
   };
   assert.deepEqual(rims(yaris), [...yaris.rimColor]);
-  assert.deepEqual(rims(yarisStock), [1, 1, 1]);
+  assert.deepEqual(rims(fd3s), [...fd3s.rimColor]);
+  for (const model of [yarisStock, fd3sStock]) assert.deepEqual(rims(model), [1, 1, 1]);
   for (const racing of ['mrdBlade', 'mrdStripe']) assert.deepEqual(rims(yaris, racing), [...app.replayRacingDesigns[racing].rim]);
 });
 

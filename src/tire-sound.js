@@ -104,13 +104,22 @@ function tireSoundWorks(works) {
   }
 
   // Both ears of the finished sound, as long as what was filmed: the tires over the engine of `kind`, or over the filmed
-  // sound alone where `kind` is no engine. An engine may have its own way with a ground: how far the tires stand `under`
+  // sound alone where `kind` is no engine. A drive that only goes to its ground for a while has another one `before` it:
+  // `come` tells every 10 ms how far it has come to its own. An engine may have its own way with a ground: how far the tires stand `under`
   // it in dB, and by what share it steps back while they slide (`duck`). They are then heard in the same yard as it.
-  function make(filmed, rate, kind, { ground, slide }) {
-    const { loud, sound } = grounds[ground], p = works.kinds[kind], sits = p?.[ground], how = follow(slide), at = reader(rate);
-    const own = sound(how, rate, filmed.length), tires = own.map((ear, side) => echoes(ear, rate, side, sits ? p.far : undefined));
-    const over = (ears, level) => { const gain = 10 ** ((level - (sits?.under ?? 4) - loud) / 20), duck = sits?.duck;
-      return ears.map((ear, side) => ear.map((v, i) => (duck ? v * (1 - duck * Math.min(1, at(how.pull, i))) : v) + tires[side][i] * gain)); };
+  function make(filmed, rate, kind, { ground, slide, before, come }) {
+    const p = works.kinds[kind], how = follow(slide), at = reader(rate);
+    const on = ground => {
+      const { loud, sound } = grounds[ground], sits = p?.[ground];
+      const own = sound(how, rate, filmed.length), tires = own.map((ear, side) => echoes(ear, rate, side, sits ? p.far : undefined));
+      return (ears, level) => { const gain = 10 ** ((level - (sits?.under ?? 4) - loud) / 20), duck = sits?.duck;
+        return ears.map((ear, side) => ear.map((v, i) => (duck ? v * (1 - duck * Math.min(1, at(how.pull, i))) : v) + tires[side][i] * gain)); };
+    };
+    const own = on(ground), other = before && on(before);
+    const over = (ears, level) => {
+      const heard = own(ears, level), first = other?.(ears, level);
+      return first ? heard.map((ear, side) => ear.map((v, i) => first[side][i] + (v - first[side][i]) * at(come, i))) : heard;
+    };
     if (p) {
       const heard = works.analyse(filmed, rate), engine = place(works.synthesise(works.drive(heard, p), p, rate, filmed.length), rate, p.far);
       return master(mix(over(engine, loudness(engine, rate)), filmed, heard.load, p, rate), rate);
@@ -148,4 +157,9 @@ function readTireSlide(course, seconds, start) {
     slide[f * 2 + 1] = kmh;
   }
   return slide;
+}
+
+// How far a movie is in its chosen place, every 10 ms of its video, as its picture shows it.
+function readPlaceShare(course, seconds, start) {
+  return Float32Array.from({ length: Math.max(1, Math.ceil(seconds * 100)) }, (_, f) => replayPlaceAt(course, f / 100 - start));
 }

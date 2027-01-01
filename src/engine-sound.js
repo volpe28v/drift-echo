@@ -361,17 +361,20 @@ function createEngineVoice({ clock, tell, read = readFilmedSound, work = workEng
     if (made) URL.revokeObjectURL(made.url);
     made = making = null;
   }
-  async function make(asked, wanted) {
+  // `turn` has the drive come to the ground from another one and go back: { before, come }, where `come` tells for a length
+  // in seconds how far it is there.
+  async function make(asked, wanted, turn = null) {
     const still = () => drive === asked && asks() === wanted, engine = kind, under = ground, length = await seconds();
     const filmed = asked.source ? await read(asked.source, length) : null;
     const slide = still() && under !== 'off' ? await asked.slide?.(length) : null;
     // An engine is made from what was filmed. Tires need only the drive, and sound over silence as well.
     const silent = !filmed && engine !== 'off';
     if (!still() || !filmed && !slide || engine === 'off' && !slide) return null;
-    const file = await work(filmed ?? new Float32Array(Math.max(1, Math.round(length * engineRate))), silent ? 'off' : engine, slide ? { ground: under, slide } : null);
+    const file = await work(filmed ?? new Float32Array(Math.max(1, Math.round(length * engineRate))), silent ? 'off' : engine, slide ? { ground: under, slide, ...(turn ? { before: turn.before, come: turn.come(length) } : null) } : null);
     if (!still()) return null;
     const blob = new Blob([file], { type: 'audio/wav' });
-    return made = { wanted, silent, blob, url: URL.createObjectURL(blob) };
+    // One with a turn is for a movie. The garage is heard as it was.
+    return turn ? { wanted, silent, blob } : made = { wanted, silent, blob, url: URL.createObjectURL(blob) };
   }
   // Resolves to the sound made for the drive that is shown, or to null where there is none.
   async function ready() {
@@ -414,6 +417,8 @@ function createEngineVoice({ clock, tell, read = readFilmedSound, work = workEng
     // What the garage is heard with now, for whatever plays the drive outside of the clock.
     get url() { return made && made.wanted === asks() ? made.url : null; },
     ready,
+    // The sound of a movie that is on the ground of the garage for a part of the drive alone.
+    turning: turn => drive && asks() !== 'off' ? make(drive, asks(), turn) : Promise.resolve(null),
     choose(name) {
       const next = engineSounds.includes(name) ? name : 'off';
       if (next === kind) return;

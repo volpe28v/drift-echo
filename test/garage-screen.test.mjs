@@ -24,9 +24,10 @@ function createNode(made = []) {
 }
 
 // `places` are the surroundings the page offers, where a test is about choosing among them.
-function openGarage({ places = [], floors = [], ...options } = {}) {
+function openGarage({ places = [], floors = [], indexedDB, ...options } = {}) {
   const made = [], found = {}, acts = [], saved = [], paints = [], calls = [];
   let studio, reader;
+  const heardNow = () => 'blob:tires';
   const capture = { open: false, asked: [], start(asked) { this.asked.push(asked); return Promise.resolve(this.made ?? null); } };
   const find = id => found[id] ??= createNode(made);
   const viewer = {
@@ -40,9 +41,9 @@ function openGarage({ places = [], floors = [], ...options } = {}) {
   const context = {
     setUiText(element, key) { element.textContent = key; }, bindUiText(_element, render) { render(); }, uiText: key => key,
     createAnalysisScreen: given => reader = { open: false, show() { this.open = true; calls.push(['analysis']); }, close() { if (this.open) given.closed(); this.open = false; } },
-    createShiftEditor: given => studio = { ...given, done: createNode(made), open() { calls.push(['studio']); }, dismiss() { calls.push(['dismiss']); } },
-    createCaptureScreen: () => capture, getComputedStyle: () => ({ transform: 'none' }), setTimeout: () => 1, clearTimeout() {}, replayCarTypes: {}, replayCarOf() {}, readLiveryMesh: () => [], findReplayWing: () => [],
-    replayCarWings: ['own', 'none', 'gt3d', 'flat', 'hoop', 'duck'], replayWingsFor: type => type === 'yaris' ? ['own', 'none'] : ['own', 'none', 'gt3d', 'flat', 'hoop', 'duck'], uiLanguage: 'en', console, replayGarageStyles: { loft: {}, wood: {} },
+    createShiftEditor: given => studio = { ...given, done: createNode(made), open(...given) { studio.given = given; calls.push(['studio']); }, dismiss() { calls.push(['dismiss']); } },
+    createCaptureScreen: () => capture, getComputedStyle: () => ({ transform: 'none' }), setTimeout: () => 1, clearTimeout() {}, replayCarTypes: {}, replayCarOf: type => type === 'fd3s' ? { pods: {} } : {}, readLiveryMesh: () => [], findReplayWing: () => [],
+    replayCarWings: ['own', 'none', 'gt3d', 'flat', 'hoop', 'duck'], replayWingsFor: type => type === 'yaris' ? ['own', 'none'] : ['own', 'none', 'gt3d', 'flat', 'hoop', 'duck'], uiLanguage: 'en', console, replayGarageStyles: { loft: {}, wood: {} }, indexedDB,
   };
   const api = runInNewContext(readPageScripts('drive-collection.js', 'car-capture.js', 'garage-screen.js') +
     '\n({ createGarageScreen, garagePalette, knownGaragePaint, garageSwipe, ownBodies })', context);
@@ -55,7 +56,7 @@ function openGarage({ places = [], floors = [], ...options } = {}) {
   Object.assign(find('replayFloor'), { value: floors[0], options: floors.map(value => ({ value })) });
   const garage = api.createGarageScreen({
     find, viewer, clock, fullscreen, save: choice => saved.push({ ...choice }), makeMovie() {}, isExporting: () => false,
-    source: () => ({ url: 'blob:drive', start: 0 }), pauseOutput: () => calls.push(['output paused']),
+    source: () => ({ url: 'blob:drive', start: 0, engine: heardNow }), pauseOutput: () => calls.push(['output paused']),
     sheet: { createElement: () => createNode(made) }, ...options,
   });
   const named = name => made.find(node => node.className.split(' ').includes(name));
@@ -171,6 +172,8 @@ test('the first visit chooses a car before the drive starts, and later visits st
   assert.equal(made.find(node => node.className === 'gPage map').hidden, true);
   assert.deepEqual(calls.at(-1), ['studio']);
   assert.deepEqual(studio.done.children, [find('replaySave'), status]);
+  // It is told where to ask for the sound of the garage, which changes while it is open.
+  assert.equal(studio.given[4](), 'blob:tires');
   studio.close(false);
   assert.equal(saving.children.at(-1), status);
 
@@ -392,12 +395,12 @@ test('the laptop opens the analysis over the garage, which is not painted under 
 });
 
 test('the photos on the wall keep the drive shown, lead into a kept one, and come down only when asked twice', async () => {
-  const kept = [{ id: 'a', photo: 'data:a', saved: 0, duration: 65.4, peak: 75.7 }], opened = [], removed = [];
+  const kept = [{ id: 'a', photo: 'data:image/a', saved: 0, duration: 65.4, peak: 75.7 }], opened = [], removed = [];
   let shown = null, left = 0, stuck = true;
   const { garage, viewer, named, acts } = openGarage({
     album: {
       available: true, cards: () => kept, shown: () => shown, keepable: () => true,
-      keep: async () => { kept.unshift({ id: 'b', photo: 'data:b', saved: 1, duration: 12, peak: 40 }); return shown = 'b'; },
+      keep: async () => { kept.unshift({ id: 'b', photo: 'data:image/b', saved: 1, duration: 12, peak: 40 }); return shown = 'b'; },
       open: id => opened.push(id),
       remove: async id => { if (stuck) throw new Error('The store is busy'); removed.push(id); kept.splice(kept.findIndex(card => card.id === id), 1); },
     },
@@ -414,7 +417,7 @@ test('the photos on the wall keep the drive shown, lead into a kept one, and com
   assert.deepEqual([keep.hidden, keep.disabled, keep.textContent], [false, false, 'garageKeep']);
   assert.equal(cards.children.length, 1);
   const [open] = cards.children[0].children;
-  assert.equal(open.children[0].src, 'data:a');
+  assert.equal(open.children[0].src, 'data:image/a');
   assert.match(open.children[1].textContent, /1:05 {3}76°$/);
   open.onclick();
   assert.deepEqual(opened, ['a']);
@@ -454,6 +457,56 @@ test('the photos on the wall keep the drive shown, lead into a kept one, and com
 
   garage.leave();
   assert.equal(left, 1);
+});
+
+test('a broken photo on the wall fetches nothing, holds up no other, and can be taken down', async () => {
+  const good = { id: 'good', photo: 'data:image/jpeg;base64,AA', saved: 86400000, duration: 65.4, peak: 75.7 };
+  const kept = [{ ...good, id: 'far', photo: 'https://example.com/seen.png' }, { ...good, id: 'when', saved: 'yesterday' }, { ...good, id: 'big', saved: 5n },
+    { ...good, id: 'never', saved: 1e300, duration: 'long', peak: {} }, { id: 'bare' }, { ...good, id: 7, photo: { toString: 1 } }, good], removed = [];
+  const { viewer, named } = openGarage({ album: { available: true, cards: () => kept, shown: () => null, keepable: () => false, open() {},
+    remove: async id => { removed.push(id); kept.splice(kept.findIndex(card => card.id === id), 1); } } });
+  viewer.garage.openAlbum();
+  const cards = named('driveCards'), shown = () => cards.children.map(({ children: [{ children: [photo, words] }] }) => [photo.src, words.textContent]);
+  const day = new Intl.DateTimeFormat('en', { year: 'numeric', month: 'short', day: 'numeric' }).format(new Date(good.saved)), { photo } = good;
+  assert.deepEqual(shown(), [['', `${day}   1:05   76°`], [photo, '1:05   76°'], [photo, '1:05   76°'], [photo, '0:00'], ['', '0:00'], ['', `${day}   1:05   76°`], [photo, `${day}   1:05   76°`]]);
+  for (const id of ['far', 'when', 'big', 'never', 'bare', 7]) {
+    const [, drop] = cards.children[0].children;
+    await drop.onclick();
+    await drop.onclick();
+    assert.equal(removed.at(-1), id);
+  }
+  assert.deepEqual(shown(), [[photo, `${day}   1:05   76°`]]);
+});
+
+test('a kept car with a broken card stays among the others, and can be let go of', async () => {
+  const good = { version: 1, saved: 5, name: 'ミツバ号', carType: 'silvia', carKit: 'stock', carWing: 'own', color: [180, 30, 40], photo: 'data:image/png;base64,AA' };
+  let all = [{ ...good, id: 'own-good-1' }, { ...good, id: 'own-far-1', saved: 4, photo: 'https://example.com/seen.png', color: 'red', name: { toString: 1, valueOf: 1 } },
+    { ...good, id: 5, saved: 3 }];
+  const store = { getAll: () => ({ result: structuredClone(all) }), get: () => ({}), delete(id) { all = all.filter(card => card.id !== id); } };
+  const { api, named, made } = openGarage({ indexedDB: { open() {
+    const request = { result: { transaction() {
+      const transaction = { objectStore: () => store };
+      setTimeout(() => transaction.oncomplete());
+      return transaction;
+    } } };
+    setTimeout(() => request.onsuccess());
+    return request;
+  } } });
+  await api.ownBodies.load();
+  const row = made.find(node => node.className === 'ownBodies' && node.children.length), [first, far, odd] = row.children;
+  assert.deepEqual([first, odd].map(({ children: [photo, name] }) => [photo.src, name.textContent]), [[good.photo, 'ミツバ号'], [good.photo, 'ミツバ号']]);
+  assert.deepEqual(far.children.map(node => node.textContent), ['ownBody']);
+  assert.equal(api.garagePalette('own-far-1'), null);
+  assert.equal(api.garagePalette('own-good-1').racing, 'own-good-1');
+  const tools = named('ownTools').children, [, mend, drop] = tools;
+  for (const [body, id, mended, name] of [[far, 'own-far-1', false, 'ownBody'], [odd, 5, true, 'ミツバ号']]) {
+    body.onclick();
+    assert.deepEqual([mend.hidden, drop.hidden, named('paintName').textContent], [mended, false, name]);
+    await drop.onclick();
+    await drop.onclick();
+    assert.equal(api.ownBodies.card(id), null);
+  }
+  assert.deepEqual(all.map(({ id }) => id), ['own-good-1']);
 });
 
 test('the map tells the places apart by what they are for, and marks the one the person is at', () => {
@@ -544,7 +597,7 @@ test('the parts of the page that are set in the pit are the page\'s own, each on
   // What listens to them and reads them finds them by their names, so they are moved and never copied.
   assert.equal(body.children.at(-1), find('replayCarSize'));
   assert.deepEqual(drive.children, [find('replayEngine'), find('replayEngineStatus'), named('pitToggles')]);
-  assert.deepEqual(named('pitToggles').children, ['replayTires', 'replayCarLights', 'replayRallySmoke', 'replayChaseCar'].map(find));
+  assert.deepEqual(named('pitToggles').children, ['replayTires', 'replayCarLights', 'replayCarPods', 'replayRallySmoke', 'replayChaseCar'].map(find));
   assert.ok(named('carDisplay').children.includes(find('replayPitMat')));
   assert.ok(find('replayPitMat').classList.names.has('pitMat'));
   // The surroundings are not set in the pit: they are on the map.
@@ -560,6 +613,9 @@ test('the parts of the page that are set in the pit are the page\'s own, each on
   assert.equal(drawn, before + 1);
   find('replayPitMat').listeners.change();
   assert.equal(drawn, before + 2);
+  // And so it does its headlamps, also where it does not turn.
+  find('replayCarPods').listeners.change();
+  assert.equal(drawn, before + 3);
 });
 
 test('the floor is chosen on the map as well, where the place is a garage', () => {
@@ -704,4 +760,26 @@ test('a movie waits for the stand in the garage, and is made without its cars wh
   await waiting;
   viewer.displayReady = () => Promise.reject(new Error('no room'));
   await garage.readyPaints();
+});
+
+test('the driver\'s seat of a car that folds its lamps away has a button for them, and the pit a choice', () => {
+  const { find, viewer, named, saved } = openGarage(), button = named('gPods'), asked = [];
+  viewer.foldLamps = (up, driven) => { asked.push([up, driven]); viewer.garage.foldingChanged({ raised: up }); };
+  assert.equal(button.hidden, true);
+  viewer.garage.foldingChanged({ raised: false });
+  assert.deepEqual([button.hidden, button.textContent], [false, 'garagePodsUp']);
+  button.onclick();
+  assert.deepEqual([asked.at(-1), button.textContent, saved.at(-1)], [[true, true], 'garagePodsDown', { replayCarPods: true }]);
+  button.onclick();
+  assert.deepEqual([asked.at(-1), button.textContent, saved.at(-1)], [[false, true], 'garagePodsUp', { replayCarPods: false }]);
+  viewer.garage.foldingChanged(null);
+  assert.equal(button.hidden, true);
+  const model = find('replayCarType');
+  for (const [type, hidden] of [['supra', true], ['fd3s', false]]) {
+    model.value = type;
+    viewer.garage.openBench();
+    assert.equal(find('replayCarPods').hidden, hidden, type);
+    viewer.garage.leave?.();
+    named('startDrive').onclick();
+  }
 });

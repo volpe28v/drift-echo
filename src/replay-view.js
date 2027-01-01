@@ -231,21 +231,31 @@ function aimedReplayCamera(pose, eyeX, eyeHeight, eyeZ, yaw, pitch, tilt, focal)
   return { camera, pose, eyeX, eyeHeight, eyeZ, yaw, tilt, tiltCos, tiltSin, pitch, focal };
 }
 
+// From what a lens makes of three steps through the world, one along each axis, the way back: how far along each axis a
+// step in the picture goes. For a lens that only turns the world those are the steps themselves. One on its way between
+// two lenses also draws the world in a little, and is turned back in full.
+function replayLensBack(x, y, z) {
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const rows = [cross(y, z), cross(z, x), cross(x, y)], size = x[0] * rows[0][0] + x[1] * rows[0][1] + x[2] * rows[0][2];
+  return Math.abs(Math.abs(size) - 1) < 1e-6 ? [x, y, z] : rows.map(row => row.map(value => value / size));
+}
+
 // The floor averages the views at each of the `exposures`, in seconds around `time`, like an open shutter.
 // `chased` adds the second car that follows the first. Otherwise it stands where it is `parked`.
+// `raised` is how far up headlamps are that fold away into the bonnet, and `switching` what the driver's hand does at their switch.
 // `flown` leaves the garage's drone out of the picture, because the view is the drone's.
 function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, car = null, smoke = null, look = null, backdrop = null,
   shift = null, exposures = [0], lights = false, chased = false, parked = null, flown = false, meter = false, plain = false, dimmed = null, air = null,
-  loadMeter = Boolean(meter), eye = null, shown = null } = {}) {
+  loadMeter = Boolean(meter), eye = null, shown = null, raised = 0, switching = null } = {}) {
   const { width, height } = ctx.canvas, rise = car?.cabinRise ?? 0;
   const near = .12, reach = 34;
   // `eye` is a lens on its way between two cameras: the picture is seen from there, whatever `view` the car is drawn as.
   const cameraAt = moment => shift ? replayShiftCamera(course, moment, width, height, shift, carScale)
     : replayCameraAt(course, moment, eye ? 'placed' : view, eye ?? orbit, carScale, look, width, height, rise);
-  const { camera, pose, eyeX, eyeHeight, eyeZ, yaw, tilt, tiltCos, tiltSin, pitch, focal, rider, riderMount } = cameraAt(time);
+  const { camera, pose, eyeX, eyeHeight, eyeZ, seen, yaw, tilt, tiltCos, tiltSin, pitch, focal, rider, riderMount } = cameraAt(time);
   // The mirror goes first, because it is drawn with the same tools as the picture it hangs in.
   const mirror = replayInCabin(view) || replayInCabin(riderMount) ? car?.mirror : null;
-  if (mirror) drawDriveReplay(mirror, course, time, rider ? 'tandemMirror' : 'mirror', { floor, carScale, car, smoke, backdrop, lights, chased, parked, plain, dimmed, air });
+  if (mirror) drawDriveReplay(mirror, course, time, rider ? 'tandemMirror' : 'mirror', { floor, carScale, car, smoke, backdrop, lights, chased, parked, plain, dimmed, air, raised });
   // The car that chases: the one the view rides in, or a second car to watch from outside.
   const chaser = rider ?? (chased ? replayChaserAt(course, time, carScale) : parked ? { ...parked, at: course.points[0].t, still: true } : null);
 
@@ -321,9 +331,10 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
       pose.z + (carForwardZ * along + carForwardX * across) * carScale);
   }
   // A place may lay the filmed course on its floor by itself, with the light of the lamps on it, which saves copies.
-  const moment = { time, lights, scale: carScale, cars: chaser ? [pose, chaser] : [pose], laid: exposures.length === 1 ? floor?.image : null,
-    beams: lights && car?.lamps ? { ...car.lamps, point: carPoint } : null };
-  const ground = backdrop?.paintGround?.(ctx, camera, focal, near, [eyeX, eyeHeight, eyeZ], moment), garage = ground ? backdrop : null;
+  // `arriving` is the way of a lens that comes down from the camera that filmed, which may have stood outside of the place.
+  const moment = { time, lights, scale: carScale, arriving: seen && backdrop?.paintGround ? replayShiftPassage(course, time, width, height, carScale, shift.plan) : null, cars: chaser ? [pose, chaser] : [pose], laid: exposures.length === 1 ? floor?.image : null,
+    beams: lights && car?.lamps ? { ...(raised ? car.lampsAt(raised) : car.lamps), point: carPoint } : null };
+  const ground = backdrop?.paintGround?.(ctx, camera, focal, near, seen ?? [eyeX, eyeHeight, eyeZ], moment), garage = ground ? backdrop : null;
   if (!garage) paintSurroundings(backdrop?.strip ? backdrop : null);
   const textured = ground === 'laid' || floor?.paint(ctx, exposures.map(offset => offset ? cameraAt(time + offset).camera : camera), focal, near, reach);
   if (!textured) {
@@ -355,7 +366,7 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
     }
   };
   // Some places light themselves with the lamps of the cars, and by day no such light could be seen.
-  if (lights && !garage?.ownBeams && ground !== 'laid') car?.paintBeams(ctx, carPoint, { focal, near, reach, hidden });
+  if (lights && !garage?.ownBeams && ground !== 'laid') car?.paintBeams(ctx, carPoint, { focal, near, reach, hidden, raised });
   garage?.paintRoom(ctx, flown, shown);
   // The car on the stand that somebody looks at closely, in full: { car, design, paint, index, at, heading, turn, light },
   // and with `fade` how much of it is there yet.
@@ -387,6 +398,8 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
       distance: (chaser.distance ?? 0) / carScale, open: Boolean(rider) && (!riderMount || replayInCabin(riderMount)), hidden: chaserHidden, roll: (chaser.roll ?? 0) * (replayInCabin(riderMount) ? replaySeatRoll : 1), pitch: chaser.pitch ?? 0,
       smoke: [], light: garage ? garage.lightAt(chaser.x, chaser.z) : [1, 1, 1], lit: lights && !rider && !chaser.still,
       place: [chaser.x / carScale, chaser.z / carScale], air: garage?.air, held: joined && chaserBeyond, onto: joined && !chaserBeyond,
+      // The one that waits has its lights off, and its lamps folded away.
+      raised: chaser.still ? 0 : raised,
     });
   }
   // The farther car goes first, so that its smoke and glow lie under the nearer one. The car the view rides in is always nearest.
@@ -404,7 +417,7 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
       return camera(ridden.x + (cos * along - sin * across) * carScale, y * carScale, ridden.z + (sin * along + cos * across) * carScale);
     };
     const dial = rider ? replayDialAt(course, time, carScale, moment => replayChaserAt(course, moment, carScale)) : replayDialAt(course, time, carScale);
-    if (!car?.paintCabin?.(ctx, point, { focal, scale: carScale, driver: replayCourseDriverAt(course, at), dial,
+    if (!car?.paintCabin?.(ctx, point, { focal, scale: carScale, driver: replaySwitching(replayCourseDriverAt(course, at), switching ?? { flip: raised }), dial,
       paint: rider ? replayChaserPaint : course.paint[4], light: garage ? garage.lightAt(ridden.x, ridden.z) : [1, 1, 1], air: air ?? garage?.air, sun: garage?.sunAt?.(ridden.x, ridden.z),
       place: [ridden.x / carScale, ridden.z / carScale], heading: ridden.heading, ...(own ? { own, near: replayMounts.eyes.near } : null) })) paintCockpit(ctx, point, focal, carScale, course, at, dial);
     // Nobody sees their own helmet, but everybody sees out of its opening.
@@ -416,7 +429,7 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
     distance: (pose.distance ?? 0) / carScale, open: view === 'onboard' || replayInCabin(view), hidden, roll: (pose.roll ?? 0) * (replayInCabin(view) ? replaySeatRoll : 1), pitch: pose.pitch ?? 0,
     smoke: smoke ? replaySmokeAt(smoke, time, camera, carScale, view === 'mirror' ? [.2, .3] : undefined) : [],
     light: garage ? garage.lightAt(pose.x, pose.z) : [1, 1, 1], lit: lights, plain, racing: course.paint.racing, dimmed,
-    place: [pose.x / carScale, pose.z / carScale], air: air ?? garage?.air, held: joined && !chaserBeyond, onto: joined && chaserBeyond,
+    place: [pose.x / carScale, pose.z / carScale], air: air ?? garage?.air, held: joined && !chaserBeyond, onto: joined && chaserBeyond, raised,
   })) {
     if (second && !chaserBeyond) paintChaser();
     // Whatever of the place stands nearer than a car is laid over it again. From inside a car nothing is.
