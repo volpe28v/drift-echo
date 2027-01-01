@@ -241,7 +241,9 @@ async function makeReplayVideo(shift, previewCanvas = null, progress = null) {
     try {
       let heard = kept ? kept.sound : original;
       if (engineVoice.on) try {
-        const engine = await engineVoice.ready();
+        // A movie that leaves the filmed floor for a track of earth is heard on asphalt before it and after it.
+        const course = driveReplayViewer.course, earth = shift.place && filmed && course && engineVoice.ground === 'gravel';
+        const engine = await (earth ? engineVoice.turning({ before: 'asphalt', come: seconds => readPlaceShare(course, seconds, outputSourceStart) }) : engineVoice.ready());
         if (engine) heard = await DriftAudio.encodeSound(engine.blob);
       } catch (error) {
         console.warn('The engine sound could not be added to the 3D video:', error);

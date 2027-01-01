@@ -86,6 +86,27 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
     arrange();
     refresh();
   };
+  // Between the footage the 3D keeps the floor that was filmed, or goes to one of those places and comes back. Which place
+  // that is, is the garage's choice as well: only one of them is built at a time. Whether it goes is this movie's own, and is
+  // said here alone: where the garage has gone to another place since, the movie stays on the filmed floor.
+  const placeLine = node('label', controls, 'shiftRow shiftScene');
+  node('span', placeLine, '', 'shiftPlace');
+  const place = node('select', placeLine, '');
+  node('option', place, '', 'shiftPlaceFilmed').value = 'video';
+  for (const { value, dataset } of backdropInput.options ?? []) if (value !== 'video') node('option', place, '', dataset.i18n).value = value;
+  place.onchange = () => {
+    picked = place.value === 'video' ? null : place.value;
+    if (picked && backdropInput.value !== place.value) {
+      backdropInput.value = place.value;
+      backdropInput.onchange?.({ target: backdropInput });
+      followGarageSmoke();
+    }
+    arrange();
+    comparing = false;
+    // On the footage nothing of the place is seen: a still movie goes to where it is.
+    if (picked && video.paused && viewer.shiftShot(time(), cameras.length, true) < 0) inspect(0);
+    else refresh();
+  };
   // So is what lies on the floor of a garage. Another place has a ground of its own.
   const floorLine = node('label', controls, 'shiftRow shiftScene');
   node('span', floorLine, '', 'replayFloor');
@@ -118,7 +139,7 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
   const smoke = node('select', row, 'shiftSmoke');
   bindUiText(smoke, () => smoke.setAttribute('aria-label', uiText('smoke')));
   for (const [name, key] of [['white', 'whiteSmoke'], ['dust', 'shiftSmokeRally'], ['none', 'shiftSmokeNone']]) node('option', smoke, '', key).value = name;
-  smoke.onchange = () => { smoky = smoke.value; refresh(); };
+  smoke.onchange = () => { smoky = smoke.value; smokePicked = true; refresh(); };
   button(row, '', 'shiftReset', () => { size.value = sizeInput.value; refresh(); });
   node('strong', controls, '', 'shiftCameras');
   // A line for each camera there can be. The ones not in use are kept out of sight.
@@ -166,14 +187,15 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
   node('span', glideLine, '', 'shiftGlide');
   glide.onchange = () => { gliding = glide.checked; refresh(); };
   node('p', controls, 'shiftHint', 'shiftCamerasHint');
-  let source, offset, comparing, smoky, garageSmoke, frame, last, resume, engine, kind = 'solid', making = false, gliding = false, cameras = ['orbit'];
+  let source, offset, comparing, smoky, garageSmoke, frame, last, resume, engine, kind = 'solid', making = false, gliding = false, picked = null, smokePicked = false, cameras = ['orbit'];
   // While a movie is made the picture rests on its last frame, and nothing here can be changed.
   function busy(on) {
     making = on;
-    for (const control of [make, play, seek, size, compare, smoke, add, glide, scene, floor, ...Object.values(kinds),
+    for (const control of [make, play, seek, size, compare, smoke, add, glide, scene, place, floor, ...Object.values(kinds),
       ...lines.flatMap(({ menu, remove }) => [menu, remove])]) control.disabled = on;
   }
   const footage = () => kind === 'shift';
+  const goes = () => picked !== null && picked === backdropInput.value;
   let shownAt = 0, cut;
   // Called for each frame of the movie as it is made. The screen follows at a pace that leaves the making its time.
   function shoot({ picture, time: at = 0, done: part = 0 }) {
@@ -200,7 +222,10 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
     compare.hidden = !footage();
     sceneLine.hidden = footage();
     scene.value = backdropInput.value;
-    floorLine.hidden = footage() || !floorInput?.options || !Object.hasOwn(replayGarageStyles, backdropInput.value);
+    placeLine.hidden = !footage();
+    if (!goes()) picked = null;
+    place.value = picked ?? 'video';
+    floorLine.hidden = (footage() && !goes()) || !floorInput?.options || !Object.hasOwn(replayGarageStyles, backdropInput.value);
     if (!floorLine.hidden) floor.value = floorInput.value;
     lines.forEach(({ line, menu, remove }, i) => {
       line.hidden = i >= cameras.length;
@@ -223,16 +248,22 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
   // dust on a track of earth. What is chosen here after that is kept.
   function followGarageSmoke() {
     const shown = viewer.smokeKind ?? 'white';
-    if (shown !== garageSmoke) smoky = garageSmoke = shown;
+    if (shown === garageSmoke) return;
+    smoky = garageSmoke = shown;
+    smokePicked = false;
   }
-  // Between the footage, every camera keeps the floor the video filmed. Alone, the 3D is in the garage.
-  const options = () => ({ scale: Number(size.value)/100, smoke: smoky !== 'none' && smoky, compare: comparing && footage(),
-    cameras: [...cameras], ...(gliding && cameras.length > 1 ? { glide: true } : {}), footage: footage(), surroundings: footage() ? 'video' : undefined });
+  // The dust that came with a track of earth belongs to it. The floor that was filmed before it keeps white smoke, unless
+  // dust is asked for here.
+  const smokeNow = () => footage() && goes() && !smokePicked && smoky === 'dust' && replayLaidPlaces[backdropInput.value]?.dusty ? 'white' : smoky;
+  // Between the footage, every camera keeps the floor the video filmed, or the place it goes to. Alone, the 3D is in the garage.
+  const options = () => ({ scale: Number(size.value)/100, smoke: smokeNow() !== 'none' && smokeNow(), compare: comparing && footage(),
+    cameras: [...cameras], ...(gliding && cameras.length > 1 ? { glide: true } : {}), footage: footage(), surroundings: footage() ? 'video' : undefined,
+    ...(footage() && goes() ? { place: true } : {}) });
 
   function refresh() {
     if (root.hidden) return;
     compare.setAttribute('aria-pressed', String(Boolean(comparing)));
-    smoke.value = smoky;
+    smoke.value = smokeNow();
     percent.textContent = size.value + '%';
     const at = time();
     seek.value = at;
@@ -314,6 +345,7 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
         smoky = garageSmoke = undefined;
         cameras = ['orbit'];
         gliding = false;
+        picked = null;
       }
       followGarageSmoke();
       tabs.hidden = !filmed;

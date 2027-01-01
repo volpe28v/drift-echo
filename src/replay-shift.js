@@ -28,6 +28,32 @@ function replayShiftAt(course, time) {
     orbit: ease((time - start - .27 * pace) / (span - .54 * pace)) };
 }
 
+// How far the chosen place has come in around the 3D car, from the floor that was filmed (0) to the place alone (1), and
+// back again before the footage returns. It starts once the lens is on its way, when the real car is long gone, and is
+// done before the first of the cameras takes over, so that every camera is in the one place for as long as it has.
+function replayPlaceAt(course, time) {
+  const { start, end, pace } = replayShiftClock(course);
+  const t = Math.max(0, Math.min(1, (Math.min(time - start, end - time) / pace - .19) / .12));
+  return t * t * (3 - 2 * t);
+}
+
+// Cuts the picture of the place down to as much of it as there is yet: it spreads from the car at `x` and `y` outward.
+// Its edge is as wide as the picture, so that what stands there comes up softly and is nowhere cut by a line.
+function spreadReplayPlace(ctx, x, y, share) {
+  const { width, height } = ctx.canvas;
+  const reach = Math.hypot(Math.max(x, width - x), Math.max(y, height - y)), edge = Math.hypot(width, height), steps = 12;
+  const spread = ctx.createRadialGradient(x, y, 0, x, y, reach);
+  for (let i = 0; i <= steps; i++) {
+    const t = Math.max(0, Math.min(1, (share * (reach + edge) - reach * i / steps) / edge));
+    spread.addColorStop(i / steps, `rgba(0,0,0,${(t * t * (3 - 2 * t)).toFixed(4)})`);
+  }
+  ctx.save();
+  ctx.globalCompositeOperation = 'destination-in';
+  ctx.fillStyle = spread;
+  ctx.fillRect(0, 0, width, height);
+  ctx.restore();
+}
+
 // The views of the one take, in the order the lens passes through them. `turn` is how far round from straight behind the
 // car the lens looks, `aim` the point of the car it looks at (along and across, in car lengths), and `first` the order
 // in which they are kept when the drive is too short for all of them. The view from above keeps the circling lens's
@@ -165,7 +191,29 @@ function replayShiftCamera(course, time, width, height, shift, size) {
     const target = view.camera(a,b,c);
     return source(a,b,c).map((value, i) => value + lift*(target[i]-value));
   };
-  return { ...view, camera };
+  // Between the two lenses the eye is where neither has it. `seen` tells, for a place that asks where it is seen from.
+  const origin = camera(0, 0, 0), back = replayLensBack(...[camera(1, 0, 0), camera(0, 1, 0), camera(0, 0, 1)]
+    .map(step => step.map((value, i) => value - origin[i])));
+  return { ...view, camera, seen: back.map(row => -row.reduce((sum, value, i) => sum + value * origin[i], 0)) };
+}
+
+// The way of the lens into the chosen place, from the first sign of the place until the lens is free of the camera that
+// filmed, and the same for the way out: where its eye is at each of the `eyes`, in the seconds `in` from that end of the
+// drive. `at` is how far in `time` is, `end` how long the way is, and `fade` how long a thing may take to come up on it.
+// All of it follows from the time alone, so a moment looks the same whichever was drawn before it.
+const replayPassages = new WeakMap();
+function replayShiftPassage(course, time, width, height, size, plan = null) {
+  const { start, end, pace } = replayShiftClock(course), out = time - start > end - time;
+  const from = .19 * pace, to = .33 * pace, steps = Math.ceil((to - from) * 15);
+  const key = [width, height, size, start, end].join(' ');
+  let kept = replayPassages.get(course.points);
+  if (kept?.key !== key || kept.plan !== plan) replayPassages.set(course.points, kept = { key, plan, ways: [] });
+  const eyes = kept.ways[Number(out)] ??= Array.from({ length: steps }, (_, i) => {
+    const into = from + (to - from) * i / steps, at = out ? end - into : start + into;
+    const shift = { ...replayShiftAt(course, at), tour: plan && replayTourAt(plan, at) };
+    return { in: into, eye: replayShiftCamera(course, at, width, height, shift, size).seen };
+  }).filter(({ eye }) => eye);
+  return { eyes, at: Math.min(time - start, end - time), step: (to - from) / steps, end: to, fade: Math.min(.5, .02 * pace) };
 }
 
 // The light on the 3D car in a movie with footage. Where it meets the footage it looks as dark as it was `filmed`, and while

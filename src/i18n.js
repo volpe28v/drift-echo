@@ -284,6 +284,8 @@ const uiStrings = {
   shiftTour: ["ドローン（遠景・近景・追尾）", "Drone (far, near, chase)"],
   shiftKindSolid: ["3Dのみ", "3D only"],
   shiftScene: ["ガレージ", "Garage"],
+  shiftPlace: ["3Dの背景", "3D background"],
+  shiftPlaceFilmed: ["撮った場所のまま", "As filmed"],
   shiftAddCamera: ["＋ カメラを追加", "+ Add a camera"],
   shiftRemoveCamera: ["このカメラを外す", "Remove this camera"],
   shiftCameraNumber: ["{0}番目のカメラ", "Camera {0}"],

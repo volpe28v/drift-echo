@@ -16,7 +16,7 @@ const createElement = () => {
   return canvas;
 };
 const app = runInNewContext(readPageScripts(...pageScripts.filter(name => !['i18n.js', 'drift-dna.js'].includes(name))) +
-  '\n({ createReplayCar, createReplayRoad, createReplayDirt, createReplayTrackMat, createReplaySmoke, drawDriveReplay, replayCarModel, replayCarTypes, replayRacingDesigns, replayCourseDriverAt })',
+  '\n({ createReplayCar, createReplayRoad, createReplayDirt, createReplayTrackMat, createReplaySmoke, drawDriveReplay, replayCarModel, replayCarTypes, replayRacingDesigns, replayCourseDriverAt, replayShiftAt, replayShiftCamera })',
 { document: { createElement }, console, Path2D: class { addPath() {} }, performance, atob });
 
 // Round a circle, sliding, once in five seconds.
@@ -55,6 +55,22 @@ test('all of the car, its cabin, the road and the track of earth is drawn, and e
   for (const { faults, shaders } of surfaces) {
     assert.ok(shaders() > 5);
     assert.deepEqual(faults(), []);
+  }
+});
+
+test('the sky stands where the ground puts it, also for a lens that is between two cameras', () => {
+  const place = app.createReplayDirt(course), { gl } = surfaces.pop(), set = gl.uniformMatrix3fv, target = pen({ width: 1280, height: 720 });
+  let look;
+  gl.uniformMatrix3fv = (at, flipped, value) => { if (at?.name === 'look') look = [...value]; set(at, flipped, value); };
+  const filmed = { ...course, origin: { x: 640, y: 360 }, carLength: 90, projection: null };
+  for (const lift of [.2, .5, .8, 1]) {
+    const { camera, seen, eyeX, eyeHeight, eyeZ } = app.replayShiftCamera(filmed, 2, 1280, 720, { mix: 1, lift, orbit: .1 }, 1), eye = seen ?? [eyeX, eyeHeight, eyeZ];
+    place.paintGround(target, camera, 1152, .05, eye, {});
+    for (const spot of [[0, 0, 0], [4, 1, -3], [-2, 6, 1]]) {
+      const [x, y, z] = camera(...spot), at = [x / z * 1.8, y / z * 3.2, 1], way = [0, 1, 2].map(row => at.reduce((sum, value, k) => sum + value * look[k * 3 + row], 0)), to = spot.map((value, i) => value - eye[i]);
+      const along = way.reduce((sum, value, i) => sum + value * to[i], 0) / Math.hypot(...way) / Math.hypot(...to);
+      assert.ok(Math.sign(z) * along > 1 - 1e-6, `${lift} ${spot}: ${along}`);
+    }
   }
 });
 

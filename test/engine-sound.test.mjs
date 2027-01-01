@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
@@ -183,6 +184,47 @@ test('tires are chosen apart from the engine, and both are made as one sound', a
   assert.equal(clock.source, voice.url);
   await Promise.all([voice.choose('off'), voice.chooseTires('a ground of a later version')]);
   assert.deepEqual([voice.ground, voice.on, clock.source], ['off', false, 'blob:filmed']);
+});
+
+test('a movie that comes to another ground has a sound of its own, and the garage keeps its one', async () => {
+  const { clock, voice, works } = garage(), come = new Float32Array(3), asked = [];
+  voice.show({}, 'blob:filmed', () => new Float32Array(4));
+  const worn = voice.chooseTires('gravel');
+  await settle();
+  works[0].resolve();
+  await worn;
+  const url = voice.url, turned = voice.turning({ before: 'asphalt', come: length => { asked.push(length); return come; } });
+  await settle();
+  const { ground, before, come: told } = works[1].tires;
+  assert.deepEqual([ground, before, told === come, asked], ['gravel', 'asphalt', true, [20]]);
+  works[1].resolve();
+  assert.ok((await turned).blob);
+  assert.deepEqual([voice.url, clock.source], [url, url]);
+  assert.ok(!('before' in works[0].tires));
+});
+
+test('a movie that leaves the filmed floor for a track of earth is given the sound that turns with it, and no other movie is', async () => {
+  const page = readFileSync(new URL('../src/drift-dna.js', import.meta.url), 'utf8'), from = page.indexOf('async function makeReplayVideo('), make = page.slice(from, page.indexOf('\n}\n', from) + 2);
+  const course = {}, heard = [], asked = [];
+  const session = { frames: () => ({ next: async () => ({ value: { canvas: {} } }), return: async () => {} }), addFrame: async () => {}, finish: async () => 'movie', close: async () => {}, sourceStart: 0 };
+  const canvas = () => ({ getContext: () => ({ drawImage() {}, save() {}, restore() {} }) });
+  const engineVoice = { on: true, ground: 'gravel', ready: async () => ({ blob: 'plain' }), turning: async given => { asked.push(given); return { blob: 'turning' }; } };
+  const world = { keptDrive: null, activeEdit: { file: 'file' }, replayMaking: false, replayVideoSource: null, replayVideo: null, outputSourceStart: .5, introFade: 1, console, setTimeout, engineVoice, v: { videoWidth: 1280, videoHeight: 720 },
+    $: () => ({}), setUiText() {}, forgetReplayVideo() {}, outputVideo: { pause() {} }, replayClock: { pause() {} }, document: { createElement: canvas }, loadCardWordmark: async () => {}, garage: { readyPaints: async () => {} },
+    createOutputIntro: () => ({}), appendIntro: async () => {}, appendEndCard: async () => {}, createEndLine() {}, releaseCanvas() {}, movieFailureText: error => { throw error; }, movieFailure() {},
+    driveReplayViewer: { duration: .1, course, drawShiftTo: () => ({}) }, readPlaceShare: (...given) => given,
+    DriftAudio: { openFrameExport: async () => session, openCanvasExport: async () => session, encodeSound: async blob => { heard.push(blob); return blob; }, addOriginalAudio: async video => video } };
+  const movie = runInNewContext(`${make}\nmakeReplayVideo`, world);
+  for (const [shift, ground, blob] of [[{ place: true }, 'gravel', 'turning'], [{ place: true }, 'asphalt', 'plain'], [{}, 'gravel', 'plain'], [{ footage: false }, 'gravel', 'plain']]) {
+    engineVoice.ground = ground;
+    await movie(shift);
+    assert.equal(heard.at(-1), blob, `${JSON.stringify(shift)} ${ground}`);
+  }
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].before, 'asphalt');
+  // It turns when the picture does: by the same course, from where the drive starts in the video.
+  const told = asked[0].come(20);
+  assert.deepEqual([told[0] === course, told[1], told[2]], [true, 20, .5]);
 });
 
 test('a drive without sound has tires but no engine', async () => {

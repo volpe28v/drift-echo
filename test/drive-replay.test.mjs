@@ -1388,6 +1388,116 @@ test('the 3D car is as dark as it was filmed where it meets the footage, and onl
   }
 });
 
+test('a movie with footage goes to the chosen place once the lens is up, and is the movie it was where none is chosen', () => {
+  const calls = [], steps = [];
+  const viewerFactory = runInNewContext(source + `
+    createReplayFloor = () => ({ name: 'filmed', dispose() {} });
+    createReplayBackdrop = () => ({ strip: 'filmed' });
+    createReplayGarage = () => ({ name: 'garage', room: null, ground: 'mat', dispose() {} });
+    createReplayRoad = () => ({ name: 'road', ground: 'asphalt', dispose() {} });
+    createReplayDirt = () => ({ name: 'dirt', ground: 'earth', dispose() {} });
+    createReplaySmoke = (_course, { dust }) => dust ? 'dust' : 'white';
+    paintShiftSmoke = (...given) => calls.push({ footage: given[4] });
+    createReplayCar = () => ({ filmed: { light: .5, vivid: .8 }, setLivery() {}, paint: () => true, dispose() {} });
+    drawDriveReplay = (pen, _course, time, view, given) => calls.push({ sheet: pen.canvas.sheet === true, view, ...given });
+    spreadReplayPlace = (pen, x, y, share) => steps.push(['spread', pen.canvas.sheet === true, x, y, share]);
+    createDriveReplayViewer`, { calls, steps, setUiText() {}, bindUiText() {}, formatTimelineTime: String, cancelAnimationFrame() {},
+    document: { createElement: () => { const canvas = { sheet: true }; canvas.getContext = () => blankSurface({ canvas }); return canvas; } } });
+  const control = () => ({ dataset: {}, classList: { toggle() {} }, setAttribute() {}, removeAttribute() {}, getBoundingClientRect: () => ({ left: 0, top: 0, right: 400, width: 400, height: 225 }) });
+  const panel = control(), backdropChoice = control(), carLights = { ...control(), checked: true };
+  const viewer = viewerFactory(replayViewerParts(control, { panel, backdropChoice, carLights, canvas: { ...control(), width: 800, height: 450, getContext: () => blankSurface() },
+    video: { currentTime: 1, duration: 3, paused: true, ended: false }, driveStart: () => 0 }));
+  const course = createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3);
+  const shiftWorks = runInNewContext(source + '\n({ replayShiftClock, replayPlaceAt, replayShiftAt, replayShiftCamera })', {}), { start, span, pace } = shiftWorks.replayShiftClock(course);
+  const draw = (share, more = {}) => {
+    calls.length = steps.length = 0;
+    const result = viewer.drawShiftTo(blankSurface({ canvas: { width: 800, height: 450 }, drawImage: picture => steps.push(['laid', picture.sheet === true]) }), start + pace * share, {}, { scale: 1, cameras: ['orbit'], smoke: 'white', surroundings: 'video', ...more });
+    return Object.assign(calls.splice(0), { result });
+  };
+  const plain = given => given.map(call => JSON.stringify(call, (key, value) => key === 'car' ? undefined : value));
+  for (const [name, ground] of [['loft', 'mat'], ['wood', 'mat'], ['road', 'asphalt'], ['dirt', 'earth']]) {
+    viewer.setBackdrop(name);
+    viewer.setCourse(() => course, { p: new Uint8ClampedArray(4), W: 1, H: 1 }, { amount: 1 });
+    panel.open = true;
+    panel.ontoggle();
+    calls.length = 0;
+    // Until the lens is up each picture is the one of a movie that stays, and so is every one where the cars are compared.
+    for (const share of [0, .1, .13, .17, .19]) assert.deepEqual(plain(draw(share, { place: true })), plain(draw(share)));
+    assert.deepEqual(plain(draw(.5, { place: true, compare: true })), plain(draw(.5, { compare: true })));
+    // On its way the two are drawn on two sheets, through the same lens, and only then.
+    const between = draw(.25, { place: true });
+    assert.deepEqual(between.map(({ sheet, lights, floor }) => [sheet, lights, floor.name ?? floor]), [[false, false, 'filmed'], [true, true, ground]]);
+    assert.deepEqual([between[0].shift, between[0].carScale], [between[1].shift, between[1].carScale]);
+    assert.deepEqual([between[0].backdrop.strip, between[1].backdrop.ground], ['filmed', ground]);
+    // The place is cut to what there is of it, around where the car is in the picture, and laid over the filmed floor.
+    const at = start + pace * .25, { x, z } = replayPoseAt(course, at), { replayPlaceAt, replayShiftAt, replayShiftCamera } = shiftWorks;
+    const [across, up, deep] = replayShiftCamera(course, at, 800, 450, replayShiftAt(course, at), 1).camera(x, 0, z), [[cut, onSheet, ...spot], ...laid] = steps;
+    assert.deepEqual([cut, onSheet, [...laid]], ['spread', true, [['laid', true]]]);
+    [400 + across * 720 / deep, 225 - up * 720 / deep, replayPlaceAt(course, at)].forEach((value, i) => assert.ok(Math.abs(spot[i] - value) < 1, `${spot} ${value}`));
+    // Earth is the one that raises dust. The rest of the movie keeps its smoke.
+    assert.deepEqual(between.map(({ smoke }) => smoke), ['white', name === 'dirt' ? 'dust' : 'white']);
+    assert.ok(draw(.25, { place: true, smoke: false }).every(({ smoke }) => !smoke));
+    // The place is told of the tour that sets out before the lens is there, for it is part of the way.
+    const touring = draw(.31, { place: true, cameras: ['orbit'], tour: true }).at(-1).shift;
+    assert.ok(touring.plan.frames.length > 10 && touring.tour && !between[0].shift.plan);
+    // There, it is drawn once, just as 3D alone is drawn in that place.
+    for (const camera of ['orbit', 'tour', 'cockpit', 'eyes', 'road', 'rear', 'monitor']) {
+      const there = draw(.5, { cameras: [camera], place: true }), alone = draw(.5, { cameras: [camera], footage: false });
+      assert.equal(there.length, 1, camera);
+      const { floor, backdrop, lights, dimmed, air, carScale, raised, view, look } = there[0];
+      assert.deepEqual([floor, backdrop, lights, dimmed, air, carScale, raised, view, look],
+        ['floor', 'backdrop', 'lights', 'dimmed', 'air', 'carScale', 'raised', 'view', 'look'].map(key => alone[0][key]), camera);
+      assert.equal(draw(.5, { cameras: [camera] })[0].lights, false);
+    }
+    // Back on the filmed floor it is the same again.
+    assert.deepEqual(plain(draw(span / pace - .15, { place: true })), plain(draw(span / pace - .15)));
+  }
+  // Where the car was lost in the middle, a movie that stays shows the footage. One that is away stays there, as 3D alone does.
+  const middle = start + pace * .5, lost = { ...course, points: course.points.filter(({ t }) => Math.abs(t - middle) > .5) };
+  viewer.setCourse(() => lost, { p: new Uint8ClampedArray(4), W: 1, H: 1 }, { amount: 1 });
+  panel.open = true;
+  panel.ontoggle();
+  calls.length = 0;
+  const stays = draw(.5), away = draw(.5, { place: true });
+  assert.deepEqual([stays.length, 'footage' in stays[0], stays.result.gap], [1, true, true]);
+  assert.deepEqual([away.length, away[0].floor, away.result.gap], [1, 'earth', false]);
+  // Nor does the footage come up where the car was lost while the place was coming, or going.
+  for (const share of [.2, .25, .3, span / pace - .25]) {
+    const gone = { ...course, points: course.points.filter(({ t }) => Math.abs(t - start - pace * share) > .35) };
+    viewer.setCourse(() => gone, { p: new Uint8ClampedArray(4), W: 1, H: 1 }, { amount: 1 });
+    panel.open = true;
+    panel.ontoggle();
+    assert.equal(replayPoseAt(gone, start + pace * share).gap, true);
+    const there = draw(share, { place: true });
+    assert.deepEqual([there.some(call => 'footage' in call), there.length, there.result.gap], [false, 2, false]);
+    assert.equal(draw(share).result.gap, true);
+  }
+  // The colors of the video are no place to go to.
+  viewer.setBackdrop('video');
+  calls.length = 0;
+  assert.deepEqual(plain(draw(.5, { place: true })), plain(draw(.5)));
+});
+
+test('a place is seen from where the lens is while it comes from the camera that filmed', () => {
+  const course = createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3), { replayShiftAt, replayShiftCamera } = runInNewContext(source + '\n({ replayShiftAt, replayShiftCamera })', {});
+  const ctx = new Proxy({ canvas: { width: 800, height: 450 } }, { get: (target, key) => target[key] ?? (() => {}), set: () => true });
+  let given;
+  const place = { paintGround: (...all) => { given = all; return true; }, paintRoom() {}, lightAt: () => [1, 1, 1] };
+  for (const [lift, arriving] of [[.3, true], [.8, true], [1, false]]) {
+    const shift = { ...replayShiftAt(course, 1.5), mix: 1, lift, orbit: .2 };
+    drawDriveReplay(ctx, course, 1.5, 'shift', { shift, orbit: null, floor: { paint: () => true }, carScale: 1, car: { paint: () => true }, smoke: null, look: null, backdrop: place });
+    const [, camera, , , eye, moment] = given;
+    assert.ok(camera(...eye).every(value => Math.abs(value) < 1e-9), `${lift}: ${camera(...eye)}`);
+    assert.equal(Boolean(moment.arriving?.eyes.length), arriving);
+  }
+  // A tour that sets out on the way is part of it.
+  const ends = [null, { start: 0, rate: 30, frames: Array(91).fill([.5, 1, .2, 3, 0, 0]) }].map(plan => {
+    drawDriveReplay(ctx, course, .6, 'shift', { shift: { ...replayShiftAt(course, .6), plan }, orbit: null, floor: { paint: () => true }, carScale: 1, car: { paint: () => true }, smoke: null, look: null, backdrop: place });
+    return [...given.at(-1).arriving.eyes.at(-1).eye];
+  });
+  assert.notDeepEqual(ends[0], ends[1]);
+});
+
 test('every type of car has its headlights in front, its tail lamps behind, and both at lamp height', () => {
   for (const [name, model] of Object.entries(replayCarTypes)) {
     const { head, tail } = replayLamps(Uint8Array.from(atob(model.body.vertices), letter => letter.charCodeAt(0)), model.positionScale);

@@ -231,6 +231,15 @@ function aimedReplayCamera(pose, eyeX, eyeHeight, eyeZ, yaw, pitch, tilt, focal)
   return { camera, pose, eyeX, eyeHeight, eyeZ, yaw, tilt, tiltCos, tiltSin, pitch, focal };
 }
 
+// From what a lens makes of three steps through the world, one along each axis, the way back: how far along each axis a
+// step in the picture goes. For a lens that only turns the world those are the steps themselves. One on its way between
+// two lenses also draws the world in a little, and is turned back in full.
+function replayLensBack(x, y, z) {
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const rows = [cross(y, z), cross(z, x), cross(x, y)], size = x[0] * rows[0][0] + x[1] * rows[0][1] + x[2] * rows[0][2];
+  return Math.abs(Math.abs(size) - 1) < 1e-6 ? [x, y, z] : rows.map(row => row.map(value => value / size));
+}
+
 // The floor averages the views at each of the `exposures`, in seconds around `time`, like an open shutter.
 // `chased` adds the second car that follows the first. Otherwise it stands where it is `parked`.
 // `raised` is how far up headlamps are that fold away into the bonnet, and `switching` what the driver's hand does at their switch.
@@ -243,7 +252,7 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
   // `eye` is a lens on its way between two cameras: the picture is seen from there, whatever `view` the car is drawn as.
   const cameraAt = moment => shift ? replayShiftCamera(course, moment, width, height, shift, carScale)
     : replayCameraAt(course, moment, eye ? 'placed' : view, eye ?? orbit, carScale, look, width, height, rise);
-  const { camera, pose, eyeX, eyeHeight, eyeZ, yaw, tilt, tiltCos, tiltSin, pitch, focal, rider, riderMount } = cameraAt(time);
+  const { camera, pose, eyeX, eyeHeight, eyeZ, seen, yaw, tilt, tiltCos, tiltSin, pitch, focal, rider, riderMount } = cameraAt(time);
   // The mirror goes first, because it is drawn with the same tools as the picture it hangs in.
   const mirror = replayInCabin(view) || replayInCabin(riderMount) ? car?.mirror : null;
   if (mirror) drawDriveReplay(mirror, course, time, rider ? 'tandemMirror' : 'mirror', { floor, carScale, car, smoke, backdrop, lights, chased, parked, plain, dimmed, air, raised });
@@ -322,9 +331,10 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
       pose.z + (carForwardZ * along + carForwardX * across) * carScale);
   }
   // A place may lay the filmed course on its floor by itself, with the light of the lamps on it, which saves copies.
-  const moment = { time, lights, scale: carScale, cars: chaser ? [pose, chaser] : [pose], laid: exposures.length === 1 ? floor?.image : null,
+  // `arriving` is the way of a lens that comes down from the camera that filmed, which may have stood outside of the place.
+  const moment = { time, lights, scale: carScale, arriving: seen && backdrop?.paintGround ? replayShiftPassage(course, time, width, height, carScale, shift.plan) : null, cars: chaser ? [pose, chaser] : [pose], laid: exposures.length === 1 ? floor?.image : null,
     beams: lights && car?.lamps ? { ...(raised ? car.lampsAt(raised) : car.lamps), point: carPoint } : null };
-  const ground = backdrop?.paintGround?.(ctx, camera, focal, near, [eyeX, eyeHeight, eyeZ], moment), garage = ground ? backdrop : null;
+  const ground = backdrop?.paintGround?.(ctx, camera, focal, near, seen ?? [eyeX, eyeHeight, eyeZ], moment), garage = ground ? backdrop : null;
   if (!garage) paintSurroundings(backdrop?.strip ? backdrop : null);
   const textured = ground === 'laid' || floor?.paint(ctx, exposures.map(offset => offset ? cameraAt(time + offset).camera : camera), focal, near, reach);
   if (!textured) {

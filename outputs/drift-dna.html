@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-BJPEAi9hCPVB0ALmHCm9qSZ2zV86Qbrrj+9tY6ndnyc='; style-src 'sha256-rYzC77IxAo3uB9gWXFLCvCa0twt3mXp6aEB8ZZxsa+o='; img-src 'self' data: blob:; media-src blob:; worker-src blob:; child-src blob:; frame-src 'none'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-QyqgnpLU9yKtTgdQ4y3pLdRjOVOBvlprFO21DnNJw6A='; style-src 'sha256-rYzC77IxAo3uB9gWXFLCvCa0twt3mXp6aEB8ZZxsa+o='; img-src 'self' data: blob:; media-src blob:; worker-src blob:; child-src blob:; frame-src 'none'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title data-i18n="pageTitle">DRIFT ECHO — ローカル動画解析</title>
 <meta name="description" content="ラジコンのドリフトを、煙や残像で演出。走った軌跡を、あなただけの作品に。" data-i18n-content="description">
 <meta property="og:type" content="website">
@@ -2083,6 +2083,8 @@ const uiStrings = {
   shiftTour: ["ドローン（遠景・近景・追尾）", "Drone (far, near, chase)"],
   shiftKindSolid: ["3Dのみ", "3D only"],
   shiftScene: ["ガレージ", "Garage"],
+  shiftPlace: ["3Dの背景", "3D background"],
+  shiftPlaceFilmed: ["撮った場所のまま", "As filmed"],
   shiftAddCamera: ["＋ カメラを追加", "+ Add a camera"],
   shiftRemoveCamera: ["このカメラを外す", "Remove this camera"],
   shiftCameraNumber: ["{0}番目のカメラ", "Camera {0}"],
@@ -14087,6 +14089,17 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
   const at = (x, z, angle, k = 1) => {
     place = { x, z, c: Math.cos(angle), s: Math.sin(angle), k };
   };
+  // The things a lens may have to come in past. Each is whole or not there at all, so what is built from one `begin` to the
+  // next goes together: the side of the room it stands along, and for each part the pairs of places its corners are between.
+  const things = {}, begun = {};
+  let building = null;
+  const begin = (name, side = name) => {
+    for (const [group, { length }] of Object.entries(groups)) {
+      if (building && length > (begun[group] ?? 0)) (building.ranges[group] ??= []).push([begun[group] ?? 0, length]);
+      begun[group] = length;
+    }
+    building = name && (things[name] ??= { side, ranges: {} });
+  };
   // While something is built leaning, `lean` turns it about a line along the wall: { angle, y, z }.
   let lean = null;
   const leant = ([x, y, z], from) => { const c = Math.cos(lean.angle), q = Math.sin(lean.angle), b = y - (from ? lean.y : 0), d = z - (from ? lean.z : 0); return [x, b * c + d * q + (from ? lean.y : 0), d * c - b * q + (from ? lean.z : 0)]; };
@@ -14494,6 +14507,7 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
     for (const i of [0, 1, 2, 0, 2, 3]) vertex(group, corners[i], normal, [ends[i][0] * u, ends[i][1] * v], [...ends[i], row / 5], 0);
   };
   walls.forEach((name, row) => {
+    begin(name);
     const L = face(name);
     const sheet = (x0, y0, x1, y1) => shell('wall', [[x0, y0, 0], [x1, y0, 0], [x1, y1, 0], [x0, y1, 0]], [0, 0, 1], [L / 8, h / 8], row, [x0 / L + .5, y0 / h, x1 / L + .5, y1 / h]);
     let along = -L / 2;
@@ -14513,8 +14527,10 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
     }
   });
   at(cx, cz, 0, K);
+  begin('roof', 'above');
   shell('roof', [[-lx / 2, h, -lz / 2], [lx / 2, h, -lz / 2], [lx / 2, h, lz / 2], [-lx / 2, h, lz / 2]], [0, -1, 0], [lx / 7, lz / 7], 4);
   rows.push({ at: (u, v) => [X0 + u * LX, h * K, Z0 + v * LZ], normal: [0, -1, 0], tone: style.sun ? [1, 1, 1] : style.wall.map(v => v * .8) });
+  begin('ceiling', 'above');
   for (let i = 1; i < 6; i++) {
     const x = -lx / 2 + (lx * i) / 6;
     if (style.sun) {
@@ -14708,6 +14724,7 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
   };
 
   // The owner's car along one wall, nose toward the door.
+  begin('car');
   let L = face('car');
   const long = Math.min(4.35 * M, L * .72);
   // The side of its body toward the room.
@@ -14738,6 +14755,8 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
   // Sofa corner: where the driver sits.
   let seat, places, droneRange, photoWall, sofaX;
   L = face('sofa');
+  // A rug, a mat and the small things on the floor hide nothing of the course, and stay. So do the logos on them.
+  begin(null);
   {
     const stand = replaySofaPlace(L, flank - L / 2, style.sun ? { wide: 5, off: 3.2 } : { wide: 7.15, off: .05 }, style.sun ? 0 : 2.98),
       x = stand.x,
@@ -14745,6 +14764,7 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
       deep = style.deep;
     sofaX = x;
     spread('rug', x - 6.5, x + 6.5, .02, 1.2, 5.2, 8);
+    begin('sofa');
     if (style.sun) furnishReplayWorkshopSofa(kit, x, stand.table);
     else {
       solid(x, 1.6, 2.5, 8.8, 1.1, 3.8);
@@ -14812,6 +14832,7 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
     };
     const [aheadX, , aheadZ] = turn([0, 0, 1]),
       facing = Math.atan2(aheadZ, aheadX);
+    begin(null);
     // The pit mat lies at the side of the course, where a car is set down. It is flat, so the first look at the car is clear.
     // The filmed floor reaches out from the course, so the mat keeps a little short of it.
     const benchX = x - .75, mw = .8, md = .53, matY = .034, spare = .12;
@@ -14866,6 +14887,7 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
     {
       const sofa = place,
         tilted = Math.atan2(sofa.s, sofa.c) - 2.18;
+      begin('monitor', 'sofa');
       at(screenX, screenZ, tilted, monitorScale);
       // The way its screen faces, for the eye that comes up to it.
       places.monitor.facing = [Math.sin(tilted), -Math.cos(tilted)];
@@ -14897,6 +14919,7 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
       const [laptopX, laptopZ] = world(lx, lz), [fromX, fromZ] = world(lx, lz - 2.2);
       places.laptop = { x: fromX, z: fromZ, at: [laptopX, 1.25 * monitorScale, laptopZ], glass: glass(lx, .92, .14, .63, lz + .466) };
       places.photos = photoWall;
+      begin('sofa');
       place = sofa;
     }
     const s = stand.middle;
@@ -14945,6 +14968,7 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
   }
 
   // A long bench: dark cupboards that hang clear of the floor, a walnut top, and the tools in order over it.
+  begin('front');
   L = face('front');
   if (style.sun) furnishReplayWorkshopBench(kit);
   else {
@@ -15030,6 +15054,7 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
   }
 
   // The motorcycle by the door: a bare twin, low at the front, with a hump behind its single seat.
+  begin('bike');
   L = face('bike');
   if (style.sun) furnishReplayWorkshopDoor(kit);
   else {
@@ -15211,6 +15236,7 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
   } else {
     // Bulbs over the middle of the room, and what the sky sends in through the openings and the floor throws back.
     at(cx, cz, 0, K);
+    begin('ceiling');
     for (const k of [-.17, .17]) kit.bulb(lx * k, 0, 2.6);
     face('bike');
     lampAt([0, 3, .8], [0, -.1, 1], 36, .1, [1, .9, .8], 3);
@@ -15220,7 +15246,8 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
   // The stand for the cars that somebody made of their own: a low stage under small lamps, with a round plate for each car.
   // It stands at the feet of the owner's full-size car, at the end by the pit, where the sofa looks over the course to it.
   // They come and go while the room stands, so only their places are settled here. It is built after the other furniture,
-  // whose wear is drawn by lot in the order it is made.
+  // whose wear is drawn by lot in the order it is made. It is low, and a lens comes in over it.
+  begin(null);
   const display = { gap: .85, top: .16, deep: flank + 1.5, angle: Math.PI / 2 - .62 };
   {
     const middle = face('car') / 2 - 9.9, wide = replayDisplayPlaces * display.gap + .15, deep = 1.3, { top, deep: z } = display, back = z - deep / 2, front = z + deep / 2;
@@ -15282,6 +15309,7 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
       }
       return seen / 5;
     };
+    begin('bike');
     // The land outside stands well behind the wall, so that it shifts in the openings as one walks by.
     const u = a => (a + 75) / 150, deep = -17;
     quad('outside', [-75, -1.2, deep], [75, -1.2, deep], [75, 26, deep], [-75, 26, deep], [0, 0, 1], [u(-75), 1, u(75), 0]);
@@ -15549,6 +15577,7 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
     gl.uniform1i(program.at('grain'), 2);
   }
   at(0, 0, 0);
+  begin(null);
   quad('floor', [X0, 0, Z0], [X1, 0, Z0], [X1, 0, Z1], [X0, 0, Z1], [0, 1, 0], [X0 / 11, Z0 / 11, X1 / 11, Z1 / 11]);
   quad('light', [X0, 0, Z0], [X1, 0, Z0], [X1, 0, Z1], [X0, 0, Z1], [0, 1, 0], [0, 0, 1, 1]);
   pictures.light = floorLight;
@@ -15607,6 +15636,13 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
         radius: Math.hypot(r-l,t-b,a-f)/2 + .002});
     }
     return result;
+  }
+  // How far a place is from a side of the room, and how far from it each of the things along it reaches.
+  const offSide = (side, x, y, z) => side === 'above' ? h * K - y : [z - Z0, X1 - x, Z1 - z, x - X0][walls.indexOf(side)];
+  for (const thing of Object.values(things)) {
+    thing.reach = 0;
+    for (const [group, ranges] of Object.entries(thing.ranges)) for (const [from, to] of ranges)
+      for (let i = from; i < to; i += values) thing.reach = Math.max(thing.reach, offSide(thing.side, ...groups[group].slice(i, i + 3)));
   }
   let cameraAt, slopeX, slopeY, radiusX, radiusY;
   function visible(batch) {
@@ -15680,8 +15716,8 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
   gl.depthFunc(gl.LEQUAL);
   const clear = () => gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
   const finishes = { steel: [1, .14], leather: [0, .24], rubber: [0, .7], plain: [0, .12], car: [0, .05], floor: [1, 0], display: [0, .05], pine: [0, .5], oak: [0, .3], slat: [0, .5] };
-  // `skip` leaves out the corners between two places of the part, counted in values.
-  function draw(name, mode = 0, skip = null) {
+  // `skips` leaves out the corners between pairs of places of the part, counted in values and given in their order.
+  function draw(name, mode = 0, skips = []) {
     const part = parts[name];
     if (!part) return;
     gl.uniform1f(program.at('mode'), mode);
@@ -15693,13 +15729,8 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
       if (location >= 0) gl.vertexAttribPointer(location, size, type, normalized, stride, offset);
     }
     if (part.batches) {
-      const cut = skip ? skip[0]/values : Infinity, resume = skip ? skip[1]/values : Infinity;
       let start = 0, end = 0;
-      function flush() {
-        if (end <= start) return;
-        if (start < cut) gl.drawArrays(gl.TRIANGLES, start, Math.min(end,cut)-start);
-        if (end > resume) gl.drawArrays(gl.TRIANGLES, Math.max(start,resume), end-Math.max(start,resume));
-      }
+      const flush = () => send(start, end, skips);
       for (const batch of part.batches) {
         if (!visible(batch)) continue;
         if (end !== batch.start) { flush(); start = batch.start; }
@@ -15708,16 +15739,22 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
       flush();
       return;
     }
-    if (!skip) return gl.drawArrays(gl.TRIANGLES, 0, part.count);
-    const [from, to] = skip.map(place => place / values);
-    gl.drawArrays(gl.TRIANGLES, 0, from);
-    gl.drawArrays(gl.TRIANGLES, to, part.count - to);
+    send(0, part.count, skips);
+  }
+  function send(start, end, skips) {
+    for (const [from, to] of skips) {
+      if (start < Math.min(end, from / values)) gl.drawArrays(gl.TRIANGLES, start, Math.min(end, from / values) - start);
+      start = Math.max(start, to / values);
+    }
+    if (start < end) gl.drawArrays(gl.TRIANGLES, start, end - start);
   }
   // The filmed course lies on the floor here, so that floor, course, light and room reach the picture in one copy, where
   // each had its own. Making and copying a picture costs a phone more than what is on it.
   let laidCourse = null;
   // The light darkens what is there already.
   function shadeFloor() {
+    // The light of the lamps before it is drawn with a program of its own.
+    use(mixing);
     gl.blendFuncSeparate(gl.DST_COLOR, gl.ZERO, gl.ZERO, gl.ONE);
     draw('light', sun ? 7 : 1);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
@@ -15806,6 +15843,17 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
   }
   showCars([]);
   let waiting = false;
+  // A video is often filmed from higher than the ceiling, or from where a wall is, or the car that stands along it. While
+  // the lens comes in from there, what it has yet to pass is left out, or it would hide the course. The way may lead out of
+  // the reach of a thing and into it again, so a thing is left out until the lens is past it for good, and then comes up
+  // once, over a moment, for it may be in the picture. On the way out all of this runs backward.
+  const shareOf = ({ side, reach }, { eyes, at, step, end, fade }) => {
+    const last = eyes.findLast(({ eye }) => offSide(side, ...eye) < reach);
+    return last ? Math.max(0, Math.min(1, (at - Math.min(last.in + step, end - fade)) / fade)) : 1;
+  };
+  // What is left out of the picture, and what is laid over it after that, each time with more of the things: { left, alpha }.
+  let unpassed = [], layers = [], layFloor = null;
+  const between = (name, ...more) => [...unpassed.flatMap(({ ranges }) => ranges[name] ?? []), ...more].sort((a, b) => a[0] - b[0]);
   return {
     room: { left: X0, right: X1, far: Z0, close: Z1, seat, ...places },
     // The car and its smoke take on the color of the lamps but stay brighter than the dark mat.
@@ -15817,7 +15865,7 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
     // Paint the bare floor first. The filmed course goes on top of it before paintRoom adds the light and furniture.
     // Given the picture of the course as `laid`, it lays that on the floor too, with the light of the `beams`, and says so.
     // All of it then waits for paintRoom.
-    paintGround(ctx, camera, focal, near, eye, { laid = null, beams = null } = {}) {
+    paintGround(ctx, camera, focal, near, eye, { laid = null, beams = null, arriving = null } = {}) {
       if (gl.isContextLost()) return false;
       const { width, height } = ctx.canvas;
       // A small picture, as the mirror in the cockpit or the monitor in the garage has, uses a corner of what is there: made
@@ -15826,6 +15874,12 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
         canvas.width = width;
         canvas.height = height;
       }
+      const coming = arriving ? Object.values(things).map(thing => ({ thing, share: shareOf(thing, arriving) })).filter(({ share }) => share < 1) : [];
+      const shares = [...new Set(coming.map(({ share }) => share))].filter(Boolean).sort((a, b) => b - a);
+      const without = least => coming.filter(({ share }) => share < least).map(({ thing }) => thing);
+      // A picture with all that has come as far as `share` covers what has come further too, so it is given only the rest.
+      layers = shares.map((share, i) => ({ left: without(share), alpha: (share - (shares[i + 1] ?? 0)) / (1 - (shares[i + 1] ?? 0)) }));
+      unpassed = laid ? without(1) : without(Number.MIN_VALUE);
       cameraAt = camera;
       slopeX = width/(2*focal); slopeY = height/(2*focal);
       radiusX = Math.hypot(1,slopeX); radiusY = Math.hypot(1,slopeY);
@@ -15849,11 +15903,15 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
         parts.course = layReplayCourse(gl, laid, { pack, upload, plainly, smoothly });
         laidCourse = laid;
       }
-      clear();
-      gl.depthMask(false);
-      draw('floor', 1);
-      if (laid) draw('course', 8);
-      if (laid && beams) shineOnFloor(beams, [2 * focal / width, 2 * focal / height, (far + near) / (far - near), -2 * far * near / (far - near)]);
+      layFloor = () => {
+        use(mixing);
+        clear();
+        gl.depthMask(false);
+        draw('floor', 1);
+        if (laid) draw('course', 8);
+        if (laid && beams) shineOnFloor(beams, [2 * focal / width, 2 * focal / height, (far + near) / (far - near), -2 * far * near / (far - near)]);
+      };
+      layFloor();
       ctx.fillStyle = '#1a120c';
       ctx.fillRect(0, 0, width, height);
       waiting = Boolean(laid);
@@ -15866,6 +15924,25 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
       // One that is only just coming, or going, is laid over the light one.
       if (lifted?.fade < 1) lifted = null;
       shadeCars(lifted);
+      const furnish = () => {
+        draw('shadow', 2, between('shadow'));
+        gl.depthMask(true);
+        use(hiding);
+        draw('car', 5, between('car'));
+        for (const name of ['plain', 'leather', 'steel', 'rubber', 'oak', 'pine', 'slat', 'screen', 'laptop', 'photos']) draw(name, 0, between(name, ...(flown && name === 'plain' ? [droneRange] : [])));
+        draw('display', 0, lifted && displayRanges[lifted.index] ? [displayRanges[lifted.index]] : []);
+        draw('wall', 3, between('wall'));
+        draw('roof', 3, between('roof'));
+        draw('outside', 1, between('outside'));
+        use(mixing);
+        draw('art', 0, between('art'));
+        gl.depthMask(false);
+        draw('rugShadow', 2, between('rugShadow'));
+        draw('displayShade', 2);
+        if (sun) draw('light', 6);
+        draw('halo', 4, between('halo'));
+        gl.depthMask(true);
+      };
       use(mixing);
       gl.depthMask(false);
       if (waiting) shadeFloor();
@@ -15882,24 +15959,20 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
         clear();
         gl.depthMask(false);
       }
-      waiting = false;
-      draw('shadow', 2);
-      gl.depthMask(true);
-      use(hiding);
-      draw('car', 5);
-      for (const name of ['plain', 'leather', 'steel', 'rubber', 'oak', 'pine', 'slat', 'screen', 'laptop', 'photos']) draw(name, 0, flown && name === 'plain' ? droneRange : null);
-      draw('display', 0, displayRanges[lifted?.index] ?? null);
-      for (const name of ['wall', 'roof']) draw(name, 3);
-      draw('outside', 1);
-      use(mixing);
-      draw('art');
-      gl.depthMask(false);
-      draw('rugShadow', 2);
-      draw('displayShade', 2);
-      if (sun) draw('light', 6);
-      draw('halo', 4);
-      gl.depthMask(true);
+      furnish();
       ctx.drawImage(canvas, 0, 0);
+      // Without the course on its floor a second picture would lay the shadows twice, so there a thing is back at once.
+      if (waiting) for (const { left, alpha } of layers) {
+        unpassed = left;
+        layFloor();
+        shadeFloor();
+        furnish();
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.drawImage(canvas, 0, 0);
+        ctx.restore();
+      }
+      waiting = false;
     },
     // Puts a new picture on the monitor's glass. It is as large as the first one.
     // `name` is the screen it goes on: the monitor's, or the laptop's. The photos on the wall are one more.
@@ -16364,9 +16437,9 @@ function createReplayScene({ look, sheets, mesh, map, extra = null, mirrored = f
       gl.disable(gl.SCISSOR_TEST);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
-      const above = use(sky, picture);
-      gl.uniformMatrix3fv(above('look'), false, [x, y, z].map(step => step[0] / lens[0])
-        .concat([x, y, z].map(step => step[1] / lens[1]), [x, y, z].map(step => step[2])));
+      const above = use(sky, picture), back = replayLensBack(x, y, z);
+      gl.uniformMatrix3fv(above('look'), false, back.map(step => step[0] / lens[0])
+        .concat(back.map(step => step[1] / lens[1]), back.map(step => step[2])));
       gl.disableVertexAttribArray(1);
       gl.disableVertexAttribArray(2);
       gl.bindBuffer(gl.ARRAY_BUFFER, corner);
@@ -20485,6 +20558,27 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
     arrange();
     refresh();
   };
+  // Between the footage the 3D keeps the floor that was filmed, or goes to one of those places and comes back. Which place
+  // that is, is the garage's choice as well: only one of them is built at a time. Whether it goes is this movie's own, and is
+  // said here alone: where the garage has gone to another place since, the movie stays on the filmed floor.
+  const placeLine = node('label', controls, 'shiftRow shiftScene');
+  node('span', placeLine, '', 'shiftPlace');
+  const place = node('select', placeLine, '');
+  node('option', place, '', 'shiftPlaceFilmed').value = 'video';
+  for (const { value, dataset } of backdropInput.options ?? []) if (value !== 'video') node('option', place, '', dataset.i18n).value = value;
+  place.onchange = () => {
+    picked = place.value === 'video' ? null : place.value;
+    if (picked && backdropInput.value !== place.value) {
+      backdropInput.value = place.value;
+      backdropInput.onchange?.({ target: backdropInput });
+      followGarageSmoke();
+    }
+    arrange();
+    comparing = false;
+    // On the footage nothing of the place is seen: a still movie goes to where it is.
+    if (picked && video.paused && viewer.shiftShot(time(), cameras.length, true) < 0) inspect(0);
+    else refresh();
+  };
   // So is what lies on the floor of a garage. Another place has a ground of its own.
   const floorLine = node('label', controls, 'shiftRow shiftScene');
   node('span', floorLine, '', 'replayFloor');
@@ -20517,7 +20611,7 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
   const smoke = node('select', row, 'shiftSmoke');
   bindUiText(smoke, () => smoke.setAttribute('aria-label', uiText('smoke')));
   for (const [name, key] of [['white', 'whiteSmoke'], ['dust', 'shiftSmokeRally'], ['none', 'shiftSmokeNone']]) node('option', smoke, '', key).value = name;
-  smoke.onchange = () => { smoky = smoke.value; refresh(); };
+  smoke.onchange = () => { smoky = smoke.value; smokePicked = true; refresh(); };
   button(row, '', 'shiftReset', () => { size.value = sizeInput.value; refresh(); });
   node('strong', controls, '', 'shiftCameras');
   // A line for each camera there can be. The ones not in use are kept out of sight.
@@ -20565,14 +20659,15 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
   node('span', glideLine, '', 'shiftGlide');
   glide.onchange = () => { gliding = glide.checked; refresh(); };
   node('p', controls, 'shiftHint', 'shiftCamerasHint');
-  let source, offset, comparing, smoky, garageSmoke, frame, last, resume, engine, kind = 'solid', making = false, gliding = false, cameras = ['orbit'];
+  let source, offset, comparing, smoky, garageSmoke, frame, last, resume, engine, kind = 'solid', making = false, gliding = false, picked = null, smokePicked = false, cameras = ['orbit'];
   // While a movie is made the picture rests on its last frame, and nothing here can be changed.
   function busy(on) {
     making = on;
-    for (const control of [make, play, seek, size, compare, smoke, add, glide, scene, floor, ...Object.values(kinds),
+    for (const control of [make, play, seek, size, compare, smoke, add, glide, scene, place, floor, ...Object.values(kinds),
       ...lines.flatMap(({ menu, remove }) => [menu, remove])]) control.disabled = on;
   }
   const footage = () => kind === 'shift';
+  const goes = () => picked !== null && picked === backdropInput.value;
   let shownAt = 0, cut;
   // Called for each frame of the movie as it is made. The screen follows at a pace that leaves the making its time.
   function shoot({ picture, time: at = 0, done: part = 0 }) {
@@ -20599,7 +20694,10 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
     compare.hidden = !footage();
     sceneLine.hidden = footage();
     scene.value = backdropInput.value;
-    floorLine.hidden = footage() || !floorInput?.options || !Object.hasOwn(replayGarageStyles, backdropInput.value);
+    placeLine.hidden = !footage();
+    if (!goes()) picked = null;
+    place.value = picked ?? 'video';
+    floorLine.hidden = (footage() && !goes()) || !floorInput?.options || !Object.hasOwn(replayGarageStyles, backdropInput.value);
     if (!floorLine.hidden) floor.value = floorInput.value;
     lines.forEach(({ line, menu, remove }, i) => {
       line.hidden = i >= cameras.length;
@@ -20622,16 +20720,22 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
   // dust on a track of earth. What is chosen here after that is kept.
   function followGarageSmoke() {
     const shown = viewer.smokeKind ?? 'white';
-    if (shown !== garageSmoke) smoky = garageSmoke = shown;
+    if (shown === garageSmoke) return;
+    smoky = garageSmoke = shown;
+    smokePicked = false;
   }
-  // Between the footage, every camera keeps the floor the video filmed. Alone, the 3D is in the garage.
-  const options = () => ({ scale: Number(size.value)/100, smoke: smoky !== 'none' && smoky, compare: comparing && footage(),
-    cameras: [...cameras], ...(gliding && cameras.length > 1 ? { glide: true } : {}), footage: footage(), surroundings: footage() ? 'video' : undefined });
+  // The dust that came with a track of earth belongs to it. The floor that was filmed before it keeps white smoke, unless
+  // dust is asked for here.
+  const smokeNow = () => footage() && goes() && !smokePicked && smoky === 'dust' && replayLaidPlaces[backdropInput.value]?.dusty ? 'white' : smoky;
+  // Between the footage, every camera keeps the floor the video filmed, or the place it goes to. Alone, the 3D is in the garage.
+  const options = () => ({ scale: Number(size.value)/100, smoke: smokeNow() !== 'none' && smokeNow(), compare: comparing && footage(),
+    cameras: [...cameras], ...(gliding && cameras.length > 1 ? { glide: true } : {}), footage: footage(), surroundings: footage() ? 'video' : undefined,
+    ...(footage() && goes() ? { place: true } : {}) });
 
   function refresh() {
     if (root.hidden) return;
     compare.setAttribute('aria-pressed', String(Boolean(comparing)));
-    smoke.value = smoky;
+    smoke.value = smokeNow();
     percent.textContent = size.value + '%';
     const at = time();
     seek.value = at;
@@ -20713,6 +20817,7 @@ function createShiftEditor({stage, node, button, viewer, close, exportMovie, siz
         smoky = garageSmoke = undefined;
         cameras = ['orbit'];
         gliding = false;
+        picked = null;
       }
       followGarageSmoke();
       tabs.hidden = !filmed;
@@ -20766,6 +20871,32 @@ function replayShiftAt(course, time) {
   };
   return { mix: ease((edge - .09) / .065), lift: ease((edge - .17) / .16),
     orbit: ease((time - start - .27 * pace) / (span - .54 * pace)) };
+}
+
+// How far the chosen place has come in around the 3D car, from the floor that was filmed (0) to the place alone (1), and
+// back again before the footage returns. It starts once the lens is on its way, when the real car is long gone, and is
+// done before the first of the cameras takes over, so that every camera is in the one place for as long as it has.
+function replayPlaceAt(course, time) {
+  const { start, end, pace } = replayShiftClock(course);
+  const t = Math.max(0, Math.min(1, (Math.min(time - start, end - time) / pace - .19) / .12));
+  return t * t * (3 - 2 * t);
+}
+
+// Cuts the picture of the place down to as much of it as there is yet: it spreads from the car at `x` and `y` outward.
+// Its edge is as wide as the picture, so that what stands there comes up softly and is nowhere cut by a line.
+function spreadReplayPlace(ctx, x, y, share) {
+  const { width, height } = ctx.canvas;
+  const reach = Math.hypot(Math.max(x, width - x), Math.max(y, height - y)), edge = Math.hypot(width, height), steps = 12;
+  const spread = ctx.createRadialGradient(x, y, 0, x, y, reach);
+  for (let i = 0; i <= steps; i++) {
+    const t = Math.max(0, Math.min(1, (share * (reach + edge) - reach * i / steps) / edge));
+    spread.addColorStop(i / steps, `rgba(0,0,0,${(t * t * (3 - 2 * t)).toFixed(4)})`);
+  }
+  ctx.save();
+  ctx.globalCompositeOperation = 'destination-in';
+  ctx.fillStyle = spread;
+  ctx.fillRect(0, 0, width, height);
+  ctx.restore();
 }
 
 // The views of the one take, in the order the lens passes through them. `turn` is how far round from straight behind the
@@ -20905,7 +21036,29 @@ function replayShiftCamera(course, time, width, height, shift, size) {
     const target = view.camera(a,b,c);
     return source(a,b,c).map((value, i) => value + lift*(target[i]-value));
   };
-  return { ...view, camera };
+  // Between the two lenses the eye is where neither has it. `seen` tells, for a place that asks where it is seen from.
+  const origin = camera(0, 0, 0), back = replayLensBack(...[camera(1, 0, 0), camera(0, 1, 0), camera(0, 0, 1)]
+    .map(step => step.map((value, i) => value - origin[i])));
+  return { ...view, camera, seen: back.map(row => -row.reduce((sum, value, i) => sum + value * origin[i], 0)) };
+}
+
+// The way of the lens into the chosen place, from the first sign of the place until the lens is free of the camera that
+// filmed, and the same for the way out: where its eye is at each of the `eyes`, in the seconds `in` from that end of the
+// drive. `at` is how far in `time` is, `end` how long the way is, and `fade` how long a thing may take to come up on it.
+// All of it follows from the time alone, so a moment looks the same whichever was drawn before it.
+const replayPassages = new WeakMap();
+function replayShiftPassage(course, time, width, height, size, plan = null) {
+  const { start, end, pace } = replayShiftClock(course), out = time - start > end - time;
+  const from = .19 * pace, to = .33 * pace, steps = Math.ceil((to - from) * 15);
+  const key = [width, height, size, start, end].join(' ');
+  let kept = replayPassages.get(course.points);
+  if (kept?.key !== key || kept.plan !== plan) replayPassages.set(course.points, kept = { key, plan, ways: [] });
+  const eyes = kept.ways[Number(out)] ??= Array.from({ length: steps }, (_, i) => {
+    const into = from + (to - from) * i / steps, at = out ? end - into : start + into;
+    const shift = { ...replayShiftAt(course, at), tour: plan && replayTourAt(plan, at) };
+    return { in: into, eye: replayShiftCamera(course, at, width, height, shift, size).seen };
+  }).filter(({ eye }) => eye);
+  return { eyes, at: Math.min(time - start, end - time), step: (to - from) / steps, end: to, fade: Math.min(.5, .02 * pace) };
 }
 
 // The light on the 3D car in a movie with footage. Where it meets the footage it looks as dark as it was `filmed`, and while
@@ -21323,6 +21476,15 @@ function aimedReplayCamera(pose, eyeX, eyeHeight, eyeZ, yaw, pitch, tilt, focal)
   return { camera, pose, eyeX, eyeHeight, eyeZ, yaw, tilt, tiltCos, tiltSin, pitch, focal };
 }
 
+// From what a lens makes of three steps through the world, one along each axis, the way back: how far along each axis a
+// step in the picture goes. For a lens that only turns the world those are the steps themselves. One on its way between
+// two lenses also draws the world in a little, and is turned back in full.
+function replayLensBack(x, y, z) {
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const rows = [cross(y, z), cross(z, x), cross(x, y)], size = x[0] * rows[0][0] + x[1] * rows[0][1] + x[2] * rows[0][2];
+  return Math.abs(Math.abs(size) - 1) < 1e-6 ? [x, y, z] : rows.map(row => row.map(value => value / size));
+}
+
 // The floor averages the views at each of the `exposures`, in seconds around `time`, like an open shutter.
 // `chased` adds the second car that follows the first. Otherwise it stands where it is `parked`.
 // `raised` is how far up headlamps are that fold away into the bonnet, and `switching` what the driver's hand does at their switch.
@@ -21335,7 +21497,7 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
   // `eye` is a lens on its way between two cameras: the picture is seen from there, whatever `view` the car is drawn as.
   const cameraAt = moment => shift ? replayShiftCamera(course, moment, width, height, shift, carScale)
     : replayCameraAt(course, moment, eye ? 'placed' : view, eye ?? orbit, carScale, look, width, height, rise);
-  const { camera, pose, eyeX, eyeHeight, eyeZ, yaw, tilt, tiltCos, tiltSin, pitch, focal, rider, riderMount } = cameraAt(time);
+  const { camera, pose, eyeX, eyeHeight, eyeZ, seen, yaw, tilt, tiltCos, tiltSin, pitch, focal, rider, riderMount } = cameraAt(time);
   // The mirror goes first, because it is drawn with the same tools as the picture it hangs in.
   const mirror = replayInCabin(view) || replayInCabin(riderMount) ? car?.mirror : null;
   if (mirror) drawDriveReplay(mirror, course, time, rider ? 'tandemMirror' : 'mirror', { floor, carScale, car, smoke, backdrop, lights, chased, parked, plain, dimmed, air, raised });
@@ -21414,9 +21576,10 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
       pose.z + (carForwardZ * along + carForwardX * across) * carScale);
   }
   // A place may lay the filmed course on its floor by itself, with the light of the lamps on it, which saves copies.
-  const moment = { time, lights, scale: carScale, cars: chaser ? [pose, chaser] : [pose], laid: exposures.length === 1 ? floor?.image : null,
+  // `arriving` is the way of a lens that comes down from the camera that filmed, which may have stood outside of the place.
+  const moment = { time, lights, scale: carScale, arriving: seen && backdrop?.paintGround ? replayShiftPassage(course, time, width, height, carScale, shift.plan) : null, cars: chaser ? [pose, chaser] : [pose], laid: exposures.length === 1 ? floor?.image : null,
     beams: lights && car?.lamps ? { ...(raised ? car.lampsAt(raised) : car.lamps), point: carPoint } : null };
-  const ground = backdrop?.paintGround?.(ctx, camera, focal, near, [eyeX, eyeHeight, eyeZ], moment), garage = ground ? backdrop : null;
+  const ground = backdrop?.paintGround?.(ctx, camera, focal, near, seen ?? [eyeX, eyeHeight, eyeZ], moment), garage = ground ? backdrop : null;
   if (!garage) paintSurroundings(backdrop?.strip ? backdrop : null);
   const textured = ground === 'laid' || floor?.paint(ctx, exposures.map(offset => offset ? cameraAt(time + offset).camera : camera), focal, near, reach);
   if (!textured) {
@@ -23468,6 +23631,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   }
   // The kind that the garage shows: dust where that is asked for, and else the one the drive has.
   const smokeKind = () => rallySmoke?.checked || (smokeSettings ?? roomSmokeSettings)?.dust ? 'dust' : 'white';
+  const raisesDust = () => Boolean(replayLaidPlaces[backdropChoice.value]?.dusty);
   const smokeOn = usual => usual && smokeOf(smokeKind());
   function prepareModels() {
     if (floor === undefined) {
@@ -23818,9 +23982,13 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
         const part = options.tour || (count === 1 && !solid) ? null
           : { ...replayShiftShotSpan(course, index, count, !solid), solid };
         const key = part ? `${part.start} ${part.span} ${solid}` : '';
-        shift.tour = replayTourAt((tours ??= {})[key] ??= planShiftTour(course, driveSlides(course), part), time);
+        shift.plan = (tours ??= {})[key] ??= planShiftTour(course, driveSlides(course), part);
+        shift.tour = replayTourAt(shift.plan, time);
       }
-      if (pose.gap && !solid) shift.mix = 0;
+      // `place` has the 3D leave the floor that was filmed for the place chosen around the garage's drive, and come back to
+      // it. From its first sign to its last, a moment the car was lost shows no footage: that would tear the place away.
+      const place = options.place && !solid && !options.compare && backdrop && backdropChoice.value !== 'video' ? replayPlaceAt(course, time) : 0;
+      if (pose.gap && !solid && !place) shift.mix = 0;
       if (shift.mix && shot === 'analysis' && !options.compare && typeof paintAnalysisFrame === 'function') {
         // The screen of the analysis as a camera of its own: the numbers of the drive with two views of it.
         if (filmData?.course !== course) {
@@ -23880,32 +24048,47 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
         const filmed = !solid && (!placed || options.surroundings === 'video') && background?.p
           ? (shiftBackdrop ??= createReplayBackdrop(background)) : null;
         const paint = options.compare ? shiftComparePaint : 'paint' in options ? options.paint : bodyPaint;
-        const draw = (pen, view, eye) => drawDriveReplay(pen, paint ? { ...course, paint } : course, time, view, {
-          shift: placed ? null : shift, orbit: placed, floor: (!filmed && (placed || solid) ? backdrop?.ground : null) ?? floor, car, carScale: scale,
+        // `there` draws the chosen place, where the car is as it is in a video that is 3D alone.
+        const draw = (pen, view, eye, there = place === 1) => drawDriveReplay(pen, paint ? { ...course, paint } : course, time, view, {
+          shift: placed ? null : shift, orbit: placed, floor: ((there || !filmed && (placed || solid)) ? backdrop?.ground : null) ?? floor, car, carScale: scale,
           look: mounted ? { yaw: 0, pitch: 0 } : null,
           // The lamps as they are set in the garage, in a video that is 3D alone. Where the footage leads into the
-          // 3D they stay off: the car that was filmed had none, and would seem another car as it changes.
-          smoke: shift.mix === 1 ? puffs : null, lights: carLights.checked && solid && !options.compare, flown: true,
+          // 3D they stay off: the car that was filmed had none, and would seem another car as it changes. In a chosen place
+          // they shine, and so come up with it, when the change of the cars is long over.
+          smoke: shift.mix === 1 ? there && puffs && raisesDust() ? smokeOf('dust') : puffs : null, lights: carLights.checked && (solid || there) && !options.compare, flown: true,
           // Lamps that fold away are part of the shape that was chosen, as its wing is, and stand as they were left throughout.
           raised: isRaised() && !options.compare ? 1 : 0,
           meter: true,
           // Laid over the footage, the car must not look like the car under it: its own color, without the filmed picture.
           plain: Boolean(options.compare || options.plain),
-          dimmed: solid || options.compare || options.plain ? null : replayShiftDimmed(car?.filmed, shift.lift),
+          dimmed: solid || there || options.compare || options.plain ? null : replayShiftDimmed(car?.filmed, shift.lift),
           // Between the footage the car keeps the gloss it has there, under the lamps of a room.
-          air: filmed && !options.compare ? replayFilmedAir : null,
-          backdrop: filmed ?? (placed || solid ? backdrop : null),
+          air: filmed && !there && !options.compare ? replayFilmedAir : null,
+          backdrop: there ? backdrop : filmed ?? (placed || solid ? backdrop : null),
           ...eye,
         });
-        if (!dress) draw(target, placed ? placed.view ?? 'placed' : 'shift');
-        else {
+        // A second picture of this moment. It covers the whole sheet, so nothing of the last one is left to wipe off.
+        const second = () => {
+          glideSheet ??= document.createElement('canvas');
+          if (glideSheet.width !== width || glideSheet.height !== height) Object.assign(glideSheet, { width, height });
+          return glideSheet.getContext('2d');
+        };
+        if (!dress) {
+          const view = placed ? placed.view ?? 'placed' : 'shift';
+          draw(target, view);
+          if (place > 0 && place < 1) {
+            // Both pictures have the car at the same spot, so that it stays whole while the place around it changes.
+            const pen = second(), [x, y, z] = replayShiftCamera(course, time, width, height, shift, scale).camera(pose.x, 0, pose.z);
+            const focal = groundFocalLength(width, height);
+            draw(pen, view, null, true);
+            spreadReplayPlace(pen, width / 2 + x * focal / z, height / 2 - y * focal / z, place);
+            target.drawImage(glideSheet, 0, 0);
+          }
+        } else {
           draw(target, dress.view, { eye: placed });
           if (dress.over) {
             // The car as the camera ahead shows it, from the same eye, comes over the car as the one behind showed it.
-            // Its picture covers the whole sheet, so nothing of the last one is left to wipe off.
-            glideSheet ??= document.createElement('canvas');
-            if (glideSheet.width !== width || glideSheet.height !== height) Object.assign(glideSheet, { width, height });
-            draw(glideSheet.getContext('2d'), dress.over, { eye: placed });
+            draw(second(), dress.over, { eye: placed });
             target.save();
             target.globalAlpha = dress.share;
             target.drawImage(glideSheet, 0, 0);
@@ -23931,7 +24114,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
         const top = Math.max(0, Math.min(height-h, (height-h)/2 - y*focal/z));
         if (zoom > 1) target.drawImage(target.canvas, left, top, w, h, 0, 0, width, height);
       }
-      return { gap: pose.gap };
+      return { gap: pose.gap && !place };
     },
     // Called when the picture starts or stops filling the screen, or is turned on its side there.
     fit(shown) {
@@ -28034,17 +28217,20 @@ function createEngineVoice({ clock, tell, read = readFilmedSound, work = workEng
     if (made) URL.revokeObjectURL(made.url);
     made = making = null;
   }
-  async function make(asked, wanted) {
+  // `turn` has the drive come to the ground from another one and go back: { before, come }, where `come` tells for a length
+  // in seconds how far it is there.
+  async function make(asked, wanted, turn = null) {
     const still = () => drive === asked && asks() === wanted, engine = kind, under = ground, length = await seconds();
     const filmed = asked.source ? await read(asked.source, length) : null;
     const slide = still() && under !== 'off' ? await asked.slide?.(length) : null;
     // An engine is made from what was filmed. Tires need only the drive, and sound over silence as well.
     const silent = !filmed && engine !== 'off';
     if (!still() || !filmed && !slide || engine === 'off' && !slide) return null;
-    const file = await work(filmed ?? new Float32Array(Math.max(1, Math.round(length * engineRate))), silent ? 'off' : engine, slide ? { ground: under, slide } : null);
+    const file = await work(filmed ?? new Float32Array(Math.max(1, Math.round(length * engineRate))), silent ? 'off' : engine, slide ? { ground: under, slide, ...(turn ? { before: turn.before, come: turn.come(length) } : null) } : null);
     if (!still()) return null;
     const blob = new Blob([file], { type: 'audio/wav' });
-    return made = { wanted, silent, blob, url: URL.createObjectURL(blob) };
+    // One with a turn is for a movie. The garage is heard as it was.
+    return turn ? { wanted, silent, blob } : made = { wanted, silent, blob, url: URL.createObjectURL(blob) };
   }
   // Resolves to the sound made for the drive that is shown, or to null where there is none.
   async function ready() {
@@ -28087,6 +28273,8 @@ function createEngineVoice({ clock, tell, read = readFilmedSound, work = workEng
     // What the garage is heard with now, for whatever plays the drive outside of the clock.
     get url() { return made && made.wanted === asks() ? made.url : null; },
     ready,
+    // The sound of a movie that is on the ground of the garage for a part of the drive alone.
+    turning: turn => drive && asks() !== 'off' ? make(drive, asks(), turn) : Promise.resolve(null),
     choose(name) {
       const next = engineSounds.includes(name) ? name : 'off';
       if (next === kind) return;
@@ -28217,13 +28405,22 @@ function tireSoundWorks(works) {
   }
 
   // Both ears of the finished sound, as long as what was filmed: the tires over the engine of `kind`, or over the filmed
-  // sound alone where `kind` is no engine. An engine may have its own way with a ground: how far the tires stand `under`
+  // sound alone where `kind` is no engine. A drive that only goes to its ground for a while has another one `before` it:
+  // `come` tells every 10 ms how far it has come to its own. An engine may have its own way with a ground: how far the tires stand `under`
   // it in dB, and by what share it steps back while they slide (`duck`). They are then heard in the same yard as it.
-  function make(filmed, rate, kind, { ground, slide }) {
-    const { loud, sound } = grounds[ground], p = works.kinds[kind], sits = p?.[ground], how = follow(slide), at = reader(rate);
-    const own = sound(how, rate, filmed.length), tires = own.map((ear, side) => echoes(ear, rate, side, sits ? p.far : undefined));
-    const over = (ears, level) => { const gain = 10 ** ((level - (sits?.under ?? 4) - loud) / 20), duck = sits?.duck;
-      return ears.map((ear, side) => ear.map((v, i) => (duck ? v * (1 - duck * Math.min(1, at(how.pull, i))) : v) + tires[side][i] * gain)); };
+  function make(filmed, rate, kind, { ground, slide, before, come }) {
+    const p = works.kinds[kind], how = follow(slide), at = reader(rate);
+    const on = ground => {
+      const { loud, sound } = grounds[ground], sits = p?.[ground];
+      const own = sound(how, rate, filmed.length), tires = own.map((ear, side) => echoes(ear, rate, side, sits ? p.far : undefined));
+      return (ears, level) => { const gain = 10 ** ((level - (sits?.under ?? 4) - loud) / 20), duck = sits?.duck;
+        return ears.map((ear, side) => ear.map((v, i) => (duck ? v * (1 - duck * Math.min(1, at(how.pull, i))) : v) + tires[side][i] * gain)); };
+    };
+    const own = on(ground), other = before && on(before);
+    const over = (ears, level) => {
+      const heard = own(ears, level), first = other?.(ears, level);
+      return first ? heard.map((ear, side) => ear.map((v, i) => first[side][i] + (v - first[side][i]) * at(come, i))) : heard;
+    };
     if (p) {
       const heard = works.analyse(filmed, rate), engine = place(works.synthesise(works.drive(heard, p), p, rate, filmed.length), rate, p.far);
       return master(mix(over(engine, loudness(engine, rate)), filmed, heard.load, p, rate), rate);
@@ -28261,6 +28458,11 @@ function readTireSlide(course, seconds, start) {
     slide[f * 2 + 1] = kmh;
   }
   return slide;
+}
+
+// How far a movie is in its chosen place, every 10 ms of its video, as its picture shows it.
+function readPlaceShare(course, seconds, start) {
+  return Float32Array.from({ length: Math.max(1, Math.ceil(seconds * 100)) }, (_, f) => replayPlaceAt(course, f / 100 - start));
 }
 
 (()=>{const $=id=>document.getElementById(id),v=$('video'),ov=$('overlay'),o=ov.getContext('2d'),cv=document.createElement('canvas'),cx=cv.getContext('2d',{willReadFrequently:true}),pendingVideoFrames=new Set(),nativeVideoFrameCallback=v.requestVideoFrameCallback?.bind(v);if(nativeVideoFrameCallback)v.requestVideoFrameCallback=callback=>{let id=nativeVideoFrameCallback((...args)=>{pendingVideoFrames.delete(id);callback(...args)});pendingVideoFrames.add(id);return id};const clearPendingVideoFrames=()=>{pendingVideoFrames.forEach(id=>v.cancelVideoFrameCallback?.(id));pendingVideoFrames.clear()};let roi=null,backgroundFrame=null,introOverlay=null;
@@ -28506,7 +28708,9 @@ async function makeReplayVideo(shift, previewCanvas = null, progress = null) {
     try {
       let heard = kept ? kept.sound : original;
       if (engineVoice.on) try {
-        const engine = await engineVoice.ready();
+        // A movie that leaves the filmed floor for a track of earth is heard on asphalt before it and after it.
+        const course = driveReplayViewer.course, earth = shift.place && filmed && course && engineVoice.ground === 'gravel';
+        const engine = await (earth ? engineVoice.turning({ before: 'asphalt', come: seconds => readPlaceShare(course, seconds, outputSourceStart) }) : engineVoice.ready());
         if (engine) heard = await DriftAudio.encodeSound(engine.blob);
       } catch (error) {
         console.warn('The engine sound could not be added to the 3D video:', error);

@@ -1259,6 +1259,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   }
   // The kind that the garage shows: dust where that is asked for, and else the one the drive has.
   const smokeKind = () => rallySmoke?.checked || (smokeSettings ?? roomSmokeSettings)?.dust ? 'dust' : 'white';
+  const raisesDust = () => Boolean(replayLaidPlaces[backdropChoice.value]?.dusty);
   const smokeOn = usual => usual && smokeOf(smokeKind());
   function prepareModels() {
     if (floor === undefined) {
@@ -1609,9 +1610,13 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
         const part = options.tour || (count === 1 && !solid) ? null
           : { ...replayShiftShotSpan(course, index, count, !solid), solid };
         const key = part ? `${part.start} ${part.span} ${solid}` : '';
-        shift.tour = replayTourAt((tours ??= {})[key] ??= planShiftTour(course, driveSlides(course), part), time);
+        shift.plan = (tours ??= {})[key] ??= planShiftTour(course, driveSlides(course), part);
+        shift.tour = replayTourAt(shift.plan, time);
       }
-      if (pose.gap && !solid) shift.mix = 0;
+      // `place` has the 3D leave the floor that was filmed for the place chosen around the garage's drive, and come back to
+      // it. From its first sign to its last, a moment the car was lost shows no footage: that would tear the place away.
+      const place = options.place && !solid && !options.compare && backdrop && backdropChoice.value !== 'video' ? replayPlaceAt(course, time) : 0;
+      if (pose.gap && !solid && !place) shift.mix = 0;
       if (shift.mix && shot === 'analysis' && !options.compare && typeof paintAnalysisFrame === 'function') {
         // The screen of the analysis as a camera of its own: the numbers of the drive with two views of it.
         if (filmData?.course !== course) {
@@ -1671,32 +1676,47 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
         const filmed = !solid && (!placed || options.surroundings === 'video') && background?.p
           ? (shiftBackdrop ??= createReplayBackdrop(background)) : null;
         const paint = options.compare ? shiftComparePaint : 'paint' in options ? options.paint : bodyPaint;
-        const draw = (pen, view, eye) => drawDriveReplay(pen, paint ? { ...course, paint } : course, time, view, {
-          shift: placed ? null : shift, orbit: placed, floor: (!filmed && (placed || solid) ? backdrop?.ground : null) ?? floor, car, carScale: scale,
+        // `there` draws the chosen place, where the car is as it is in a video that is 3D alone.
+        const draw = (pen, view, eye, there = place === 1) => drawDriveReplay(pen, paint ? { ...course, paint } : course, time, view, {
+          shift: placed ? null : shift, orbit: placed, floor: ((there || !filmed && (placed || solid)) ? backdrop?.ground : null) ?? floor, car, carScale: scale,
           look: mounted ? { yaw: 0, pitch: 0 } : null,
           // The lamps as they are set in the garage, in a video that is 3D alone. Where the footage leads into the
-          // 3D they stay off: the car that was filmed had none, and would seem another car as it changes.
-          smoke: shift.mix === 1 ? puffs : null, lights: carLights.checked && solid && !options.compare, flown: true,
+          // 3D they stay off: the car that was filmed had none, and would seem another car as it changes. In a chosen place
+          // they shine, and so come up with it, when the change of the cars is long over.
+          smoke: shift.mix === 1 ? there && puffs && raisesDust() ? smokeOf('dust') : puffs : null, lights: carLights.checked && (solid || there) && !options.compare, flown: true,
           // Lamps that fold away are part of the shape that was chosen, as its wing is, and stand as they were left throughout.
           raised: isRaised() && !options.compare ? 1 : 0,
           meter: true,
           // Laid over the footage, the car must not look like the car under it: its own color, without the filmed picture.
           plain: Boolean(options.compare || options.plain),
-          dimmed: solid || options.compare || options.plain ? null : replayShiftDimmed(car?.filmed, shift.lift),
+          dimmed: solid || there || options.compare || options.plain ? null : replayShiftDimmed(car?.filmed, shift.lift),
           // Between the footage the car keeps the gloss it has there, under the lamps of a room.
-          air: filmed && !options.compare ? replayFilmedAir : null,
-          backdrop: filmed ?? (placed || solid ? backdrop : null),
+          air: filmed && !there && !options.compare ? replayFilmedAir : null,
+          backdrop: there ? backdrop : filmed ?? (placed || solid ? backdrop : null),
           ...eye,
         });
-        if (!dress) draw(target, placed ? placed.view ?? 'placed' : 'shift');
-        else {
+        // A second picture of this moment. It covers the whole sheet, so nothing of the last one is left to wipe off.
+        const second = () => {
+          glideSheet ??= document.createElement('canvas');
+          if (glideSheet.width !== width || glideSheet.height !== height) Object.assign(glideSheet, { width, height });
+          return glideSheet.getContext('2d');
+        };
+        if (!dress) {
+          const view = placed ? placed.view ?? 'placed' : 'shift';
+          draw(target, view);
+          if (place > 0 && place < 1) {
+            // Both pictures have the car at the same spot, so that it stays whole while the place around it changes.
+            const pen = second(), [x, y, z] = replayShiftCamera(course, time, width, height, shift, scale).camera(pose.x, 0, pose.z);
+            const focal = groundFocalLength(width, height);
+            draw(pen, view, null, true);
+            spreadReplayPlace(pen, width / 2 + x * focal / z, height / 2 - y * focal / z, place);
+            target.drawImage(glideSheet, 0, 0);
+          }
+        } else {
           draw(target, dress.view, { eye: placed });
           if (dress.over) {
             // The car as the camera ahead shows it, from the same eye, comes over the car as the one behind showed it.
-            // Its picture covers the whole sheet, so nothing of the last one is left to wipe off.
-            glideSheet ??= document.createElement('canvas');
-            if (glideSheet.width !== width || glideSheet.height !== height) Object.assign(glideSheet, { width, height });
-            draw(glideSheet.getContext('2d'), dress.over, { eye: placed });
+            draw(second(), dress.over, { eye: placed });
             target.save();
             target.globalAlpha = dress.share;
             target.drawImage(glideSheet, 0, 0);
@@ -1722,7 +1742,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
         const top = Math.max(0, Math.min(height-h, (height-h)/2 - y*focal/z));
         if (zoom > 1) target.drawImage(target.canvas, left, top, w, h, 0, 0, width, height);
       }
-      return { gap: pose.gap };
+      return { gap: pose.gap && !place };
     },
     // Called when the picture starts or stops filling the screen, or is turned on its side there.
     fit(shown) {
