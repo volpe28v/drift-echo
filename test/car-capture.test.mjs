@@ -128,7 +128,7 @@ test('only a car that is too tall for the usual pictures has taller ones, and it
     else tall.add(car.split(' ')[0]);
     assert.ok(side + reach.up * scale < sheet.ends && sheet.ends + reach.up * scale < size - 4, `${car}: ${sheet.ends}`);
   }
-  assert.deepEqual([...tall], ['yaris']);
+  assert.deepEqual([...tall], ['yaris', 'evo6']);
 });
 
 test('a photo from before the taller pictures lies where it did on the car, and tells nothing of the roof above it', () => {

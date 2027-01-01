@@ -97,7 +97,7 @@ test('the paint shows the nose, the tail and every sticker wherever they are, an
 });
 
 test('no gap and no crease that a car tells of its side runs through a logo there', () => {
-  const told = Object.entries(app.replayCarTypes).filter(([, model]) => model.seams?.creases.length);
+  const told = Object.entries(app.replayCarTypes).filter(([, model]) => model.seams?.creases.length || model.seams?.gaps?.length);
   assert.ok(told.length);
   for (const [car, model] of told) for (const [id, design] of Object.entries(app.replayRacingDesigns)) {
     const logos = app.planRacingLogos(model, null, design.above).logos.filter(({ on }) => on === 'side');

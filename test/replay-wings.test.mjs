@@ -185,5 +185,5 @@ test('the wings on the page are those that their files describe, and stay small'
     const spec = (await import(`../scripts/cars/${type}.mjs`)).default, made = shapeWings(spec);
     assert.equal(JSON.stringify(app.replayCarWingMeshes[type] ?? null), JSON.stringify(made), type);
   }
-  assert.ok(JSON.stringify(app.replayCarWingMeshes).length < 115_000);
+  assert.ok(JSON.stringify(app.replayCarWingMeshes).length < 126_000);
 });

@@ -220,7 +220,7 @@ test('from both seats of the Yaris the road is seen as near as from those of the
       return [name, roadSeenFrom([eyeX - (rider?.x ?? 0), eyeHeight, eyeZ - (rider?.z ?? 0)], model)];
     }));
     const others = Object.entries(seen).filter(([name]) => !name.startsWith('yaris')).map(([, far]) => far);
-    assert.equal(others.length, 20);
+    assert.equal(others.length, 22);
     for (const name of ['yaris', 'yarisStock']) assert.ok(seen[name] < Math.max(...others) * 1.1, `${view}: ${seen[name]} from the ${name}, and ${Math.max(...others)} at most from the others`);
   }
 });

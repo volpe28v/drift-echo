@@ -118,9 +118,9 @@ test('the sky stands where the ground puts it, also for a lens that is between t
 });
 
 test('the rims take the color of the design, or else the one of the car, or else none of their own', () => {
-  const { yaris, yarisStock, fd3s, fd3sStock } = app.replayCarTypes, target = pen({ width: 960, height: 540 });
+  const { yaris, yarisStock, fd3s, fd3sStock, evo6, evo6Stock } = app.replayCarTypes, target = pen({ width: 960, height: 540 });
   // White wheels are of the wide bodies alone.
-  assert.deepEqual(Object.keys(app.replayCarTypes).filter(name => app.replayCarTypes[name].rimColor), ['yaris', 'fd3s']);
+  assert.deepEqual(Object.keys(app.replayCarTypes).filter(name => app.replayCarTypes[name].rimColor), ['yaris', 'fd3s', 'evo6']);
   assert.ok(Math.min(...yaris.rimColor) > 1.3 && Math.max(...yaris.rimColor) - Math.min(...yaris.rimColor) < .05);
   const rims = (model, racing) => {
     const car = app.createReplayCar(model), { gl } = surfaces.at(-1), set = gl.uniform3fv, seen = [];
@@ -130,8 +130,8 @@ test('the rims take the color of the design, or else the one of the car, or else
     return seen.at(-1);
   };
   assert.deepEqual(rims(yaris), [...yaris.rimColor]);
-  assert.deepEqual(rims(fd3s), [...fd3s.rimColor]);
-  for (const model of [yarisStock, fd3sStock]) assert.deepEqual(rims(model), [1, 1, 1]);
+  for (const model of [fd3s, evo6]) assert.deepEqual(rims(model), [...model.rimColor]);
+  for (const model of [yarisStock, fd3sStock, evo6Stock]) assert.deepEqual(rims(model), [1, 1, 1]);
   for (const racing of ['mrdBlade', 'mrdStripe']) assert.deepEqual(rims(yaris, racing), [...app.replayRacingDesigns[racing].rim]);
 });
 

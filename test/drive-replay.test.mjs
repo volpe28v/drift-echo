@@ -1144,7 +1144,7 @@ test('tire smoke follows the drift setting, stays put for a seek, and leaves the
 });
 
 test('every car type stands on the ground with unit length and valid mesh data', () => {
-  const cars = ['sedan', 'corvette', 'supra', 'silvia', 'yaris', '180sx', 'sileighty', 'r34', 'gr86', 'f430', 'fd3s'];
+  const cars = ['sedan', 'corvette', 'supra', 'silvia', 'yaris', '180sx', 'sileighty', 'r34', 'gr86', 'f430', 'fd3s', 'evo6'];
   assert.deepEqual(Object.keys(replayCarTypes), [...cars, ...cars.map(name => `${name}Stock`)]);
   // Without its kit a car is slimmer, and stands on wheels of the same size, if not the same ones.
   for (const name of cars) {
