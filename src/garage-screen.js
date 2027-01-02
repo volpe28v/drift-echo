@@ -148,9 +148,10 @@ function drawCarTab(canvas, model) {
 // the original video and where the drive starts in it. `prepare` reads the drive from the video when that is still to
 // do, and tells whether there is one to show.
 // `album` gives the drives that are kept on this device, to show their photos, step into one, and keep the one shown.
+// With `album.tour` they can also be played one after another, as a medley: see `playMedley`.
 // `left` is told when the garage is left.
 function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, makeMovie, isExporting, source, pauseOutput,
-  prepare = async () => true, album = null, left = () => {}, sheet = document }) {
+  prepare = async () => true, album = null, left = () => {}, sheet = document, medleySetup = {} }) {
   const panel = find('driveReplay'), stage = find('replayStage'), canvas = find('replayCanvas');
   const type = find('replayCarType'), kit = find('replayCarKit'), wing = find('replayCarWing'), real = find('replayRealColor');
 
@@ -281,6 +282,7 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
   });
   const keepNote = node('p', pages.album, 'keepNote');
   keepNote.setAttribute('role', 'status');
+  const startMedley = album?.tour ? button(pages.album, 'medleyStart', 'medley', () => playMedley()) : null;
   const cards = node('div', pages.album, 'driveCards');
   function showAlbum() {
     const shown = album.shown();
@@ -289,6 +291,7 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
     setUiText(keep, shown ? 'garageKept' : 'garageKeep');
     setUiText(keepNote, '');
     cards.replaceChildren();
+    if (startMedley) startMedley.hidden = !album.cards().length;
     for (const card of album.cards()) {
       const item = node('div', cards, 'driveCard');
       if (card.id === shown) item.setAttribute('aria-current', 'true');
@@ -912,7 +915,11 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
   function layTime() {
     (fullscreen.open ? pages.time : find('garageClock')).append(timeBox);
   }
-  fullscreen.changed = layTime;
+  fullscreen.changed = full => {
+    layTime();
+    // Where the window is given back, by whatever way, the medley is over.
+    if (!full) medley?.stop();
+  };
   layTime();
 
   // The few buttons that float over the picture.
@@ -954,13 +961,14 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
   let tipOwed = false;
 
   let timer, waiting = false;
-  async function enter() {
+  // `ready` is for a drive that is at hand, and is gone to without the door.
+  async function enter(ready = false) {
     if (waiting) return;
     pauseOutput();
     // The door is under the car that was chosen. Its drive is read first, which takes a while the first time.
     waiting = true;
     try {
-      if (!(await prepare())) return;
+      if (!ready && !(await prepare())) return;
     } finally {
       waiting = false;
     }
@@ -993,6 +1001,10 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
     if (clock.paused) find('replayPlay').click();
   }
   function leave() {
+    shut();
+    left();
+  }
+  function shut() {
     analysis.close();
     cancelSetup();
     show(null);
@@ -1000,7 +1012,77 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
     fullscreen.stay(false);
     panel.open = false;
     clock.pause();
-    left();
+  }
+
+  // The medley: the kept drives one after another over the whole window, each as it was set up and from one after another
+  // of the places that the map has to watch from. `album.tour` has the page's part: `free` tells whether there is nothing in the way,
+  // `open` is told where it starts from, `show` puts a drive into the garage, and `close` puts back what was there before.
+  let riding = null, looped;
+  const medley = album?.tour ? createMedleyScreen({
+    stage, node, button, clock, sheet, places: Object.keys(kinds.garageMapWatch), closed: endMedley,
+    carName: () => ownBodies.card(paintId)?.name || uiText(`carTab_${type.value}`),
+    look: place => viewer.settle(place),
+    async show({ id }, place, still) {
+      // The same drive again is there already.
+      if (riding === id) clock.currentTime = 0;
+      else {
+        riding = null;
+        let shown = false;
+        try {
+          shown = await album.tour.show(id, still);
+        } finally {
+          // It is closed to take the drive before away. The dark and the buttons are in it, so it opens again, drive or no drive.
+          if (still()) panel.open = true;
+        }
+        if (!shown || !still()) return false;
+        entering = true;
+        try {
+          panel.ontoggle();
+        } finally {
+          entering = false;
+        }
+        if (canvas.hidden) return false;
+        // A car of one's own is not seen without its pictures first.
+        if (isOwnBody(paintId)) await ownBodies.ready(paintId).catch(() => false);
+        if (!still()) return false;
+        riding = id;
+        updateRate();
+      }
+      clock.loop = false;
+      viewer.settle(place);
+      return true;
+    },
+    ...medleySetup,
+  }) : null;
+  // To be called in the tap itself: the window can be filled, and a sound be started, only there. Both then last from drive
+  // to drive.
+  function playMedley() {
+    const rides = medley && !medley.on && !waiting && album.tour.free() ? album.cards() : [];
+    if (!rides.length) return;
+    pauseOutput();
+    analysis.close();
+    cancelSetup();
+    show(null);
+    riding = null;
+    looped = clock.loop;
+    album.tour.open(panel.open);
+    panel.open = true;
+    for (const child of stage.children) if (child !== medley.layer) child.inert = true;
+    stage.classList.add('playingMedley');
+    medley.start(rides);
+    if (!fullscreen.open) fullscreen.enter();
+  }
+  function endMedley() {
+    for (const child of stage.children) child.inert = false;
+    stage.classList.remove('playingMedley');
+    clock.loop = looped;
+    shut();
+    album.tour.close();
+  }
+  function openAlbum() {
+    if (!album?.available) return;
+    showAlbum();
+    show('album');
   }
 
   // The laptop beside the monitor: the drive in numbers, laid over the garage until it is closed.
@@ -1021,11 +1103,8 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
       show(null);
       analysis.show();
     },
-    openAlbum() {
-      if (!album?.available) return;
-      showAlbum();
-      show('album');
-    },
+    openAlbum,
+    unattended: () => Boolean(medley?.on),
     entering: () => entering,
     choosing: () => choosing,
     leave,
@@ -1092,7 +1171,8 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
     }
   }, true);
   panel.addEventListener('toggle', () => {
-    if (panel.open) return;
+    // A medley closes and opens it from drive to drive, and keeps the window.
+    if (panel.open || medley?.on) return;
     analysis.close();
     editor.dismiss();
     cancelSetup();
@@ -1103,6 +1183,8 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
   return {
     enter,
     leave,
+    openAlbum,
+    playMedley,
     get paintId() { return paintId; },
     // Whether a car is being tried on in the pit, and whether the chosen one has all the pictures it wears.
     get choosing() { return choosing; },

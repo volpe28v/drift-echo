@@ -24,7 +24,7 @@ function createNode(made = []) {
 }
 
 // `places` are the surroundings the page offers, where a test is about choosing among them.
-function openGarage({ cards = [], places = [], floors = [], indexedDB, ...options } = {}) {
+function openGarage({ cards = [], places = [], floors = [], indexedDB, listen, navigator, ...options } = {}) {
   const made = [], found = {}, acts = [], saved = [], paints = [], calls = [];
   let studio, reader;
   const heardNow = () => 'blob:tires';
@@ -35,7 +35,7 @@ function openGarage({ cards = [], places = [], floors = [], indexedDB, ...option
     setPaint: palette => paints.push(palette), setRealColor: on => calls.push(['real', on]),
     setDroneReadings: on => calls.push(['readings', on]), setCarType: type => calls.push(['type', type]), setCarKit: kit => { find('replayCarKit').value = kit; calls.push(['kit', kit]); }, setCarWing: wing => { find('replayCarWing').value = wing; calls.push(['wing', wing]); }, previewCar() {}, sync: () => calls.push(['sync']),
   };
-  const clock = { paused: true, playbackRate: 1, pause() { this.paused = true; calls.push(['pause']); }, play: async () => {} };
+  const clock = { paused: true, playbackRate: 1, heard: {}, addEventListener(type, listener) { this.heard[type] = listener; }, pause() { this.paused = true; calls.push(['pause']); }, play: async () => {} };
   const fullscreen = { open: false, staying: false, enter() { this.open = true; }, leave() { this.open = false; },
     stay(on) { this.staying = on; } };
   const context = {
@@ -43,9 +43,10 @@ function openGarage({ cards = [], places = [], floors = [], indexedDB, ...option
     createAnalysisScreen: given => reader = { open: false, show() { this.open = true; calls.push(['analysis']); }, close() { if (this.open) given.closed(); this.open = false; } },
     createShiftEditor: given => studio = { ...given, done: createNode(made), open(...given) { studio.given = given; calls.push(['studio']); }, dismiss() { calls.push(['dismiss']); } },
     createCaptureScreen: () => capture, getComputedStyle: () => ({ transform: 'none' }), setTimeout: () => 1, clearTimeout() {}, replayCarTypes: {}, replayCarOf: type => type === 'fd3s' ? { pods: {} } : {}, readLiveryMesh: () => [], findReplayWing: () => [],
-    replayCarWings: ['own', 'none', 'gt3d', 'flat', 'hoop', 'duck'], replayWingsFor: type => type === 'yaris' ? ['own', 'none'] : ['own', 'none', 'gt3d', 'flat', 'hoop', 'duck'], uiLanguage: 'en', console, replayGarageStyles: { loft: {}, wood: {} }, indexedDB,
+    replayCarWings: ['own', 'none', 'gt3d', 'flat', 'hoop', 'duck'], replayWingsFor: type => type === 'yaris' ? ['own', 'none'] : ['own', 'none', 'gt3d', 'flat', 'hoop', 'duck'], uiLanguage: 'en', console, replayGarageStyles: { loft: {}, wood: {} }, indexedDB, navigator,
   };
-  const api = runInNewContext(readPageScripts('drive-collection.js', 'car-capture.js', 'garage-screen.js') +
+  const sheet = { hidden: false, createElement: () => createNode(made), addEventListener: listen };
+  const api = runInNewContext(readPageScripts('drive-collection.js', 'car-capture.js', 'medley.js', 'medley-screen.js', 'garage-screen.js') +
     '\n({ createGarageScreen, garagePalette, knownGaragePaint, garageSwipe, ownBodies })', context);
   Object.assign(find('replayCarType'), { value: 'supra' });
   Object.assign(find('replayCarKit'), { value: 'aero' });
@@ -58,10 +59,10 @@ function openGarage({ cards = [], places = [], floors = [], indexedDB, ...option
   const garage = api.createGarageScreen({
     find, viewer, clock, fullscreen, save: choice => saved.push({ ...choice }), makeMovie() {}, isExporting: () => false,
     source: () => ({ url: 'blob:drive', start: 0, engine: heardNow }), pauseOutput: () => calls.push(['output paused']),
-    sheet: { createElement: () => createNode(made) }, ...options,
+    sheet, ...options,
   });
   const named = name => made.find(node => node.className.split(' ').includes(name));
-  return { capture, api, garage, find, viewer, clock, fullscreen, acts, saved, paints, calls, named, made, studio, reader };
+  return { capture, api, garage, find, viewer, clock, fullscreen, acts, saved, paints, calls, named, made, studio, reader, sheet };
 }
 
 test('a paint is five shades of one color, and only known paints are restored', () => {
@@ -819,4 +820,225 @@ test('the driver\'s seat of a car that folds its lamps away has a button for the
   viewer.standsUp = (paint, shape) => Boolean(shape.pods);
   viewer.garage.openBench();
   assert.equal(find('replayCarPods').hidden, false);
+});
+
+// A garage with drives on its wall that are played as a medley, and a page that only notes what it is asked for.
+function openMedleyGarage({ rides = ['new', 'old'], broken = [], free = true, ...options } = {}) {
+  const asked = [], timers = new Set(), heard = {};
+  let it;
+  const album = { available: true, cards: () => rides.map((id, i) => ({ id, duration: 65, saved: Date.UTC(2026, 0, 9 - i), photo: '' })), shown: () => null, keepable: () => false, keep() {}, open() {}, remove() {},
+    tour: { free: () => free, open: inGarage => asked.push(['open', Boolean(inGarage)]), close: () => asked.push(['close', it.fullscreen.open]),
+      async show(id) { asked.push(['show', id]); it.clock.currentTime = 0; it.find('driveReplay').open = false; return !broken.includes(id); } } };
+  it = openGarage({ album, medleySetup: { random: () => 0, later(run) { timers.add(run); return () => timers.delete(run); } },
+    listen: (type, listener) => { heard[type] = listener; }, ...options });
+  const settled = async () => { for (let i = 0; i < 20; i++) await null; };
+  const places = [];
+  it.viewer.settle = place => places.push(place);
+  Object.assign(it.clock, { loop: true, currentTime: 0, duration: 10, volume: 1, async play() { this.paused = false; } });
+  it.fullscreen.leave = function leave() { if (!this.open) return; this.open = false; this.changed(false); };
+  let entered = 0;
+  it.fullscreen.enter = function enter() { entered++; this.open = true; this.changed(true); };
+  // All that waits for a time has it pass.
+  const pass = async () => { for (const run of [...timers]) { timers.delete(run); run(); } await settled(); };
+  return { ...it, asked, heard, settled, places, pass, timers, entered: () => entered, stage: it.find('replayStage') };
+}
+
+test('a medley fills the window once, goes through the kept drives, and gives everything back at its end', async () => {
+  const it = openMedleyGarage(), { garage, asked, clock, find, stage, settled, pass, places, fullscreen } = it;
+  const before = { type: find('replayCarType').value, saved: it.saved.length };
+  garage.playMedley();
+  // In the tap itself, before anything is read.
+  assert.deepEqual([fullscreen.open, asked[0], it.viewer.garage.unattended()], [true, ['open', false], true]);
+  await settled();
+  const layer = it.named('medley'), title = it.named('medleyTitle');
+  assert.deepEqual([layer.hidden, clock.paused, clock.loop, find('driveReplay').open], [false, false, false, true]);
+  assert.match(title.children[1].textContent, /2026.*1:05/);
+  assert.equal(title.children[0].textContent, 'carTab_supra');
+  assert.ok(stage.children.every(child => Boolean(child.inert) === (child !== layer)));
+  for (let i = 0; i < 4; i++) {
+    clock.currentTime = 9.9;
+    clock.heard.timeupdate();
+    // The browser tells late that the garage was closed for a moment between two drives.
+    find('driveReplay').open = false;
+    find('driveReplay').listeners.toggle();
+    await pass();
+    await pass();
+  }
+  assert.deepEqual(asked.filter(([what]) => what === 'show').map(([, id]) => id), ['new', 'old', 'new', 'old', 'new']);
+  assert.deepEqual(places, ['walk', 'walk', 'sofa', 'sofa', 'walk']);
+  assert.deepEqual([it.entered(), fullscreen.open, find('driveReplay').open], [1, true, true]);
+  const [hold, , end] = it.named('medleyBar').children;
+  hold.onclick();
+  assert.deepEqual([clock.paused, hold.textContent], [true, 'replayPlay']);
+  hold.onclick();
+  assert.deepEqual([clock.paused, hold.textContent], [false, 'replayPause']);
+  // Ended in the dark, where the sound is down.
+  clock.currentTime = 9.9;
+  clock.heard.timeupdate();
+  assert.equal(clock.volume, 0);
+  end.onclick();
+  await settled();
+  assert.deepEqual([asked.at(-1), layer.hidden, clock.paused, clock.loop, clock.volume, it.timers.size], [['close', false], true, true, true, 1, 0]);
+  assert.ok(stage.children.every(child => !child.inert));
+  // Where a drive was watched from is nobody's choice: none of it is kept.
+  assert.deepEqual([it.saved.length, find('replayCarType').value, it.viewer.garage.unattended(), it.acts.length], [before.saved, before.type, false, 0]);
+});
+
+test('a medley of one drive starts it over without reading it again, and one that cannot be read leads back', async () => {
+  const one = openMedleyGarage({ rides: ['only'] });
+  one.garage.playMedley();
+  await one.settled();
+  for (let i = 0; i < 2; i++) {
+    one.clock.currentTime = 10;
+    one.clock.heard.ended();
+    await one.pass();
+    assert.equal(one.clock.currentTime, 0);
+  }
+  assert.deepEqual([one.asked.filter(([what]) => what === 'show').length, one.places], [1, ['walk', 'sofa', 'walk']]);
+  const none = openMedleyGarage({ broken: ['new', 'old'] });
+  none.garage.playMedley();
+  await none.settled();
+  assert.deepEqual([none.asked.at(-1), none.fullscreen.open, none.named('medley').hidden], [['close', false], false, true]);
+});
+
+test('a medley ends when the window is given back, waits while the page is hidden, and starts only where it can', async () => {
+  const it = openMedleyGarage();
+  it.garage.playMedley();
+  await it.settled();
+  it.sheet.hidden = true;
+  it.heard.visibilitychange();
+  assert.equal(it.clock.paused, true);
+  it.sheet.hidden = false;
+  it.heard.visibilitychange();
+  assert.equal(it.clock.paused, false);
+  it.fullscreen.leave();
+  assert.equal(it.asked.at(-1)[0], 'close');
+  assert.equal(it.asked.filter(([what]) => what === 'close').length, 1);
+  for (const given of [{ rides: [] }, { free: false }]) {
+    const idle = openMedleyGarage(given);
+    idle.garage.playMedley();
+    await idle.settled();
+    assert.deepEqual([idle.asked, idle.fullscreen.open], [[], false]);
+  }
+});
+
+test('the button of the medley is on the wall where there are drives, and a tap on the bare picture only calls the buttons', async () => {
+  const it = openMedleyGarage(), none = openMedleyGarage({ rides: [] });
+  for (const [garage, hidden] of [[it, false], [none, true]]) {
+    garage.garage.openAlbum();
+    assert.equal(garage.named('medleyStart').hidden, hidden);
+  }
+  it.garage.playMedley();
+  await it.settled();
+  const bar = it.named('medleyBar'), layer = it.named('medley');
+  await it.pass();
+  assert.deepEqual([bar.dataset.shown, bar.inert], ['false', true]);
+  layer.onclick();
+  assert.deepEqual([bar.dataset.shown, bar.inert, it.clock.paused, it.asked.length], ['true', false, false, 2]);
+  await it.pass();
+  // A mouse that lies still is no hand, and a finger is heard by its tap.
+  for (const event of [{ pointerType: 'mouse', clientX: 5, clientY: 5 }, { pointerType: 'mouse', clientX: 5, clientY: 5 }, { pointerType: 'touch', clientX: 9, clientY: 9 }]) layer.onpointermove(event);
+  assert.equal(bar.dataset.shown, 'false');
+  layer.onpointermove({ pointerType: 'mouse', clientX: 8, clientY: 5 });
+  assert.equal(bar.dataset.shown, 'true');
+});
+
+test('within a drive the garage is watched from place after place, which reads nothing again and keeps nothing', async () => {
+  const it = openMedleyGarage({ rides: ['only'] }), { clock, asked, places } = it;
+  clock.duration = 60;
+  it.garage.playMedley();
+  await it.settled();
+  await it.pass();
+  for (const [time, seen] of [[6, 1], [7, 2], [13, 2], [14, 3], [21, 4], [58, 4]]) {
+    clock.currentTime = time;
+    clock.heard.timeupdate();
+    assert.equal(places.length, seen, `at ${time} seconds`);
+  }
+  assert.deepEqual(places, ['walk', 'sofa', 'walk', 'sofa']);
+  assert.deepEqual([asked.filter(([what]) => what === 'show').length, it.saved.length, it.acts.length, clock.paused, it.entered()], [1, 0, 0, false, 1]);
+});
+
+test('the screen of a phone is kept awake while a medley plays, and let go while it is held, hidden or over', async () => {
+  const locks = [];
+  let slow = null;
+  const navigator = { wakeLock: { async request(kind) {
+    const lock = { kind, released: false, async release() { this.released = true; } };
+    if (slow) await new Promise(go => slow.push(go));
+    locks.push(lock);
+    return lock;
+  } } };
+  const it = openMedleyGarage({ navigator }), on = () => locks.filter(lock => !lock.released).length;
+  it.garage.playMedley();
+  await it.settled();
+  assert.deepEqual([on(), locks[0].kind], [1, 'screen']);
+  const [hold, , end] = it.named('medleyBar').children;
+  hold.onclick();
+  await it.settled();
+  assert.equal(on(), 0);
+  hold.onclick();
+  await it.settled();
+  assert.equal(on(), 1);
+  // From drive to drive there is never more than one.
+  for (let i = 0; i < 3; i++) {
+    it.clock.currentTime = 9.9;
+    it.clock.heard.timeupdate();
+    await it.pass();
+    await it.pass();
+    assert.equal(on(), 1);
+  }
+  // One that is granted after the medley was held already is given back.
+  hold.onclick();
+  await it.settled();
+  slow = [];
+  hold.onclick();
+  await it.settled();
+  hold.onclick();
+  for (const go of slow.splice(0)) go();
+  await it.settled();
+  assert.equal(on(), 0);
+  slow = null;
+  hold.onclick();
+  await it.settled();
+  assert.equal(on(), 1);
+  end.onclick();
+  await it.settled();
+  assert.equal(on(), 0);
+});
+
+test('a sound that was changed for another and left standing plays on, unless the medley is held', async () => {
+  const it = openMedleyGarage(), { clock } = it;
+  it.garage.playMedley();
+  await it.settled();
+  // A player that is given another sound stops without telling so.
+  clock.paused = true;
+  clock.heard.canplay();
+  assert.equal(clock.paused, false);
+  it.named('medleyBar').children[0].onclick();
+  clock.heard.canplay();
+  assert.equal(clock.paused, true);
+});
+
+test('a finger lifted beside the buttons calls them without pressing one, and the keys are not lost with a button', async () => {
+  const it = openMedleyGarage(), { sheet } = it;
+  it.garage.playMedley();
+  await it.settled();
+  await it.pass();
+  const layer = it.named('medley'), bar = it.named('medleyBar'), call = it.named('medleyCall');
+  // For whoever has the screen read out, there is a button over the whole picture that tells what it does.
+  assert.deepEqual([call.attributes['aria-label'], call.textContent, layer.children.includes(call), call.inert], ['medleyControls', '', true, undefined]);
+  let taken = 0;
+  const lift = target => layer.listeners.touchend({ target, cancelable: true, preventDefault() { taken++; } });
+  bar.contains = node => bar.children.includes(node);
+  lift(call);
+  assert.deepEqual([bar.dataset.shown, taken, it.clock.paused], ['true', 1, false]);
+  // On a button the tap goes its own way.
+  lift(bar.children[0]);
+  assert.equal(taken, 1);
+  // A button that cannot be used any more is not the one in use either.
+  let focused = 0, inert = false;
+  layer.focus = () => { focused++; };
+  sheet.activeElement = bar.children[1];
+  Object.defineProperty(bar, 'inert', { get: () => inert, set(value) { inert = value; if (value) sheet.activeElement = null; } });
+  await it.pass();
+  assert.deepEqual([bar.dataset.shown, inert, focused], ['false', true, 1]);
 });

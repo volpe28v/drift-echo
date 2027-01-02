@@ -100,6 +100,14 @@ test('garage locks gestures except tray scrolling and restores the page on exit'
       preventDefault() { blocked = true; } });
     assert.equal(blocked, expected);
   }
+  // The buttons of a medley are the way out of it on a phone: a finger that slides a little on them still taps. The picture around
+  // them is held still, and so is everything under two fingers.
+  for (const [within, fingers, expected] of [[['.medleyBar', '.medley'], 1, false], [['.medleyBar', '.medley'], 2, true], [['.medley'], 1, true]]) {
+    let blocked = false;
+    listeners.touchmove({ touches: Array(fingers), cancelable: true,
+      target: { closest: selector => selector.split(', ').some(name => within.includes(name)) }, preventDefault() { blocked = true; } });
+    assert.equal(blocked, expected, `${within} ${fingers}`);
+  }
   full.leave();
   assert.equal(listeners.touchmove, undefined);
   assert.equal(page.restored, 320);

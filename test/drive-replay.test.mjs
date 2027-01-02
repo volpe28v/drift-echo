@@ -2482,7 +2482,7 @@ test('the gauges of the chasing car read its own run, not the run of the car ahe
 // A viewer shown in the garage, with a clock of the test's own: frames are drawn when asked for, and time passes with them.
 function garageViewer({ monitorAt = [7.5, 1.5], facing = [-.7, -.7] } = {}) {
   let pendingFrame, clock = 1000;
-  const drawn = [], fed = [], onLaptop = [], framed = [], opened = [], texts = [];
+  const drawn = [], fed = [], onLaptop = [], framed = [], opened = [], texts = [], laid = [];
   const course = createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3), around = replayRoomAround(course);
   const [standX, standZ] = around.stand;
   // The corners of a screen from the upper left on, as it is read.
@@ -2493,7 +2493,7 @@ function garageViewer({ monitorAt = [7.5, 1.5], facing = [-.7, -.7] } = {}) {
     monitor: { x: standX + 6, z: standZ, at: [standX + monitorAt[0], 1.4, standZ + monitorAt[1]], facing, glass: glassAt(monitorAt, 1.4, .8, .45) },
     laptop: { x: standX + 5, z: standZ, at: [standX + monitorAt[0], .3, standZ + monitorAt[1]], glass: glassAt(monitorAt, .3, .3, .2) },
     drone: { x: standX + 3, z: standZ - 3, at: [standX + 3, 1, standZ - 3] } };
-  const context = blankSurface({ fillText: text => texts.push(text) });
+  const context = blankSurface({ fillText: text => texts.push(text), drawImage: picture => laid.push(picture) });
   const viewerFactory = runInNewContext(source + `
     createReplayFloor = () => ({ dispose() {}, covers: () => false });
     createReplayGarage = () => ({ room, showOnScreen: (picture, name = 'screen') => (name === 'screen' ? fed : onLaptop).push(picture), dispose() {} });
@@ -2528,7 +2528,7 @@ function garageViewer({ monitorAt = [7.5, 1.5], facing = [-.7, -.7] } = {}) {
     return ran;
   };
   const shown = () => drawn.findLast(({ onPicture }) => onPicture);
-  return { viewer, course, room, video, canvas, controls, drawn, fed, onLaptop, framed, opened, texts, run, shown, waiting: () => Boolean(pendingFrame) };
+  return { viewer, course, room, video, canvas, controls, drawn, fed, onLaptop, framed, opened, texts, laid, run, shown, waiting: () => Boolean(pendingFrame) };
 }
 
 test('in the garage the eye moves over to another place, and the picture comes to rest once it is there', () => {
@@ -3654,4 +3654,91 @@ test('the lamps of a car that folds them away are lifted from its cabin by the d
   assert.deepEqual([told.at(-1), drawn.at(-1).lights], [{ lit: true }, true]);
   viewer.act('sofa');
   assert.equal(told.at(-1), null);
+});
+
+test('a place is settled on at once, without a way there, and nothing is offered in a garage that plays by itself', () => {
+  const { viewer, room, run, shown, texts, controls } = garageViewer({ monitorAt: [0, -4], facing: [0, 1] });
+  viewer.act('walk');
+  run(40);
+  viewer.act('sofa');
+  // In the middle of a way, and from anywhere: the next picture is the place itself.
+  run(3);
+  let alone = false;
+  viewer.attach({ entering: () => false, choosing: () => false, leave() {}, viewChanged() {}, liveryChanged() {}, trackingChanged() {}, unattended: () => alone });
+  for (const place of ['sofa', 'walk', 'drone', 'monitor', 'sofa']) {
+    viewer.settle(place);
+    controls.panel.ontoggle();
+    viewer.sync();
+    const at = shown();
+    if (place === 'sofa') assert.deepEqual(at.eye, room.seat);
+    run(3);
+    if (at.eye && place !== 'drone') assert.deepEqual(shown().eye, at.eye, place);
+    if (place === 'drone') assert.ok(at.eye[1] > 2, `the drone is up at ${at.eye[1]}`);
+  }
+  viewer.settle('walk');
+  viewer.sync();
+  run(3);
+  assert.ok(texts.length > 0);
+  alone = true;
+  texts.length = 0;
+  viewer.settle('walk');
+  viewer.sync();
+  run(3);
+  assert.deepEqual(texts, []);
+});
+
+test('drive after drive, one floor, one place, one mat and one car are there at a time', () => {
+  const alive = new Map(), made = [];
+  const build = name => () => { const thing = { name, covers: 'mat', image: {}, room: null, setLivery() {}, paint: () => true, dispose() { alive.delete(thing); } }; alive.set(thing, name); made.push(name); return thing; };
+  const viewerFactory = runInNewContext(source + `
+    createReplayFloor = build('floor'); createReplayGarage = build('place'); createReplayRoad = createReplayDirt = build('place');
+    createReplayTrackMat = build('mat'); createReplayCar = build('car'); drawDriveReplay = () => {};
+    createDriveReplayViewer`, { build, setUiText() {}, bindUiText() {}, formatTimelineTime: String, cancelAnimationFrame() {} });
+  const control = () => ({ dataset: {}, classList: { toggle() {} }, setAttribute() {}, removeAttribute() {}, getBoundingClientRect: () => ({ left: 0, top: 0, right: 400, width: 400, height: 225 }) });
+  const panel = control(), backdropChoice = { ...control(), value: 'loft' }, floorChoice = { ...control(), value: 'video' };
+  const viewer = viewerFactory(replayViewerParts(control, { panel, backdropChoice, floorChoice,
+    canvas: { ...control(), width: 800, height: 450, getContext: () => blankSurface() },
+    video: { currentTime: 1, duration: 3, paused: true, ended: false, pause() {} }, driveStart: () => 0 }));
+  const course = createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3), places = ['loft', 'road', 'wood', 'dirt'], counts = [];
+  for (let lap = 0; lap < 12; lap++) {
+    // As the page goes from one kept drive to the next.
+    viewer.setCourse(null);
+    assert.equal(alive.size, 0);
+    const built = made.length;
+    viewer.setBackdrop(places[lap % 4]);
+    viewer.setFloor(lap % 2 ? 'video' : 'track');
+    // Nothing is built for the drive that is gone.
+    assert.equal(made.length, built);
+    viewer.setCourse(() => course, { p: new Uint8ClampedArray(4), W: 1, H: 1 });
+    panel.open = true;
+    panel.ontoggle();
+    viewer.settle(['walk', 'sofa', 'monitor', 'drone'][lap % 4]);
+    counts.push([...alive.values()].sort().join());
+  }
+  assert.deepEqual(counts.slice(8), counts.slice(0, 4));
+  assert.ok(counts.every(names => new Set(names.split(',')).size === names.split(',').length), counts.join(' | '));
+  viewer.setCourse(null);
+  assert.equal(alive.size, 0);
+});
+
+test('going to another place while the drive plays is a clean cut: nothing of the picture before lies under the new one', () => {
+  const { viewer, room, video, laid, run, shown } = garageViewer({ monitorAt: [0, -4], facing: [0, 1] });
+  viewer.settle('sofa');
+  video.paused = false;
+  viewer.sync();
+  const on = () => run(1, 1000 / 30, () => { video.currentTime += 1 / 30; });
+  for (let i = 0; i < 4; i++) on();
+  // From one picture to the next a little of the last one stays.
+  laid.length = 0;
+  on();
+  assert.ok(laid.length > 0);
+  for (const place of ['walk', 'drone', 'monitor', 'sofa']) {
+    laid.length = 0;
+    viewer.settle(place);
+    assert.equal(laid.length, 0, place);
+    const { view, eye } = shown();
+    if (place === 'sofa') assert.deepEqual([view, eye], ['placed', room.seat]);
+    for (let i = 0; i < 3; i++) on();
+    assert.ok(laid.length > 0, `${place} goes on as before`);
+  }
 });

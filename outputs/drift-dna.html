@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-GN8TMy4EQv3ROxjskfX9I8lYSFzBCcoDTGiiFEaBNBw='; style-src 'sha256-diPIOB+S27/gZ01oormLXR+aYbkZteHOxSjh/NxcWTk='; img-src 'self' data: blob:; media-src blob:; worker-src blob:; child-src blob:; frame-src 'none'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-EEmIlSW6uCcbpM/bmRCZU9TQyVnGYMuegfFyBe65O1o='; style-src 'sha256-0WG1lvxUnDST8fzhOZCkKcuKWBkfKcYiypHYIzziAQ0='; img-src 'self' data: blob:; media-src blob:; worker-src blob:; child-src blob:; frame-src 'none'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title data-i18n="pageTitle">DRIFT ECHO — ローカル動画解析</title>
 <meta name="description" content="ラジコンのドリフトを、煙や残像で演出。走った軌跡を、あなただけの作品に。" data-i18n-content="description">
 <meta property="og:type" content="website">
@@ -142,7 +142,8 @@ body {
 .keptGarage[hidden] { display: none; }
 /* The photos of the kept drives, to choose the garage to step into. */
 .keptDrives { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 8px; }
-.keptDrives > p { grid-column: 1 / -1; }
+.keptHead { grid-column: 1 / -1; display: grid; gap: 6px; }
+.keptHead .medleyStart { min-height: 48px; }
 .keptPhoto { display: grid; gap: 4px; min-width: 0; min-height: 0; padding: 5px; border: 1px solid var(--line, #0002); border-radius: 6px; background: #f4efe2; color: #22272b; font: 600 11px system-ui, sans-serif; text-align: left; }
 .keptPhoto img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 3px; }
 .keptPhoto span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -873,6 +874,29 @@ body:has(#driveReplay[open]), body:has(.garageLoading:not([hidden])) {
 @media (max-width:700px) {
   #replayStage:not(.replayFull) .driveAnalysis { position:fixed; z-index:1000; }
 }
+
+/* The medley: the picture alone, under a layer of its own that takes every touch. */
+#replayStage.playingMedley > :not(canvas, .medley) { visibility:hidden; }
+.medley {
+  --left:env(safe-area-inset-left,0px); --right:env(safe-area-inset-right,0px); --bottom:env(safe-area-inset-bottom,0px);
+  position:absolute; inset:0; z-index:7; outline:none; color:#faf8ef; font-family:system-ui,sans-serif; text-align:left; touch-action:none;
+}
+#replayStage .medleyCall, #replayStage .medleyCall:hover { position:absolute; inset:0; width:100%; min-height:0; border:0; border-radius:0; outline:none; background:transparent; box-shadow:none; cursor:inherit; -webkit-tap-highlight-color:transparent; }
+/* Shown on its side, the picture has its left at the top of the phone, and its lower edge at the left. */
+.replayTurned .medley { --left:env(safe-area-inset-top,0px); --right:env(safe-area-inset-bottom,0px); --bottom:env(safe-area-inset-left,0px); }
+.medley[data-touched=false] { cursor:none; }
+.medleyCurtain { position:absolute; inset:0; background:#000; opacity:0; pointer-events:none; transition:opacity var(--fade,.5s) linear; }
+.medleyCurtain[data-down=true] { opacity:1; }
+.medleyFoot {
+  position:absolute; left:max(16px,var(--left)); right:max(16px,var(--right)); bottom:max(16px,var(--bottom)); pointer-events:none;
+  display:flex; flex-wrap:wrap; align-items:flex-end; justify-content:space-between; gap:10px 16px;
+}
+.medleyTitle { display:grid; gap:2px; padding:7px 12px; border-radius:10px; background:#12181ba6; font-size:12px; opacity:0; transition:opacity .4s; }
+.medleyTitle strong { font-size:15px; }
+.medleyTitle[data-shown=true] { opacity:1; }
+.medleyBar { display:flex; gap:10px; margin-left:auto; pointer-events:auto; transition:opacity .25s, visibility .25s; }
+.medleyBar[data-shown=false] { opacity:0; visibility:hidden; pointer-events:none; }
+#replayStage .medleyBar button { min-width:48px; min-height:48px; padding:0 16px; border:1px solid #ffffff38; border-radius:24px; background:#12181be0; color:#faf8ef; font-weight:600; white-space:nowrap; touch-action:manipulation; }
 
 /* Garage entry, before the replay clock starts. */
 #replayStage.choosingCar > :not(.garageSetup) { visibility: hidden; }
@@ -1977,6 +2001,11 @@ const uiStrings = {
   garageDropSure: ["消しますか？", "Delete it?"],
   keptGarage: ["保存したガレージに入る", "Enter a kept garage"],
   keptChoose: ["入るガレージの写真を選んでください。", "Choose the photo of the garage to step into."],
+  medley: ["メドレー再生", "Play a medley"],
+  medleyHint: ["保存した走りを、新しい順に全画面で流し続けます。見る場所は、走りの途中でも次々に変わります。", "Plays your kept drives in full screen, newest first, round and round, moving from one viewpoint to another as they run."],
+  medleyControls: ["操作ボタンを出す", "Show the controls"],
+  medleyNext: ["次の走りへ", "Next drive"],
+  medleyEnd: ["メドレー終了", "End medley"],
   garageLeaveKept: ["← ガレージを出る", "← Leave the garage"],
   analysisTitle: ["走りの分析", "Drive analysis"],
   analysisOpen: ["走りを分析", "Analyze the drive"],
@@ -23458,6 +23487,12 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
 
   // Name the things that can be used while on foot, and show the button for what can be done right now.
   function paintPrompts() {
+    // While the garage plays by itself there is nobody to use them.
+    if (host?.unattended?.()) {
+      targets = [];
+      prompt = null;
+      return;
+    }
     const points = canvas.width / (canvas.clientWidth || canvas.getBoundingClientRect().width || canvas.width);
     context.save();
     context.textAlign = 'center';
@@ -24706,6 +24741,22 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       return displayReady;
     },
     act,
+    // Watches from one place, by its name on the garage's map, where nobody is there to go to it: 'walk' is on foot where one
+    // gets up from the sofa, with the eyes on the car. It is a cut, without a way there, and the drone is in the air already.
+    settle(place) {
+      if (!course) return;
+      cameFrom = null;
+      walk = glide = shownPlace = shownEye = undefined;
+      // Nothing of the picture from the place before stays under the first one from here.
+      ghostFresh = false;
+      if (place === 'drone') {
+        drone = { ...launchDrone(replayPoseAt(course, driveTime()).heading - .7), rise: 1 };
+        pointOut('walk');
+        return setView('drone');
+      }
+      pointOut(place === 'monitor' ? 'broadcast' : place);
+      setView('watch');
+    },
     // The drive as it is shown, for whoever reads its numbers.
     get course() { return course; },
     // The view from the driver's seat at a moment of the drive, drawn small for the laptop's screen.
@@ -24853,7 +24904,7 @@ function createReplayFullscreen({ stage, button, viewer, page = window, sheet = 
 
   function guardGesture(event) {
     // Keep tray scrolling and slight finger movement on buttons native.
-    if (event.touches.length === 1 && event.target.closest?.('.garageTray, .gFloat, .garageSetup, .shiftEditor')) return;
+    if (event.touches.length === 1 && event.target.closest?.('.garageTray, .gFloat, .garageSetup, .shiftEditor, .medleyBar')) return;
     if (event.cancelable) event.preventDefault();
   }
 
@@ -27305,6 +27356,383 @@ function createCaptureScreen({ viewer, sheet = document }) {
   };
 }
 
+// The medley: the kept drives one after another, the newest first, round and round, each from one place after another, and
+// beginning at another than the last time. This is how it goes on, and nothing of how it looks: `stage` does what is asked of it here.
+
+// In milliseconds: how long the picture takes to go dark and to come back, how long a drive is named, and how long the
+// buttons stay once nobody touches anything.
+const medleyTimes = { fade: 500, title: 4000, controls: 3000 };
+// A playing sound tells its time about four times a second. A drive begins to go dark so much before its end, in seconds.
+const medleySlack = .25;
+// How long a drive is watched from one place, in seconds of the drive: somewhere between the two. In its last seconds the
+// place is not changed any more, so that it does not go dark right after.
+const medleyStay = { least: 7, most: 11, end: 3 };
+
+// One of the places, but not the last one, unless there is no other.
+function drawMedleyPlace(places, last, random = Math.random) {
+  const others = places.filter(place => place !== last), from = others.length ? others : places;
+  return from[Math.min(from.length - 1, Math.floor(random() * from.length))];
+}
+
+// `stage` is asked to
+//   show(ride, place, still)  get a drive ready at its start; it answers whether it could. `still` tells whether it is still wanted.
+//   look(place)               watch the same drive from another place, at once.
+//   play(), pause()           run its clock, or stop it. play() may answer with a promise that fails where it may not play.
+//   clock()                   tell { time, duration } of it, in seconds.
+//   curtain(down, ms)         darken picture and sound, or bring them back.
+//   title(ride)               name the drive, or nothing for null.
+//   controls(shown, held)     show the buttons or put them away. `held` is whether the drive was stopped by hand.
+//   close()                   put everything away: the medley is over.
+// `later` runs something after a while and answers how to call it off.
+function createMedley({ places, stage, random = Math.random, later = (run, ms) => {
+  const timer = setTimeout(run, ms);
+  return () => clearTimeout(timer);
+} }) {
+  // off, loading (dark), coming (getting light), running, going (getting dark).
+  let phase = 'off', rides = [], at = 0;
+  // Stopped by hand, or because nobody can see the page. Either holds the drive where it is.
+  let held = false, away = false;
+  // Whether the next drive was asked for, and not come to by the end of this one.
+  let asked = false;
+  // What is being loaded is known by its turn: whatever arrives for an earlier one is too late.
+  let turn = 0;
+  // Where the drive is watched from, and the time of the drive when that changes.
+  let place = null, cutAt = Infinity;
+  // Where each drive last began, by its id. It is kept while the page is open, and nowhere else.
+  const seen = new Map(), timers = new Map();
+
+  function cancel(name) {
+    timers.get(name)?.();
+    timers.delete(name);
+  }
+  function wait(name, ms, run) {
+    cancel(name);
+    timers.set(name, later(() => { timers.delete(name); run(); }, ms));
+  }
+  const stopped = () => held || away;
+  const onShow = () => phase === 'coming' || phase === 'running';
+
+  async function open() {
+    const mine = ++turn;
+    phase = 'loading';
+    asked = false;
+    cancel('phase');
+    name(null);
+    // The sound of the drive before must not go on in the dark.
+    stage.pause();
+    while (rides.length) {
+      const ride = rides[at], first = drawMedleyPlace(places, seen.get(ride.id), random);
+      let shown = false;
+      try {
+        shown = await stage.show(ride, first, () => mine === turn);
+      } catch (error) {
+        if (mine === turn) console.warn('Could not show a drive of the medley:', error);
+      }
+      if (mine !== turn) return;
+      if (shown) {
+        seen.set(ride.id, first);
+        settle(first);
+        return begin(ride);
+      }
+      drop();
+    }
+    end();
+  }
+  // One that cannot be shown is left out from now on. The one after it takes its place.
+  function drop() {
+    rides.splice(at, 1);
+    if (at >= rides.length) at = 0;
+  }
+  function begin(ride) {
+    phase = 'coming';
+    name(ride);
+    stage.curtain(false, medleyTimes.fade);
+    wait('phase', medleyTimes.fade, () => { phase = 'running'; });
+    if (!stopped()) play();
+  }
+  function name(ride) {
+    cancel('title');
+    stage.title(ride);
+    if (ride) wait('title', medleyTimes.title, () => stage.title(null));
+  }
+  async function play() {
+    const mine = turn;
+    try {
+      await stage.play();
+    } catch (error) {
+      if (mine !== turn || !onShow() || stopped()) return;
+      // The browser wants a tap first: the button for it is shown. Or the sound is none that it can play, which it may have
+      // told already while the drive was made ready. A start that was cut off by another is no fault.
+      if (error?.name === 'NotAllowedError') hold();
+      else if (error?.name === 'NotSupportedError') broken();
+    }
+  }
+  // The stay is counted on the clock of the drive, which stands still while the drive does.
+  function settle(next) {
+    place = next;
+    cutAt = stage.clock().time + medleyStay.least + (medleyStay.most - medleyStay.least) * random();
+  }
+  function cut() {
+    const { time, duration } = stage.clock();
+    if (phase !== 'running' || time < cutAt || !(duration - time > medleyStay.end)) return;
+    const next = drawMedleyPlace(places, place, random);
+    if (next === place) return;
+    stage.look(next);
+    settle(next);
+  }
+  const nearEnd = () => {
+    const { time, duration } = stage.clock();
+    // A very short drive is seen for half its length at least.
+    return duration > 0 && Number.isFinite(duration) && duration - time <= Math.min(medleyTimes.fade / 1000 + medleySlack, duration / 2);
+  };
+  function go(byHand) {
+    asked = byHand;
+    phase = 'going';
+    stage.curtain(true, medleyTimes.fade);
+    wait('phase', medleyTimes.fade, () => {
+      at = (at + 1) % rides.length;
+      open();
+    });
+  }
+  // Stands still where it is. A drive that was ending by itself comes back out of the dark: it is not over yet. One that was
+  // left by hand still gives way to the next, which then stands still at its start.
+  function rest() {
+    if (phase === 'going' && !asked) {
+      cancel('phase');
+      phase = 'running';
+      stage.curtain(false, medleyTimes.fade);
+    }
+    if (onShow()) stage.pause();
+  }
+  function goOn() {
+    if (!onShow() || stopped()) return;
+    // Played on at its very end, a sound would start over.
+    if (nearEnd()) go(false);
+    else play();
+  }
+  // Its sound cannot be played, and without it there is no time to go by.
+  function broken() {
+    if (!onShow()) return;
+    drop();
+    stage.curtain(true, 0);
+    open();
+  }
+  // Something was touched: the buttons are there, and go again by themselves while the drive runs.
+  function stir() {
+    if (phase === 'off') return;
+    stage.controls(true, held);
+    if (held) cancel('controls');
+    else wait('controls', medleyTimes.controls, () => stage.controls(false, held));
+  }
+  function hold() {
+    if (phase === 'off' || held) return;
+    held = true;
+    rest();
+    stir();
+  }
+  function resume() {
+    if (phase === 'off' || !held) return;
+    held = false;
+    stir();
+    goOn();
+  }
+  function end() {
+    if (phase === 'off') return;
+    phase = 'off';
+    turn++;
+    for (const name of [...timers.keys()]) cancel(name);
+    stage.pause();
+    stage.close();
+  }
+  return {
+    get on() { return phase !== 'off'; },
+    get phase() { return phase; },
+    get held() { return held; },
+    // `list` has the newest drive first.
+    start(list) {
+      if (phase !== 'off' || !list.length) return false;
+      rides = [...list];
+      at = 0;
+      held = away = false;
+      phase = 'loading';
+      stage.curtain(true, 0);
+      stir();
+      open();
+      return true;
+    },
+    hold, resume, stir, end,
+    next() {
+      if (phase === 'off') return;
+      held = false;
+      stir();
+      if (onShow()) return go(true);
+      if (phase === 'going') return void (asked = true);
+      // The one that is being loaded is passed over.
+      at = (at + 1) % rides.length;
+      open();
+    },
+    // The page cannot be seen, or can be again.
+    hide() {
+      if (phase === 'off') return;
+      away = true;
+      rest();
+    },
+    back() {
+      if (phase === 'off' || !away) return;
+      away = false;
+      goOn();
+    },
+    // What the clock tells: the time went on, it came to its end, it was stopped or started from outside, it cannot be
+    // played, or it could go on and does not.
+    tick() {
+      if (!onShow() || stopped()) return;
+      if (nearEnd()) go(false);
+      else cut();
+    },
+    over() { if (onShow() && !stopped()) go(false); },
+    halted() { if (onShow() && !stopped()) hold(); },
+    started() { if (onShow() && held && !away) { held = false; stir(); } },
+    stalled() { if (onShow() && !stopped()) play(); },
+    broken,
+  };
+}
+
+// The medley as it is seen: a layer over the picture of the garage, with the dark between two drives, the name of the drive
+// that begins, and three buttons. What is under it cannot be touched meanwhile.
+// `show(ride, place, still)` gets a drive ready, `look(place)` goes to another place in it, `carName` tells which car it has, and `closed` is told when it is over.
+function createMedleyScreen({ stage, node, button, clock, places, show, look, carName, closed, sheet = document, ...setup }) {
+  const layer = node('div', stage, 'medley');
+  layer.hidden = true;
+  layer.tabIndex = -1;
+  layer.setAttribute('role', 'group');
+  bindUiText(layer, () => layer.setAttribute('aria-label', uiText('medley')));
+  const curtain = node('div', layer, 'medleyCurtain');
+  // A tap anywhere calls the buttons. Whoever has the screen read out is told so: nothing else is there to be found.
+  const call = button(layer, 'medleyCall', null, () => {});
+  bindUiText(call, () => call.setAttribute('aria-label', uiText('medleyControls')));
+  call.tabIndex = -1;
+  const foot = node('div', layer, 'medleyFoot');
+  const title = node('div', foot, 'medleyTitle'), car = node('strong', title, ''), words = node('span', title, '');
+  title.setAttribute('role', 'status');
+  const bar = node('div', foot, 'medleyBar');
+  const hold = button(bar, '', 'replayPause', () => medley.held ? medley.resume() : medley.hold());
+  button(bar, '', 'medleyNext', () => medley.next());
+  button(bar, '', 'medleyEnd', () => medley.end());
+
+  // The sound goes with the picture. An iPhone leaves its volume to its buttons: there it is heard until the dark is complete.
+  let fading;
+  function fadeSound(to, ms) {
+    const frame = globalThis.requestAnimationFrame;
+    if (fading !== undefined) globalThis.cancelAnimationFrame?.(fading);
+    fading = undefined;
+    if (!frame || !ms) return void (clock.volume = to);
+    const from = clock.volume, began = performance.now();
+    const step = () => {
+      const share = Math.min(1, (performance.now() - began) / ms);
+      clock.volume = from + (to - from) * share;
+      fading = share < 1 ? frame(step) : undefined;
+    };
+    step();
+  }
+
+  // Nobody touches a phone that is only watched, and it would go to sleep: the clock is a sound and not a video.
+  let awake = null, wanted = false;
+  async function stayAwake(on) {
+    wanted = on;
+    if (!on) {
+      const lock = awake;
+      awake = null;
+      return lock?.release().catch(() => {});
+    }
+    if (awake && !awake.released) return;
+    try {
+      const lock = await globalThis.navigator?.wakeLock?.request('screen');
+      if (!lock) return;
+      if (wanted && (!awake || awake.released)) awake = lock;
+      else lock.release().catch(() => {});
+    } catch {
+      // It may be refused, as on a low battery. The medley goes on for as long as the screen does.
+    }
+  }
+
+  const medley = createMedley({ places, ...setup, stage: {
+    show, look,
+    play() {
+      stayAwake(true);
+      return clock.play();
+    },
+    pause() {
+      stayAwake(false);
+      clock.pause();
+    },
+    clock: () => ({ time: clock.currentTime, duration: clock.duration }),
+    curtain(down, ms) {
+      curtain.style.setProperty('--fade', `${ms}ms`);
+      curtain.dataset.down = String(down);
+      fadeSound(down ? 0 : 1, ms);
+    },
+    title(ride) {
+      title.dataset.shown = String(Boolean(ride));
+      if (!ride) return;
+      bindUiText(car, () => { car.textContent = carName(); });
+      bindUiText(words, () => { words.textContent = drivePhotoCaption(ride, uiLanguage); });
+    },
+    controls(shown, held) {
+      setUiText(hold, held ? 'replayPlay' : 'replayPause');
+      bar.dataset.shown = layer.dataset.touched = String(shown);
+      // A button that goes away would take the keys with it, and is the one in use only until it goes.
+      if (!shown && bar.contains(sheet.activeElement)) layer.focus({ preventScroll: true });
+      bar.inert = !shown;
+    },
+    close() {
+      layer.hidden = true;
+      fadeSound(1, 0);
+      closed();
+    },
+  } });
+
+  // The buttons come with a whole tap, and not as it begins: the finger that calls them would press one of them.
+  layer.onclick = () => medley.stir();
+  // A finger that slides a little gives no tap, as the page is held still under it. Wherever it is lifted beside the buttons, it
+  // calls them, and the tap that would follow is taken back: it would find them there.
+  layer.addEventListener('touchend', event => {
+    if (bar.contains(event.target)) return;
+    if (event.cancelable) event.preventDefault();
+    medley.stir();
+  }, { passive: false });
+  let mouse = '';
+  layer.onpointermove = event => {
+    if (event.pointerType !== 'mouse') return;
+    // A browser also tells of a mouse that lies still, when something changes under it.
+    const now = `${event.clientX} ${event.clientY}`, moved = mouse && mouse !== now;
+    mouse = now;
+    if (moved) medley.stir();
+  };
+  layer.onkeydown = () => medley.stir();
+
+  for (const [type, told] of Object.entries({
+    timeupdate: medley.tick, ended: medley.over, error: medley.broken,
+    // Headphones that are pulled out stop the sound, and so do the keys of a keyboard. A page that is hidden is another matter.
+    pause: () => { if (clock.paused && !clock.ended && !sheet.hidden) medley.halted(); },
+    play: () => { if (!clock.paused) medley.started(); },
+    // A sound that was changed for another may be left standing.
+    canplay: () => { if (clock.paused && !clock.ended) medley.stalled(); },
+  })) clock.addEventListener?.(type, () => told());
+  sheet.addEventListener?.('visibilitychange', () => sheet.hidden ? medley.hide() : medley.back());
+
+  return {
+    get on() { return medley.on; },
+    layer,
+    start(rides) {
+      layer.hidden = false;
+      mouse = '';
+      if (!medley.start(rides)) return void (layer.hidden = true);
+      layer.focus({ preventScroll: true });
+    },
+    stop: medley.end,
+  };
+}
+
 // The garage: the 3D replay as a screen of its own in the page, with the things to choose laid over the picture.
 // It fills the window only when asked to.
 // The settings keep their original controls and handlers, which are only moved into the garage's trays.
@@ -27455,9 +27883,10 @@ function drawCarTab(canvas, model) {
 // the original video and where the drive starts in it. `prepare` reads the drive from the video when that is still to
 // do, and tells whether there is one to show.
 // `album` gives the drives that are kept on this device, to show their photos, step into one, and keep the one shown.
+// With `album.tour` they can also be played one after another, as a medley: see `playMedley`.
 // `left` is told when the garage is left.
 function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, makeMovie, isExporting, source, pauseOutput,
-  prepare = async () => true, album = null, left = () => {}, sheet = document }) {
+  prepare = async () => true, album = null, left = () => {}, sheet = document, medleySetup = {} }) {
   const panel = find('driveReplay'), stage = find('replayStage'), canvas = find('replayCanvas');
   const type = find('replayCarType'), kit = find('replayCarKit'), wing = find('replayCarWing'), real = find('replayRealColor');
 
@@ -27588,6 +28017,7 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
   });
   const keepNote = node('p', pages.album, 'keepNote');
   keepNote.setAttribute('role', 'status');
+  const startMedley = album?.tour ? button(pages.album, 'medleyStart', 'medley', () => playMedley()) : null;
   const cards = node('div', pages.album, 'driveCards');
   function showAlbum() {
     const shown = album.shown();
@@ -27596,6 +28026,7 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
     setUiText(keep, shown ? 'garageKept' : 'garageKeep');
     setUiText(keepNote, '');
     cards.replaceChildren();
+    if (startMedley) startMedley.hidden = !album.cards().length;
     for (const card of album.cards()) {
       const item = node('div', cards, 'driveCard');
       if (card.id === shown) item.setAttribute('aria-current', 'true');
@@ -28219,7 +28650,11 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
   function layTime() {
     (fullscreen.open ? pages.time : find('garageClock')).append(timeBox);
   }
-  fullscreen.changed = layTime;
+  fullscreen.changed = full => {
+    layTime();
+    // Where the window is given back, by whatever way, the medley is over.
+    if (!full) medley?.stop();
+  };
   layTime();
 
   // The few buttons that float over the picture.
@@ -28261,13 +28696,14 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
   let tipOwed = false;
 
   let timer, waiting = false;
-  async function enter() {
+  // `ready` is for a drive that is at hand, and is gone to without the door.
+  async function enter(ready = false) {
     if (waiting) return;
     pauseOutput();
     // The door is under the car that was chosen. Its drive is read first, which takes a while the first time.
     waiting = true;
     try {
-      if (!(await prepare())) return;
+      if (!ready && !(await prepare())) return;
     } finally {
       waiting = false;
     }
@@ -28300,6 +28736,10 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
     if (clock.paused) find('replayPlay').click();
   }
   function leave() {
+    shut();
+    left();
+  }
+  function shut() {
     analysis.close();
     cancelSetup();
     show(null);
@@ -28307,7 +28747,77 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
     fullscreen.stay(false);
     panel.open = false;
     clock.pause();
-    left();
+  }
+
+  // The medley: the kept drives one after another over the whole window, each as it was set up and from one after another
+  // of the places that the map has to watch from. `album.tour` has the page's part: `free` tells whether there is nothing in the way,
+  // `open` is told where it starts from, `show` puts a drive into the garage, and `close` puts back what was there before.
+  let riding = null, looped;
+  const medley = album?.tour ? createMedleyScreen({
+    stage, node, button, clock, sheet, places: Object.keys(kinds.garageMapWatch), closed: endMedley,
+    carName: () => ownBodies.card(paintId)?.name || uiText(`carTab_${type.value}`),
+    look: place => viewer.settle(place),
+    async show({ id }, place, still) {
+      // The same drive again is there already.
+      if (riding === id) clock.currentTime = 0;
+      else {
+        riding = null;
+        let shown = false;
+        try {
+          shown = await album.tour.show(id, still);
+        } finally {
+          // It is closed to take the drive before away. The dark and the buttons are in it, so it opens again, drive or no drive.
+          if (still()) panel.open = true;
+        }
+        if (!shown || !still()) return false;
+        entering = true;
+        try {
+          panel.ontoggle();
+        } finally {
+          entering = false;
+        }
+        if (canvas.hidden) return false;
+        // A car of one's own is not seen without its pictures first.
+        if (isOwnBody(paintId)) await ownBodies.ready(paintId).catch(() => false);
+        if (!still()) return false;
+        riding = id;
+        updateRate();
+      }
+      clock.loop = false;
+      viewer.settle(place);
+      return true;
+    },
+    ...medleySetup,
+  }) : null;
+  // To be called in the tap itself: the window can be filled, and a sound be started, only there. Both then last from drive
+  // to drive.
+  function playMedley() {
+    const rides = medley && !medley.on && !waiting && album.tour.free() ? album.cards() : [];
+    if (!rides.length) return;
+    pauseOutput();
+    analysis.close();
+    cancelSetup();
+    show(null);
+    riding = null;
+    looped = clock.loop;
+    album.tour.open(panel.open);
+    panel.open = true;
+    for (const child of stage.children) if (child !== medley.layer) child.inert = true;
+    stage.classList.add('playingMedley');
+    medley.start(rides);
+    if (!fullscreen.open) fullscreen.enter();
+  }
+  function endMedley() {
+    for (const child of stage.children) child.inert = false;
+    stage.classList.remove('playingMedley');
+    clock.loop = looped;
+    shut();
+    album.tour.close();
+  }
+  function openAlbum() {
+    if (!album?.available) return;
+    showAlbum();
+    show('album');
   }
 
   // The laptop beside the monitor: the drive in numbers, laid over the garage until it is closed.
@@ -28328,11 +28838,8 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
       show(null);
       analysis.show();
     },
-    openAlbum() {
-      if (!album?.available) return;
-      showAlbum();
-      show('album');
-    },
+    openAlbum,
+    unattended: () => Boolean(medley?.on),
     entering: () => entering,
     choosing: () => choosing,
     leave,
@@ -28399,7 +28906,8 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
     }
   }, true);
   panel.addEventListener('toggle', () => {
-    if (panel.open) return;
+    // A medley closes and opens it from drive to drive, and keeps the window.
+    if (panel.open || medley?.on) return;
     analysis.close();
     editor.dismiss();
     cancelSetup();
@@ -28410,6 +28918,8 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
   return {
     enter,
     leave,
+    openAlbum,
+    playMedley,
     get paintId() { return paintId; },
     // Whether a car is being tried on in the pit, and whether the chosen one has all the pictures it wears.
     get choosing() { return choosing; },
@@ -29104,6 +29614,8 @@ const engineVoice = createEngineVoice({ clock: replayClock, tell: word => setUiT
 const driveCollection = createDriveCollection(window);
 const keptCourses = new WeakMap();
 let keptDrive = null, keptCards = [], keptSwitching = false;
+// While they are played as a medley: what it was started from, to go back to.
+let medleyFrom = null;
 // The drives whose photo was taken down while their video was still open: they are not kept again by themselves.
 const droppedCourses = new WeakSet();
 const garageScreen = createReplayFullscreen({ stage: $('replayStage'), button: $('replayFull'), viewer: driveReplayViewer });
@@ -29166,6 +29678,12 @@ const garage = createGarageScreen({
     keep: () => keepShownDrive(),
     open: id => openKeptDrive(id),
     remove: id => removeKeptDrive(id),
+    tour: {
+      free: () => !keptSwitching && !isExporting() && !replayMaking,
+      open: inGarage => openMedley(inGarage),
+      show: (id, still) => showKeptDrive(id, still),
+      close: () => closeMedley(),
+    },
   },
   left: () => {
     // While the car still stands there as it was left.
@@ -29996,7 +30514,7 @@ function ready() {
   $('uploadActions').hidden = workspacePhase !== 'empty';
   const choosingHistory = workspacePhase === 'history' || workspacePhase === 'restoring';
   $('previousEdit').hidden = workspacePhase !== 'history';
-  $('editorActions').hidden = !keptDrive && (workspacePhase === 'empty' || workspacePhase === 'loading' || choosingHistory);
+  $('editorActions').hidden = !keptDrive && !medleyFrom && (workspacePhase === 'empty' || workspacePhase === 'loading' || choosingHistory);
   $('keptGarage').hidden = !keptCards.length;
   // What to do next, for someone who has not made a video before: gone once the video is being made.
   $('setupSteps').hidden = choosingHistory || isExporting();
@@ -30018,7 +30536,7 @@ function ready() {
   $('analyze').disabled = !selectable || !selectedCar;
   $('analyze').hidden = !canSelectCar() || !selectedCar;
   // The garage is entered from the car that was chosen, as the other thing to do with it.
-  $('driveReplay').hidden = $('analyze').hidden && !keptDrive;
+  $('driveReplay').hidden = $('analyze').hidden && !keptDrive && !medleyFrom;
   showPath();
   // The effect belongs to the video that is made of the car, so it waits for the car as the button does.
   $('effectOptions').hidden = $('effectDetails').hidden = !selectedCar;
@@ -30978,6 +31496,7 @@ function applyGarageChoices(effects) {
 }
 $('png').onclick=()=>{let c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;let z=c.getContext('2d');z.drawImage(v,0,0);paintAfterimages(z,v.currentTime);download(new Promise(r=>c.toBlob(r,'image/png')),'drift-afterimage.png')};
 function resetOutput() {
+  letGoOfDrive();
   garage.dismissShift();
   driveReplayViewer.setCourse(null);
   releaseReplayClock();
@@ -32844,8 +33363,30 @@ async function readDriveForReplay(file) {
 
 // The garage's own way in: the preparation of a video, and then the drive, without making the video.
 // The drive in the garage is kept: all that it was read as, the floor it was driven on, and how the garage was set.
+// What is being kept already is not kept a second time. `looks` has, for each drive that is being kept, how to look at it once more.
+const keepingDrives = new WeakMap(), looks = new WeakMap();
 async function keepShownDrive() {
   if (keptDrive) return keptDrive.id;
+  const { course } = driveReplayViewer;
+  if (!course) return null;
+  if (!keepingDrives.has(course)) keepingDrives.set(course, putDriveAway().finally(() => {
+    keepingDrives.delete(course);
+    looks.delete(course);
+  }));
+  return keepingDrives.get(course);
+}
+
+// The garage is about to be given to another drive, or to none. One that is still being kept is looked at a last time before
+// anything of it changes: it is kept as it was left.
+function letGoOfDrive() {
+  try {
+    looks.get(driveReplayViewer.course)?.();
+  } catch (error) {
+    console.warn('Could not look at the drive that is being kept:', error);
+  }
+}
+
+async function putDriveAway() {
   const cached = cachedDriveAnalysis, course = driveReplayViewer.course, car = selectedCar, background = cachedBackground?.frame;
   if (!course || course !== driveTrack?.replayCourse || !car || !background || !cached?.frames || cached.car !== car ||
       cached.tilt !== groundTiltKey()) return null;
@@ -32853,18 +33394,29 @@ async function keepShownDrive() {
   const samples = replaySamplesOf(cached.frames), { videoWidth: width, videoHeight: height, duration } = v;
   const degrees = Number($('groundAngle').value) || 0, direction = groundDirection;
   const guide = degrees > 0 ? groundGuideForTilt(width, height, degrees, direction) : null;
+  // Another drive or video may come while this one is put away, so what belongs to this one is taken hold of now.
+  const sourceStart = outputSourceStart, file = activeEdit?.file ?? $('file').files[0];
+  // How the garage is set for it can still change, until the drive leaves the garage. The photo shows it as it is set.
+  const settings = () => ({ effects: readEditEffects(), smoke: replaySmokeSettings(), roomSmoke: garageSmokeSettings() });
+  let set = settings(), photo = null;
+  const look = () => {
+    const before = JSON.stringify(set);
+    set = settings();
+    if (!photo || JSON.stringify(set) !== before) photo = takeDrivePhoto(course, background);
+  };
+  looks.set(course, look);
   // The car as it was filmed, for each shape it was read for, and the plain cut-out for the others.
   const liveries = { cutout: replayCutoutLivery(car) };
   for (const [model, reading] of replayLiveries.get(course) ?? []) {
     const name = replayCarNameOf(model), image = await reading.catch(() => null);
     if (name && image) liveries[name] = image;
   }
-  const photo = takeDrivePhoto(course, background);
+  // With its colors, now that they are read.
+  if (driveReplayViewer.course === course) look();
   // The sound of the drive is kept with it, where the video has one that can be copied. Without it the drive is silent.
   let sound = null;
   try {
-    const heard = activeEdit?.file ?? $('file').files[0];
-    sound = await (await DriftAudio.copyOriginalAudio(heard, duration, outputSourceStart))?.arrayBuffer() ?? null;
+    sound = await (await DriftAudio.copyOriginalAudio(file, duration, sourceStart))?.arrayBuffer() ?? null;
   } catch (error) {
     console.warn('The sound of the drive could not be kept:', error);
   }
@@ -32877,8 +33429,8 @@ async function keepShownDrive() {
   } catch (error) {
     console.warn('The cut-out of the car could not be kept:', error);
   }
+  if (driveReplayViewer.course === course) look();
   // One photo for one video: reading it again, with another tilt or car, takes the place of the photo before.
-  const file = activeEdit?.file ?? $('file').files[0];
   const origin = file ? [file.name, file.size, file.lastModified].join('|') : null;
   const id = await driveCollection.save({
     photo, duration: course.duration, peak: driveOnCards(course)?.peak ?? null, origin,
@@ -32889,7 +33441,7 @@ async function keepShownDrive() {
       groundRectangle: car.groundRectangle && { usable: car.groundRectangle.usable, length: car.groundRectangle.length } },
     width, height, duration, lengthMm: course.lengthMm, paint: course.paint,
     background: { p: background.p, W: background.W, H: background.H, scale: background.scale },
-    liveries, effects: readEditEffects(), smoke: replaySmokeSettings(), roomSmoke: garageSmokeSettings(), sound,
+    liveries, ...set, sound,
   }, samples);
   if (id) {
     keptCourses.set(course, id);
@@ -32920,6 +33472,8 @@ function takeDrivePhoto(course, background) {
 // The photo follows what is chosen in the garage: a moment after the last choice, and on the way out at the latest.
 let photoDue = false, photoTimer;
 function askDrivePhoto() {
+  // The drives of a medley only pass through, and have the photo they had.
+  if (medleyFrom) return;
   photoDue = true;
   clearTimeout(photoTimer);
   photoTimer = setTimeout(renewDrivePhoto, 900);
@@ -32965,7 +33519,15 @@ function showKeptChoice(open) {
   const hint = document.createElement('p');
   hint.dataset.i18n = 'keptChoose';
   setUiText(hint, 'keptChoose');
-  wall.append(hint);
+  const head = Object.assign(document.createElement('div'), { className: 'keptHead' });
+  const medley = Object.assign(document.createElement('button'), { type: 'button', className: 'medleyStart', onclick: () => garage.playMedley() });
+  medley.dataset.i18n = 'medley';
+  setUiText(medley, 'medley');
+  const about = document.createElement('p');
+  about.dataset.i18n = 'medleyHint';
+  setUiText(about, 'medleyHint');
+  head.append(medley, about, hint);
+  wall.append(head);
   for (const card of keptCards) {
     const photo = Object.assign(document.createElement('button'), { type: 'button', className: 'keptPhoto' });
     photo.append(Object.assign(document.createElement('img'), { src: savedPhotoAddress(card.photo), alt: '' }),
@@ -32980,8 +33542,11 @@ function showKeptChoice(open) {
 
 // A kept drive takes the garage: its course is made again from what was kept, and its own sound keeps its time, or a
 // sound of nothing where none was kept.
-async function showKeptDrive(id) {
+// In a medley it only passes through: `still` tells whether it is still wanted once it is read, its movie is not prepared
+// for, and nothing about it is written.
+async function showKeptDrive(id, still = null) {
   const reading = await driveCollection.read(id);
+  if (still && !still()) return false;
   const course = reading && savedDriveCourse(reading, reading.samples);
   if (!course) return false;
   const restore = keptDrive?.restore ?? { effects: readEditEffects(), sourceStart: outputSourceStart };
@@ -32989,7 +33554,7 @@ async function showKeptDrive(id) {
   // The car for the opening card of its movies, where its cut-out was kept.
   let car = null;
   try {
-    const { image, w, h, heading } = reading.cutout ?? {};
+    const { image, w, h, heading } = (still ? null : reading.cutout) ?? {};
     const picture = image && await createImageBitmap(new Blob([image], { type: 'image/png' }));
     if (picture) {
       const canvas = Object.assign(document.createElement('canvas'), { width: picture.width, height: picture.height });
@@ -33000,9 +33565,15 @@ async function showKeptDrive(id) {
   } catch (error) {
     console.warn('The cut-out of the kept car could not be read:', error);
   }
+  letGoOfDrive();
   garage.dismissShift();
   forgetReplayVideo();
   replayClock.pause();
+  // The drive before is let go of first. Its place would otherwise be built anew for the choices of this one.
+  if (still) {
+    driveReplayViewer.setCourse(null);
+    releaseCanvas(keptDrive?.car?.sprite.canvas);
+  }
   URL.revokeObjectURL(replayClockUrl);
   replayClock.src = replayClockUrl = URL.createObjectURL(sound ?? silentDriveSound(course.duration));
   engineVoice.show(sound, replayClockUrl, tireSlideOf(() => course));
@@ -33060,6 +33631,63 @@ function leaveKeptDrive(always = false) {
   ready();
 }
 
+// A medley starts from the photos on the first page, or from those on the wall of a garage, and goes back to them.
+function openMedley(inGarage) {
+  // While the car still stands there as it was left. What cannot be drawn now is not drawn in the middle of the medley.
+  if (inGarage) renewDrivePhoto();
+  clearTimeout(photoTimer);
+  photoDue = false;
+  medleyFrom = { inGarage, id: inGarage ? keptDrive?.id ?? null : null, dust: $('replayRallySmoke').checked };
+  // A phone lets a sound be started only in a tap, and after that the same player goes on with others. The first drive is
+  // not read yet, so it is started on nothing.
+  engineVoice.show(null);
+  replayReady = null;
+  URL.revokeObjectURL(replayClockUrl);
+  replayClock.src = replayClockUrl = URL.createObjectURL(silentDriveSound(1));
+  replayClock.play()?.catch(() => {});
+  ready();
+}
+
+async function closeMedley() {
+  const { inGarage, id, dust } = medleyFrom;
+  keptSwitching = true;
+  try {
+    // The window is given back first.
+    await null;
+    medleyFrom = null;
+    let back = Boolean(id) && await showKeptDrive(id);
+    if (!back) {
+      if (keptDrive) leaveKeptDrive(true);
+      else {
+        letGoOfDrive();
+        driveReplayViewer.setCourse(null);
+        releaseReplayClock();
+      }
+      // The garage of the video in the page is as it was read before.
+      if (inGarage && !id) back = Boolean(configureReplay(true, true));
+      ready();
+    }
+    // Whether there is smoke or dust belongs to no drive, and changes with the places that were passed.
+    $('replayRallySmoke').checked = dust;
+    if (back) {
+      await garage.enter(true);
+      // The medley may have begun before the drive of the video was kept, or its photo taken anew.
+      if (!id) {
+        keepDriveSoon();
+        askDrivePhoto();
+      }
+      return garage.openAlbum();
+    }
+    showKeptChoice(true);
+    $('keptGarage').focus({ preventScroll: true });
+  } catch (error) {
+    console.warn('Could not go back from the medley:', error);
+    leaveKeptDrive(true);
+  } finally {
+    keptSwitching = false;
+  }
+}
+
 async function removeKeptDrive(id) {
   // The drive whose garage this is goes with its garage.
   if (keptDrive?.id === id) garage.leave();
@@ -33073,9 +33701,18 @@ $('keptGarage').onclick = () => showKeptChoice($('keptDrives').hidden);
 readKeptCards();
 ownBodies.load();
 
-// Tells whether there is a drive to show.
 // How long the walk through the door takes, which the page's style animates.
 const garageEnterTime = 1300;
+// A drive of the video that is in the garage is kept by itself, unless it is already or was taken down.
+function keepDriveSoon() {
+  setTimeout(() => {
+    const course = driveReplayViewer.course;
+    if (!course || droppedCourses.has(course) || keptCourses.has(course) || !driveCollection.available) return;
+    keepShownDrive().catch(error => console.warn('Could not keep the drive:', error));
+  }, garageEnterTime + 1200);
+}
+
+// Tells whether there is a drive to show.
 async function prepareGarage() {
   const file = activeEdit?.file ?? $('file').files[0];
   // The garage is always entered through its door, also when the drive was read before and nothing is waited for.
@@ -33093,11 +33730,7 @@ async function prepareGarage() {
     if (prepared) await wait(450);
     ready = prepared || await makeFromVideo(true) === true;
     // A drive that comes into the garage is kept by itself, once the way in is done with. Its photo can be taken down.
-    if (ready && !keptDrive) setTimeout(() => {
-      const course = driveReplayViewer.course;
-      if (!course || droppedCourses.has(course) || keptCourses.has(course) || !driveCollection.available) return;
-      keepShownDrive().catch(error => console.warn('Could not keep the drive:', error));
-    }, garageEnterTime + 1200);
+    if (ready && !keptDrive) keepDriveSoon();
     if (ready) {
       // The shutter rises the rest of the way, and the way in is through the light behind it.
       $('garageLoadingBar').value = 100;

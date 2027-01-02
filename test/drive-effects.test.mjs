@@ -78,17 +78,17 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
     style: { setProperty(name, value) { this[name] = value; } },
     classList: { add() {}, remove() {}, toggle() {} },
     get childElementCount() { return this.children.length; },
-    append(...added) { this.children.push(...added); },
+    append(...added) { this.children.push(...added); }, replaceChildren(...added) { this.children = added; },
     after() {}, addEventListener() {}, focus() {}, contains: () => false,
     setAttribute(name, value) { (this.attributes ??= {})[name] = value; },
     getAttribute(name) { return this.attributes?.[name] ?? null; },
-    querySelector: () => createNode(), querySelectorAll: () => [], cloneNode: () => createNode(),
+    querySelector: () => createNode(), querySelectorAll: () => [], cloneNode: () => createNode(), toDataURL: () => 'data:image/jpeg;base64,AA',
   });
   function createNode() {
     return Object.defineProperties(createCanvas(), Object.getOwnPropertyDescriptors(nodeParts()));
   }
   const element = id => elements[id] ??= {
-    children: [], options: [], elements: [], append() {}, addEventListener() {}, contains: () => false,
+    children: [], options: [], elements: [], append() {}, addEventListener() {}, removeEventListener() {}, contains: () => false,
     querySelector: () => createNode(), querySelectorAll: () => [], cloneNode: () => createNode(),
     ...(id === 'video' ? video : id === 'overlay' || id === 'groundPad' ? createCanvas() :
       {}),
@@ -112,7 +112,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
     load() { this.currentTime = 0; },
   });
   Object.assign(element('replayClock'), {
-    paused: true, currentTime: 0,
+    heard: {}, addEventListener(type, listener) { this.heard[type] = listener; }, paused: true, currentTime: 0,
     pause() { this.paused = true; },
     removeAttribute(name) { delete this[name]; },
     load() { this.currentTime = 0; },
@@ -123,7 +123,7 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
   const context = createContext({
     atob, btoa,
     document: {
-      documentElement: { lang: 'ja' },
+      documentElement: { lang: 'ja', style: { setProperty() {}, removeProperty() {} }, classList: { toggle() {} } },
       addEventListener() {},
       getElementById: element,
       querySelectorAll(selector) {
@@ -136,13 +136,13 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
         return createNode();
       },
     },
-    window: { indexedDB, localStorage, location: { search: address }, innerHeight: height * 2, addEventListener(type, listener) { windowEvents.set(type, listener); } },
+    window: { indexedDB, localStorage, location: { search: address }, innerHeight: height * 2, scrollTo() {}, addEventListener(type, listener) { windowEvents.set(type, listener); } },
     ResizeObserver: class { observe() {} },
     ImageData: class {
       constructor(data, width, height) { Object.assign(this, { data, width, height }); }
     },
     devicePixelRatio: 1, console: { ...console, warn, error: warn },
-    MediaRecorder: Recorder, Blob, File, navigator, ...clock, clearTimeout, AbortController, mockVideoSource, mockEditHistory, mockDriveCollection, savedCourse, ...DriftAudio && { DriftAudio }, ...Image && { Image },
+    MediaRecorder: Recorder, Blob, File, navigator, clearTimeout, ...clock, AbortController, mockVideoSource, mockEditHistory, mockDriveCollection, savedCourse, ...DriftAudio && { DriftAudio }, ...Image && { Image },
     URL: {
       createObjectURL(blob) {
         const url = `blob:video-${nextVideoUrl++}`;
@@ -223,7 +223,22 @@ function createApp({ autoZoom = true, Recorder, warn = console.warn, mockVideoSo
         }
       },
       updateCameraWork, zoomCropAt, createDriveFrameRenderer, createStillRubber, fadeTrailOut, drawFollowers, drawStrobe,
-      bringPreviewIntoView, shiftEffectSettings, showKeptDrive, ownBodies, driveReplayViewer,
+      bringPreviewIntoView, shiftEffectSettings, showKeptDrive, ownBodies, driveReplayViewer, garage, garageScreen,
+      // The garage of a video that was read: what the page holds of it, without reading one.
+      standRead({ course, car, background, file, readings }) {
+        workspacePhase = 'ready';
+        selectedCar = car;
+        cachedBackground = { frame: background };
+        cachedDriveAnalysis = { car, tilt: groundTiltKey(), frames: new Map() };
+        driveTrack = { samples: [{}, {}], replayCourse: course };
+        activeEdit = { file };
+        replayLiveries.set(course, readings);
+        outputSourceStart = 2;
+        configureReplay(true, true);
+      },
+      prepareGarage, keepShownDrive, resetOutput,
+      openFile(file) { activeEdit = { file }; },
+      keptNow: () => keptDrive?.id ?? null, clockSound: () => replayClockUrl, outputStart: () => outputSourceStart,
       groundTilt: () => ({ key: groundTiltKey(), direction: groundDirection }),
       appendIntro, appendEndCard,
       setCardWordmark(mark) { cardWordmark = mark; },
@@ -3877,4 +3892,205 @@ test('lines that all run one way leave the floor falling straight away, and line
   assert.equal(perspective.estimateLineTilt(tiltedFloorPicture(perspective, W, H, 35, 0, [...across, askew])), null);
   assert.equal(perspective.estimateLineTilt(tiltedFloorPicture(perspective, W, H, 35, 0, across)), null);
   assert.equal(perspective.estimateLineTilt(tiltedFloorPicture(perspective, W, H, 35, 0, [])), null);
+});
+
+// The whole page with kept drives to play as a medley. Only the drawing is left out: the viewer notes what it is given.
+async function medleyPage({ ids = ['new', 'old'], dressed = false, DriftAudio } = {}) {
+  const written = [], courses = [], places = [], looks = { new: { replayCarType: 'fd3s', replayPaintId: 'red'}, old: { replayCarType: 'sedan', replayPaintId: 'white' } };
+  const collection = { available: true, list: async () => ids.map(id => ({ id, duration: 5, saved: 0, photo: '' })),
+    read: async id => id.startsWith('gone') ? null : { id, samples: [], duration: 5, effects: { ...looks[id] }, background: { id } },
+    ...Object.fromEntries(['save', 'choose', 'picture', 'remove'].map(name => [name, async (...given) => { written.push([name, ...given]); if (name === 'save') return 'kept'; }])) };
+  const waiting = new Set();
+  const clock = { performance, setTimeout(run, ms) { const timer = { run, ms }; waiting.add(timer); return timer; }, clearTimeout: timer => waiting.delete(timer) };
+  const app = createApp({ mockVideoSource: quietSource, mockEditHistory: noHistory, savedCourse: { duration: 5, points: [] }, Image: class {}, mockDriveCollection: collection, clock, DriftAudio });
+  const sound = app.element('replayClock'), panel = app.element('driveReplay'), canvas = app.element('replay3d'), stage = app.element('replayStage');
+  Object.assign(sound, { duration: 5, volume: 1, plays: [], async play() { this.paused = false; this.plays.push(this.src); } });
+  Object.assign(app.driveReplayViewer, { settle: place => places.push(place), fit() {}, act() {},
+    setCourse(load, background) { courses.push(load ? background.id : null); panel.open = false; given = load; course = undefined; },
+    previewCar() {}, drawPlaceTo() { pictured.push(course); dressedAs.push(app.element('replayCarType').value); return () => null; } });
+  const pictured = [], dressedAs = [];
+  let given = null, course;
+  // Where the car is not `dressed`, no photo of it is taken yet.
+  Object.defineProperties(app.driveReplayViewer, { dressed: { value: dressed }, course: { get: () => course } });
+  app.element('replayPlay').click = () => sound.play();
+  panel.ontoggle = () => { canvas.hidden = false; course ??= given?.(); };
+  const wall = Object.assign(app.element('keptDrives'), { hidden: true, children: [], append(...added) { this.children.push(...added); }, replaceChildren() { this.children = []; } });
+  const settled = async () => { for (let i = 0; i < 60; i++) await null; };
+  await settled();
+  // Lets the fades pass, and nothing longer.
+  const fade = async () => { for (const timer of [...waiting]) if (timer.ms <= 500) { waiting.delete(timer); timer.run(); } await settled(); };
+  const later = async () => { for (const timer of [...waiting]) { waiting.delete(timer); timer.run(); } await settled(); };
+  const over = async () => { sound.currentTime = 5; sound.heard.timeupdate(); await fade(); await fade(); };
+  return { app, written, courses, places, sound, panel, stage, wall, settled, fade, later, over, ids, pictured, dressedAs };
+}
+
+test('a medley from the first page shows each drive as it was kept, writes nothing, and comes back to the photos', async () => {
+  const it = await medleyPage({ ids: ['new', 'gone', 'old'], dressed: true }), { app, sound, courses, wall, settled } = it;
+  // What the page has chosen nothing for is not there yet, and is afterwards as it always begins.
+  const before = JSON.parse(JSON.stringify(app.readEditEffects())), start = app.outputStart();
+  app.element('keptGarage').onclick();
+  const button = wall.children[0].children[0];
+  assert.equal(button.className, 'medleyStart');
+  button.onclick();
+  // The sound is started in the tap, on nothing yet.
+  assert.equal(sound.plays.length, 1);
+  assert.equal(app.element('driveReplay').hidden, false);
+  await settled();
+  assert.deepEqual([app.keptNow(), app.element('replayCarType').value, app.garage.paintId, sound.loop], ['new', 'fd3s', 'red', false]);
+  const urls = app.videoUrls.size;
+  for (let lap = 0; lap < 5; lap++) {
+    await it.over();
+    assert.deepEqual([app.keptNow(), app.element('replayCarType').value, app.garage.paintId], lap % 2 ? ['new', 'fd3s', 'red'] : ['old', 'sedan', 'white']);
+    // One sound at a time, which is the one that plays.
+    assert.deepEqual([app.videoUrls.size, sound.src, sound.plays.at(-1), sound.paused], [urls, app.clockSound(), app.clockSound(), false]);
+  }
+  // Also once all that waits for its time has had it, as a photo that is taken anew does.
+  await it.later();
+  await it.later();
+  assert.deepEqual(it.written, []);
+  // The drive before is always put away ahead of the next.
+  assert.deepEqual(courses.slice(-4), [null, 'new', null, 'old']);
+  app.garageScreen.leave();
+  await settled();
+  assert.deepEqual([app.keptNow(), courses.at(-1), sound.src, app.videoUrls.size, sound.loop, wall.hidden], [null, null, undefined, urls - 1, true, false]);
+  assert.deepEqual([{ ...JSON.parse(JSON.stringify(app.readEditEffects())), ...before }, app.outputStart()], [JSON.parse(JSON.stringify(app.readEditEffects())), start]);
+  assert.deepEqual(it.written, []);
+});
+
+test('a medley from the garage of a kept drive goes back into that garage, and one with nothing left to play to the photos', async () => {
+  const it = await medleyPage(), { app, settled, panel } = it;
+  await app.showKeptDrive('old');
+  panel.open = true;
+  const before = JSON.stringify(app.readEditEffects()), dust = app.element('replayRallySmoke');
+  dust.checked = false;
+  app.garage.playMedley();
+  await settled();
+  // A place of earth on the way turns the dust on.
+  dust.checked = true;
+  assert.deepEqual([app.keptNow(), app.element('replayCarType').value], ['new', 'fd3s']);
+  app.garageScreen.leave();
+  await settled();
+  assert.deepEqual([app.keptNow(), JSON.stringify(app.readEditEffects()), panel.open, it.sound.loop, dust.checked], ['old', before, true, true, false]);
+  assert.deepEqual(it.written, []);
+  const none = await medleyPage({ ids: ['gone', 'gone too'] });
+  none.app.garage.playMedley();
+  await none.settled();
+  assert.deepEqual([none.app.keptNow(), none.wall.hidden, none.panel.open, none.sound.src], [null, false, false, undefined]);
+});
+
+// The garage of a video that was just read, in a blue car with its sound from the second second on. The colors of the car and its
+// sound come when the test says so.
+async function readGarage(given = {}) {
+  const waits = {}, heard = [], wait = name => new Promise(go => { waits[name] = go; });
+  const it = await medleyPage({ ...given, dressed: true, DriftAudio: { async copyOriginalAudio(file, _duration, from) { heard.push(from, file.name); await wait('sound'); return null; } } }), { app } = it;
+  const course = { duration: 9, points: [], own: true };
+  app.applyEditEffects({ ...app.readEditEffects(), replayCarType: 'supra', replayPaintId: 'blue' });
+  app.garage.restorePaint('blue');
+  app.standRead({ course, car: { box: {}, shape: {}, heading: 0 }, background: { id: 'own' }, file: new File(['x'], 'own.mp4'), readings: new Map([[{}, wait('colors')]]) });
+  it.panel.open = true;
+  it.panel.ontoggle();
+  assert.equal(app.driveReplayViewer.course, course);
+  const saves = () => it.written.filter(([name]) => name === 'save').map(([, card, reading]) => [card.duration, reading.effects.replayCarType, reading.effects.replayPaintId]);
+  const arrive = async name => { waits[name](null); await it.settled(); };
+  return { ...it, course, heard, saves, arrive };
+}
+
+test('a drive that is being kept stays as it was set, though another takes the garage meanwhile', async () => {
+  for (const away of ['medley', 'photo']) {
+    const it = await readGarage(), { app } = it;
+    const kept = app.keepShownDrive();
+    // Asked for again, it is the same keeping.
+    app.keepShownDrive();
+    if (away === 'medley') app.garage.playMedley();
+    else await app.showKeptDrive('new');
+    await it.settled();
+    if (away === 'photo') it.panel.ontoggle();
+    assert.equal(app.element('replayCarType').value, 'fd3s');
+    await it.arrive('colors');
+    await it.arrive('sound');
+    await kept;
+    assert.deepEqual([it.saves(), it.heard], [[[9, 'supra', 'blue']], [2, 'own.mp4']], away);
+    // Nor is a photo of the drive that is in the garage by then taken for it.
+    assert.ok(it.pictured.length > 0 && it.pictured.every(shown => shown === it.course), away);
+    if (away === 'medley') {
+      await it.later();
+      assert.deepEqual(it.written.filter(([name]) => name === 'picture'), []);
+    }
+  }
+  // What is chosen for it while it is being kept goes with it.
+  const it = await readGarage(), kept = it.app.keepShownDrive();
+  it.app.element('replayCarType').value = 'sedan';
+  await it.arrive('colors');
+  await it.arrive('sound');
+  await kept;
+  assert.deepEqual(it.saves(), [[9, 'sedan', 'blue']]);
+});
+
+test('a medley from the garage of a video goes back into it, and its drive is kept then if it was not before', async () => {
+  const it = await readGarage(), { app, course } = it;
+  const before = JSON.stringify(app.readEditEffects());
+  app.garage.playMedley();
+  await it.settled();
+  assert.equal(app.keptNow(), 'new');
+  // The moment at which it would have been kept comes and goes in the medley.
+  await it.over();
+  app.garageScreen.leave();
+  await it.settled();
+  assert.deepEqual([app.keptNow(), app.driveReplayViewer.course, it.panel.open, JSON.stringify(app.readEditEffects()), app.outputStart(), it.sound.loop, it.sound.src],
+    [null, course, true, before, 2, true, app.clockSound()]);
+  assert.deepEqual(it.saves(), []);
+  await it.later();
+  await it.arrive('colors');
+  await it.arrive('sound');
+  assert.deepEqual(it.saves(), [[9, 'supra', 'blue']]);
+  // Once it is kept, another medley does not keep it again.
+  app.garage.playMedley();
+  await it.settled();
+  app.garageScreen.leave();
+  await it.settled();
+  await it.later();
+  await it.later();
+  assert.equal(it.saves().length, 1);
+});
+
+test('a car that is changed while its drive is being kept is the one that is kept, wherever one goes right after', async () => {
+  const ways = {
+    async stay() {},
+    async 'leave the garage'(it) { it.app.garage.leave(); },
+    async 'let go of the drive'(it) { it.app.garage.leave(); it.app.resetOutput(); },
+    async 'make a video'(it) { it.app.garage.leave(); it.making = it.app.element('analyze').onclick(); },
+    async 'open a photo'(it) { it.app.garage.leave(); await it.app.showKeptDrive('new'); it.panel.ontoggle(); },
+    async 'play a medley'(it) { it.app.garage.playMedley(); await it.settled(); it.app.garageScreen.leave(); await it.settled(); },
+    async 'come back from a medley once it is kept'(it) { it.app.garage.playMedley(); await it.settled(); await it.arrive('colors'); await it.arrive('sound'); it.app.garageScreen.leave(); await it.settled(); },
+    async 'begin at the page a medley of nothing'(it) { it.app.garage.leave(); it.app.garage.playMedley(); await it.settled(); },
+    async 'play a medley of nothing'(it) { it.app.garage.playMedley(); await it.settled(); },
+    async 'stay in a medley'(it) { it.app.garage.playMedley(); await it.settled(); },
+    async 'open another video'(it) { it.app.garage.leave(); it.app.openFile(new File(['y'], 'other.mp4')); it.app.resetOutput(); it.app.element('replayCarType').value = 's15'; },
+  };
+  const told = [], wanted = [];
+  // The change comes while the colors of the car are read, or while its sound is.
+  for (const waiting of ['colors', 'sound']) for (const [name, go] of Object.entries(ways)) {
+    const it = await readGarage(name.endsWith('nothing') ? { ids: ['gone'] } : {}), { app } = it, kept = app.keepShownDrive();
+    if (waiting === 'sound') await it.arrive('colors');
+    app.element('replayCarType').value = 'sedan';
+    await go(it);
+    if (waiting === 'colors') await it.arrive('colors');
+    await it.arrive('sound');
+    await kept;
+    const [, { origin }] = it.written.find(([what]) => what === 'save');
+    // The photo is of this drive in this garage, with the car as it was left.
+    told.push([name, waiting, ...it.saves().flat(), ...it.heard, origin.split('|')[0], it.pictured.every(shown => shown === it.course), it.dressedAs.at(-1)].join());
+    wanted.push([name, waiting, 9, 'sedan', 'blue', 2, 'own.mp4', 'own.mp4', true, 'sedan'].join());
+  }
+  assert.deepEqual(told, wanted);
+});
+
+test('the photo of a drive is drawn once as it is kept, when the colors of its car are there', async () => {
+  const it = await readGarage(), kept = it.app.keepShownDrive();
+  assert.equal(it.pictured.length, 0);
+  await it.arrive('colors');
+  assert.equal(it.pictured.length, 1);
+  await it.arrive('sound');
+  await kept;
+  assert.equal(it.pictured.length, 1);
 });

@@ -633,6 +633,12 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
 
   // Name the things that can be used while on foot, and show the button for what can be done right now.
   function paintPrompts() {
+    // While the garage plays by itself there is nobody to use them.
+    if (host?.unattended?.()) {
+      targets = [];
+      prompt = null;
+      return;
+    }
     const points = canvas.width / (canvas.clientWidth || canvas.getBoundingClientRect().width || canvas.width);
     context.save();
     context.textAlign = 'center';
@@ -1881,6 +1887,22 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       return displayReady;
     },
     act,
+    // Watches from one place, by its name on the garage's map, where nobody is there to go to it: 'walk' is on foot where one
+    // gets up from the sofa, with the eyes on the car. It is a cut, without a way there, and the drone is in the air already.
+    settle(place) {
+      if (!course) return;
+      cameFrom = null;
+      walk = glide = shownPlace = shownEye = undefined;
+      // Nothing of the picture from the place before stays under the first one from here.
+      ghostFresh = false;
+      if (place === 'drone') {
+        drone = { ...launchDrone(replayPoseAt(course, driveTime()).heading - .7), rise: 1 };
+        pointOut('walk');
+        return setView('drone');
+      }
+      pointOut(place === 'monitor' ? 'broadcast' : place);
+      setView('watch');
+    },
     // The drive as it is shown, for whoever reads its numbers.
     get course() { return course; },
     // The view from the driver's seat at a moment of the drive, drawn small for the laptop's screen.
