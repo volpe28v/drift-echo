@@ -390,6 +390,16 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
     return !(z+r < near || Math.abs(x) > z*sx+r*Math.hypot(1,sx) || Math.abs(y) > z*sy+r*Math.hypot(1,sy));
   }
   const second = chaserSeen(), chaserHidden = riderMount === 'road' || riderMount === 'rear' || riderMount === 'mirror';
+  // The glow of the lamps and what they leave behind, for a car that is looked at. Seen from a seat in it, its own would only be in the way.
+  const { dark = .5, wet = null } = air ?? garage?.air ?? replayOpenAir;
+  // What is mirrored in the ground is seen at a place between the eye and what it shows, and has to be wet there.
+  const mirrored = wet && eyeHeight > 0 ? (x, y, z) => { const share = eyeHeight / (eyeHeight + Math.max(0, y)); return wet(eyeX + (x - eyeX) * share, eyeZ + (z - eyeZ) * share); } : null;
+  const glowOf = placeAt => {
+    if (!lights || !car?.lamps) return null;
+    const { x, z, heading } = placeAt(time), cos = Math.cos(heading), sin = Math.sin(heading);
+    return { dark, mirrored: mirrored && (([along, y, across]) => mirrored(x + (cos * along - sin * across * breadthScale) * carScale, y * carScale, z + (sin * along + cos * across * breadthScale) * carScale)),
+      streaks: replayStreaksOf(placeAt, time, { camera, from: course.points[0].t, scale: carScale, wide: breadthScale, lamps: car.lamps, dark, mirrored }) };
+  };
   function paintChaser() {
     const cos = Math.cos(chaser.heading), sin = Math.sin(chaser.heading);
     return car?.paint(ctx, ([along, y, across]) => camera(chaser.x + (cos * along - sin * across * breadthScale) * carScale, y * carScale,
@@ -400,6 +410,7 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
       place: [chaser.x / carScale, chaser.z / carScale], air: garage?.air, held: joined && chaserBeyond, onto: joined && !chaserBeyond,
       // The one that waits has its lights off, and its lamps folded away.
       raised: chaser.still ? 0 : raised,
+      ...(rider || chaser.still ? null : glowOf(moment => replayChaserAt(course, moment, carScale))),
     });
   }
   // The farther car goes first, so that its smoke and glow lie under the nearer one. The car the view rides in is always nearest.
@@ -430,6 +441,7 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
     smoke: smoke ? replaySmokeAt(smoke, time, camera, carScale, view === 'mirror' ? [.2, .3] : undefined) : [],
     light: garage ? garage.lightAt(pose.x, pose.z) : [1, 1, 1], lit: lights, plain, racing: course.paint.racing, dimmed,
     place: [pose.x / carScale, pose.z / carScale], air: air ?? garage?.air, held: joined && !chaserBeyond, onto: joined && chaserBeyond, raised,
+    ...(replayMounts[view] ? null : glowOf(moment => replayPoseAt(course, moment))),
   })) {
     if (second && !chaserBeyond) paintChaser();
     // Whatever of the place stands nearer than a car is laid over it again. From inside a car nothing is.

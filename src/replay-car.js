@@ -374,11 +374,18 @@ const replayHaloVertexShader = `
   uniform vec4 projection;
   uniform vec3 center;
   uniform float size;
+  // Half of a lamp that is long, as it lies in the picture. The bloom goes all around it.
+  uniform vec2 along;
+  // How far it comes toward the camera, so that the body around the lamp does not cut the bloom.
+  uniform float ahead;
   varying vec2 at;
+  varying float reach;
   void main() {
-    at = corner;
-    // Come toward the camera so that the body around the lamp does not cut the bloom.
-    vec3 camera = center * (1. - min(.5, size * .6 / max(center.z, .01))) + vec3(corner * size, 0.);
+    float middle = length(along);
+    vec2 way = middle > .00001 ? along / middle : vec2(1., 0.), wide = vec2(corner.x * (size + middle), corner.y * size);
+    at = wide / size;
+    reach = middle / size;
+    vec3 camera = center * (1. - min(.5, ahead * .6 / max(center.z, .01))) + vec3(way * wide.x + vec2(-way.y, way.x) * wide.y, 0.);
     gl_Position = vec4(camera.xy * projection.xy, projection.z * camera.z + projection.w, camera.z);
   }
 `;
@@ -386,11 +393,15 @@ const replayHaloVertexShader = `
 const replayHaloFragmentShader = `
   precision highp float;
   uniform vec4 glow;
+  // How white the middle burns.
+  uniform float hot;
   varying vec2 at;
+  varying float reach;
   void main() {
-    float away = length(at);
-    float alpha = glow.a * (.65 * exp(-away * away * 26.) + .35 * exp(-away * 4.5)) * (1. - smoothstep(.55, 1., away));
-    gl_FragColor = vec4(glow.rgb * alpha, alpha * .8);
+    float away = length(vec2(max(0., abs(at.x) - reach), at.y));
+    float core = hot * exp(-away * away * 130.), soft = .65 * exp(-away * away * 26.) + .35 * exp(-away * 4.5);
+    float alpha = glow.a * (soft + core * (1. - soft)) * (1. - smoothstep(.55, 1., away));
+    gl_FragColor = vec4(mix(glow.rgb, vec3(1., .96, .93), core) * alpha, alpha * (.8 + .2 * core));
   }
 `;
 
@@ -506,7 +517,7 @@ function createReplayCarProgram(gl, vertexSource, fragmentSource) {
 function replayLamps(vertices, scale) {
   const data = new DataView(vertices.buffer, vertices.byteOffset, vertices.byteLength);
   function middle(kind, end) {
-    const total = [0, 0, 0];
+    const total = [0, 0, 0, 0];
     let count = 0;
     for (let i = 0; i < vertices.length; i += 10) {
       const along = data.getInt16(i, true);
@@ -514,12 +525,14 @@ function replayLamps(vertices, scale) {
       total[0] += along;
       total[1] += data.getInt16(i + 2, true);
       total[2] += Math.abs(data.getInt16(i + 4, true));
+      total[3] += data.getInt16(i + 4, true) ** 2;
       count++;
     }
-    return count ? total.map(value => value / count / scale) : null;
+    return count ? { at: total.slice(0, 3).map(value => value / count / scale), half: Math.sqrt(Math.max(0, total[3] / count - (total[2] / count) ** 2)) / scale } : null;
   }
-  const head = middle(replayCarStuff.headlight, 1);
-  return { head: head ?? [.45, .12, .15], lit: Boolean(head), tail: middle(replayCarStuff.taillight, -1) ?? [-.49, .17, .14] };
+  // `half` is how far a tail lamp goes to each side of its middle.
+  const head = middle(replayCarStuff.headlight, 1), tail = middle(replayCarStuff.taillight, -1);
+  return { head: head?.at ?? [.45, .12, .15], lit: Boolean(head), tail: tail?.at ?? [-.49, .17, .14], half: tail?.half ?? 0 };
 }
 
 // Where the light of a car comes from while its lamps stand `raised` out of the bonnet, from 0 to 1: from where they lie folded away
@@ -596,7 +609,8 @@ function createReplayCar(model, antialias = true) {
   const smokeProgram = createReplayCarProgram(gl, replaySmokeVertexShader, replaySmokeFragmentShader);
   const beam = createReplayCarProgram(gl, replayBeamVertexShader, replayBeamFragmentShader);
   const halo = createReplayCarProgram(gl, replayHaloVertexShader, replayHaloFragmentShader);
-  if (!car || !shadow || !smokeProgram || !beam || !halo) {
+  const band = createReplayCarProgram(gl, replayBandVertexShader, replayBandFragmentShader);
+  if (!car || !shadow || !smokeProgram || !beam || !halo || !band) {
     release();
     return null;
   }
@@ -624,7 +638,7 @@ function createReplayCar(model, antialias = true) {
   const own = replayLamps(decode(model.body.vertices), model.positionScale), [folded, up] = [0, 1].map(raised => replayRaisedLamps(own, model, raised));
   const folds = model.pods ? model.pods.by ?? 'lever' : null;
   const lampsAt = raised => !raised ? folded : raised === 1 ? up : replayRaisedLamps(own, model, raised);
-  const smokeVertices = gl.createBuffer();
+  const smokeVertices = gl.createBuffer(), bandVertices = gl.createBuffer();
   const livery = gl.createTexture();
   let filmed = null, liveried = false, pictured = null, dressed = null, cabin;
   // The racing liveries this car has worn, each drawn once when it is first asked for. Null for one that cannot be.
@@ -724,22 +738,58 @@ function createReplayCar(model, antialias = true) {
     return [2 * focal / width, 2 * focal / height, (far + near) / (far - near), -2 * far * near / (far - near)];
   }
 
-  function drawHalos(lampPoint, size, eye, projection, lamps) {
+  // Bands of light, as replayLightBand makes them. The body hides what lies beyond it.
+  function drawBands(corners, projection, tint, burnt) {
+    gl.useProgram(band.program);
+    gl.uniform4fv(band.at('projection'), projection);
+    gl.uniform3fv(band.at('tint'), tint);
+    gl.uniform3fv(band.at('burnt'), burnt);
+    gl.bindBuffer(gl.ARRAY_BUFFER, bandVertices);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(corners), gl.DYNAMIC_DRAW);
+    attribute(band, 'place', 3, gl.FLOAT, false, 20, 0);
+    attribute(band, 'shine', 2, gl.FLOAT, false, 20, 12);
+    gl.depthMask(false);
+    gl.drawArrays(gl.TRIANGLES, 0, corners.length / 5);
+    gl.depthMask(true);
+  }
+
+  // `dark` is how much the lamps glow over their edges: none of it leaves them as small as they are for a lens on the car itself.
+  // `open` is how far up headlamps are that fold away. Only then do they dazzle.
+  function drawHalos(lampPoint, size, eye, projection, lamps, dark, open, mirrored) {
     gl.useProgram(halo.program);
     gl.uniform4fv(halo.at('projection'), projection);
     gl.bindBuffer(gl.ARRAY_BUFFER, square);
     attribute(halo, 'corner', 2, gl.FLOAT, false, 8, 0);
     gl.depthMask(false);
-    for (const [place, end, radius, color, strength] of [[lamps.head, 1, .30, [1, .95, .82], .95 * (lamps.bright ?? 1)], [lamps.tail, -1, .20, [1, .16, .10], .8]]) {
+    const grown = (by, most) => 1 + (most - 1) * by, { head, tail, strength: red, hot, ember, along: length } = replayGlow;
+    for (const [place, end, radius, color, strength, by] of [[lamps.head, 1, .30 * grown(dark * open, head), [1, .95, .82], .95 * (lamps.bright ?? 1), dark * open],
+      [lamps.tail, -1, .20 * grown(dark, tail), [1, .16, .10], .8 * grown(dark, red), dark]]) {
       if (strength) for (const side of [-1, 1]) {
         const lamp = [place[0], place[1], place[2] * side];
         const ray = eye.map((value, i) => value - lamp[i]);
         // A lamp dazzles whoever it points at and fades to nothing seen from the side.
         const toward = Math.max(0, end * ray[0] / Math.hypot(...ray));
         if (toward < .02) continue;
-        gl.uniform3fv(halo.at('center'), lampPoint(lamp));
-        gl.uniform1f(halo.at('size'), radius * size * (.55 + .45 * toward));
+        // Far away the car gets smaller, and its glow no smaller than can be seen.
+        const center = lampPoint(lamp), reach = Math.max(radius * size * (.55 + .45 * toward), by && replayGlow.least * Math.min(1, by * 1.5) * 2 * Math.max(0, center[2]) / projection[1]);
+        const long = end < 0 ? lamps.half * dark * length : 0, along = long ? lampPoint([lamp[0], lamp[1], lamp[2] + long]).map((value, i) => value - center[i]) : [0, 0];
+        gl.uniform3fv(halo.at('center'), center);
+        gl.uniform1f(halo.at('size'), reach);
+        gl.uniform1f(halo.at('ahead'), reach);
+        gl.uniform2f(halo.at('along'), along[0], along[1]);
+        gl.uniform1f(halo.at('hot'), (end > 0 ? hot : ember) * by);
         gl.uniform4f(halo.at('glow'), ...color, strength * toward ** 1.2);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        const shown = mirrored && by ? mirrored(lamp) : 0;
+        if (!shown) continue;
+        // In a wet road it stands on its head, drawn out toward the eye.
+        const low = lampPoint([lamp[0], -lamp[1], lamp[2]]), down = lampPoint([lamp[0], -lamp[1] - .16, lamp[2]]);
+        gl.uniform3fv(halo.at('center'), low);
+        gl.uniform1f(halo.at('size'), reach * .7);
+        gl.uniform1f(halo.at('ahead'), 0);
+        gl.uniform2f(halo.at('along'), down[0] - low[0], down[1] - low[1]);
+        gl.uniform1f(halo.at('hot'), 0);
+        gl.uniform4f(halo.at('glow'), ...color, strength * replayGlow.wet * by * toward * shown);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       }
     }
@@ -817,8 +867,10 @@ function createReplayCar(model, antialias = true) {
     },
     // Two cars of one picture share its canvas, for a single copy: the first one drawn is `held` back, and the second goes
     // `onto` it. `plain` leaves the filmed car's picture off the body for this one drawing, and shows the paint alone.
+    // `dark` is how much its lamps glow over their edges, and `streaks` what its tail lamps leave behind, as replayStreaksOf tells it.
+    // `mirrored` tells how much of a lamp at a place in the car the ground shows. Without it none of it is wet.
     // `racing` names a racing livery to wear instead of either. `raised` is how far headlamps that fold away are up, from 0 to 1.
-    paint(ctx, carPoint, { focal, near, reach, heading, paint, steer, distance, open, hidden, roll, pitch, smoke, light, lit, plain = false, racing = null, dimmed = null, place = [0, 0], air = replayOpenAir, held = false, onto = false, raised = 0 }) {
+    paint(ctx, carPoint, { focal, near, reach, heading, paint, steer, distance, open, hidden, roll, pitch, smoke, light, lit, plain = false, racing = null, dimmed = null, place = [0, 0], air = replayOpenAir, held = false, onto = false, raised = 0, dark = 0, mirrored = null, streaks = null }) {
       if (gl.isContextLost()) return false;
       if (hidden && !smoke.length) return true;
       const { width, height } = ctx.canvas, lamps = lampsAt(raised);
@@ -915,8 +967,17 @@ function createReplayCar(model, antialias = true) {
         drawMesh(wheel, [along, model.wheelRadius, side * model.track], side, along === front ? steer : 0, spin,
           model.camber?.[along === front ? 'front' : 'rear']);
       }
-      if (lit) drawHalos(carPoint, size, eye, projection, lamps);
+      if (lit) {
+        const shining = model.pods ? raised : 1, beams = replayAirBeamsOf(carPoint, size, lamps, replayGlow.air * Math.max(0, dark * 2 - 1) * shining);
+        if (beams.length) drawBands(beams, projection, [.92, .94, 1], [1, .97, .9]);
+        // They go with the body as it leans, as far as they glow at all.
+        drawHalos(dark ? point => carPoint(replayLeaned(point, roll, pitch)) : carPoint, size, eye, projection, lamps, dark, shining, mirrored);
+      }
+      const red = [[1, .10, .06], [1, .10 + .52 * replayGlow.burn, .06 + .44 * replayGlow.burn]];
+      if (lit && streaks?.below.length) drawBands(streaks.below, projection, ...red);
       drawSmoke(smoke, projection, light, tail);
+      // The smoke of the slide hangs right where the streaks are, and lights up with them instead of hiding them.
+      if (lit && streaks) drawBands(streaks.above, projection, ...red);
       if (!held) ctx.drawImage(canvas, 0, 0);
       return true;
     },

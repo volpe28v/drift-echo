@@ -80,7 +80,7 @@ const replayGarageStyles = {
     glow: [1.3, .62, .26],
     lines: [.72, .9, 1.12],
     strip: [.3, .66, 1],
-    air: { sky: [.035, .045, .065], horizon: [.15, .19, .25], ground: [.045, .05, .06], lamps: [1.35, 1.55, 1.75] },
+    air: { sky: [.035, .045, .065], horizon: [.15, .19, .25], ground: [.045, .05, .06], lamps: [1.35, 1.55, 1.75], dark: 1 },
   },
   // A joiner's workshop of timber in the last hour of sun, which comes in low through a door that is half up and two
   // windows. A few bare bulbs and a stove are lit already.
@@ -98,7 +98,7 @@ const replayGarageStyles = {
     accent: '#7d8a5a',
     // How far its light slips along the wall and falls for each step into the room.
     sun: { slip: .42, rise: .2, color: [5, 3.1, 1.6], floor: [.98, .84, .6], sky: [2.6, 1.9, 1.15], haze: [.8, .55, .3] },
-    air: { sky: [.09, .075, .06], horizon: [.42, .3, .18], ground: [.1, .07, .045], lamps: [1.5, 1.15, .7] },
+    air: { sky: [.09, .075, .06], horizon: [.42, .3, .18], ground: [.1, .07, .045], lamps: [1.5, 1.15, .7], dark: .5 },
   },
 };
 // The sofa looks across the long side of the mat, so the garage is turned around the mat until it does:

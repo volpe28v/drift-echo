@@ -564,7 +564,7 @@ function createReplayDirt(course) {
     // The sun is up, and the lamps of a car throw no light that could be told beside it.
     ownBeams: true,
     // An evening sky over the woods, gold low down.
-    air: { sky: [.13, .22, .40], horizon: [.80, .50, .26], ground: [.13, .075, .035], lamps: [0, 0, 0], every: 3, high: 2, sun: 1, ...replayCarFinish },
+    air: { sky: [.13, .22, .40], horizon: [.80, .50, .26], ground: [.13, .075, .035], lamps: [0, 0, 0], every: 3, high: 2, sun: 1, dark: .4, ...replayCarFinish },
     // The way to the sun, and what of it shines into a car at a place.
     sunAt(x, z) {
       const lit = Math.max(0, (this.lightAt(x, z)[0] - .56) / .62);

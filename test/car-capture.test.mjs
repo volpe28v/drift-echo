@@ -4,7 +4,7 @@ import { runInNewContext } from 'node:vm';
 import { readPageScripts } from '../test-support/page-scripts.mjs';
 
 const source = readPageScripts('replay-car-model.js', 'replay-car-types.js', 'replay-livery.js', 'replay-car-finish.js', 'replay-cabin-logos.js',
-  'replay-logos.js', 'replay-racing.js', 'replay-cabin.js', 'replay-car.js', 'car-capture.js', 'capture-screen.js')
+  'replay-logos.js', 'replay-racing.js', 'replay-cabin.js', 'replay-glow.js', 'replay-car.js', 'car-capture.js', 'capture-screen.js')
   + '\n({ carCaptureViews, carCaptureNames, carCaptureReach, carCapturePlace, readCarCaptureSide, moveCarCapturePhoto, insideCarCapture, shrinkCarCapture, fillCarCapture, matchCarCaptures, layCarCapture, cutCarCapture, createOwnBodies, isOwnBody, readLiveryMesh, replayCarOf, replayCarStuff, liveryReach, liveryReachOf, drawCarCaptureGuide, fitCarCapture, squareCarCapture, replayCarTypes, replayWingsFor, replayDetailSheet, replayDetailSheetOf, paintOwnBody, createCaptureScreen, paintRacingLivery, createReplayCar, replayRacingSheet, replayCarFragmentShader, replayCarVertexShader, ownLampsOf, readOwnMesh, readRaisedLamps, foldCarCaptureLids, ownBodies })';
 const load = (extra = {}, more = '') => runInNewContext(more + source, { atob, btoa, setTimeout, console, ...extra });
 const app = load();

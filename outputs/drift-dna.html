@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-EEmIlSW6uCcbpM/bmRCZU9TQyVnGYMuegfFyBe65O1o='; style-src 'sha256-0WG1lvxUnDST8fzhOZCkKcuKWBkfKcYiypHYIzziAQ0='; img-src 'self' data: blob:; media-src blob:; worker-src blob:; child-src blob:; frame-src 'none'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-x1rCmBOPGGelLfy4p4pz5+JMFaQ6A50NLOpfwFQ5gzg='; style-src 'sha256-0WG1lvxUnDST8fzhOZCkKcuKWBkfKcYiypHYIzziAQ0='; img-src 'self' data: blob:; media-src blob:; worker-src blob:; child-src blob:; frame-src 'none'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title data-i18n="pageTitle">DRIFT ECHO — ローカル動画解析</title>
 <meta name="description" content="ラジコンのドリフトを、煙や残像で演出。走った軌跡を、あなただけの作品に。" data-i18n-content="description">
 <meta property="og:type" content="website">
@@ -8400,14 +8400,15 @@ function replayCutoutLivery({ sprite, introSprite, heading, shape }, model = rep
 
 // What a car mirrors where no place says otherwise: an overcast sky over a pale floor. Colors are light, not paint.
 // `lamps` hang in rows over the course, `every` car lengths apart, and slide over the body as the car passes under them.
-const replayOpenAir = { sky: [.10, .17, .28], horizon: [.42, .48, .54], ground: [.10, .09, .08], lamps: [.55, .58, .62], every: 2.6, high: 2.4, sun: 1 };
+// `dark` is how much the lamps of a car glow there, and a `wet` place has them in its road.
+const replayOpenAir = { sky: [.10, .17, .28], horizon: [.42, .48, .54], ground: [.10, .09, .08], lamps: [.55, .58, .62], every: 2.6, high: 2.4, sun: 1, dark: .5 };
 
 // The paint of a car, the same in every place and between the footage: `gloss` is how much it glitters under the lamps,
 // and `depth` how far its shade falls away. With less gloss than depth it looks driven, not new.
 const replayCarFinish = { gloss: .35, depth: 1 };
 
 // The room a small car was filmed in: dark, with bright lamps overhead.
-const replayFilmedAir = { sky: [.035, .04, .05], horizon: [.20, .21, .23], ground: [.05, .048, .045], lamps: [2.6, 2.65, 2.7], every: 3, high: 2.6, sun: .5, ...replayCarFinish };
+const replayFilmedAir = { sky: [.035, .04, .05], horizon: [.20, .21, .23], ground: [.05, .048, .045], lamps: [2.6, 2.65, 2.7], every: 3, high: 2.6, sun: .5, dark: .6, ...replayCarFinish };
 
 // Splits the painted panels and the windows of a body in four and lets them swell between their corners, so that
 // neither their outline nor the light on them breaks along the faces. Edges meant to be sharp stay straight, and all
@@ -11984,6 +11985,146 @@ function createReplayCabin(gl) {
   };
 }
 
+// The lamps of a car as a lens sees them in the dark: each glows over its own edge, white where it is brightest and in its color
+// around that, and a tail lamp leaves a streak of its light behind while the car slides or comes round.
+// The streak is worked out from where the car was a moment ago, and nothing is kept from one picture to the next. So a
+// picture is the same whether the drive was played up to it, stopped, wound back or written to a video.
+
+// How much of it there is. `tail` and `head` are how far the glow of such a lamp reaches next to how it is by day, `strength` is
+// how bright that of a tail lamp is, and `hot` how white the middle. `lasts` is how long a streak stays, in seconds, `bright` how
+// bright it begins, and `wide` how far it goes to each side, in car lengths. `straight` is the share of it that a car leaves that
+// does not slide. `wet` is how much of all that a wet road shows, and `air` how much of the beams hangs in the air.
+// `least` is how small a glow gets at most, as a share of the height of the picture: of a car far away its two red dots are left.
+// `ember` is how white the middle of a tail lamp burns, and `along` how much of its length glows. `burn` is how far a streak turns
+// pale where it is bright: without it it stays red. `swift` is how fast the lamp goes sideways, in car lengths a second, where
+// a streak begins to show and where all of it does. `rear` is how far the back of the car has to be turned to the lens for it,
+// from where it begins to where all of it shows, as the cosine between them. Without it the side and the view from above do too.
+// `street` is how much of a ring of light the lamps along a road have about them.
+const replayGlows = {
+  subtle: { tail: 1.12, head: 1.15, strength: .9, hot: .35, ember: 0, along: .5, lasts: .24, bright: .48, wide: .017, burn: 0, swift: [1.2, 4.5], rear: [.3, .75], straight: 0, wet: .15, air: 0, least: .022, street: 0 },
+  mild: { tail: 1.35, head: 1.35, strength: 1, hot: .55, ember: .55, along: 1, burn: 1, swift: [0, 3], rear: null, lasts: .34, bright: .64, wide: .024, straight: .12, wet: .3, air: 0, least: .03, street: 0 },
+  strong: { tail: 1.75, head: 1.65, strength: 1.1, hot: .95, ember: .95, along: 1, burn: 1, swift: [0, 3], rear: null, lasts: .46, bright: .85, wide: .034, straight: .2, wet: .45, air: .4, least: .045, street: 1 },
+};
+const replayGlow = replayGlows.subtle;
+
+// In how many pieces a streak is drawn, and a beam.
+const replayStreakSteps = 14, replayBeamSteps = 6;
+
+// A band of light along a line of places before the lens, turned to the lens so that it is as wide from above as from behind.
+// Each place is [point, half of the width, power]. Six corners for each piece, of five numbers each: where it is, how far across
+// the band from -1 to 1, and how bright.
+function replayLightBand(line, into) {
+  const edges = line.map(([point, half, power], i) => {
+    const [a] = line[Math.max(0, i - 1)], [b] = line[Math.min(line.length - 1, i + 1)], way = [0, 1, 2].map(k => b[k] - a[k]);
+    const out = [point[1] * way[2] - point[2] * way[1], point[2] * way[0] - point[0] * way[2], point[0] * way[1] - point[1] * way[0]], long = Math.hypot(...out);
+    return [-1, 1].map(edge => [...point.map((value, k) => long > 1e-9 ? value + out[k] / long * half * edge : value), edge, power]);
+  });
+  for (let i = 1; i < edges.length; i++) {
+    const [a, b] = edges[i - 1], [c, d] = edges[i];
+    into.push(...a, ...b, ...c, ...b, ...d, ...c);
+  }
+}
+
+// The streaks of both tail lamps, as the corners of their bands: { above, below }. Null where there is nothing to see.
+// `placeAt` tells the car at a moment, `camera` the lens, and `from` when the drive begins. `wide` is how wide the car is drawn
+// next to its model. `dark` is how dark the place is, and `mirrored` how much of a place over it its ground
+// shows: where that is wet the streaks are `below` in it too.
+function replayStreaksOf(placeAt, time, { camera, from = -Infinity, scale = 1, wide = 1, lamps, dark = 1, mirrored = null }, glow = replayGlow) {
+  const [back, height, across] = lamps.tail, smooth = value => { const v = Math.max(0, Math.min(1, value)); return v * v * (3 - 2 * v); }, [slow, fast] = glow.swift;
+  // How much of its back the car shows right now. As it turns away the streaks go, all of each at once, and then there is nothing to work out.
+  const start = time < from ? null : placeAt(time);
+  if (!start) return null;
+  const cos = Math.cos(start.heading), sin = Math.sin(start.heading), tailNow = [start.x + cos * back * scale, height * scale, start.z + sin * back * scale], eyeward = camera(...tailNow);
+  const backward = camera(tailNow[0] - cos, tailNow[1], tailNow[2] - sin).map((value, k) => value - eyeward[k]);
+  const facing = -backward.reduce((sum, value, k) => sum + value * eyeward[k], 0) / (Math.hypot(...eyeward) || 1);
+  const shown = glow.rear ? smooth((facing - glow.rear[0]) / (glow.rear[1] - glow.rear[0])) : 1;
+  if (!shown) return null;
+  // The pieces are short where the streak begins, and longer where it has faded.
+  const ago = i => glow.lasts * (i / replayStreakSteps) ** 1.6, moments = [];
+  for (let i = 0; i <= replayStreakSteps; i++) {
+    const at = time - ago(i), place = at < from ? null : placeAt(at), last = moments.at(-1);
+    // What was not seen, or is a leap, ends the streak.
+    if (!place || place.gap || (last && Math.hypot(place.x - last.x, place.z - last.z) > 12 * (ago(i) - ago(i - 1)) * scale)) break;
+    moments.push({ x: place.x, z: place.z, cos: Math.cos(place.heading), sin: Math.sin(place.heading), roll: place.roll, pitch: place.pitch });
+  }
+  if (moments.length < 2) return null;
+  const above = [], below = [], end = moments.length - 1, [now] = moments;
+  let most = 0;
+  for (const side of [-1, 1]) {
+    // Where the lamp was, with the body as it leaned.
+    const world = moments.map(({ x, z, cos, sin, roll, pitch }) => {
+      const [along, up, aside] = replayLeaned([back, height, across * side], roll, pitch);
+      return [x + (cos * along - sin * aside * wide) * scale, z + (sin * along + cos * aside * wide) * scale, up * scale];
+    });
+    const powers = moments.map(({ cos, sin }, i) => {
+      // How fast the lamp goes sideways there, in car lengths a second: that, and not the speed, is what draws the streak.
+      const before = Math.min(end, i + 1), after = Math.max(0, i - 1), took = (ago(before) - ago(after)) * scale;
+      const x = (world[after][0] - world[before][0]) / took, z = (world[after][1] - world[before][1]) / took;
+      const swept = smooth((Math.abs(z * cos - x * sin) - slow) / (fast - slow)), speed = Math.min(1, Math.hypot(x, z) / 3);
+      // A tail lamp shines back. From beside the car less of it is seen, and from ahead nothing, but from high up the line it draws is.
+      const [right, close, up] = world[i], here = camera(right, up, close), far = Math.hypot(...here) || 1;
+      const [toward, high] = [camera(right - cos, up, close - sin), camera(right, up + 1, close)].map(to => to.map((value, k) => value - here[k])).map(way => -(here[0] * way[0] + here[1] * way[1] + here[2] * way[2]) / far);
+      const seen = Math.max(0, Math.min(1, .4 + .9 * toward + 1.1 * Math.max(0, high))), lens = Math.max(0, Math.min(1, (here[2] - .3) / .7));
+      // Right behind the car it would lie over the plate and the logos between the lamps, so there it is all but left out.
+      const dx = right - now.x, dz = close - now.z, behind = -(dx * now.cos + dz * now.sin) / scale + back, aside = Math.abs(dz * now.cos - dx * now.sin) / (scale * wide * across);
+      const covering = smooth((1.05 - aside) * 4) * smooth((.9 - behind) * 2);
+      return shown * glow.bright * dark * (1 - ago(i) / glow.lasts) ** 1.4 * (glow.straight * speed + (1 - glow.straight) * swept) * seen * lens * (1 - .88 * covering);
+    });
+    // An end that was cut off has no edge.
+    powers[end] = 0;
+    most = Math.max(most, ...powers);
+    for (const [way, share, into] of mirrored ? [[1, 1, above], [-1, glow.wet, below]] : [[1, 1, above]]) {
+      replayLightBand(world.map(([x, z, up], i) => {
+        // Far away it thins out less than the car does, as a glow does.
+        const point = camera(x, up * way, z);
+        return [point, glow.wide * scale * (1 - .45 * ago(i) / glow.lasts) * (1 + .15 * Math.max(0, Math.min(8, point[2] / scale - 3))), powers[i] * share * (way < 0 ? mirrored(x, up, z) : 1)];
+      }), into);
+    }
+  }
+  return most > .01 ? { above, below } : null;
+}
+
+// The beams of both headlamps in the air before the car. `point` is a place in the car for the lens, and `size` its length there.
+function replayAirBeamsOf(point, size, lamps, power) {
+  const corners = [];
+  if (!(power > 0)) return corners;
+  for (const side of [-1, 1]) {
+    const line = Array.from({ length: replayBeamSteps + 1 }, (_, i) => {
+      const far = (i / replayBeamSteps) ** 1.5 * 1.9;
+      return [point([lamps.head[0] + far, lamps.head[1] - far * .035, (lamps.head[2] + far * .05) * side]), (.03 + far * .15) * size, power * (1 - i / replayBeamSteps) ** 1.7];
+    });
+    // Looked at along itself a beam is no band any more, and only its lamp is left.
+    const [from] = line[0], [to] = line.at(-1), way = to.map((value, k) => value - from[k]), long = Math.hypot(...way) * Math.hypot(...from) || 1;
+    const aside = Math.sqrt(Math.max(0, 1 - (way.reduce((sum, value, k) => sum + value * from[k], 0) / long) ** 2));
+    for (const place of line) place[2] *= Math.min(1, aside * 1.6) * Math.max(0, Math.min(1, (place[0][2] - .3) / .9));
+    replayLightBand(line, corners);
+  }
+  return corners;
+}
+
+const replayBandVertexShader = `
+  attribute vec3 place;
+  attribute vec2 shine;
+  uniform vec4 projection;
+  varying vec2 at;
+  void main() {
+    at = shine;
+    gl_Position = vec4(place.xy * projection.xy, projection.z * place.z + projection.w, place.z);
+  }
+`;
+
+const replayBandFragmentShader = `
+  precision highp float;
+  // Its color, and what it turns to where it is bright.
+  uniform vec3 tint;
+  uniform vec3 burnt;
+  varying vec2 at;
+  void main() {
+    float across = at.x * at.x, light = at.y * (exp(-across * 5.) - exp(-5.)) * 1.01;
+    gl_FragColor = vec4(mix(tint, burnt, smoothstep(.30, .85, light)) * light, light * .8);
+  }
+`;
+
 const replayCarBeltline = .205;
 // The kinds of stuff on a car, as scripts/car-mesh.mjs packs them into the meshes.
 // `amber` is an indicator, `reflector` red that never shines by itself, and `bare` paint without the drawing of the panels
@@ -12360,11 +12501,18 @@ const replayHaloVertexShader = `
   uniform vec4 projection;
   uniform vec3 center;
   uniform float size;
+  // Half of a lamp that is long, as it lies in the picture. The bloom goes all around it.
+  uniform vec2 along;
+  // How far it comes toward the camera, so that the body around the lamp does not cut the bloom.
+  uniform float ahead;
   varying vec2 at;
+  varying float reach;
   void main() {
-    at = corner;
-    // Come toward the camera so that the body around the lamp does not cut the bloom.
-    vec3 camera = center * (1. - min(.5, size * .6 / max(center.z, .01))) + vec3(corner * size, 0.);
+    float middle = length(along);
+    vec2 way = middle > .00001 ? along / middle : vec2(1., 0.), wide = vec2(corner.x * (size + middle), corner.y * size);
+    at = wide / size;
+    reach = middle / size;
+    vec3 camera = center * (1. - min(.5, ahead * .6 / max(center.z, .01))) + vec3(way * wide.x + vec2(-way.y, way.x) * wide.y, 0.);
     gl_Position = vec4(camera.xy * projection.xy, projection.z * camera.z + projection.w, camera.z);
   }
 `;
@@ -12372,11 +12520,15 @@ const replayHaloVertexShader = `
 const replayHaloFragmentShader = `
   precision highp float;
   uniform vec4 glow;
+  // How white the middle burns.
+  uniform float hot;
   varying vec2 at;
+  varying float reach;
   void main() {
-    float away = length(at);
-    float alpha = glow.a * (.65 * exp(-away * away * 26.) + .35 * exp(-away * 4.5)) * (1. - smoothstep(.55, 1., away));
-    gl_FragColor = vec4(glow.rgb * alpha, alpha * .8);
+    float away = length(vec2(max(0., abs(at.x) - reach), at.y));
+    float core = hot * exp(-away * away * 130.), soft = .65 * exp(-away * away * 26.) + .35 * exp(-away * 4.5);
+    float alpha = glow.a * (soft + core * (1. - soft)) * (1. - smoothstep(.55, 1., away));
+    gl_FragColor = vec4(mix(glow.rgb, vec3(1., .96, .93), core) * alpha, alpha * (.8 + .2 * core));
   }
 `;
 
@@ -12492,7 +12644,7 @@ function createReplayCarProgram(gl, vertexSource, fragmentSource) {
 function replayLamps(vertices, scale) {
   const data = new DataView(vertices.buffer, vertices.byteOffset, vertices.byteLength);
   function middle(kind, end) {
-    const total = [0, 0, 0];
+    const total = [0, 0, 0, 0];
     let count = 0;
     for (let i = 0; i < vertices.length; i += 10) {
       const along = data.getInt16(i, true);
@@ -12500,12 +12652,14 @@ function replayLamps(vertices, scale) {
       total[0] += along;
       total[1] += data.getInt16(i + 2, true);
       total[2] += Math.abs(data.getInt16(i + 4, true));
+      total[3] += data.getInt16(i + 4, true) ** 2;
       count++;
     }
-    return count ? total.map(value => value / count / scale) : null;
+    return count ? { at: total.slice(0, 3).map(value => value / count / scale), half: Math.sqrt(Math.max(0, total[3] / count - (total[2] / count) ** 2)) / scale } : null;
   }
-  const head = middle(replayCarStuff.headlight, 1);
-  return { head: head ?? [.45, .12, .15], lit: Boolean(head), tail: middle(replayCarStuff.taillight, -1) ?? [-.49, .17, .14] };
+  // `half` is how far a tail lamp goes to each side of its middle.
+  const head = middle(replayCarStuff.headlight, 1), tail = middle(replayCarStuff.taillight, -1);
+  return { head: head?.at ?? [.45, .12, .15], lit: Boolean(head), tail: tail?.at ?? [-.49, .17, .14], half: tail?.half ?? 0 };
 }
 
 // Where the light of a car comes from while its lamps stand `raised` out of the bonnet, from 0 to 1: from where they lie folded away
@@ -12582,7 +12736,8 @@ function createReplayCar(model, antialias = true) {
   const smokeProgram = createReplayCarProgram(gl, replaySmokeVertexShader, replaySmokeFragmentShader);
   const beam = createReplayCarProgram(gl, replayBeamVertexShader, replayBeamFragmentShader);
   const halo = createReplayCarProgram(gl, replayHaloVertexShader, replayHaloFragmentShader);
-  if (!car || !shadow || !smokeProgram || !beam || !halo) {
+  const band = createReplayCarProgram(gl, replayBandVertexShader, replayBandFragmentShader);
+  if (!car || !shadow || !smokeProgram || !beam || !halo || !band) {
     release();
     return null;
   }
@@ -12610,7 +12765,7 @@ function createReplayCar(model, antialias = true) {
   const own = replayLamps(decode(model.body.vertices), model.positionScale), [folded, up] = [0, 1].map(raised => replayRaisedLamps(own, model, raised));
   const folds = model.pods ? model.pods.by ?? 'lever' : null;
   const lampsAt = raised => !raised ? folded : raised === 1 ? up : replayRaisedLamps(own, model, raised);
-  const smokeVertices = gl.createBuffer();
+  const smokeVertices = gl.createBuffer(), bandVertices = gl.createBuffer();
   const livery = gl.createTexture();
   let filmed = null, liveried = false, pictured = null, dressed = null, cabin;
   // The racing liveries this car has worn, each drawn once when it is first asked for. Null for one that cannot be.
@@ -12710,22 +12865,58 @@ function createReplayCar(model, antialias = true) {
     return [2 * focal / width, 2 * focal / height, (far + near) / (far - near), -2 * far * near / (far - near)];
   }
 
-  function drawHalos(lampPoint, size, eye, projection, lamps) {
+  // Bands of light, as replayLightBand makes them. The body hides what lies beyond it.
+  function drawBands(corners, projection, tint, burnt) {
+    gl.useProgram(band.program);
+    gl.uniform4fv(band.at('projection'), projection);
+    gl.uniform3fv(band.at('tint'), tint);
+    gl.uniform3fv(band.at('burnt'), burnt);
+    gl.bindBuffer(gl.ARRAY_BUFFER, bandVertices);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(corners), gl.DYNAMIC_DRAW);
+    attribute(band, 'place', 3, gl.FLOAT, false, 20, 0);
+    attribute(band, 'shine', 2, gl.FLOAT, false, 20, 12);
+    gl.depthMask(false);
+    gl.drawArrays(gl.TRIANGLES, 0, corners.length / 5);
+    gl.depthMask(true);
+  }
+
+  // `dark` is how much the lamps glow over their edges: none of it leaves them as small as they are for a lens on the car itself.
+  // `open` is how far up headlamps are that fold away. Only then do they dazzle.
+  function drawHalos(lampPoint, size, eye, projection, lamps, dark, open, mirrored) {
     gl.useProgram(halo.program);
     gl.uniform4fv(halo.at('projection'), projection);
     gl.bindBuffer(gl.ARRAY_BUFFER, square);
     attribute(halo, 'corner', 2, gl.FLOAT, false, 8, 0);
     gl.depthMask(false);
-    for (const [place, end, radius, color, strength] of [[lamps.head, 1, .30, [1, .95, .82], .95 * (lamps.bright ?? 1)], [lamps.tail, -1, .20, [1, .16, .10], .8]]) {
+    const grown = (by, most) => 1 + (most - 1) * by, { head, tail, strength: red, hot, ember, along: length } = replayGlow;
+    for (const [place, end, radius, color, strength, by] of [[lamps.head, 1, .30 * grown(dark * open, head), [1, .95, .82], .95 * (lamps.bright ?? 1), dark * open],
+      [lamps.tail, -1, .20 * grown(dark, tail), [1, .16, .10], .8 * grown(dark, red), dark]]) {
       if (strength) for (const side of [-1, 1]) {
         const lamp = [place[0], place[1], place[2] * side];
         const ray = eye.map((value, i) => value - lamp[i]);
         // A lamp dazzles whoever it points at and fades to nothing seen from the side.
         const toward = Math.max(0, end * ray[0] / Math.hypot(...ray));
         if (toward < .02) continue;
-        gl.uniform3fv(halo.at('center'), lampPoint(lamp));
-        gl.uniform1f(halo.at('size'), radius * size * (.55 + .45 * toward));
+        // Far away the car gets smaller, and its glow no smaller than can be seen.
+        const center = lampPoint(lamp), reach = Math.max(radius * size * (.55 + .45 * toward), by && replayGlow.least * Math.min(1, by * 1.5) * 2 * Math.max(0, center[2]) / projection[1]);
+        const long = end < 0 ? lamps.half * dark * length : 0, along = long ? lampPoint([lamp[0], lamp[1], lamp[2] + long]).map((value, i) => value - center[i]) : [0, 0];
+        gl.uniform3fv(halo.at('center'), center);
+        gl.uniform1f(halo.at('size'), reach);
+        gl.uniform1f(halo.at('ahead'), reach);
+        gl.uniform2f(halo.at('along'), along[0], along[1]);
+        gl.uniform1f(halo.at('hot'), (end > 0 ? hot : ember) * by);
         gl.uniform4f(halo.at('glow'), ...color, strength * toward ** 1.2);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        const shown = mirrored && by ? mirrored(lamp) : 0;
+        if (!shown) continue;
+        // In a wet road it stands on its head, drawn out toward the eye.
+        const low = lampPoint([lamp[0], -lamp[1], lamp[2]]), down = lampPoint([lamp[0], -lamp[1] - .16, lamp[2]]);
+        gl.uniform3fv(halo.at('center'), low);
+        gl.uniform1f(halo.at('size'), reach * .7);
+        gl.uniform1f(halo.at('ahead'), 0);
+        gl.uniform2f(halo.at('along'), down[0] - low[0], down[1] - low[1]);
+        gl.uniform1f(halo.at('hot'), 0);
+        gl.uniform4f(halo.at('glow'), ...color, strength * replayGlow.wet * by * toward * shown);
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       }
     }
@@ -12803,8 +12994,10 @@ function createReplayCar(model, antialias = true) {
     },
     // Two cars of one picture share its canvas, for a single copy: the first one drawn is `held` back, and the second goes
     // `onto` it. `plain` leaves the filmed car's picture off the body for this one drawing, and shows the paint alone.
+    // `dark` is how much its lamps glow over their edges, and `streaks` what its tail lamps leave behind, as replayStreaksOf tells it.
+    // `mirrored` tells how much of a lamp at a place in the car the ground shows. Without it none of it is wet.
     // `racing` names a racing livery to wear instead of either. `raised` is how far headlamps that fold away are up, from 0 to 1.
-    paint(ctx, carPoint, { focal, near, reach, heading, paint, steer, distance, open, hidden, roll, pitch, smoke, light, lit, plain = false, racing = null, dimmed = null, place = [0, 0], air = replayOpenAir, held = false, onto = false, raised = 0 }) {
+    paint(ctx, carPoint, { focal, near, reach, heading, paint, steer, distance, open, hidden, roll, pitch, smoke, light, lit, plain = false, racing = null, dimmed = null, place = [0, 0], air = replayOpenAir, held = false, onto = false, raised = 0, dark = 0, mirrored = null, streaks = null }) {
       if (gl.isContextLost()) return false;
       if (hidden && !smoke.length) return true;
       const { width, height } = ctx.canvas, lamps = lampsAt(raised);
@@ -12901,8 +13094,17 @@ function createReplayCar(model, antialias = true) {
         drawMesh(wheel, [along, model.wheelRadius, side * model.track], side, along === front ? steer : 0, spin,
           model.camber?.[along === front ? 'front' : 'rear']);
       }
-      if (lit) drawHalos(carPoint, size, eye, projection, lamps);
+      if (lit) {
+        const shining = model.pods ? raised : 1, beams = replayAirBeamsOf(carPoint, size, lamps, replayGlow.air * Math.max(0, dark * 2 - 1) * shining);
+        if (beams.length) drawBands(beams, projection, [.92, .94, 1], [1, .97, .9]);
+        // They go with the body as it leans, as far as they glow at all.
+        drawHalos(dark ? point => carPoint(replayLeaned(point, roll, pitch)) : carPoint, size, eye, projection, lamps, dark, shining, mirrored);
+      }
+      const red = [[1, .10, .06], [1, .10 + .52 * replayGlow.burn, .06 + .44 * replayGlow.burn]];
+      if (lit && streaks?.below.length) drawBands(streaks.below, projection, ...red);
       drawSmoke(smoke, projection, light, tail);
+      // The smoke of the slide hangs right where the streaks are, and lights up with them instead of hiding them.
+      if (lit && streaks) drawBands(streaks.above, projection, ...red);
       if (!held) ctx.drawImage(canvas, 0, 0);
       return true;
     },
@@ -14150,7 +14352,7 @@ const replayGarageStyles = {
     glow: [1.3, .62, .26],
     lines: [.72, .9, 1.12],
     strip: [.3, .66, 1],
-    air: { sky: [.035, .045, .065], horizon: [.15, .19, .25], ground: [.045, .05, .06], lamps: [1.35, 1.55, 1.75] },
+    air: { sky: [.035, .045, .065], horizon: [.15, .19, .25], ground: [.045, .05, .06], lamps: [1.35, 1.55, 1.75], dark: 1 },
   },
   // A joiner's workshop of timber in the last hour of sun, which comes in low through a door that is half up and two
   // windows. A few bare bulbs and a stove are lit already.
@@ -14168,7 +14370,7 @@ const replayGarageStyles = {
     accent: '#7d8a5a',
     // How far its light slips along the wall and falls for each step into the room.
     sun: { slip: .42, rise: .2, color: [5, 3.1, 1.6], floor: [.98, .84, .6], sky: [2.6, 1.9, 1.15], haze: [.8, .55, .3] },
-    air: { sky: [.09, .075, .06], horizon: [.42, .3, .18], ground: [.1, .07, .045], lamps: [1.5, 1.15, .7] },
+    air: { sky: [.09, .075, .06], horizon: [.42, .3, .18], ground: [.1, .07, .045], lamps: [1.5, 1.15, .7], dark: .5 },
   },
 };
 // The sofa looks across the long side of the mat, so the garage is turned around the mat until it does:
@@ -17460,6 +17662,7 @@ function createReplayRoad(course) {
     mesh.block('sheet', hx, hz, Math.atan2(hz - z, hx - x), .26, .1, 2.11, 2.16, parts.plain, parts.plain, own(.06));
     mesh.glow(hx, 2.09, hz, .15, [2.3, 1.85, 1.3]);
     mesh.glow(hx, 2.09, hz, .6, [.15, .11, .07]);
+    if (replayGlow.street) mesh.glow(hx, 2.09, hz, 1.25, [.16, .12, .08].map(value => value * replayGlow.street));
     blockers.push({ x, z, reach: .1 });
   }
 
@@ -17671,8 +17874,9 @@ function createReplayRoad(course) {
     ground: { paint: () => true },
     // The lamps of the cars are part of the light here.
     ownBeams: true,
+    // `wet` tells how much of a light the ground shows at a place: only the road does.
     // A dark sky over the lights of the town, and the lamps of the road that run along the body.
-    air: { sky: [.010, .016, .042], horizon: [.19, .165, .175], ground: [.028, .026, .034], lamps: [1.45, 1.15, .82], every: 3.4, high: 1.9, sun: .12, ...replayCarFinish },
+    air: { sky: [.010, .016, .042], horizon: [.19, .165, .175], ground: [.028, .026, .034], lamps: [1.45, 1.15, .82], every: 3.4, high: 1.9, sun: .12, dark: 1, wet: (x, z) => Math.max(0, Math.min(1, map.inside(x, z) * 8)), ...replayCarFinish },
     // Under a lamp the car is lit warm, before a stand white, and between them it falls into the dark.
     lightAt: (x, z) => lightOn(x, .2, z).map((value, k) => Math.min(1.2, [.62, .60, .62][k] + value * [.72, .7, .66][k])),
     paintGround: (ctx, camera, focal, near, eye, moment) => scene.paint(ctx, camera, focal, eye, moment, flashesAt(moment ?? {})),
@@ -18248,7 +18452,7 @@ function createReplayDirt(course) {
     // The sun is up, and the lamps of a car throw no light that could be told beside it.
     ownBeams: true,
     // An evening sky over the woods, gold low down.
-    air: { sky: [.13, .22, .40], horizon: [.80, .50, .26], ground: [.13, .075, .035], lamps: [0, 0, 0], every: 3, high: 2, sun: 1, ...replayCarFinish },
+    air: { sky: [.13, .22, .40], horizon: [.80, .50, .26], ground: [.13, .075, .035], lamps: [0, 0, 0], every: 3, high: 2, sun: 1, dark: .4, ...replayCarFinish },
     // The way to the sun, and what of it shines into a car at a place.
     sunAt(x, z) {
       const lit = Math.max(0, (this.lightAt(x, z)[0] - .56) / .62);
@@ -22117,6 +22321,16 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
     return !(z+r < near || Math.abs(x) > z*sx+r*Math.hypot(1,sx) || Math.abs(y) > z*sy+r*Math.hypot(1,sy));
   }
   const second = chaserSeen(), chaserHidden = riderMount === 'road' || riderMount === 'rear' || riderMount === 'mirror';
+  // The glow of the lamps and what they leave behind, for a car that is looked at. Seen from a seat in it, its own would only be in the way.
+  const { dark = .5, wet = null } = air ?? garage?.air ?? replayOpenAir;
+  // What is mirrored in the ground is seen at a place between the eye and what it shows, and has to be wet there.
+  const mirrored = wet && eyeHeight > 0 ? (x, y, z) => { const share = eyeHeight / (eyeHeight + Math.max(0, y)); return wet(eyeX + (x - eyeX) * share, eyeZ + (z - eyeZ) * share); } : null;
+  const glowOf = placeAt => {
+    if (!lights || !car?.lamps) return null;
+    const { x, z, heading } = placeAt(time), cos = Math.cos(heading), sin = Math.sin(heading);
+    return { dark, mirrored: mirrored && (([along, y, across]) => mirrored(x + (cos * along - sin * across * breadthScale) * carScale, y * carScale, z + (sin * along + cos * across * breadthScale) * carScale)),
+      streaks: replayStreaksOf(placeAt, time, { camera, from: course.points[0].t, scale: carScale, wide: breadthScale, lamps: car.lamps, dark, mirrored }) };
+  };
   function paintChaser() {
     const cos = Math.cos(chaser.heading), sin = Math.sin(chaser.heading);
     return car?.paint(ctx, ([along, y, across]) => camera(chaser.x + (cos * along - sin * across * breadthScale) * carScale, y * carScale,
@@ -22127,6 +22341,7 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
       place: [chaser.x / carScale, chaser.z / carScale], air: garage?.air, held: joined && chaserBeyond, onto: joined && !chaserBeyond,
       // The one that waits has its lights off, and its lamps folded away.
       raised: chaser.still ? 0 : raised,
+      ...(rider || chaser.still ? null : glowOf(moment => replayChaserAt(course, moment, carScale))),
     });
   }
   // The farther car goes first, so that its smoke and glow lie under the nearer one. The car the view rides in is always nearest.
@@ -22157,6 +22372,7 @@ function drawDriveReplay(ctx, course, time, view, { orbit, floor, carScale = 1, 
     smoke: smoke ? replaySmokeAt(smoke, time, camera, carScale, view === 'mirror' ? [.2, .3] : undefined) : [],
     light: garage ? garage.lightAt(pose.x, pose.z) : [1, 1, 1], lit: lights, plain, racing: course.paint.racing, dimmed,
     place: [pose.x / carScale, pose.z / carScale], air: air ?? garage?.air, held: joined && !chaserBeyond, onto: joined && chaserBeyond, raised,
+    ...(replayMounts[view] ? null : glowOf(moment => replayPoseAt(course, moment))),
   })) {
     if (second && !chaserBeyond) paintChaser();
     // Whatever of the place stands nearer than a car is laid over it again. From inside a car nothing is.

@@ -621,6 +621,7 @@ function createReplayRoad(course) {
     mesh.block('sheet', hx, hz, Math.atan2(hz - z, hx - x), .26, .1, 2.11, 2.16, parts.plain, parts.plain, own(.06));
     mesh.glow(hx, 2.09, hz, .15, [2.3, 1.85, 1.3]);
     mesh.glow(hx, 2.09, hz, .6, [.15, .11, .07]);
+    if (replayGlow.street) mesh.glow(hx, 2.09, hz, 1.25, [.16, .12, .08].map(value => value * replayGlow.street));
     blockers.push({ x, z, reach: .1 });
   }
 
@@ -832,8 +833,9 @@ function createReplayRoad(course) {
     ground: { paint: () => true },
     // The lamps of the cars are part of the light here.
     ownBeams: true,
+    // `wet` tells how much of a light the ground shows at a place: only the road does.
     // A dark sky over the lights of the town, and the lamps of the road that run along the body.
-    air: { sky: [.010, .016, .042], horizon: [.19, .165, .175], ground: [.028, .026, .034], lamps: [1.45, 1.15, .82], every: 3.4, high: 1.9, sun: .12, ...replayCarFinish },
+    air: { sky: [.010, .016, .042], horizon: [.19, .165, .175], ground: [.028, .026, .034], lamps: [1.45, 1.15, .82], every: 3.4, high: 1.9, sun: .12, dark: 1, wet: (x, z) => Math.max(0, Math.min(1, map.inside(x, z) * 8)), ...replayCarFinish },
     // Under a lamp the car is lit warm, before a stand white, and between them it falls into the dark.
     lightAt: (x, z) => lightOn(x, .2, z).map((value, k) => Math.min(1.2, [.62, .60, .62][k] + value * [.72, .7, .66][k])),
     paintGround: (ctx, camera, focal, near, eye, moment) => scene.paint(ctx, camera, focal, eye, moment, flashesAt(moment ?? {})),
