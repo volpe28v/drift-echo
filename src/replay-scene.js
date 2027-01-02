@@ -43,10 +43,24 @@ const replaySceneVertex = `
   uniform float mirrored;
   varying vec3 at, lit;
   varying vec2 st;
+  #ifdef SWAYS
+  uniform float time;
+  uniform vec4 cars[2];
+  // Grass leans with the wind, which runs over the field in waves, and away from a car that comes by.
+  vec3 blown(vec3 root) {
+    vec2 lean = vec2(.86, .50) * (.10 * sin(time * 1.6 + dot(root.xz, vec2(1.1, .7))) + .045 * sin(time * 4.3 + dot(root.xz, vec2(3.7, -2.9))) + .05);
+    for (int i = 0; i < 2; i++) { vec2 apart = root.xz - cars[i].xy; lean += apart * .55 * exp(-dot(apart, apart) * 1.5) * dot(cars[i].zw, cars[i].zw); }
+    return root + vec3(lean.x, 0., lean.y) * max(root.y, 0.);
+  }
+  #endif
   void main() {
-    gl_Position = view * vec4(place.x, place.y * mirrored, place.z, 1.);
     at = place;
     st = uv;
+    #ifdef SWAYS
+    // What sways is told by where its picture is said to lie: two sheets to the left.
+    if (uv.x < -.5) { at = blown(place); st.x += 2.; }
+    #endif
+    gl_Position = view * vec4(at.x, at.y * mirrored, at.z, 1.);
     lit = light;
   }
 `;
@@ -316,8 +330,9 @@ function replayRoomFor(course, map) {
 }
 
 // Puts a scene on the graphics card and tells how it is painted. `look` is the shading that is the place's own: the
-// `sky` it lies under, how the air veils what is far (`hazed`), and its `ground`. Null where it cannot be drawn.
-function createReplayScene({ look, sheets, mesh, map, extra = null, mirrored = false, out = 700, blockers = [], uniforms = {} }) {
+// `sky` it lies under, how the air veils what is far (`hazed`), and its `ground`. Where it `sways`, grass moves in the
+// wind. Null where it cannot be drawn.
+function createReplayScene({ look, sheets, mesh, map, extra = null, mirrored = false, out = 700, blockers = [], uniforms = {}, sways = false }) {
   const canvas = document.createElement('canvas');
   const gl = canvas.getContext('webgl', { alpha: true, antialias: true, depth: true });
   if (!gl || gl.isContextLost()) return null;
@@ -354,8 +369,9 @@ function createReplayScene({ look, sheets, mesh, map, extra = null, mirrored = f
     varying vec3 at;
     ${look}
     void main() { gl_FragColor = ground(at); }`, corners);
-  const solid = build(replaySceneVertex, replaySceneCommon + standing + replaySolidFragment, corners);
-  const front = build(replaySceneVertex, '#define FRONT\n' + replaySceneCommon + standing + replaySolidFragment, corners);
+  const standingVertex = (sways ? '#define SWAYS\n' : '') + replaySceneVertex;
+  const solid = build(standingVertex, replaySceneCommon + standing + replaySolidFragment, corners);
+  const front = build(standingVertex, '#define FRONT\n' + replaySceneCommon + standing + replaySolidFragment, corners);
   const glow = build(replayGlowVertex, replayGlowFragment, corners);
   if (!sky || !ground || !solid || !front || !glow) {
     release();

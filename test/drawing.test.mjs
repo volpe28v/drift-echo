@@ -12,18 +12,25 @@ const pen = canvas => new Proxy({ canvas, createLinearGradient: () => ({ addColo
 const createElement = () => {
   const canvas = { width: 300, height: 150, style: {}, addEventListener() {}, removeEventListener() {} };
   let drawing;
-  canvas.getContext = kind => drawing ??= kind === '2d' ? pen(canvas) : (surfaces.push(createStrictGl()), surfaces.at(-1).gl);
+  canvas.getContext = kind => drawing ??= kind === '2d' ? pen(canvas) : (surfaces.push(watched(createStrictGl())), surfaces.at(-1).gl);
   return canvas;
+};
+// What is written in each of its shaders is kept as well, the one of the corners and the one of the points together.
+const watched = surface => {
+  const { gl } = surface, { linkProgram } = gl, written = [];
+  gl.linkProgram = program => { written.push(program.source); linkProgram(program); };
+  return Object.assign(surface, { written });
 };
 const app = runInNewContext(readPageScripts(...pageScripts.filter(name => !['i18n.js', 'drift-dna.js'].includes(name))) +
   `\n  createReplayRoomLight = () => () => [.5, .6, .7]; replayRoomBlocked = () => false;\n  const exported = ({ createReplayGarage, replayCarOf, createReplayCar, createReplayRoad, createReplayDirt, createReplayTrackMat, createReplaySmoke, drawDriveReplay, replayCarModel, replayCarTypes, replayRacingDesigns, replayCourseDriverAt, replayShiftAt, replayShiftCamera, planReplayShots, replayBroadcastAt, replayRoomAround,
     watchMeshes: (mesh, sheet, scene) => { meshSeen = mesh; sheetSeen = sheet; sceneSeen = scene; } });
   // What a place is made of is told to whoever asks for it.
   let meshSeen, sheetSeen, sceneSeen;
-  { const mesh = createReplayMesh, sheet = paintReplayNightSheet, scene = createReplayScene;
+  { const mesh = createReplayMesh, sheet = paintReplayNightSheet, earthly = paintReplayDirtSheet, scene = createReplayScene;
     createReplayScene = options => { const made = scene(options); sceneSeen?.(made); return made; };
     createReplayMesh = () => { const made = mesh(); meshSeen?.(made); return made; };
-    paintReplayNightSheet = () => { const made = sheet(); sheetSeen?.(made); return made; }; }
+    paintReplayNightSheet = () => { const made = sheet(); sheetSeen?.(made); return made; };
+    paintReplayDirtSheet = () => { const made = earthly(); sheetSeen?.(made); return made; }; }
   exported;`,
 { document: { createElement }, console, Path2D: class { addPath() {} }, performance, atob });
 
@@ -359,4 +366,156 @@ test('the circuit at night is calm, and its boards and kerbs are lit as well as 
   assert.ok(Math.max(...glows.filter(([, y]) => Math.abs(y - 2.09) < 1e-6).map(glow => glow[5])) < 2.6);
   // A car is never left in the dark between two lamps.
   for (const { x, z } of oval.points) assert.ok(road.lightAt(x, z).every(part => part >= .6), `${road.lightAt(x, z)}`);
+});
+
+// Two straights with a bend at each end, sliding in the bends, once in eight seconds.
+const oval = { ...circle, duration: 16, points: Array.from({ length: 481 }, (_, i) => {
+  const t = i / 30, bend = Math.PI * 2.5, lap = 2 * (9 + bend), at = t / 8 * lap % lap, half = at % (lap / 2), turned = at < lap / 2 ? 0 : Math.PI, turn = Math.max(0, half - 9) / 2.5;
+  const x = Math.min(half, 9) - 4.5 + Math.sin(turn) * 2.5, z = -2.5 * Math.cos(turn), travel = turn + turned, sign = turned ? -1 : 1;
+  return { t, x: x * sign, z: z * sign, travel, heading: travel + .6 * Math.sin(turn), distance: t / 8 * lap, roll: 0, pitch: 0 };
+}) };
+
+// All that stands about the stage of earth, as triangles that are told by the picture they show.
+const stagesOfEarth = new Map();
+function stageOfEarth(course) {
+  if (stagesOfEarth.has(course)) return stagesOfEarth.get(course);
+  const made = [], held = [];
+  app.watchMeshes(mesh => made.push(mesh), sheet => held.push(sheet), null);
+  const stage = app.createReplayDirt(course);
+  app.watchMeshes(null, null, null);
+  const { written } = surfaces.pop();
+  assert.ok(stage);
+  const { parts } = held[0], all = [], { values } = made[0].groups.get('solid sheet');
+  for (let i = 0; i < values.length; i += 24) {
+    const corners = [0, 8, 16].map(k => values.slice(i + k, i + k + 8)), across = corners.map(corner => corner[3]), marked = across.filter(u => u < -.5).length;
+    for (const corner of corners) if (corner[3] < -.5) corner[3] += 2;
+    const name = Object.keys(parts).find(name => { const [u0, v0, u1, v1] = parts[name]; return corners.every(([, , , u, v]) => u > u0 - 1e-4 && u < u1 + 1e-4 && v > v0 - 1e-4 && v < v1 + 1e-4); });
+    all.push({ corners, name, marked, across });
+  }
+  // The cloths before the people hang lowest. Each is told from the side it is read from: along it, and how far behind it.
+  const cloths = all.filter(({ corners, name }) => /^(logos|banner)/.test(name) && Math.abs(Math.min(...corners.map(corner => corner[1])) - .03) < 1e-4).map(({ corners: [a, b] }) => [a, b])
+    .filter(([a, b]) => Math.abs(a[1] - b[1]) < 1e-6).map(([a, b]) => {
+      const long = Math.hypot(b[0] - a[0], b[2] - a[2]), along = [(b[0] - a[0]) / long, (b[2] - a[2]) / long];
+      return { long, along, local: ([x, y, z]) => [(x - a[0]) * along[0] + (z - a[2]) * along[1], (x - a[0]) * along[1] - (z - a[2]) * along[0], y] };
+    });
+  // Each is hung twice, back to back: the one that is read from the road has the people behind it.
+  const people = all.filter(({ name }) => /^(coat|head|sleeve|trousers)/.test(name));
+  const fronts = cloths.filter(({ long, local }) => people.some(({ corners: [corner] }) => { const [a, out] = local(corner); return a > 0 && a < long && out > .1 && out < 1; }));
+  const told = { all, people, fronts, written, sights: stage.sights, groups: made[0].groups, triangles: [...made[0].groups.values()].reduce((sum, group) => sum + group.values.length / 24, 0) };
+  stagesOfEarth.set(course, told);
+  return told;
+}
+
+test('the people of the stage are bodies, as real from beside as from before, and stay below the names over them and behind those before them', () => {
+  for (const one of [circle, eight]) {
+    const { all, people, fronts } = stageOfEarth(one), coats = people.filter(({ name }) => name.startsWith('coat'));
+    // A coat is three bands of five sides.
+    assert.equal(coats.length % 30, 0);
+    assert.ok(coats.length / 30 >= 17, `${coats.length / 30} people`);
+    assert.ok(new Set(coats.map(({ name }) => name)).size > 2);
+    for (let i = 0; i < coats.length; i += 30) {
+      const corners = coats.slice(i, i + 30).flatMap(triangle => triangle.corners);
+      const spans = Array.from({ length: 12 }, (_, k) => { const turn = k / 12 * Math.PI, at = corners.map(([x, , z]) => x * Math.cos(turn) + z * Math.sin(turn)); return Math.max(...at) - Math.min(...at); });
+      assert.ok(Math.min(...spans) > .4 * Math.max(...spans) && Math.min(...spans) > .025, `${Math.min(...spans)} of ${Math.max(...spans)}`);
+    }
+    // The cloths behind them hang at .50, and are looked at from lower than that.
+    const hands = all.filter(({ corners, name }) => name === 'plain' && corners.every(([x, y, z]) => y > .36 && y < .6 && Math.hypot(x - corners[0][0], y - corners[0][1], z - corners[0][2]) < .04));
+    assert.ok(hands.length > 20);
+    assert.ok(Math.max(...[...people, ...hands].flatMap(({ corners }) => corners.map(corner => corner[1]))) < .442);
+    assert.ok(fronts.length >= 2);
+    for (const { long, local } of fronts) {
+      const before = people.flatMap(({ corners }) => corners.map(local)).filter(([a, out]) => a > 0 && a < long && out > -1.2 && out < .02);
+      assert.deepEqual(before, []);
+    }
+  }
+});
+
+test('no grass, bush or rock grows up before the cloths with names', () => {
+  for (const one of [circle, eight, oval]) {
+    const { all, fronts } = stageOfEarth(one), growing = all.filter(({ name }) => /^(grass|bush|rock)/.test(name));
+    assert.ok(growing.length > 1000);
+    for (const { long, local } of fronts) {
+      const before = growing.filter(({ corners, name }) => corners.map(local).some(([a, out]) => a > 0 && a < long && out < 0 && out > (name === 'bush' ? -5.5 : -.9)));
+      assert.deepEqual(before.map(({ name }) => name), []);
+    }
+    // Nor before those that hang along the straights.
+    const hung = all.filter(({ corners, name }) => /^logos/.test(name) && Math.max(...corners.map(corner => corner[1])) < .236 && Math.min(...corners.map(corner => corner[1])) > .031);
+    if (one === oval) assert.ok(hung.length > 3);
+    for (const { corners: [a, b, c] } of hung) {
+      const [x, z] = [0, 2].map(k => (Math.min(a[k], b[k], c[k]) + Math.max(a[k], b[k], c[k])) / 2);
+      assert.deepEqual(growing.filter(({ corners: [root] }) => Math.hypot(root[0] - x, root[2] - z) < 1.2).map(({ name }) => name), []);
+    }
+  }
+});
+
+test('the grass of the stage is of three kinds and many sizes, dark at its root, and all that stands there is light enough for a phone', () => {
+  for (const one of [circle, eight]) {
+    const { all, triangles } = stageOfEarth(one), grass = all.filter(({ name }) => /^grass/.test(name));
+    for (const kind of ['grass0', 'grass1', 'grass2']) assert.ok(grass.filter(({ name }) => name === kind).length > 60, kind);
+    const highs = grass.map(({ corners }) => Math.max(...corners.map(corner => corner[1])));
+    // The fringe of the road is low, so that the edge of the road is seen over it.
+    grass.forEach(({ name }, i) => { if (name === 'grass2') assert.ok(highs[i] < .1); });
+    assert.ok(Math.max(...highs) > 4 * Math.min(...highs) && Math.max(...highs) < .25);
+    for (const { corners } of grass) {
+      const [low, high] = [corners.filter(corner => corner[1] < 0), corners.filter(corner => corner[1] > 0)];
+      assert.ok(Math.max(...low.map(corner => corner[5])) < .6 * Math.min(...high.map(corner => corner[5])));
+    }
+    // The wind takes the grass and nothing else.
+    for (const { name, marked } of all) assert.equal(marked, /^grass/.test(name) ? 3 : 0);
+    assert.ok(triangles < 18500, `${triangles} triangles`);
+  }
+});
+
+test('four crowds look on, and each is worth one picture of its own, as the gate is from both of its sides', () => {
+  for (const one of [circle, eight, oval]) {
+    const { people, sights } = stageOfEarth(one), coats = people.filter(({ name }) => name.startsWith('coat')), crowds = [];
+    // Who stands within reach of another is of the same crowd.
+    for (let i = 0; i < coats.length; i += 30) {
+      const corners = coats.slice(i, i + 30).flatMap(triangle => triangle.corners), at = [0, 2].map(k => corners.reduce((sum, corner) => sum + corner[k], 0) / corners.length);
+      const near = crowds.filter(crowd => crowd.some(([x, z]) => Math.hypot(x - at[0], z - at[1]) < 1));
+      for (const crowd of near) crowds.splice(crowds.indexOf(crowd), 1);
+      crowds.push([at, ...near.flat()]);
+    }
+    // There are never more than four, and each of these courses has room for all of them.
+    assert.equal(crowds.length, 4);
+    for (const crowd of crowds) assert.ok(crowd.length >= 12, `${crowd.length} in a crowd`);
+    const held = ({ facing, corners: [a, b] }, [x, z]) => {
+      const from = [x - (a[0] + b[0]) / 2, z - (a[2] + b[2]) / 2];
+      return Math.abs(from[0] * facing[1] - from[1] * facing[0]) < Math.hypot(a[0] - b[0], a[2] - b[2]) / 2 && Math.abs(from[0] * facing[0] + from[1] * facing[1]) < .6;
+    };
+    for (const crowd of crowds) assert.equal(sights.filter(sight => crowd.every(at => held(sight, at))).length, 1);
+    // A crowd is looked at from the road.
+    const away = (x, z) => Math.min(...one.points.map(point => Math.hypot(point.x - x, point.z - z)));
+    const full = sights.filter(sight => crowds.flat().some(at => held(sight, at)));
+    assert.equal(full.length, crowds.length);
+    for (const { facing, corners: [a, b] } of full) {
+      const [x, z] = [(a[0] + b[0]) / 2, (a[2] + b[2]) / 2];
+      assert.ok(away(x + facing[0], z + facing[1]) < away(x, z));
+    }
+    const gate = sights.filter(sight => !full.includes(sight));
+    assert.equal(gate.length, 2);
+    assert.ok(Math.abs(gate[0].facing[0] * gate[1].facing[0] + gate[0].facing[1] * gate[1].facing[1] + 1) < 1e-6);
+  }
+});
+
+test('the shaders of what stands on the stage let the wind take the corners that are marked for it, and those alone, and find their picture again', () => {
+  for (const one of [circle, eight, oval]) {
+    const { all, groups, written } = stageOfEarth(one), standing = written.filter(source => /uniform sampler2D sheet;/.test(source));
+    // One draws all of it, and one what stands before a car.
+    assert.equal(standing.length, 2);
+    for (const source of standing) {
+      const plain = source.replace(/\/\/.*$/gm, ''), read = plain.replace(/#ifdef (\w+)([^]*?)#endif/g, (_, name, lines) => new RegExp(`#define ${name}\\b`).test(plain) ? lines : '');
+      const [rule, edge, moved] = read.match(/if \(uv\.x < (-?[\d.]+)\) \{([^}]*)\}/) ?? [];
+      assert.ok(rule, 'no corner is asked whether it sways');
+      assert.match(moved, /\bat = blown\(place\);/);
+      assert.doesNotMatch(read.replace(rule, '').replace(/vec3 blown\(vec3 \w+\)/, ''), /\bblown\(/);
+      const back = Number(moved.match(/\bst\.x \+= ([\d.]+);/)?.[1] ?? 0);
+      for (const { name, corners, across } of all) {
+        assert.equal(across.filter(u => u < Number(edge)).length, /^grass/.test(name) ? 3 : 0, name);
+        if (/^grass/.test(name)) across.forEach((u, k) => assert.ok(Math.abs(u + back - corners[k][3]) < 1e-6, `the picture of ${name} is read at ${u + back}`));
+      }
+      // The banks and the field are drawn by the same shaders.
+      for (const [name, { values }] of groups) if (name !== 'solid sheet') for (let i = 3; i < values.length; i += 8) assert.ok(!(values[i] < Number(edge)), name);
+    }
+  }
 });

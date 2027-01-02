@@ -41,7 +41,7 @@ const replayDirtLook = `
     float close = 1. - smoothstep(3., 14., far), closer = 1. - smoothstep(1., 5., far);
     float inside = (m.r - .5) * 1.4;
     // The road has a rough edge: the grass has grown in here and the gravel been thrown far out there.
-    float ragged = (mid.g - .5) * .34 + (part.b - .5) * .28 + (part.g - .5) * .22 + (fine.r - .5) * .2 * close;
+    float ragged = (mid.g - .5) * .34 + (part.b - .5) * .28 + (part.g - .5) * .22 + (fine.r - .5) * .34 * close + (tiny.r - .5) * .16 * closer;
     float onRoad = smoothstep(-.10, .06, inside + ragged);
     // Loose gravel lies pale at the sides and in the middle. Where the wheels ran the earth is packed dark.
     vec3 loose = mix(vec3(.23, .155, .100), vec3(.44, .335, .235), mid.b * .5 + wide.g * .35 + part.g * .15);
@@ -54,12 +54,21 @@ const replayDirtLook = `
     lean += (texture2D(map, (p - bounds.xy + toward * 2.4) * bounds.zw).g - m.g) * 1.5;
     float stones = smoothstep(.5, .85, fine.a) * (1. - rut * .8) * close + smoothstep(.55, .9, tiny.a) * closer * .6;
     earth = mix(earth, vec3(.60, .52, .43) * (.75 + .5 * tiny.g), stones * .55);
-    vec3 grass = mix(vec3(.050, .072, .022), vec3(.155, .150, .058), mid.g * .55 + wide.b * .5);
-    grass = mix(grass, vec3(.27, .195, .095), smoothstep(.5, .78, wide.g * .6 + part.b * .4) * .8);
-    grass *= .55 + .9 * mix(.5, fine.g * .6 + tiny.r * .4, close);
+    // Turf: olive where it is damp, straw where the sun has dried it. Its blades lie in strokes, this way and that, and
+    // where the people of the stage stand and walk it is worn down to the earth.
+    vec2 combed = mix(p * vec2(2.3, .62), vec2(p.x + p.y, p.y - p.x) * vec2(1.7, .46), step(.5, mid.g));
+    float blades = texture2D(grain, combed * 1.9).r * .6 + texture2D(grain, combed.yx * 2.3 + .37).r * .4;
+    float dry = smoothstep(.34, .66, wide.g * .5 + part.b * .3 + mid.b * .2);
+    vec3 grass = mix(vec3(.108, .122, .042), vec3(.300, .240, .108), dry);
+    grass *= (.62 + .62 * mid.g) * (1. + (blades - .5) * 2.1 * close + (tiny.r - .5) * .7 * closer);
+    // Tussocks, told apart as far off as they are large.
+    float tussock = smoothstep(.36, .62, texture2D(grain, p * .83 + .6).g * .6 + fine.b * .4);
+    grass *= mix(1., .66 + .62 * tussock, 1. - smoothstep(9., 32., far));
+    float worn = smoothstep(.10, .55, m.g * 1.3 + (part.g - .5) * .5) * (1. - onRoad);
+    grass = mix(grass, mix(vec3(.150, .108, .066), vec3(.245, .180, .112), part.g) * (.8 + .4 * fine.r), worn * .85);
     // Leaves have fallen on the grass, and blown to the edge of the road.
     float leaf = smoothstep(.45, .8, tiny.a) * closer + smoothstep(.45, .8, fine.a) * close * .7;
-    grass = mix(grass, mix(vec3(.62, .22, .04), vec3(.72, .46, .07), part.r), leaf * .75);
+    grass = mix(grass, mix(vec3(.40, .17, .05), vec3(.50, .33, .08), part.r), leaf * .6);
     float verge = onRoad * (1. - onRoad) * 4.;
     vec3 color = mix(grass, earth, onRoad) * (1. - .42 * verge);
     float lit = m.b < .002 ? 1. : 1. - m.b;
@@ -141,18 +150,47 @@ function paintReplayDirtSheet() {
       }
     }
   }));
-  part('grass', 896, 0, 128, 64, (w, h) => {
-    for (let i = 0; i < 120; i++) {
-      const x = 14 + random() * (w - 28), tall = h * (.45 + random() * .52), bend = (random() - .5) * 26;
-      pen.strokeStyle = `hsl(${40 + random() * 38},${28 + random() * 18}%,${18 + random() * 26}%)`;
-      pen.lineWidth = 2.2;
+  // Tufts of grass: many thin blades that rise from one place and fall outward, dark at the root and pale at the tip.
+  // The first is soft and green, the second has dried and stands in ear, and the third is the low fringe of the road.
+  const blade = (x, foot, tall, bend, wide, hue, bright) => {
+    const tip = [x + bend, foot - tall], shade = pen.createLinearGradient(0, foot, 0, foot - tall);
+    shade.addColorStop(0, `hsl(${hue + 8},34%,${bright * .42}%)`);
+    shade.addColorStop(.45, `hsl(${hue},36%,${bright * .86}%)`);
+    shade.addColorStop(1, `hsl(${hue - 8},42%,${bright * 1.18}%)`);
+    pen.fillStyle = shade;
+    pen.beginPath();
+    pen.moveTo(x - wide, foot);
+    pen.quadraticCurveTo(x - wide * .8 + bend * .15, foot - tall * .62, ...tip);
+    pen.quadraticCurveTo(x + wide * .8 + bend * .2, foot - tall * .55, x + wide, foot);
+    pen.fill();
+    return tip;
+  };
+  [[72, 20, 0], [50, 16, .3], [62, 26, .04]].forEach(([hue, spread, ears], n) => part(`grass${n}`, 608 + n * 128, 320, n < 2 ? 128 : 160, 96, (w, h) => {
+    const low = n === 2, many = low ? 210 : 130, heaps = low ? [[.13, .5], [.30, .78], [.47, .55], [.66, .9], [.85, .6]] : [[.5, 1]];
+    for (let i = 0; i < many; i++) {
+      // Those behind are dark, and the light is on those before. The fringe is of small heaps with air between them.
+      const front = i / many, [middle, size] = heaps[i % heaps.length], off = random() + random() - 1, x = w * (middle + off * (low ? .11 : .26));
+      const tall = h * size * (.42 + random() * .54) * (1 - Math.abs(off) * (low ? .5 : .35)), lean = off * w * (low ? .09 : .16) + (random() - .5) * 20;
+      const [tx, ty] = blade(x, h + 1 - random() * 2, tall, Math.max(4 - x, Math.min(w - 4 - x, lean)), 1.2 + random() * 1.3, hue + (random() - .5) * spread, 17 + front * 17 + random() * 8);
+      if (random() < ears && tall > h * .5) {
+        pen.fillStyle = `hsl(${38 + random() * 8},40%,${52 + random() * 16}%)`;
+        for (let k = 0; k < 5; k++) { pen.beginPath(); pen.ellipse(tx - lean * k * .025, ty + k * 2.6, 1.5, 2.3, lean * .02, 0, Math.PI * 2); pen.fill(); }
+      }
+    }
+  }));
+  part('bush', 896, 64, 128, 96, (w, h) => {
+    pen.strokeStyle = '#33261a';
+    pen.lineWidth = 1.6;
+    for (let i = 0; i < 16; i++) { pen.beginPath(); pen.moveTo(w / 2 + (random() - .5) * 20, h); pen.lineTo(14 + random() * (w - 28), h * (.15 + random() * .4)); pen.stroke(); }
+    // Small leaves, each by itself: dark and close together within, thinner and lit at the top.
+    for (let i = 0; i < 1500; i++) {
+      const turn = random() * Math.PI * 2, out = Math.sqrt(random()), x = w / 2 + Math.cos(turn) * out * w * .45, y = h * .56 + Math.sin(turn) * out * h * .42 * (.8 + .2 * Math.sin(x * .17));
+      pen.fillStyle = `hsl(${[30, 52, 74][Math.floor(x / 23 + y / 31) % 3] + random() * 14},${34 + random() * 18}%,${10 + i / 1500 * 16 + 20 * Math.max(0, 1 - y / h) * random() + random() * 8}%)`;
       pen.beginPath();
-      pen.moveTo(x, h);
-      pen.quadraticCurveTo(x, h - tall * .6, x + bend, h - tall);
-      pen.stroke();
+      pen.ellipse(x, y, 1.3 + random() * 1.5, .8 + random() * .9, random() * 3, 0, Math.PI * 2);
+      pen.fill();
     }
   });
-  part('bush', 896, 64, 128, 96, (w, h) => { for (let i = 0; i < 12; i++) clump(20 + random() * (w - 40), h * .42 + random() * h * .42, 15, [24, 48, 84][i % 3], 22, 70); });
   part('rock', 896, 160, 96, 64, (w, h) => {
     pen.fillStyle = '#6e6458';
     pen.beginPath();
@@ -211,35 +249,97 @@ function paintReplayDirtSheet() {
     pen.lineWidth = 17;
     for (const x of [16, 50]) { pen.beginPath(); pen.moveTo(x, 12); pen.lineTo(x + 30, h / 2); pen.lineTo(x, h - 12); pen.stroke(); }
   });
-  // The people at the side of the stage.
-  for (let n = 0; n < 4; n++) part(`person${n}`, 512 + n * 64, 416, 64, 160, (w, h) => {
-    const coat = ['#b8322a', '#28507c', '#d9942a', '#3c6b46'][n], x = w / 2;
-    pen.fillStyle = ['#2a2c38', '#4a3c2e', '#24303c', '#3a3330'][n];
-    pen.fillRect(x - 11, h * .52, 9, h * .48);
-    pen.fillRect(x + 2, h * .52, 9, h * .48);
-    pen.fillStyle = coat;
-    pen.beginPath();
-    pen.moveTo(x - 15, h * .22); pen.lineTo(x + 15, h * .22); pen.lineTo(x + 14, h * .58); pen.lineTo(x - 14, h * .58);
-    pen.fill();
-    pen.strokeStyle = coat;
-    pen.lineWidth = 8;
-    pen.lineCap = 'round';
-    for (const side of [-1, 1]) {
-      const raised = (n + (side > 0 ? 1 : 0)) % 3 === 0;
+  // What the people at the side of the stage wear, each picture laid round a body with its front in the middle. Coats,
+  // sleeves and trousers are grey: they are dyed by the light they are given. Faces are only hinted at.
+  const folds = (w, h, amount) => {
+    for (let i = 0; i < amount; i++) {
+      const x = random() * w, y = random() * h, dark = random() < .6;
+      pen.strokeStyle = dark ? `rgba(30,30,40,${.1 + random() * .2})` : `rgba(255,255,255,${.1 + random() * .25})`;
+      pen.lineWidth = 1 + random() * 2;
       pen.beginPath();
-      pen.moveTo(x + side * 14, h * .26);
-      pen.lineTo(x + side * 22, h * (raised ? .14 : .4));
-      pen.lineTo(x + side * (raised ? 19 : 14), h * (raised ? .03 : .48));
+      pen.moveTo(x, y);
+      pen.quadraticCurveTo(x + (random() - .5) * 10, y + 7, x + (random() - .5) * 18, y + 8 + random() * 12);
       pen.stroke();
     }
-    pen.fillStyle = '#d8a47e';
-    pen.beginPath();
-    pen.arc(x, h * .13, 11, 0, Math.PI * 2);
-    pen.fill();
-    pen.fillStyle = ['#e8e0cc', '#1c1a18', '#b8322a', '#d9942a'][n];
-    pen.beginPath();
-    pen.arc(x, h * .115, 11.6, Math.PI, 0);
-    pen.fill();
+  };
+  for (let n = 0; n < 3; n++) part(`coat${n}`, 512 + n * 96, 464, 96, 64, (w, h) => {
+    pen.fillStyle = '#c9c9c9';
+    pen.fillRect(0, 0, w, h);
+    if (n === 1) {
+      // Quilted, with air in every row.
+      for (let y = 0; y < h; y += 9) {
+        const roll = pen.createLinearGradient(0, y, 0, y + 9);
+        roll.addColorStop(0, '#77777c'); roll.addColorStop(.35, '#e2e2e2'); roll.addColorStop(1, '#8f8f94');
+        pen.fillStyle = roll;
+        pen.fillRect(0, y, w, 9);
+      }
+    } else if (n === 2) {
+      // Darker over the shoulders, with a pale stripe under that.
+      pen.fillStyle = '#5c5c62';
+      pen.fillRect(0, 0, w, h * .42);
+      pen.fillStyle = '#f4f4f0';
+      pen.fillRect(0, h * .42, w, 3);
+    }
+    folds(w, h, 34);
+    pen.fillStyle = 'rgba(20,20,26,.6)';
+    pen.fillRect(w / 2 - .8, 6, 1.6, h);
+    for (const side of [-1, 1]) {
+      pen.fillRect(w / 2 + side * 10 - 4, h * .68, 8, 1.6);
+      pen.fillStyle = 'rgba(20,20,26,.28)';
+      pen.fillRect(w / 2 + side * 24 - 2, h * .2, 4, h);
+      pen.fillStyle = 'rgba(20,20,26,.6)';
+    }
+    pen.fillStyle = 'rgba(20,20,26,.35)';
+    pen.fillRect(0, h - 6, w, 2);
+    pen.fillRect(0, 0, w, 7);
+  });
+  part('sleeve', 800, 464, 40, 64, (w, h) => {
+    pen.fillStyle = '#c4c4c4';
+    pen.fillRect(0, 0, w, h);
+    folds(w, h, 20);
+    pen.fillStyle = 'rgba(20,20,26,.5)';
+    pen.fillRect(0, h - 7, w, 7);
+  });
+  part('trousers', 840, 464, 40, 64, (w, h) => {
+    pen.fillStyle = '#b4b4b4';
+    pen.fillRect(0, 0, w, h);
+    folds(w, h, 24);
+    pen.fillStyle = '#2e2a28';
+    pen.fillRect(0, h * .87, w, h);
+  });
+  // Heads: a knitted cap, a cap with a peak, short hair, a hood, long hair, and a hat with a brim all round.
+  for (let n = 0; n < 6; n++) part(`head${n}`, 512 + n * 80, 416, 80, 48, (w, h) => {
+    const x = w / 2, hair = ['#3a2a1e', '#1d1917', '#2a211b', '#4a3a2a', '#2f2018', '#8d8880'][n], skin = ['#c99a7a', '#d3a583', '#b98566', '#cf9f80', '#d6ab8c', '#c29272'][n];
+    pen.fillStyle = skin;
+    pen.fillRect(0, 0, w, h);
+    const cheek = pen.createLinearGradient(x - 18, 0, x + 18, 0);
+    cheek.addColorStop(0, 'rgba(70,34,20,.55)'); cheek.addColorStop(.35, 'rgba(70,34,20,0)'); cheek.addColorStop(.65, 'rgba(70,34,20,0)'); cheek.addColorStop(1, 'rgba(70,34,20,.55)');
+    pen.fillStyle = cheek;
+    pen.fillRect(0, 0, w, h);
+    // In the shade of the brow lie the eyes, and under nose and lip it is dark again.
+    pen.fillStyle = 'rgba(60,30,20,.38)';
+    pen.fillRect(x - 8, h * .47, 16, 3.4);
+    pen.fillRect(x - 1.6, h * .66, 3.2, 1.6);
+    pen.fillStyle = '#1b1414';
+    for (const side of [-1, 1]) pen.fillRect(x + side * 4.6 - 1.5, h * .5, 3, 2);
+    pen.fillStyle = 'rgba(120,48,40,.75)';
+    pen.fillRect(x - 3, h * .76, 6, 1.5);
+    if (n === 2 || n === 5) { pen.fillStyle = 'rgba(40,30,24,.42)'; pen.fillRect(x - 9, h * .72, 18, h * .3); }
+    pen.fillStyle = hair;
+    const sides = n === 3 || n === 4 ? 10 : 14;
+    pen.fillRect(0, 0, x - sides, h * (n === 4 ? 1 : .78));
+    pen.fillRect(x + sides, 0, x, h * (n === 4 ? 1 : .78));
+    pen.fillRect(0, 0, w, h * .34);
+    if (n === 2 || n === 4) for (let i = 0; i < 60; i++) { pen.fillStyle = random() < .5 ? 'rgba(255,220,180,.13)' : 'rgba(0,0,0,.25)'; pen.fillRect(random() * w, random() * h * .3, 1, 8); }
+    else {
+      const wool = ['#8a3b32', '#27364e', '', '#4d5340', '', '#6d6248'][n];
+      pen.fillStyle = wool;
+      if (n === 3) { pen.fillRect(0, 0, x - 11, h); pen.fillRect(x + 11, 0, x, h); }
+      pen.fillRect(0, 0, w, h * (n === 3 ? .3 : .4));
+      pen.fillStyle = 'rgba(0,0,0,.3)';
+      pen.fillRect(0, h * .36, w, 2);
+      if (!n) for (let k = 0; k < w; k += 4) { pen.fillStyle = k % 8 ? 'rgba(255,255,255,.16)' : 'rgba(0,0,0,.16)'; pen.fillRect(k, 0, 2, h * .4); }
+    }
   });
   // The wood where it is too far off to tell its trees apart. It goes round without a seam.
   part('wood', 0, 640, 1024, 160, (w, h) => {
@@ -337,22 +437,109 @@ function createReplayDirt(course) {
     }
   });
 
+  // The people are bodies and not pictures of them, so that they are as broad from every side and the sun has a side of
+  // them to lie on. `tube` is laid round an upright middle, of rings told as [height, half as wide, half as deep, how far
+  // ahead]; `limb` runs from joint to joint. Both are round to the light, though they have few sides.
+  const turned = (light, normals) => { let k = 0; return (...at) => light(...at, ...normals[k++]); };
+  const tube = (name, at, rings, light) => {
+    const [u0, v0, u1, v1] = parts[name], round = 5, low = rings[0][0], tall = rings.at(-1)[0] - low;
+    const corner = ([y, wide, deep, ahead = 0], k) => { const turn = k / round * Math.PI * 2; return at(Math.sin(turn) * wide, y, ahead - Math.cos(turn) * deep); };
+    for (let n = 0; n + 1 < rings.length; n++) for (let k = 0; k < round; k++) {
+      const [a, b] = [rings[n], rings[n + 1]], lean = Math.max(-.5, Math.min(1.5, (a[1] - b[1]) / (b[0] - a[0])));
+      const facing = k => { const turn = k / round * Math.PI * 2, [ox, , oz] = at(0, 0, 0), [x, , z] = at(Math.sin(turn), 0, -Math.cos(turn)), long = Math.hypot(x - ox, z - oz) * Math.hypot(1, lean); return [(x - ox) / long, lean / Math.hypot(1, lean), (z - oz) / long]; };
+      const [high, deep] = [b, a].map(([y]) => v1 + (v0 - v1) * (y - low) / tall);
+      mesh.quad('sheet', [corner(a, k), corner(a, k + 1), corner(b, k + 1), corner(b, k)], [u0 + (u1 - u0) * k / round, high, u0 + (u1 - u0) * (k + 1) / round, deep],
+        turned(light, [facing(k), facing(k + 1), facing(k + 1), facing(k)]));
+    }
+  };
+  const limb = (name, joints, thick, light) => {
+    const [u0, v0, u1, v1] = parts[name], pieces = joints.length - 1;
+    for (let n = 0; n < pieces; n++) {
+      const [a, b] = [joints[n], joints[n + 1]], way = replayVector.unit(a.map((value, k) => b[k] - value));
+      const one = replayVector.unit(Math.abs(way[1]) > .9 ? [-way[1], way[0], 0] : [-way[2], 0, way[0]]), other = [way[1] * one[2] - way[2] * one[1], way[2] * one[0] - way[0] * one[2], way[0] * one[1] - way[1] * one[0]];
+      const facing = [0, 1, 2].map(k => { const turn = k / 3 * Math.PI * 2; return one.map((value, axis) => value * Math.cos(turn) + other[axis] * Math.sin(turn)); });
+      const [from, to] = [n, n + 1].map(k => thick * (1 - .25 * k / pieces)), on = (joint, k, by) => joint.map((value, axis) => value + facing[k % 3][axis] * by);
+      for (let k = 0; k < 3; k++) mesh.quad('sheet', [on(b, k, to), on(b, k + 1, to), on(a, k + 1, from), on(a, k, from)],
+        [u0 + (u1 - u0) * k / 3, v0 + (v1 - v0) * n / pieces, u0 + (u1 - u0) * (k + 1) / 3, v0 + (v1 - v0) * (n + 1) / pieces], turned(light, [1, 2, 2, 1].map((_, c) => facing[(k + (c === 1 || c === 2 ? 1 : 0)) % 3])));
+    }
+  };
+  // Dressed for a cold day in the wood: dark and earthen cloth, and a bright coat here and there.
+  const coats = [[.20, .25, .36], [.15, .16, .18], [.33, .35, .22], [.42, .29, .18], [.45, .16, .13], [.50, .47, .40], [.24, .34, .33], [.62, .42, .14], [.30, .22, .30], [.66, .27, .12], [.19, .29, .46]];
+  const legs = [[.20, .22, .30], [.17, .16, .16], [.33, .28, .21], [.26, .28, .24], [.36, .36, .38]], skins = [[.80, .58, .44], [.72, .50, .37], [.86, .66, .52]];
+  // The field throws some of its light back up, so that who stands against the sun is not black.
+  const worn = (tint, more) => { const light = sunOn(tint, more); return (...at) => light(...at).map((value, k) => value + [.30, .27, .24][k] * tint[k] * more); };
+  // `top` is as high as a raised hand may reach: over that hang the cloths with the names.
+  const folk = garageRandom(83), top = .44, pick = list => list[Math.floor(folk() * list.length)];
+  const person = (x, z, yaw, high, doing, child = false) => {
+    const cos = Math.cos(yaw), sin = Math.sin(yaw), at = (a, y, ahead) => [x + (cos * a - sin * ahead) * high, y * high, z + (sin * a + cos * ahead) * high];
+    const coat = worn(pick(coats), 1.45), cloth = worn(pick(legs), .95), skin = worn(pick(skins), 1), broad = .94 + folk() * .16, head = Math.floor(folk() * 6);
+    // Who squats or sits has the hips low and the knees ahead.
+    const low = doing === 'squats' ? -.27 : doing === 'sits' ? -.20 : 0, bow = doing === 'squats' ? .05 : 0, apart = .045 + folk() * .03, stride = (folk() - .5) * .07;
+    for (const side of [-1, 1]) {
+      const hip = at(side * .045, .47 + low, 0), foot = at(side * (apart + (low ? .03 : 0)), 0, low ? .1 : side * stride);
+      limb('trousers', low ? [hip, at(side * .085, .27, .19), foot] : [hip, foot], .047 * high * broad, cloth);
+    }
+    tube(`coat${Math.floor(folk() * 3)}`, at, [[.42 + low, .090 * broad, .068], [.60 + low, .093 * broad, .072, bow * .5], [.755 + low, .112 * broad, .070, bow], [.822 + low, .076 * broad, .050, bow]], coat);
+    const neck = .815 + low, tall = child ? .205 : .172, wide = tall / .152, turn = (folk() - .5) * .9, ahead = bow + .012;
+    const looks = (a, y, along) => at(a * Math.cos(turn) - (along - ahead) * Math.sin(turn), y, ahead + a * Math.sin(turn) + (along - ahead) * Math.cos(turn));
+    tube(`head${head}`, looks, [[neck, .026 * wide, .030 * wide, ahead], [neck + tall * .40, .042 * wide, .050 * wide, ahead + .003], [neck + tall * .75, .046 * wide, .054 * wide, ahead], [neck + tall, .020 * wide, .024 * wide, ahead - .004]], worn([1, .97, .94], .8));
+    if (head === 1 || head === 5) {
+      const y = neck + tall * .67, felt = sunOn(head === 1 ? [.15, .21, .31] : [.43, .38, .28]), rim = head === 1 ? [[-.040, y, ahead + .044], [.040, y, ahead + .044], [.030, y - .008, ahead + .105], [-.030, y - .008, ahead + .105]] : [[-.078, y, ahead - .085], [.078, y, ahead - .085], [.078, y, ahead + .085], [-.078, y, ahead + .085]];
+      mesh.quad('sheet', rim.map(corner => looks(...corner)), parts.plain, felt);
+    }
+    const shoulder = side => at(side * .098 * broad, .79 + low, bow), sleeve = .030 * high, reach = Math.min(1.13, (top - .008) / high) + Math.min(0, low);
+    const arm = (side, elbow, hand) => {
+      limb('sleeve', [shoulder(side), at(side * elbow[0], elbow[1] + low, elbow[2] + bow), at(side * hand[0], hand[1] + low, hand[2] + bow)], sleeve, coat);
+      const end = [side * hand[0], hand[1] + low, hand[2] + bow];
+      if (hand[3]) limb('plain', [at(...end), at(end[0] + side * .002, end[1] + hand[3], end[2] + .012)], .016 * high, skin);
+    };
+    const hangs = side => arm(side, [.150, .60, -.02], [.108, .47, .05]);
+    const main = folk() < .5 ? -1 : 1;
+    if (doing === 'waves') { arm(main, [.165, .87, .03], [.140 + folk() * .05, reach - low - .05, .04, .05]); hangs(-main); }
+    else if (doing === 'cheers') for (const side of [-1, 1]) arm(side, [.170, .86, .03], [.125 + folk() * .06, reach - low - .05, .05, .05]);
+    else if (doing === 'films') {
+      // A camera or a telephone before the face.
+      for (const side of [-1, 1]) arm(side, [.125, .68, .10], [.045, .865, .125, .02]);
+      const [cx, , cz] = at(0, 0, .150 + bow);
+      mesh.block('sheet', cx, cz, yaw, .085 * high, .05 * high, (.875 + low) * high, (.935 + low) * high, parts.plain, parts.plain, sunOn([.07, .07, .08]));
+    } else if (doing === 'folds') for (const side of [-1, 1]) arm(side, [.140, .635, .035], [-.055, .665, .105]);
+    else if (doing === 'points') { arm(main, [.140, .74, .11], [.120, .80, .27, .012]); hangs(-main); }
+    else for (const side of [-1, 1]) hangs(side);
+  };
+
   // People stand where the car slid deepest, behind tape, with banners before them.
-  const crowds = [], hung = [], sights = [];
+  const crowds = [], hung = [], sights = [], trodden = [];
   for (const i of show) {
     if (crowds.length === 4) break;
     const side = bends[i] > 0 ? -1 : 1, away = [sides[i][0] * side, sides[i][1] * side], along = [-away[1], away[0]], [x, z] = edge(i, side, halfAt(i, side) + 1.5);
     if (crowds.some(crowd => Math.hypot(crowd.x - x, crowd.z - z) < 6)) continue;
     const spot = (a, b) => [x + along[0] * a + away[0] * b, z + along[1] * a + away[1] * b];
     if (![-1.6, -.8, 0, .8, 1.6].every(a => free(...spot(a, 0), .4, .5))) continue;
-    crowds.push({ x, z });
+    crowds.push({ x, z, along, away });
     // What is worth a picture of its own here: its corners, and the way it looks.
     sights.push({ facing: [-away[0], -away[1]], corners: [[-1.79, .03], [1.79, .03], [1.79, .74], [-1.79, .74]].map(([a, y]) => { const [px, pz] = spot(a, .3); return [px, y, pz]; }) });
     const yaw = Math.atan2(along[1], along[0]);
+    const acts = ['rests', 'rests', 'folds', 'waves', 'films', 'rests', 'points', 'cheers', 'folds', 'films', 'waves', 'rests'];
     for (let n = 0; n < 17; n++) {
-      const a = -1.7 + n * .2125 + (random() - .5) * .1, b = (n % 3) * .2 + (random() - .5) * .1, [px, pz] = spot(a, b), high = .37 + random() * .07;
-      card(`person${Math.floor(random() * 4)}`, px, pz, yaw + (random() - .5) * .5, high * .4, high, even(.9 + random() * .35));
-      shadows.push({ x: px, z: pz, high, wide: .11, dark: .55 });
+      const a = -1.7 + n * .2125 + (random() - .5) * .14, b = (n % 3) * .2 + (random() - .5) * .14, [px, pz] = spot(a, b), tall = random();
+      // In each crowd a few are children at the front, and one squats.
+      const child = n % 3 === 0 && (n + crowds.length) % 4 === 1, squats = n % 3 === 0 && !child && (n + crowds.length) % 5 === 2, high = child ? .25 + tall * .05 : .355 + tall * .045, act = acts[Math.floor(random() * acts.length)];
+      person(px, pz, yaw + (random() - .5) * 1.1, high, squats ? 'squats' : act, child);
+      shadows.push({ x: px, z: pz, high: squats ? high * .7 : high, wide: .10 + random() * .03, dark: .6 }, { x: px, z: pz, high: .02, wide: .13, dark: .8 });
+      trodden.push([px, pz]);
+    }
+    // What they brought: a camera on three legs, a box with something to drink, and a chair to fold, with one who sits in it.
+    {
+      const gear = sunOn([.10, .10, .11]), [tx, tz] = spot(-.62, -.17), [bx, bz] = spot(.93, .58), [cx, cz] = spot(1.36, .62);
+      for (let k = 0; k < 3; k++) limb('plain', [[tx, .25, tz], [tx + Math.cos(k * 2.1 + 1) * .07, 0, tz + Math.sin(k * 2.1 + 1) * .07]], .006, gear);
+      mesh.block('sheet', tx, tz, yaw, .035, .07, .25, .285, parts.plain, parts.plain, gear);
+      mesh.block('sheet', bx, bz, yaw + .3, .13, .08, 0, .07, parts.plain, null, sunOn([.16, .30, .44]));
+      mesh.block('sheet', bx, bz, yaw + .3, .136, .086, .07, .088, parts.plain, parts.plain, sunOn([.72, .72, .70]));
+      const seat = (a, y, ahead) => [cx + along[0] * a - away[0] * ahead, y, cz + along[1] * a - away[1] * ahead], canvas = sunOn([.34, .16, .12], 1.2);
+      person(cx, cz, yaw + .2, .37, 'sits');
+      mesh.quad('sheet', [seat(-.055, .10, .05), seat(.055, .10, .05), seat(.055, .095, -.05), seat(-.055, .095, -.05)], parts.sleeve, canvas);
+      mesh.quad('sheet', [seat(-.055, .11, -.05), seat(.055, .11, -.05), seat(.055, .21, -.075), seat(-.055, .21, -.075)], parts.sleeve, canvas);
+      for (const side of [-.055, .055]) { limb('plain', [seat(side, .21, -.077), seat(side, 0, .05)], .005, gear); limb('plain', [seat(side, .10, .05), seat(side, 0, -.06)], .005, gear); }
     }
     for (let n = 0; n < 2; n++) {
       const a = spot(-1.75 + n * 1.8, -.36), b = spot(-.05 + n * 1.8, -.36), dark = Math.max(0, -(away[0] * sunX + away[1] * sunZ));
@@ -458,7 +645,9 @@ function createReplayDirt(course) {
     if (trees.some(tree => Math.abs(tree.x - x) < .55 && Math.abs(tree.z - z) < .55)) continue;
     trees.push({ x, z, high });
     const name = fir ? `fir${Math.floor(random() * 2)}` : `tree${Math.floor(random() * 3)}`, wide = high * (fir ? .46 : .6), yaw = random() * Math.PI, bright = .92 + random() * .4;
-    for (const more of [0, Math.PI / 2]) {
+    // Deep in the wood one picture is enough, turned to the stage: it is not seen from beside.
+    const deep = !inRoom && Math.hypot(x - midX, z - midZ) > span + 9;
+    for (const more of deep ? [Math.atan2(x - midX, midZ - z) - yaw * .75 - Math.PI / 8] : [0, Math.PI / 2]) {
       const facing = Math.abs(Math.sin(yaw + more) * -sunX + Math.cos(yaw + more) * sunZ);
       // Dark at the foot, where the others stand about it.
       card(name, x, z, yaw + more, wide, high, (px, py) => even(bright * (.74 + .34 * facing) * (py > .1 ? 1.12 : .55))());
@@ -467,17 +656,45 @@ function createReplayDirt(course) {
     if (inRoom) blockers.push({ x, z, reach: wide * .5 });
   }
   // Grass and bushes along the road and over the fields, and rocks at its edge. None grows up before a cloth with a name on it.
+  // Nor does what is tall, on the other side of the road that the cloths are read from.
+  const before = (x, z, far) => crowds.some(crowd => {
+    const [dx, dz] = [x - crowd.x, z - crowd.z], ahead = -dx * crowd.away[0] - dz * crowd.away[1];
+    return ahead > 0 && ahead < far && Math.abs(dx * crowd.along[0] + dz * crowd.along[1]) < 2.4 + ahead * .25;
+  });
   const hides = (x, z) => crowded(x, z, 2.3) || hung.some(([a, b]) => Math.hypot(x - a, z - b) < 1.6);
-  for (let n = 0, tries = 0; n < 1100 && tries < 9000; tries++) {
-    const i = Math.floor(random() * count), side = random() < .5 ? -1 : 1, out = .12 + random() ** 2.2 * 5.5, [x, z] = edge(i, side, halfAt(i, side) + out);
-    if (clear.inside(x, z) > -.09 - random() * .12 || (out < .8 && rise[side < 0 ? 0 : 1][i] > .02) || hides(x, z)) continue;
-    const size = .07 + random() * .12;
-    card('grass', x, z, random() * Math.PI, size * 1.9, size, (px, py) => even(py > .01 ? 1.15 : .5)());
+  const bank = (i, side) => rise[side < 0 ? 0 : 1][i] > .02;
+  // What grows in the shadow of a tree is not lit as if the sun were on it.
+  const flat = Math.hypot(sunX, sunZ), sunlit = (x, z) => shadows.reduce((least, { x: sx, z: sz, from = 0, high, wide, dark, trunk }) => {
+    const along = ((x - sx) * -sunX + (z - sz) * -sunZ) / flat, aside = Math.abs((x - sx) * -sunZ + (z - sz) * sunX) / flat;
+    return along > (trunk ? from : 0) * replayDirtShade - wide * .3 && along < high * replayDirtShade + wide * .2 && aside < wide * .5 ? Math.min(least, 1 - dark) : least;
+  }, 1);
+  const blades = (kind, x, z, yaw, wide, high, tint) => {
+    const dx = Math.cos(yaw) * wide / 2, dz = Math.sin(yaw) * wide / 2, [u0, v0, u1, v1] = parts[`grass${kind}`], flip = random() < .5, lit = .34 + .66 * sunlit(x, z);
+    // Rooted in the ground, and as dark there as the turf it grows from. Two sheets to the left of its picture: so the wind knows it.
+    mesh.quad('sheet', [[x - dx, -.006, z - dz], [x + dx, -.006, z + dz], [x + dx, high, z + dz], [x - dx, high, z - dz]], (flip ? [u1, v0, u0, v1] : [u0, v0, u1, v1]).map((value, k) => k % 2 ? value : value - 2), (px, py) => even((py > 0 ? 1.3 : .55) * lit, tint)());
+  };
+  // A low fringe, close together where the road ends, so that earth runs out into turf.
+  for (let n = 0, tries = 0; n < 760 && tries < 9000; tries++) {
+    const i = Math.floor(random() * count), side = random() < .5 ? -1 : 1, mound = bank(i, side), out = (mound ? .60 : .10) + random() ** 1.6 * .34, [x, z] = edge(i, side, halfAt(i, side) + out);
+    if (clear.inside(x, z) > -.07 || hides(x, z)) continue;
+    const pale = .84 + random() * .36;
+    blades(2, x, z, Math.atan2(sides[i][0], -sides[i][1]) + (random() - .5) * 2.2, .11 + random() * .13, .035 + random() * .06, [pale, pale * (.94 + random() * .1), pale * .9]);
     n++;
+  }
+  // Tufts grow in company, a few of a kind about one place.
+  for (let n = 0, tries = 0; n < 900 && tries < 6000; tries++) {
+    const i = Math.floor(random() * count), side = random() < .5 ? -1 : 1, out = .2 + random() ** 1.8 * 5.6, [x, z] = edge(i, side, halfAt(i, side) + out), kind = random() < .25 + .5 * thicket(x * 3, z * 3) ? 1 : 0, large = .6 + random() * .6;
+    for (let k = 2 + Math.floor(random() * 6); k > 0; k--) {
+      const px = x + (random() - .5) * .6, pz = z + (random() - .5) * .6;
+      if (clear.inside(px, pz) > -.13 || (out < .9 && bank(i, side)) || hides(px, pz)) continue;
+      const high = (.075 + random() * .085) * large * (kind ? 1.2 : 1), yaw = random() * Math.PI, pale = .80 + random() * .4;
+      // By the road each is of two pictures that cross. Further off one will do.
+      for (const more of out < 1.3 ? [0, 1.35] : [0]) { blades(kind, px, pz, yaw + more, high * (1.25 + random() * .4), high, [pale, pale, pale * .92]); n++; }
+    }
   }
   for (let n = 0; n < 190; n++) {
     const i = Math.floor(random() * count), side = random() < .5 ? -1 : 1, rock = n % 3 === 0, out = rock ? .3 + random() * 1.4 : .8 + random() * 6, [x, z] = edge(i, side, halfAt(i, side) + out);
-    if (clear.inside(x, z) > -.26 || !free(x, z, .1, .3) || hides(x, z)) continue;
+    if (clear.inside(x, z) > -.26 || !free(x, z, .1, .3) || hides(x, z) || before(x, z, rock ? 3 : 7) || (!rock && hung.some(([a, b]) => Math.hypot(x - a, z - b) < 3))) continue;
     const size = rock ? .08 + random() * .13 : .22 + random() * .3, yaw = random() * Math.PI;
     for (const more of [0, Math.PI / 2]) card(rock ? 'rock' : 'bush', x, z, yaw + more, size * 1.4, size, (px, py) => even(py > .02 ? 1.1 : .55)());
     shadows.push({ x, z, high: size, wide: size, dark: .5 });
@@ -533,6 +750,14 @@ function createReplayDirt(course) {
       for (let i = 0; i <= last; i++) { const k = i % count, at = spot(line[k][0] + sides[k][0] * side * .18, line[k][1] + sides[k][1] * side * .18); if (i) pen.lineTo(...at); else pen.moveTo(...at); }
       pen.stroke();
     }
+    // Where people stand the turf is trodden down.
+    for (const [x, z] of trodden) {
+      const [px, py] = spot(x, z), worn = pen.createRadialGradient(px, py, 0, px, py, .42 * density);
+      worn.addColorStop(0, 'rgb(0,58,0)');
+      worn.addColorStop(1, 'rgb(0,0,0)');
+      pen.fillStyle = worn;
+      pen.fillRect(px - .42 * density, py - .42 * density, .84 * density, .84 * density);
+    }
     replayWheelTracks(course, pen, spot, density, .10, (slide, share) => `rgb(0,${Math.round((12 + Math.min(1, slide / 45) * 30) * share)},0)`);
     pen.globalCompositeOperation = 'lighten';
     pen.filter = 'none';
@@ -563,7 +788,7 @@ function createReplayDirt(course) {
       } else blob((near + end) / 2, Math.max(.05, (end - near) * .6), Math.max(.05, wide * .62), dark);
     }
   }, 3);
-  const scene = createReplayScene({ look: replayDirtLook, map, mesh, blockers, out: start + 24,
+  const scene = createReplayScene({ look: replayDirtLook, map, mesh, blockers, out: start + 24, sways: true,
     sheets: { sheet: { image: sheet }, earth: { image: paintReplayEarth([92, 60, 34], [196, 146, 96], 31), repeats: true }, turf: { image: paintReplayEarth([46, 50, 16], [150, 122, 46], 43), repeats: true } } });
   if (!scene) return null;
   return {
