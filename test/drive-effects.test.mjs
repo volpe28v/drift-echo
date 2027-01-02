@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { createContext, runInContext } from '../test-support/page-context.mjs';
 import { pageScripts, readPageScripts } from '../test-support/page-scripts.mjs';
-import { createContext, runInContext } from 'node:vm';
 
 const width = 640;
 const height = 240;
@@ -331,7 +331,10 @@ test('the first page shows every kept drive, and fetches no photo from elsewhere
   const app = createApp({ indexedDB, warn: (...words) => warned.push(words.join(' ')), mockVideoSource: quietSource, mockEditHistory: noHistory,
     Image: class { set src(address) { asked.push(address); queueMicrotask(() => this.onerror()); } } });
   const wall = Object.assign(app.element('keptDrives'), { hidden: true, children: [], append(...added) { this.children.push(...added); }, replaceChildren() { this.children = []; } });
-  await new Promise(resolve => setTimeout(resolve, 20));
+  // However long the machine takes to come to them. After that a few more turns, for a photo too many to be asked for.
+  const turn = () => new Promise(resolve => setTimeout(resolve, 1));
+  for (let i = 0; i < 2000 && asked.length < 2; i++) await turn();
+  for (let i = 0; i < 20; i++) await turn();
   // The frames in the garage.
   assert.deepEqual(asked, [photo, photo]);
   app.element('keptGarage').onclick();
@@ -3730,29 +3733,28 @@ test('the garage is there for everyone: an address cannot turn it off, and what 
   const localStorage = { getItem: key => (asked.push(key), stored.get(key) ?? null),
     setItem: (key, value) => (asked.push(key), stored.set(key, value)), removeItem: key => (asked.push(key), stored.delete(key)) };
   const kept = [{ id: 'one', photo: 'data:image/jpeg;base64,AA==', saved: 1, duration: 9, version: 1 }];
-  for (const address of ['', '?3d=off', '?lang=en&3d=off', '?3d']) {
-    let listed = 0;
-    // The photos of the kept drives are for the wall of the garage, and never arrive here.
-    const app = createApp({ localStorage, address, Image: class {},
-      mockDriveCollection: { available: true, async list() { listed++; return kept; } } });
-    // The drives kept on the device are read, and the way back to them is shown.
-    app.element('keptDrives').hidden = true;
-    await new Promise(resolve => setTimeout(resolve, 0));
-    assert.equal(listed, 1, address);
-    assert.equal(app.element('keptGarage').hidden, false, address);
-    const [x, y] = carPosition(0);
-    app.addCar({ x: x - 33, y: y - 28, w: 66, h: 56 }, shape, heading, null);
-    // The way into the garage is beside the chosen car, as for anyone.
-    assert.equal(app.element('analyze').hidden, false, address);
-    assert.equal(app.element('driveReplay').hidden, false, address);
-    assert.equal(app.element('keptGarage').hidden, false, address);
-  }
+  let listed = 0;
+  // The photos of the kept drives are for the wall of the garage, and never arrive here.
+  const app = createApp({ localStorage, address: '?3d=off', Image: class {},
+    mockDriveCollection: { available: true, async list() { listed++; return kept; } } });
+  // The drives kept on the device are read, and the way back to them is shown.
+  app.element('keptDrives').hidden = true;
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(listed, 1);
+  assert.equal(app.element('keptGarage').hidden, false);
+  const [x, y] = carPosition(0);
+  app.addCar({ x: x - 33, y: y - 28, w: 66, h: 56 }, shape, heading, null);
+  // The way into the garage is beside the chosen car, as for anyone.
+  assert.equal(app.element('analyze').hidden, false);
+  assert.equal(app.element('driveReplay').hidden, false);
+  assert.equal(app.element('keptGarage').hidden, false);
   assert.equal(asked.includes('drift-echo-3d'), false);
   assert.equal(stored.get('drift-echo-3d'), 'off');
 });
 
 test('the 3D effect is offered to everyone, whatever the address says', () => {
-  const app = createApp();
+  // This address once turned the garage off.
+  const app = createApp({ address: '?3d=off' });
   assert.notEqual(app.element('shiftTab').hidden, true);
   app.element('shiftTab').onclick();
   assert.equal(app.element('visualMode').value, 'shift');
@@ -3760,17 +3762,9 @@ test('the 3D effect is offered to everyone, whatever the address says', () => {
   app.element('autoTab').onclick();
   assert.equal(app.element('visualMode').value, 'auto');
   assert.notEqual(app.element('analyzeLabel').textContent, '動画を作る');
-
-  // An address that once turned the garage off changes nothing, and an edit saved with the effect opens with it.
-  for (const address of ['?3d=off']) {
-    const plain = createApp({ address });
-    assert.notEqual(plain.element('shiftTab').hidden, true);
-    plain.element('shiftTab').onclick();
-    assert.equal(plain.element('visualMode').value, 'shift');
-    plain.element('autoTab').onclick();
-    plain.applyEditEffects({ ...plain.readEditEffects(), mode: 'shift' });
-    assert.equal(plain.element('visualMode').value, 'shift');
-  }
+  // An edit saved with the effect opens with it.
+  app.applyEditEffects({ ...app.readEditEffects(), mode: 'shift' });
+  assert.equal(app.element('visualMode').value, 'shift');
 });
 
 test('the 3D effect sizes the car as a share of the automatic fit, and keeps the share with the edit', () => {

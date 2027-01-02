@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { runInNewContext } from 'node:vm';
+import { runInNewContext } from '../test-support/page-context.mjs';
 import { pageScripts, readPageScripts } from '../test-support/page-scripts.mjs';
 
 // Every script of the page but the one that runs the page itself. The texts are left out too, so that a label reads as
@@ -392,6 +392,49 @@ test('the replay smooths position jumps between adjacent frames without changing
   // A piecewise linear track changes velocity at the fitted points.
   assert.ok(Math.hypot(after.x - 2 * center.x + before.x, after.z - 2 * center.z + before.z) / dt < .04);
   assert.ok(Math.hypot(center.x * 20 + 10 - circle(t).x, center.z * 20 + 5 - circle(t).y) < 1);
+});
+
+test('the line of a car that is lost again and again is as smooth as one that is seen all the way', () => {
+  // Each stretch is short, so that what is left of the jitter after the earlier steps is smoothed away at the end alone.
+  const drive = sampleDrive(circle).map((sample, i) => ({ ...sample, x: sample.x + 1.8 * Math.sin(i * 1.3), trackingValid: i % 16 <= 9 }));
+  const { points } = createReplayCourse(drive, null, car, 250, 220, 3), bends = [];
+  for (let i = 1; i < points.length - 1; i++) {
+    const [from, at, to] = points.slice(i - 1, i + 2);
+    if (to.t - from.t < .1) bends.push(Math.hypot(to.x - 2 * at.x + from.x, to.z - 2 * at.z + from.z));
+  }
+  assert.ok(bends.length > 40, String(bends.length));
+  // The circle itself bends by .011 from one picture to the next. Without that last step it was .024.
+  const mean = bends.reduce((sum, bend) => sum + bend, 0) / bends.length;
+  assert.ok(mean < .021, `${mean}`);
+});
+
+test('positions are smoothed among their neighbors, by little, and not across a stop or a gap', () => {
+  const smooth = runInNewContext(source + '\nsmoothReplayPositions', {});
+  const line = Array.from({ length: 40 }, (_, i) => ({ t: i / 30, x: i * .1, z: (i % 2 ? 1 : -1) * .03 }));
+  const made = smooth(line);
+  assert.deepEqual(Array.from(made, ({ t }) => t), line.map(({ t }) => t));
+  // A jitter about a straight line goes, but for the two points at each end, which have too few neighbors.
+  for (const [i, point] of made.entries()) {
+    if (i < 2 || i > 37) assert.equal(point, line[i], `point ${i}`);
+    else assert.ok(Math.abs(point.z) < .01 && Math.abs(point.x - line[i].x) < .01, `point ${i}: ${point.x} ${point.z}`);
+  }
+  // A point far off its place comes nearer, by no more than a part of the car.
+  const leap = smooth(line.map((point, i) => i === 20 ? { ...point, z: 1 } : point))[20];
+  assert.ok(Math.abs(Math.hypot(leap.x - 2, leap.z - 1) - .12) < 1e-9 && leap.z < .9, `${leap.x} ${leap.z}`);
+  // What lies beyond a stop, or beyond a time without the car, is no neighbor.
+  const aside = line.map((point, i) => ({ ...point, z: point.z + (i > 20 ? 5 : 0) }));
+  const stopped = smooth(aside.map((point, i) => i === 20 || i === 21 ? { ...point, stopped: true } : point));
+  const parted = smooth(aside.map((point, i) => i > 20 ? { ...point, t: point.t + .2 } : point));
+  for (const i of [20, 21]) assert.deepEqual([stopped[i].x, stopped[i].z], [aside[i].x, aside[i].z]);
+  for (const [name, points] of Object.entries({ stopped, parted })) for (const i of [17, 18, 23, 24]) assert.ok(Math.abs(points[i].z - (i > 20 ? 5 : 0)) < .031, `${name} ${i}: ${points[i].z}`);
+  // A shorter time without the car, whose far side is still within reach of a gentle line, parts it as well: the two points
+  // on either side of it have too few neighbors, and stay. Without it they move.
+  const gentle = line.map(point => ({ ...point, z: point.z / 3 })), paused = gentle.map((point, i) => i > 20 ? { ...point, t: point.t + .1 } : point);
+  const [whole, halved] = [gentle, paused].map(points => smooth(points));
+  for (const i of [19, 20, 21, 22]) {
+    assert.equal(halved[i], paused[i], `point ${i}`);
+    assert.ok(Math.abs(whole[i].z - gentle[i].z) > .005, `point ${i}: ${whole[i].z}`);
+  }
 });
 
 test('a car that is lost before it sets off and after it stops does not leap to what was found in its place', () => {

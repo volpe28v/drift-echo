@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { runInNewContext } from 'node:vm';
 import test from 'node:test';
+import { runInNewContext } from '../test-support/page-context.mjs';
 
 const files = ['replay-car-model', 'replay-car-types', 'replay-livery', 'replay-car-finish'];
 const source = (await Promise.all(files.map(name => readFile(new URL(`../src/${name}.js`, import.meta.url), 'utf8')))).join('\n');

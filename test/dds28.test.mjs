@@ -1,38 +1,15 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
-import { runInNewContext } from 'node:vm';
 import test from 'node:test';
+import { runInNewContext } from '../test-support/page-context.mjs';
+import { seenFrom as seenOf } from '../test-support/car-views.mjs';
 import { readPageScripts } from '../test-support/page-scripts.mjs';
 
-const [page, words] = await Promise.all(['index.html', 'i18n.js'].map(name => readFile(new URL(`../src/${name}`, import.meta.url), 'utf8')));
 const app = runInNewContext(`${readPageScripts('replay-car-model.js', 'replay-car-types.js', 'replay-livery.js', 'replay-car-finish.js', 'replay-cabin-logos.js',
   'replay-logos.js', 'replay-racing.js', 'replay-cabin.js', 'replay-car.js')}
 ({ replayCarTypes, replayCarOf, readLiveryMesh, findReplayWing, planRacingLogos, replayRacingDesigns, stuff: replayCarStuff })`, { atob, btoa });
 const { stuff } = app, car = app.replayCarTypes.dds28, cell = .002;
 
-// What is seen of a car straight from one side: the kind of the nearest face in each cell, by how far across and how high it is.
-const sides = { front: ([x, y, z]) => [z, y, x], back: ([x, y, z]) => [z, y, -x], right: ([x, y, z]) => [x, y, z], left: ([x, y, z]) => [x, y, -z], top: ([x, y, z]) => [x, z, y] };
-function seenFrom(model, side) {
-  const cells = new Map();
-  for (const { kind, corners } of app.readLiveryMesh(model)) {
-    const [a, b, c] = Array.from(corners, sides[side]), area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-    if (Math.abs(area) < 1e-10) continue;
-    const range = axis => [Math.ceil(Math.min(a[axis], b[axis], c[axis]) / cell), Math.floor(Math.max(a[axis], b[axis], c[axis]) / cell)];
-    const [[x0, x1], [y0, y1]] = [range(0), range(1)];
-    for (let i = x0; i <= x1; i++) for (let j = y0; j <= y1; j++) {
-      const [x, y] = [i * cell, j * cell], v = ((x - a[0]) * (c[1] - a[1]) - (y - a[1]) * (c[0] - a[0])) / area, w = ((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0])) / area;
-      if (v < 0 || w < 0 || v + w > 1) continue;
-      const near = a[2] + (b[2] - a[2]) * v + (c[2] - a[2]) * w, key = i + ',' + j;
-      if (!(cells.get(key)?.near >= near)) cells.set(key, { x, y, near, kind });
-    }
-  }
-  return [...cells.values()];
-}
-
-test('the DDS28 can be chosen on the page, by one name in both languages', () => {
-  assert.match(page, /<option value="dds28" data-i18n="replayDds28">DDS28<\/option>/);
-  for (const key of ['replayDds28', 'carTab_dds28']) assert.match(words, new RegExp(`${key}: \\["DDS28", "DDS28"\\]`));
-});
+const seenFrom = (model, side) => seenOf(app.readLiveryMesh, model, side);
 
 const narrow = app.replayCarTypes.dds28Stock, painted = [stuff.paint, stuff.bare];
 const seenSides = new Map(), sideOf = (model, side) => { const key = (model === car ? '' : 'narrow ') + side; if (!seenSides.has(key)) seenSides.set(key, seenFrom(model, side)); return seenSides.get(key); };

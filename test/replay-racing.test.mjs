@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { runInNewContext } from 'node:vm';
+import { runInNewContext } from '../test-support/page-context.mjs';
 import { readPageScripts } from '../test-support/page-scripts.mjs';
 
 const app = runInNewContext(`${readPageScripts('replay-car-model.js', 'replay-car-types.js', 'replay-livery.js', 'replay-car-finish.js', 'replay-cabin-logos.js',
@@ -8,6 +8,16 @@ const app = runInNewContext(`${readPageScripts('replay-car-model.js', 'replay-ca
 ({ planRacingLogos, replayRacingDesigns, replayRacingSheet, replayCarTypes, replayCarStuff, readLiveryMesh, replayRacingRow, replayCabinLogoShapes, liveryReachOf, roundReplayBody, replayCarFragmentShader,
   replayRacingGrounds, replayCarOf, replayWingsFor })`, { atob, btoa });
 const { paint, dark, gear, bare } = app.replayCarStuff;
+
+// Several tests ask for the same plan, which takes long to work out and depends on nothing but the car and how high the
+// logos have to be: each is worked out once. No test changes one.
+const plans = new Map(), planLogos = app.planRacingLogos;
+app.planRacingLogos = (model, drawn, above) => {
+  assert.equal(drawn, null);
+  const key = JSON.stringify(above), known = plans.get(model) ?? plans.set(model, new Map()).get(model);
+  if (!known.has(key)) known.set(key, planLogos(model, drawn, above));
+  return known.get(key);
+};
 
 // The stuff that is seen first at a place, looked for apart from the plan: every face under it, one by one.
 function firstSeen(faces, on, x, y) {

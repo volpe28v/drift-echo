@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { runInNewContext } from 'node:vm';
+import { runInNewContext } from '../test-support/page-context.mjs';
 import { pageScripts, readPageScripts } from '../test-support/page-scripts.mjs';
 
 // The cabin of the GR Yaris stands higher than that of the other cars, and the picture is drawn from there. Whatever else asks

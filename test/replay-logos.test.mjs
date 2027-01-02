@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import vm from 'node:vm';
+import { runInNewContext } from '../test-support/page-context.mjs';
 import { readPageScripts } from '../test-support/page-scripts.mjs';
 
-const { logos, row, boards, garage, flag } = vm.runInNewContext(`${readPageScripts('replay-cabin-logos.js', 'replay-logos.js')}
+const { logos, row, boards, garage, flag } = runInNewContext(`${readPageScripts('replay-cabin-logos.js', 'replay-logos.js')}
   ({ logos: replayCabinLogoShapes, row: replayLogoRow, boards: replayLogoBoards, garage: replayGarageLogos, flag: replayGarageFlag })`, {});
 
 test('the logos of a board keep to it and clear of each other, however long it is', () => {
@@ -30,7 +30,7 @@ test('the pictures of the garages have places of their own on the sheet', () => 
 });
 
 test('a wall shows whole boards only, each about as long as it is painted', () => {
-  const { replayWallBoards } = vm.runInNewContext(`${readPageScripts('replay-road.js')}({ replayWallBoards })`, {});
+  const { replayWallBoards } = runInNewContext(`${readPageScripts('replay-road.js')}({ replayWallBoards })`, {});
   const step = .125, last = 200, next = i => i + 1;
   // Its stretches are longer outside a bend. It has a gap, a place for arrows, and an end.
   const wall = [], bare = i => i >= 90 && i < 112;
@@ -47,7 +47,7 @@ test('a wall shows whole boards only, each about as long as it is painted', () =
 });
 
 test('the logos of every pit mat keep to it and clear of each other', () => {
-  const placed = [], garage = vm.runInNewContext(`${readPageScripts('replay-cabin-logos.js', 'replay-logos.js', 'replay-garage.js')}
+  const placed = [], garage = runInNewContext(`${readPageScripts('replay-cabin-logos.js', 'replay-logos.js', 'replay-garage.js')}
     paintReplayLogo = (c, name, x, y, wide) => placed.push([name, c.at, x, y, wide]); ({ mats: replayPitMats, paint: paintReplayPitMat })`, { placed, document: {} });
   assert.deepEqual(Object.keys(garage.mats), ['echo', 'smile', 'mrd']);
   for (const mat of Object.keys(garage.mats)) {

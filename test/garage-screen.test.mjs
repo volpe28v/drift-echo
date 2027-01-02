@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
-import { runInNewContext } from 'node:vm';
+import { runInNewContext } from '../test-support/page-context.mjs';
 import { readPageScripts } from '../test-support/page-scripts.mjs';
 
 // Enough of an element for the garage to build its trays from: it keeps what is put in it and what it is told.

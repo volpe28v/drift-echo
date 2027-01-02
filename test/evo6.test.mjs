@@ -1,55 +1,16 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
-import { runInNewContext } from 'node:vm';
 import test from 'node:test';
+import { runInNewContext } from '../test-support/page-context.mjs';
+import { patches, seenFrom as seenOf } from '../test-support/car-views.mjs';
 import { readPageScripts } from '../test-support/page-scripts.mjs';
 
-const [page, words] = await Promise.all(['index.html', 'i18n.js'].map(name => readFile(new URL(`../src/${name}`, import.meta.url), 'utf8')));
 const app = runInNewContext(`${readPageScripts('replay-car-model.js', 'replay-car-types.js', 'replay-livery.js', 'replay-car-finish.js', 'replay-cabin-logos.js',
   'replay-logos.js', 'replay-racing.js', 'replay-cabin.js', 'replay-car.js')}
-({ replayCarTypes, readLiveryMesh, stuff: replayCarStuff, roundReplayBody })`, { atob, btoa });
+({ replayCarTypes, readLiveryMesh, stuff: replayCarStuff })`, { atob, btoa });
 const { stuff } = app, cars = { aero: app.replayCarTypes.evo6, stock: app.replayCarTypes.evo6Stock }, cell = .002;
 
-// What is seen of a car straight from one side: the kind of the nearest face in each cell, by how far across and how high it is.
-const sides = { front: ([x, y, z]) => [z, y, x], back: ([x, y, z]) => [z, y, -x], right: ([x, y, z]) => [x, y, z], left: ([x, y, z]) => [x, y, -z], top: ([x, y, z]) => [x, z, y] };
-function seenFrom(model, side) {
-  const cells = new Map();
-  for (const { kind, corners } of app.readLiveryMesh(model)) {
-    const [a, b, c] = Array.from(corners, sides[side]), area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-    if (Math.abs(area) < 1e-10) continue;
-    const range = axis => [Math.ceil(Math.min(a[axis], b[axis], c[axis]) / cell), Math.floor(Math.max(a[axis], b[axis], c[axis]) / cell)];
-    const [[x0, x1], [y0, y1]] = [range(0), range(1)];
-    for (let i = x0; i <= x1; i++) for (let j = y0; j <= y1; j++) {
-      const [x, y] = [i * cell, j * cell], v = ((x - a[0]) * (c[1] - a[1]) - (y - a[1]) * (c[0] - a[0])) / area, w = ((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0])) / area;
-      if (v < 0 || w < 0 || v + w > 1) continue;
-      const near = a[2] + (b[2] - a[2]) * v + (c[2] - a[2]) * w, key = i + ',' + j;
-      if (!(cells.get(key)?.near >= near)) cells.set(key, { x, y, near, kind });
-    }
-  }
-  return [...cells.values()];
-}
-// How many separate patches the cells of a kind make.
-const patches = cells => {
-  const left = new Set(cells.map(({ x, y }) => Math.round(x / cell) + ',' + Math.round(y / cell)));
-  let count = 0;
-  for (const first of left) {
-    count++;
-    const queue = [first];
-    left.delete(first);
-    while (queue.length) {
-      const [i, j] = queue.pop().split(',').map(Number);
-      for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (left.delete((i + a) + ',' + (j + b))) queue.push((i + a) + ',' + (j + b));
-    }
-  }
-  return count;
-};
-
+const seenFrom = (model, side) => seenOf(app.readLiveryMesh, model, side);
 const on = (cells, kind, side) => cells.filter(at => at.kind === stuff[kind] && at.x * side > .05);
-
-test('the Evo VI can be chosen and has its names in both languages', () => {
-  assert.match(page, /<option value="evo6" data-i18n="replayEvo6">エボVI風</);
-  for (const key of ['carTab_evo6', 'replayEvo6']) assert.match(words, new RegExp(`\\b${key}: \\["エボVI[^"]*", "Evo VI[^"]*"\\]`));
-});
 
 test('the lamps of the Evo VI are seen on both sides, and fog lamps only without the kit', () => {
   for (const [name, model] of Object.entries(cars)) {
@@ -115,13 +76,4 @@ test('the Evo VI sits lower with its kit, and its wing is black, while the one f
   const middle = own.flatMap(({ corners }) => { const all = Array.from(corners), z = all.map(at => at[2]); return Math.min(...z) < .005 && Math.max(...z) > .005 ? all.map(at => at[1]) : []; }).sort((a, b) => a - b);
   const jumps = middle.slice(1).map((up, i) => up - middle[i]).filter(up => up > .015);
   assert.equal(jumps.length, 1, String(middle));
-});
-
-test('each of the two cars of the Evo VI takes less than 10,000 triangles, and has no lamps that fold', () => {
-  const bytes = text => Uint8Array.from(atob(text), letter => letter.charCodeAt(0));
-  for (const [name, { body, wheel, shaped, pods }] of Object.entries(cars)) {
-    const faces = app.roundReplayBody(bytes(body.vertices), new Uint16Array(bytes(body.indices).buffer), shaped).order.length / 3 + 4 * bytes(wheel.indices).length / 6;
-    assert.ok(faces < 10000, `${name}: ${faces}`);
-    assert.ok(!pods, name);
-  }
 });

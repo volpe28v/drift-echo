@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { runInNewContext } from 'node:vm';
 import { readFileSync } from 'node:fs';
+import { runInNewContext } from '../test-support/page-context.mjs';
 import { pageScripts, readPageScripts } from '../test-support/page-scripts.mjs';
 
 const source = readPageScripts(...pageScripts.filter(name => !['i18n.js', 'drift-dna.js'].includes(name)));

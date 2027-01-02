@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { runInNewContext } from 'node:vm';
+import { runInNewContext } from '../test-support/page-context.mjs';
 import { readPageScripts } from '../test-support/page-scripts.mjs';
 
 const { createReplayRoomLight, replayRoomBlocked, packReplayRoomLight, carveReplayToy, smoothReplayBody, replayCarTypes, replayParkedCoats, replayParkedShines, liveryReach, replayWorkshopOpenings, replaySofaPlace, liveryReachOf, replayDetailSheetOf } = runInNewContext(

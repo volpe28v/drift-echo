@@ -1,4 +1,4 @@
-import { runInNewContext } from 'node:vm';
+import { runInNewContext } from './page-context.mjs';
 import { pageScripts, readPageScripts } from './page-scripts.mjs';
 import { createStrictGl } from './strict-gl.mjs';
 

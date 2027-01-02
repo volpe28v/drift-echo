@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import vm from 'node:vm';
+import { runInNewContext } from '../test-support/page-context.mjs';
 import { readPageScripts } from '../test-support/page-scripts.mjs';
 
 const { planReplayHands, replayWheelAt, buildReplayCabin, buildReplayCabinWheel, buildReplayCabinHand, buildReplayCabinArms, buildReplayCabinGlass, replayCabinLamps,
   replayDriverAt, replayCabinHandPart, replayCabinWrist, replayCabinArm, replayCabinLevers, replayCabinBrakePart, replayCabinMoved, buildReplayCabinBrake, buildReplayCabinShift, replayCabinShiftPart, buildReplayCabinHead, replayCabinHeadPart, replayCabinNeedles } =
-  vm.runInNewContext(`${readPageScripts('replay-cabin.js')}
+  runInNewContext(`${readPageScripts('replay-cabin.js')}
     ({ planReplayHands, replayWheelAt, buildReplayCabin, buildReplayCabinWheel, buildReplayCabinHand, buildReplayCabinArms, buildReplayCabinGlass, replayCabinLamps,
       replayDriverAt, replayCabinHandPart, replayCabinWrist, replayCabinArm, replayCabinLevers, replayCabinBrakePart, replayCabinMoved, buildReplayCabinBrake, buildReplayCabinShift, replayCabinShiftPart, buildReplayCabinHead, replayCabinHeadPart, replayCabinNeedles })`);
 const degrees = Math.PI / 180;
@@ -39,7 +39,7 @@ test('a hand that holds a slow wheel goes with it, and a wheel that runs is let 
 });
 
 test('the wheel goes into the corner before the slide, and to the other side once the tail is out', () => {
-  const { replaySteerAt } = vm.runInNewContext(`${readPageScripts('replay-course.js')}${readPageScripts('replay-cabin.js')}
+  const { replaySteerAt } = runInNewContext(`${readPageScripts('replay-course.js')}${readPageScripts('replay-cabin.js')}
     ({ replaySteerAt })`, { document: {} });
   for (const side of [-1, 1]) {
     // Straight on for a second, and then the nose swings away from where the car goes.
@@ -55,7 +55,7 @@ test('the wheel goes into the corner before the slide, and to the other side onc
 });
 
 test('the gyro turns the front wheels against a slide before it is deep, within what the steering and its servo can do', () => {
-  const { replaySteerAt, replayRollAt } = vm.runInNewContext(`${readPageScripts('replay-course.js')}
+  const { replaySteerAt, replayRollAt } = runInNewContext(`${readPageScripts('replay-course.js')}
     ({ replaySteerAt, replayRollAt })`, { document: {} });
   // The nose comes around by so many degrees in so long, while the car goes straight on.
   const slide = (degree, seconds) => ({ carScale: 1, points: Array.from({ length: 161 }, (_, i) => {
@@ -86,7 +86,7 @@ test('the wheel turns six times as far as the front wheels and never jumps', () 
 
 test('the cabin is light enough for a phone and every corner of it can be drawn', () => {
   const hand = buildReplayCabinHand(), wrists = [[-1, [.02, .2, .02], [0, -1, 0]], [1, [.02, .2, .15], [0, -1, 0]]];
-  const moving = vm.runInNewContext(`${readPageScripts('replay-cabin.js')}
+  const moving = runInNewContext(`${readPageScripts('replay-cabin.js')}
     [buildReplayCabinLegs(replayCabinFeet()), buildReplayCabinShoe(), buildReplayCabinShoe(), ...Object.keys(replayCabinPedals).map(buildReplayCabinPedal)]`, { document: {} });
   const parts = [buildReplayCabin(), buildReplayCabinWheel(), hand, hand, buildReplayCabinArms(wrists), buildReplayCabinGlass(), buildReplayCabinBrake(), buildReplayCabinShift(), buildReplayCabinHead(), ...moving];
   const triangles = parts.reduce((sum, { order }) => sum + order.length / 3, 0);
@@ -134,7 +134,7 @@ test('all that is built for the cabin is drawn, and its dial never takes the pla
     createBuffer: () => ({}), bindBuffer(kind, buffer) { if (kind === 'ELEMENT_ARRAY_BUFFER') buffers.add(order = buffer); }, drawElements() { drawn.add(order); },
     getUniformLocation: (_, name) => name }, { get: (own, name) => own[name] ?? (/^[A-Z0-9_]+$/.test(name) ? name : () => 1) });
   const pen = new Proxy({ createLinearGradient: () => ({ addColorStop() {} }), measureText: () => ({ width: 1 }) }, { get: (own, name) => own[name] ?? (() => {}), set: () => true });
-  const { createReplayCabin, driver, air } = vm.runInNewContext(`${readPageScripts('replay-cabin-logos.js', 'replay-logos.js', 'replay-cabin.js')}
+  const { createReplayCabin, driver, air } = runInNewContext(`${readPageScripts('replay-cabin-logos.js', 'replay-logos.js', 'replay-cabin.js')}
     const createReplayCarProgram = () => ({ program: 1, at: name => name, attributeAt: () => 1 }), replaySun = [.4, .8, .4];
     ({ createReplayCabin, driver: { ...replayDriverAt(planReplayHands(() => 0, 0, 1), 0), head: {}, feet: { clutch: 0, brake: 0, gas: 0, over: 0, ready: 1 } }, air: { sky: [0, 0, 0], horizon: [0, 0, 0], ground: [0, 0, 0], lamps: [1, 1, 1], every: 3, high: 2, sun: 0 } })`,
   { Path2D: class {}, document: { createElement: () => ({ getContext: () => pen }) } });
@@ -166,7 +166,7 @@ function slidingCourse(slipAt, seconds = 6) {
 const smooth = value => { const share = Math.min(1, Math.max(0, value)); return share * share * (3 - 2 * share); };
 
 test('the handbrake is pulled on the way into a slide and for a throw from one deep slide to the other, and both hands do the rest at the wheel', () => {
-  const { replayBrakePulls, replayCourseDriverAt } = vm.runInNewContext(`${readPageScripts('replay-course.js')}${readPageScripts('replay-cabin.js')}
+  const { replayBrakePulls, replayCourseDriverAt } = runInNewContext(`${readPageScripts('replay-course.js')}${readPageScripts('replay-cabin.js')}
     ({ replayBrakePulls, replayCourseDriverAt })`, { document: {} });
   for (const side of [-1, 1]) {
     const entry = slidingCourse(time => side * 50 * smooth((time - 2) / .6)), pulls = replayBrakePulls(entry);
@@ -219,13 +219,13 @@ test('the needles of the gauges stay on their faces, and the boost rises as the 
 });
 
 test('a car takes its color however it is written', () => {
-  const { replayPaintColor } = vm.runInNewContext(`${readPageScripts('replay-livery.js')}${readPageScripts('replay-car-finish.js', 'replay-racing.js', 'replay-cabin.js', 'replay-car.js')}
+  const { replayPaintColor } = runInNewContext(`${readPageScripts('replay-livery.js')}${readPageScripts('replay-car-finish.js', 'replay-racing.js', 'replay-cabin.js', 'replay-car.js')}
     ({ replayPaintColor })`, { document: {} });
   assert.deepEqual([...replayPaintColor('#3d4a57')], [...replayPaintColor('rgb(61, 74, 87)')]);
 });
 
 test('the mirrors on both doors are in the picture and face the eye, in a wide movie and in a square one', () => {
-  const { replayMounts, aimedReplayCamera, replayCabinStuff, build } = vm.runInNewContext(
+  const { replayMounts, aimedReplayCamera, replayCabinStuff, build } = runInNewContext(
     `${readPageScripts('perspective.js', 'replay-course.js', 'replay-view.js', 'replay-cabin.js')}\n({ replayMounts, aimedReplayCamera, replayCabinStuff, build: buildReplayCabin })`);
   const { along, up, across, pitch, lens, turn } = replayMounts.cockpit, { values, stride } = build();
   const corners = [];
@@ -246,7 +246,7 @@ test('the mirrors on both doors are in the picture and face the eye, in a wide m
 });
 
 test('the cabin has the measures of a real car: it fits under the roof of every kind, and the wheel is one that hands can hold', () => {
-  const { replayCarTypes, replayMounts, replayCabinWheel, replayCabinStuff, build } = vm.runInNewContext(
+  const { replayCarTypes, replayMounts, replayCabinWheel, replayCabinStuff, build } = runInNewContext(
     `${readPageScripts('replay-car-model.js', 'replay-car-types.js', 'perspective.js', 'replay-course.js', 'replay-view.js', 'replay-cabin.js')}
     ({ replayCarTypes, replayMounts, replayCabinWheel, replayCabinStuff, build: () => { const cabin = buildReplayCabin(); return { stride: cabin.stride, values: [...cabin.values, ...buildReplayCabinHead().values] }; } })`);
   const { values, stride } = build();
@@ -269,13 +269,13 @@ test('the cabin has the measures of a real car: it fits under the roof of every 
 });
 
 test('the handbrake stands next to the wheel, and the shift lever on the far side of it', () => {
-  const { replayCabinWheel } = vm.runInNewContext(`${readPageScripts('replay-cabin.js')}({ replayCabinWheel })`);
+  const { replayCabinWheel } = runInNewContext(`${readPageScripts('replay-cabin.js')}({ replayCabinWheel })`);
   const wheel = replayCabinWheel.at[2] - replayCabinWheel.radius, { brake, shift } = replayCabinLevers;
   for (const [, , across] of brake) assert.ok(across < wheel - .03 && across > shift[0][2] + .02);
 });
 
 test('the driver sits close to the wheel: both elbows are bent wherever the hands hold it', () => {
-  const { replayCabinWheel, replayCabinArm } = vm.runInNewContext(`${readPageScripts('replay-car-model.js', 'perspective.js', 'replay-course.js', 'replay-view.js', 'replay-cabin.js')}({ replayCabinWheel, replayCabinArm })`);
+  const { replayCabinWheel, replayCabinArm } = runInNewContext(`${readPageScripts('replay-car-model.js', 'perspective.js', 'replay-course.js', 'replay-view.js', 'replay-cabin.js')}({ replayCabinWheel, replayCabinArm })`);
   const { at, radius } = replayCabinWheel;
   for (const side of [-1, 1]) {
     const { shoulder } = replayCabinArm(side, at), far = Math.hypot(at[0] - shoulder[0], at[1] - shoulder[1], at[2] + side * radius - shoulder[2]) * 4.3;
@@ -284,7 +284,7 @@ test('the driver sits close to the wheel: both elbows are bent wherever the hand
 });
 
 test('the upper edge of the doors comes down to the bonnets in one smooth line, and a sheet leads over to them', () => {
-  const { replayCarTypes, replayCabinBelt, replayCabinStuff, build } = vm.runInNewContext(
+  const { replayCarTypes, replayCabinBelt, replayCabinStuff, build } = runInNewContext(
     `${readPageScripts('replay-car-model.js', 'replay-car-types.js', 'perspective.js', 'replay-course.js', 'replay-view.js', 'replay-cabin.js')}
     ({ replayCarTypes, replayCabinBelt, replayCabinStuff, build: buildReplayCabin })`);
   for (let x = -.36; x < .3; x += .01) assert.ok(replayCabinBelt(x) - replayCabinBelt(x + .01) < .003, `a step at ${x}`);
@@ -306,7 +306,7 @@ test('the upper edge of the doors comes down to the bonnets in one smooth line, 
 });
 
 test('the wraps of the suit and the helmet lie clear of each other on their picture, and every logo has its whole place on one', () => {
-  const { wraps, logos, mesh, arms } = vm.runInNewContext(`${readPageScripts('replay-cabin-logos.js', 'replay-cabin.js')}
+  const { wraps, logos, mesh, arms } = runInNewContext(`${readPageScripts('replay-cabin-logos.js', 'replay-cabin.js')}
     ({ wraps: replayCabinWraps, logos: replayCabinLogoShapes, mesh: buildReplayCabinLegs(replayCabinFeet()), arms: [-1, 1].map(which => buildReplayCabinArms([replayCabinWrist(which, replayCabinHandPart(which, { angle: which * 1.2, off: 0 }))])) })`, { document: {} });
   const { wide, tall, ...places } = wraps, all = Object.values(places);
   // The card makes smaller copies of a picture only where both sides are powers of two.
@@ -338,7 +338,7 @@ test('the wraps of the suit and the helmet lie clear of each other on their pict
 });
 
 test('the driver changes up as the car gathers speed and down where it is slow, but never in a deep slide or across a pull', () => {
-  const { replayGearShifts, replayBrakePulls, replayCourseDriverAt } = vm.runInNewContext(`${readPageScripts('replay-course.js')}${readPageScripts('replay-cabin.js')}
+  const { replayGearShifts, replayBrakePulls, replayCourseDriverAt } = runInNewContext(`${readPageScripts('replay-course.js')}${readPageScripts('replay-cabin.js')}
     ({ replayGearShifts, replayBrakePulls, replayCourseDriverAt })`, { document: {} });
   const smooth = share => { const t = Math.min(1, Math.max(0, share)); return t * t * (3 - 2 * t); };
   // A drive told by its speed and its slide at each moment.
@@ -418,7 +418,7 @@ test('the arms are as long as those of a person, reach all there is to reach, an
 });
 
 test('the driver looks into the corner ahead of the car, leans into it, and the head never jerks', () => {
-  const { planReplayHead } = vm.runInNewContext(`${readPageScripts('replay-course.js')}${readPageScripts('replay-cabin.js')}({ planReplayHead })`, { document: {} });
+  const { planReplayHead } = runInNewContext(`${readPageScripts('replay-course.js')}${readPageScripts('replay-cabin.js')}({ planReplayHead })`, { document: {} });
   const smooth = share => { const t = Math.min(1, Math.max(0, share)); return t * t * (3 - 2 * t); };
   // A drive at an even speed: which way it goes at a time, and how far its nose is turned from that, to the right.
   const drive = (wayAt, slipAt, seconds = 8) => {
@@ -457,7 +457,7 @@ test('the driver looks into the corner ahead of the car, leans into it, and the 
 });
 
 test('the shoulder of a hand that goes over the wheel comes along, the body leans with the head, and hips and belts stay where they are', () => {
-  const { bodyOf, at, arm, wristOf, neck, headPart, moved } = vm.runInNewContext(`${readPageScripts('replay-cabin.js')}
+  const { bodyOf, at, arm, wristOf, neck, headPart, moved } = runInNewContext(`${readPageScripts('replay-cabin.js')}
     ({ bodyOf: replayCabinBody, at: replayCabinBodyAt, arm: replayCabinArm, neck: replayCabinNeck, headPart: replayCabinHeadPart, moved: replayCabinMoved,
       wristOf: (which, angle, more) => replayCabinWrist(which, replayCabinHandPart(which, { angle, off: 0, ...more })) })`, { document: {} });
   const wrists = (left, right, more) => [wristOf(-1, left * degrees, more), wristOf(1, right * degrees)], shoulder = (body, side) => at(body, [-.064, .198, .086 + side * .044]);
@@ -479,7 +479,7 @@ test('the shoulder of a hand that goes over the wheel comes along, the body lean
 });
 
 test('no logo on the suit is cut off, covered or crushed, however the driver holds the wheel', () => {
-  const cabin = vm.runInNewContext(`${readPageScripts('replay-cabin-logos.js', 'replay-cabin.js')}({ wraps: replayCabinWraps, logos: replayCabinLogoShapes, stuff: replayCabinStuff, still: buildReplayCabin(), hand: buildReplayCabinHand(), legs: [{}, { ready: 1 }, { ready: 1, clutch: 1, gas: 1 }, { ready: 1, clutch: 1, over: 1, brake: 1 }].map(feet => buildReplayCabinLegs(replayCabinFeet(feet))),
+  const cabin = runInNewContext(`${readPageScripts('replay-cabin-logos.js', 'replay-cabin.js')}({ wraps: replayCabinWraps, logos: replayCabinLogoShapes, stuff: replayCabinStuff, still: buildReplayCabin(), hand: buildReplayCabinHand(), legs: [{}, { ready: 1 }, { ready: 1, clutch: 1, gas: 1 }, { ready: 1, clutch: 1, over: 1, brake: 1 }].map(feet => buildReplayCabinLegs(replayCabinFeet(feet))),
     arms: poses => poses.map(([pair, head]) => {
       const wrists = pair.map(([which, pose]) => replayCabinWrist(which, replayCabinHandPart(which, pose))), body = replayCabinBody(wrists, head), torso = buildReplayCabinTorso();
       for (let i = 0; i < torso.values.length; i += torso.stride) replayCabinBodyAt(body, torso.values.slice(i, i + 3)).forEach((value, k) => { torso.values[i + k] = value; });
@@ -540,7 +540,7 @@ test('no logo on the suit is cut off, covered or crushed, however the driver hol
 });
 
 test('the logos on the lid of the glove box are whole, and nothing of the cabin stands between them and the camera', () => {
-  const { fittings, lid, logos, mesh, mount } = vm.runInNewContext(`${readPageScripts('perspective.js', 'replay-course.js', 'replay-view.js', 'replay-cabin-logos.js', 'replay-cabin.js')}
+  const { fittings, lid, logos, mesh, mount } = runInNewContext(`${readPageScripts('perspective.js', 'replay-course.js', 'replay-view.js', 'replay-cabin-logos.js', 'replay-cabin.js')}
     ({ fittings: replayCabinFittings, lid: replayCabinLid, logos: replayCabinLogoShapes, mesh: buildReplayCabin(), mount: replayMounts.cockpit })`, { document: {} });
   const eye = [mount.along, mount.up, mount.across], [, , wide, tall] = fittings.places.lid, { values, order, stride } = mesh;
   const sub = (a, b) => a.map((value, i) => value - b[i]), dot = (a, b) => a.reduce((sum, value, i) => sum + value * b[i], 0);
@@ -566,7 +566,7 @@ test('the logos on the lid of the glove box are whole, and nothing of the cabin 
   }
 });
 
-const drivenFeet = course => vm.runInNewContext(`${readPageScripts('replay-course.js')}${readPageScripts('replay-cabin.js')}
+const drivenFeet = course => runInNewContext(`${readPageScripts('replay-course.js')}${readPageScripts('replay-cabin.js')}
   const pulls = replayBrakePulls(course), shifts = replayGearShifts(course, pulls); ({ pulls, shifts, plan: planReplayPedals(course, pulls, shifts), at: time => replayCourseDriverAt(course, time).feet })`, { document: {}, course });
 
 test('the clutch is down through every pull of the handbrake, and the right foot is never on two pedals', () => {
@@ -588,7 +588,7 @@ test('the clutch is down through every pull of the handbrake, and the right foot
 });
 
 test('the clutch is held through a change of gear beside a pull, comes up slowly after it, and the left foot rests when it is not needed', () => {
-  const plan = (pulls, shifts, angle = () => 45, long = 14) => vm.runInNewContext(`${readPageScripts('replay-course.js')}${readPageScripts('replay-cabin.js')}
+  const plan = (pulls, shifts, angle = () => 45, long = 14) => runInNewContext(`${readPageScripts('replay-course.js')}${readPageScripts('replay-cabin.js')}
     planReplayPedals(course, pulls, shifts)`, { document: {}, course: slidingCourse(angle, long), pulls, shifts });
   const made = plan([{ from: 3, to: 3.5 }, { from: 6, to: 6.5 }, { from: 12, to: 12.5 }], [{ from: 4.05, to: 4.27 }]), at = (name, time) => made[name][Math.round((time - made.from) / made.step)];
   // The pull and the change of gear leave no time to let the clutch up between them.
@@ -620,7 +620,7 @@ test('a slide that dies down and grows again gets a short kick of the clutch wit
 });
 
 test('the feet stay over the floor and clear of each other, reach their pedals, and the legs keep their length', () => {
-  const { feet, knee, pad, moved, ankle, leg } = vm.runInNewContext(`${readPageScripts('replay-cabin.js')}
+  const { feet, knee, pad, moved, ankle, leg } = runInNewContext(`${readPageScripts('replay-cabin.js')}
     ({ feet: replayCabinFeet, knee: replayCabinKnee, pad: replayCabinPadAt, moved: replayCabinMoved, ankle: replayCabinShoe.ankle, leg: replayCabinLeg })`, { document: {} });
   const far = (a, b) => Math.hypot(...a.map((value, i) => value - b[i])), steps = [0, .25, .5, .75, 1];
   for (const clutch of steps) for (const ready of clutch ? [1] : steps) for (const over of steps) for (const press of steps) {
