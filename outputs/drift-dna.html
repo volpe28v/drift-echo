@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-x1rCmBOPGGelLfy4p4pz5+JMFaQ6A50NLOpfwFQ5gzg='; style-src 'sha256-0WG1lvxUnDST8fzhOZCkKcuKWBkfKcYiypHYIzziAQ0='; img-src 'self' data: blob:; media-src blob:; worker-src blob:; child-src blob:; frame-src 'none'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-kI416ORwGtmfxxI8NCZg0QHo3Tpju9C+kOqbicSemX8='; style-src 'sha256-0WG1lvxUnDST8fzhOZCkKcuKWBkfKcYiypHYIzziAQ0='; img-src 'self' data: blob:; media-src blob:; worker-src blob:; child-src blob:; frame-src 'none'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title data-i18n="pageTitle">DRIFT ECHO — ローカル動画解析</title>
 <meta name="description" content="ラジコンのドリフトを、煙や残像で演出。走った軌跡を、あなただけの作品に。" data-i18n-content="description">
 <meta property="og:type" content="website">
@@ -14835,7 +14835,12 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
     }
   };
   // A logo keeps its own shape: only how wide it is has to be told.
-  const sticker = (name, x, y, z, w, gloss = 0, parts = 1) => decal(name, x, y, z, w, w * (art[name][3] - art[name][1]) / (art[name][2] - art[name][0]), gloss, parts);
+  const stuck = [];
+  const sticker = (name, x, y, z, w, gloss = 0, parts = 1) => {
+    const from = groups.art?.length ?? 0;
+    decal(name, x, y, z, w, w * (art[name][3] - art[name][1]) / (art[name][2] - art[name][0]), gloss, parts);
+    stuck.push([from, groups.art.length]);
+  };
   // A cloth on a rail, clear of the wall.
   const flag = (x, top, w) => {
     const tall = w * 1.6;
@@ -16200,6 +16205,29 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
     parts[name] = { buffer, texture, count: data.length / values, batches: data.length > 2304 * values ? batches(data) : null };
     if (picture.getContext) picture.width = picture.height = 0;
   }
+  const occupied = createReplayStanding(course, face => {
+    for (const [name, v] of Object.entries(groups)) if (!['halo', 'shadow', 'rugShadow', 'light', 'floor', 'wall', 'roof', 'outside'].includes(name))
+      for (let i = 0; i < v.length; i += values * 3) face(v[i], v[i + 1], v[i + 2], v[i + values], v[i + values + 1], v[i + values + 2], v[i + values * 2], v[i + values * 2 + 1], v[i + values * 2 + 2]);
+  });
+  // What is worth a picture of its own here: its corners, and the way it looks. The owner's car fills a picture, and need not be whole.
+  const box3 = [0, 1, 2].map(k => groups.car.reduce(([low, high], value, i) => i % values === k ? [Math.min(low, value), Math.max(high, value)] : [low, high], [Infinity, -Infinity]));
+  const [[carLeft, carRight], [carLow, carHigh], [carFar, carClose]] = box3, carAt = [(carLeft + carRight) / 2, (carFar + carClose) / 2];
+  const look = (from, to) => { const way = [to[0] - from[0], to[1] - from[1]], long = Math.hypot(...way) || 1; return way.map(value => value / long); };
+  const sights = [{ loose: true, facing: look(carAt, [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...zs) + Math.max(...zs)) / 2]),
+    corners: [carLow, carHigh].map(y => [carAt[0], y, carAt[1]]) }];
+  if (places.display) {
+    const ends = [places.display.spots[0], places.display.spots.at(-1)];
+    sights.push({ facing: ends[0].facing, corners: ends.flatMap(({ at: [x, y, z] }) => [[x, y - .3, z], [x, y + .6, z]]) });
+  }
+  if (places.monitor?.glass) sights.push({ facing: places.monitor.facing, corners: places.monitor.glass });
+  // Where names are written on the walls: the corners of each, and the way it looks, which is to the course.
+  const lettered = stuck.map(([from, to]) => {
+    const spots = [];
+    for (let i = from; i < to; i += values) spots.push(groups.art.slice(i, i + 3));
+    const ys = spots.map(([, y]) => y), [x, , z] = spots[0], far = spots.reduce((most, spot) => Math.hypot(spot[0] - x, spot[2] - z) > Math.hypot(most[0] - x, most[2] - z) ? spot : most);
+    const long = Math.hypot(far[0] - x, far[2] - z) || 1, out = [-(far[2] - z) / long, (far[0] - x) / long], way = out[0] * ((Math.min(...xs) + Math.max(...xs)) / 2 - x) + out[1] * ((Math.min(...zs) + Math.max(...zs)) / 2 - z) < 0 ? -1 : 1;
+    return { facing: out.map(value => value * way), corners: [[x, Math.min(...ys), z], [far[0], Math.min(...ys), far[2]], [far[0], Math.max(...ys), far[2]], [x, Math.max(...ys), z]] };
+  });
   const attributes = [
     ['position', 3, gl.FLOAT, false, 0],
     ['normal', 4, gl.BYTE, true, 12],
@@ -16364,6 +16392,9 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
   const between = (name, ...more) => [...unpassed.flatMap(({ ranges }) => ranges[name] ?? []), ...more].sort((a, b) => a[0] - b[0]);
   return {
     room: { left: X0, right: X1, far: Z0, close: Z1, seat, ...places },
+    standing: occupied,
+    sights,
+    boards: lettered,
     // The car and its smoke take on the color of the lamps but stay brighter than the dark mat.
     lightAt: (x, z) => floorLightAt(x, z).map(level => .55 + .45 * level),
     // The way to the sun and what of it shines into a car at a place. Null in a room without it.
@@ -16695,6 +16726,55 @@ function createReplayMesh() {
     },
   };
 }
+
+// Where anything stands in a place, for a lens that must not be inside of it: cells on the ground, each with the layers over
+// it that something reaches into. `triangles` calls back with three corners for each of its faces. What lies on the ground is none.
+// It is told for the course and as far around it as such a lens goes, which is inside of the walls of every room.
+function createReplayStanding(course, triangles) {
+  const xs = course.points.map(point => point.x), zs = course.points.map(point => point.z), out = 6.5;
+  const left = Math.min(...xs) - out, right = Math.max(...xs) + out, far = Math.min(...zs) - out, close = Math.max(...zs) + out;
+  const cell = .15, wide = Math.ceil((right - left) / cell), deep = Math.ceil((close - far) / cell), cells = new Uint32Array(wide * deep);
+  // The lowest two lengths lie in layers of a tenth, and what is over them in twelve broad ones.
+  const layer = y => y < 2 ? Math.max(0, Math.floor(y * 10 - .01)) : Math.min(31, 20 + Math.floor((y - 2) / 1.2));
+  const layers = (low, high) => { let set = 0; for (let k = layer(low); k <= layer(high); k++) set |= 1 << k; return set; };
+  triangles((ax, ay, az, bx, by, bz, cx, cy, cz) => {
+    if (Math.max(ay, by, cy) < .05 || Math.max(ax, bx, cx) < left || Math.min(ax, bx, cx) > right || Math.max(az, bz, cz) < far || Math.min(az, bz, cz) > close) return;
+    const steps = Math.max(1, Math.min(600, Math.ceil(Math.max(Math.hypot(bx - ax, by - ay, bz - az), Math.hypot(cx - bx, cy - by, cz - bz), Math.hypot(ax - cx, ay - cy, az - cz)) / cell)));
+    for (let i = 0; i <= steps; i++) for (let j = 0; j <= steps - i; j++) {
+      const u = i / steps, v = j / steps, w = 1 - u - v, y = ay * w + by * u + cy * v;
+      const col = Math.floor((ax * w + bx * u + cx * v - left) / cell), row = Math.floor((az * w + bz * u + cz * v - far) / cell);
+      if (y >= .05 && col >= 0 && row >= 0 && col < wide && row < deep) cells[row * wide + col] |= 1 << layer(y);
+    }
+  });
+  return {
+    // Whether something is as near to a place as `reach`, and `high` up and down, or the place is outside of all this.
+    at(x, y, z, reach, high = reach) {
+      const from = Math.floor((x - reach - left) / cell), to = Math.floor((x + reach - left) / cell), first = Math.floor((z - reach - far) / cell), last = Math.floor((z + reach - far) / cell);
+      if (from < 0 || first < 0 || to >= wide || last >= deep) return true;
+      const asked = layers(y - high, y + high);
+      for (let row = first; row <= last; row++) for (let col = from; col <= to; col++) if (cells[row * wide + col] & asked) return true;
+      return false;
+    },
+    // Whether something stands between two places.
+    between([ax, ay, az], [bx, by, bz]) {
+      const steps = Math.ceil(Math.hypot(bx - ax, by - ay, bz - az) / .1);
+      const col0 = (ax - left) / cell, row0 = (az - far) / cell, cols = (bx - ax) / cell / steps, rows = (bz - az) / cell / steps;
+      for (let i = 1; i < steps; i++) {
+        const col = Math.floor(col0 + cols * i), row = Math.floor(row0 + rows * i);
+        if (col < 0 || row < 0 || col >= wide || row >= deep) continue;
+        // Most of the course is bare, and there is no height to ask for.
+        const stands = cells[row * wide + col];
+        if (stands && stands & 1 << layer(ay + (by - ay) * i / steps)) return true;
+      }
+      return false;
+    },
+  };
+}
+// The same for what was built as a mesh. Light that hangs in the air is not in the way.
+const standReplayMesh = (mesh, course) => createReplayStanding(course, face => {
+  for (const { kind, values: v } of mesh.groups.values()) if (kind !== 'glow')
+    for (let i = 0; i < v.length; i += 24) face(v[i], v[i + 1], v[i + 2], v[i + 8], v[i + 9], v[i + 10], v[i + 16], v[i + 17], v[i + 18]);
+});
 
 // How the road lies about every place near it, as a picture from above. The first channel tells how far a place is
 // inside the edge of the road, from black at .7 of a length outside it to white at .7 inside. The road may cross
@@ -17599,10 +17679,14 @@ function createReplayRoad(course) {
   // One stretch of an upright strip along the road, seen from the road.
   const strip = (sheetName, a, b, low, high, [u0, v0, u1, v1], from, to, light, kind) => mesh.quad(sheetName,
     [[a[0], low, a[1]], [b[0], low, b[1]], [b[0], high, b[1]], [a[0], high, a[1]]], [u0 + (u1 - u0) * from, v0, u0 + (u1 - u0) * to, v1], light, kind);
+  // Where names are written: the corners of each board, and the way it looks.
+  const boards = [];
+  const named = (a, b, low, high, facing) => boards.push({ facing, corners: [[a, low], [b, low], [b, high], [a, high]].map(([[x, z], y]) => [x, y, z]) });
   // A board that stands free is read from both sides.
   const board = (name, a, b, low, high, away, light) => {
     strip('sheet', a, b, low, high, parts[name], 0, 1, light);
     const [p, q] = [b, a].map(([x, z]) => [x + away[0] * .02, z + away[1] * .02]);
+    for (const way of [-1, 1]) named(a, b, low, high, away.map(value => value * way));
     strip('sheet', p, q, low, high, parts[name], 0, 1, light);
   };
   // Two stretches of a wall are dressed and one is bare. The logos have three out of five of the boards.
@@ -17614,6 +17698,7 @@ function createReplayRoad(course) {
     // Outside a sharp bend arrows on the wall point the way round, lit from within.
     const sharp = i => outer(i, side) && Math.abs(bends[i]) > .3;
     const hung = replayWallBoards(wall, last, next, sharp, step);
+    let begun = null;
     for (let i = 0; i < last; i++) {
       const j = next(i);
       if (inner(i, side) || inner(j, side)) {
@@ -17630,6 +17715,8 @@ function createReplayRoad(course) {
       const facing = [-sides[i][0] * side, 0, -sides[i][1] * side], face = (tint, more, full) => { const light = lit(tint, more, full); return (x, y, z) => light(x, y, z, ...facing); };
       // Two boards are hung and one is left out, in turn.
       const board = hung[i], dressed = board && (board.n + which) % 3 < 2 ? parts[dress[(board.n + which * 6) % dress.length]] : null;
+      if (dressed && board.ends[0] === 0) begun = wall[i];
+      if (dressed && board.ends[1] === 1) named(begun, wall[j], 0, tall, [facing[0], facing[2]]);
       if (sharp(i)) strip('sheet', wall[i], wall[j], 0, tall, parts.arrow, i % 8 / 8, i % 8 / 8 + .125, own(.8));
       else strip('sheet', wall[i], wall[j], 0, tall, dressed ?? parts.concrete, ...(dressed ? board.ends.map(share => side > 0 ? 1 - share : share) : ends), face([1, 1, 1], dressed ? 1.15 : 1, !!dressed));
       // Where the wall begins and ends, its end is closed.
@@ -17666,6 +17753,9 @@ function createReplayRoad(course) {
     blockers.push({ x, z, reach: .1 });
   }
 
+  // What is worth a picture of its own here: its corners, and the way it looks.
+  const sights = stands.map(({ x, z, away, along }) => ({ facing: [-away[0], -away[1]],
+    corners: [[-1.8, .3], [1.8, .3], [1.8, 2.75], [-1.8, 2.75]].map(([a, y]) => [x + along[0] * a - away[0] * .76, y, z + along[1] * a - away[1] * .76]) }));
   for (const [n, { x, z, away, along }] of stands.entries()) {
     const yaw = Math.atan2(along[1], along[0]), spot = (a, b) => [x + along[0] * a + away[0] * b, z + along[1] * a + away[1] * b], wide = 3.8, rows = 6;
     const front = [-away[0], 0, -away[1]];
@@ -17761,6 +17851,8 @@ function createReplayRoad(course) {
   if (gate !== undefined) {
     const [a, b] = [-1, 1].map(side => wallAt(gate, side, .5)), yaw = Math.atan2(b[1] - a[1], b[0] - a[0]), wide = Math.hypot(b[0] - a[0], b[1] - a[1]);
     const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], along = [Math.cos(yaw), Math.sin(yaw)], out = [-along[1], along[0]];
+    for (const way of [1, -1]) named(a, b, 1.02, 1.58 + wide / 10, out.map(value => value * way));
+    for (const way of [1, -1]) sights.push({ facing: out.map(value => value * way), corners: [[a, .2], [b, .2], [b, 1.58 + wide / 10], [a, 1.58 + wide / 10]].map(([[x, z], y]) => [x, y, z]) });
     for (const foot of [a, b]) {
       mesh.block('sheet', foot[0], foot[1], yaw, .14, .14, 0, 1.5, parts.plain, null, lit([.3, .32, .36]));
       blockers.push({ x: foot[0], z: foot[1], reach: .15 });
@@ -17882,6 +17974,9 @@ function createReplayRoad(course) {
     paintGround: (ctx, camera, focal, near, eye, moment) => scene.paint(ctx, camera, focal, eye, moment, flashesAt(moment ?? {})),
     paintRoom() {},
     paintFront: scene.paintFront,
+    standing: standReplayMesh(mesh, course),
+    sights,
+    boards,
     dispose: scene.dispose,
   };
 }
@@ -18187,8 +18282,12 @@ function createReplayDirt(course) {
     const [u0, v0, u1, v1] = parts[name];
     mesh.quad('sheet', [[a[0], low, a[1]], [b[0], low, b[1]], [b[0], high, b[1]], [a[0], high, a[1]]], [u0 + (u1 - u0) * from, v0, u0 + (u1 - u0) * to, v1], light);
   };
+  // Where names are written: the corners of each cloth, and the way it looks.
+  const boards = [];
+  const named = (a, b, low, high, facing) => boards.push({ facing, corners: [[a, low], [b, low], [b, high], [a, high]].map(([[x, z], y]) => [x, y, z]) });
   // A cloth that is read from both sides.
   const cloth = (name, a, b, low, high, away, light) => {
+    for (const way of [-1, 1]) named(a, b, low, high, away.map(value => value * way));
     strip(name, a, b, low, high, 0, 1, light);
     strip(name, ...[b, a].map(([x, z]) => [x + away[0] * .02, z + away[1] * .02]), low, high, 0, 1, light);
   };
@@ -18222,7 +18321,7 @@ function createReplayDirt(course) {
   });
 
   // People stand where the car slid deepest, behind tape, with banners before them.
-  const crowds = [], hung = [];
+  const crowds = [], hung = [], sights = [];
   for (const i of show) {
     if (crowds.length === 4) break;
     const side = bends[i] > 0 ? -1 : 1, away = [sides[i][0] * side, sides[i][1] * side], along = [-away[1], away[0]], [x, z] = edge(i, side, halfAt(i, side) + 1.5);
@@ -18230,6 +18329,8 @@ function createReplayDirt(course) {
     const spot = (a, b) => [x + along[0] * a + away[0] * b, z + along[1] * a + away[1] * b];
     if (![-1.6, -.8, 0, .8, 1.6].every(a => free(...spot(a, 0), .4, .5))) continue;
     crowds.push({ x, z });
+    // What is worth a picture of its own here: its corners, and the way it looks.
+    sights.push({ facing: [-away[0], -away[1]], corners: [[-1.79, .03], [1.79, .03], [1.79, .74], [-1.79, .74]].map(([a, y]) => { const [px, pz] = spot(a, .3); return [px, y, pz]; }) });
     const yaw = Math.atan2(along[1], along[0]);
     for (let n = 0; n < 17; n++) {
       const a = -1.7 + n * .2125 + (random() - .5) * .1, b = (n % 3) * .2 + (random() - .5) * .1, [px, pz] = spot(a, b), high = .37 + random() * .07;
@@ -18317,6 +18418,8 @@ function createReplayDirt(course) {
       strip(by < 0 ? 'logos4' : 'logos0', p, q, 1.45, 1.45 + Math.hypot(b[0] - a[0], b[1] - a[1]) / 8, 0, 1, even(.6 + Math.max(0, face) * .8));
     }
     const wide = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    for (const way of [1, -1]) named(a, b, 1.02, 1.45 + wide / 8, out.map(value => value * way));
+    for (const way of [1, -1]) sights.push({ facing: out.map(value => value * way), corners: [[a, .2], [b, .2], [b, 1.45 + wide / 8], [a, 1.45 + wide / 8]].map(([[x, z], y]) => [x, y, z]) });
     mesh.block('sheet', (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, yaw, wide + .24, .238, 1.02, 1.439, parts.plain, parts.plain, sunOn([.85, .22, .10]));
     for (let k = 0; k <= 5; k++) {
       const [x, z] = [0, 1].map(axis => a[axis] + (b[axis] - a[axis]) * k / 5);
@@ -18471,6 +18574,9 @@ function createReplayDirt(course) {
     paintGround: (ctx, camera, focal, near, eye, moment) => scene.paint(ctx, camera, focal, eye, { ...moment, lights: false }),
     paintRoom() {},
     paintFront: scene.paintFront,
+    standing: standReplayMesh(mesh, course),
+    sights,
+    boards,
     dispose: scene.dispose,
   };
 }
@@ -19494,6 +19600,455 @@ function createReplayWalker(course, room, time, carScale = 1) {
       return { eye: [walker.x, (replayWalkerEye + bob) * carScale, walker.z], lens: .66, yaw: walker.yaw, pitch: walker.pitch, tilt: 0 };
     },
   };
+}
+
+// The drive as a film of it would be cut: close along the body, low beside the road, from high over a bend, and before
+// something of the place that the car comes into. A near picture and a wide one take turns, and so do a low one and a high one.
+// Like the broadcast, all of it is told by the course and the place alone: the same moment is always the same picture.
+
+// How long each may be watched, in seconds: the least, what is usual, and the most. Short ones and ones that stay for a whole
+// bend follow one another, near and wide in turn.
+const replayCinemaLengths = { skim: [1.8, 2.4, 3], tail: [1.8, 2.4, 3.2], low: [1.8, 2.6, 3.2], curb: [1.6, 2.1, 2.8],
+  tele: [2.8, 4.2, 5.4], corner: [2.4, 3.2, 4], crane: [4.4, 5.6, 6.6], bend: [4.6, 6, 7], over: [2.8, 3.6, 4.4], sight: [2, 3, 3.8], high: [2.4, 3.2, 4] };
+const replayCinemaOrder = ['tele', 'skim', 'crane', 'low', 'sight', 'tail', 'bend', 'curb', 'over', 'low', 'tele', 'skim', 'corner', 'curb', 'crane', 'tail'];
+const replayCinemaNear = ['low', 'curb', 'skim', 'tail'], replayCinemaWide = ['tele', 'sight', 'corner', 'crane', 'bend', 'over'];
+// The last seconds of a drive are left uncut, as the medley leaves them.
+const replayCinemaEnd = 3;
+// A near picture begins this long before the car lets go of its line, where a cut can be had there.
+const replayCinemaAhead = .25;
+// How far a camera beside the road is tipped over, in radians: about ten degrees low on the ground, and four further up.
+const replayCinemaTilt = { low: .17, corner: .07 };
+// Cameras that go with the car, close to its body: as the seats are told, and mirrored for its other side. Every logo of the
+// racing cars is either whole in their picture or has nothing of it there, on every car, in every shape of a screen, and all the
+// way from the first `lens` to the second.
+const replayCinemaMounts = {
+  skim: { along: -.4, up: .14, across: .54, yaw: -.5, pitch: .03, lens: [.7, .76] },
+  tail: { along: -.91, up: .3, across: .44, yaw: -.5, pitch: .2, lens: [.72, .8] },
+};
+// How much smoke may lie before the car: more of it hides its paint.
+const replayCinemaMist = .35;
+// How much of the width of a picture the car has to take in one that turns after it, and as the one from far down the road begins.
+const replayCinemaSmall = .08, replayCinemaFirst = .17;
+// How near to a lens anything of the place may be: to one that stands, and to one that goes by with the car.
+const replayCinemaClear = { stands: .16, rides: .07 };
+
+// How far a place is from the body of a car, in lengths.
+function replayBodyApart({ x, z, heading }, scale, [ex, ey, ez]) {
+  const dx = ex - x, dz = ez - z, along = Math.abs(dx * Math.cos(heading) + dz * Math.sin(heading)), across = Math.abs(dz * Math.cos(heading) - dx * Math.sin(heading));
+  return Math.hypot(Math.max(0, along - .5 * scale), Math.max(0, across - .25 * scale), Math.max(0, ey - .4 * scale));
+}
+
+// Where a place falls in the picture: across and up from its middle, 1 at its edge. A wide picture has the least height,
+// and a narrow one the least width, so each is asked for in the shape that shows less of it.
+function replayCinemaSeen({ eye, yaw, pitch, tilt, lens }) {
+  const { camera } = aimedReplayCamera(null, ...eye, yaw, pitch, tilt, 1);
+  return (x, y, z) => {
+    const [across, up, ahead] = camera(x, y, z);
+    return ahead > .05 ? [across / ahead * lens * 2, up / ahead * lens * 2 * 2.17, ahead] : null;
+  };
+}
+
+function rideReplayCinema(course, time, { mount, side, scale, progress }) {
+  const pose = replayPoseAt(course, time), cos = Math.cos(pose.heading), sin = Math.sin(pose.heading);
+  const along = mount.along * scale, aside = mount.across * side * scale;
+  return { eye: [pose.x + cos * along - sin * aside, mount.up * scale, pose.z + sin * along + cos * aside], yaw: pose.heading + mount.yaw * side,
+    pitch: mount.pitch, tilt: 0, lens: mount.lens[0] + (mount.lens[1] - mount.lens[0]) * progress };
+}
+
+// After the car from where the camera stands. `share` is how much of the width it fills, and the lens draws in a little meanwhile.
+function followReplayCinema(course, time, eye, [before, high], share, [widest, longest], progress, tilt = 0, subjectAt = replaySubjectAt) {
+  const subject = subjectAt(course, time, before, before), lens = replayZoom(eye, subject, share, widest, longest);
+  return { ...aimReplayCamera(eye, [subject.x, high, subject.z], lens * (1 + .14 * progress)), tilt };
+}
+// Each tells the lens from what was settled for its shot. `progress` runs from 0 to 1 over the length that it was settled for.
+const replayCinemaShots = {
+  skim: rideReplayCinema,
+  tail: rideReplayCinema,
+  // On the ground beside the road, looking up at the car as it comes, and after it as it goes.
+  low: (course, time, { eye, tilt, scale, progress, subjectAt }) => followReplayCinema(course, time, eye, [.1, .24 * scale], .28 * scale, [.44, 2.3], progress, tilt, subjectAt),
+  // Over a kerb or a wall, close to what goes by.
+  curb: (course, time, { eye, scale, progress, subjectAt }) => followReplayCinema(course, time, eye, [.08, .17 * scale], .34 * scale, [.5, 2], progress, 0, subjectAt),
+  // The camera of the broadcast beside the road, tipped over a little.
+  corner: (course, time, { eye, tilt, scale, progress, subjectAt }) => followReplayCinema(course, time, eye, [.25, .16 * scale], .24 * scale, [.62, 2.4], progress, tilt, subjectAt),
+  // A whole bend, from the way in to the way out.
+  bend: (course, time, { eye, scale, progress, subjectAt }) => followReplayCinema(course, time, eye, [.3, .12 * scale], .22 * scale, [.6, 1.9], progress, 0, subjectAt),
+  // From far down the road through a long lens, with the car coming on and growing, until it goes by.
+  tele(course, time, { eye, from, share, scale, subjectAt = replaySubjectAt }) {
+    const subject = subjectAt(course, time, .12, .12), far = Math.hypot(subject.x - eye[0], eye[1], subject.z - eye[2]);
+    return aimReplayCamera(eye, [subject.x, .18 * scale, subject.z], Math.max(.5, Math.min(4, share * Math.sqrt(from * far))));
+  },
+  // On an arm that swings about the stretch of road, and comes down to it or rises from it.
+  crane(course, time, { middle, turn, sweep, out, high, scale, progress, subjectAt }) {
+    const ease = progress * progress * (3 - 2 * progress), at = turn + sweep * (ease - .5);
+    const eye = [middle[0] + Math.cos(at) * out, high[0] + (high[1] - high[0]) * ease, middle[1] + Math.sin(at) * out];
+    return followReplayCinema(course, time, eye, [.3, .14 * scale], .22 * scale, [.58, 1.8], progress, 0, subjectAt);
+  },
+  // High over a stretch of the road, and not with the car: it turns a little and draws in, and the car draws the line.
+  over(course, time, { eye, yaw, pitch, lens, progress }) {
+    return { eye: [eye[0], eye[1] * (1.02 - .04 * progress), eye[2]], yaw: yaw + .06 * (progress - .5), pitch, tilt: 0, lens: lens * (.95 + .08 * progress) };
+  },
+  // Stands still before something of the place, with the car on its way into the picture, and draws in to it.
+  sight(course, time, { eye, yaw, pitch, lens, progress }) {
+    return { eye, yaw, pitch, tilt: 0, lens: lens * (.95 + .09 * progress) };
+  },
+  // Where there is room for none of them.
+  high(course, time, { room, yaw }) {
+    return replayDroneAt(course, time, room, { yaw, pitch: .9, distance: 5.4, chase: 0 });
+  },
+};
+
+// Where the car is at a share of the shot, and which way it goes there.
+function replayCinemaWay(moments, share) {
+  const i = Math.round(share * (moments.length - 1)), { pose } = moments[i], from = moments[Math.max(0, i - 2)].pose, to = moments[Math.min(moments.length - 1, i + 2)].pose;
+  return { pose, way: Math.hypot(to.x - from.x, to.z - from.z) > .05 ? Math.atan2(to.z - from.z, to.x - from.x) : pose.heading };
+}
+// Beside where the car is at some moment of the shot. `outs` tells how far beside its line, from the side and the place.
+function besideReplayCinema(moments, { scale }, shares, outs, tilt = 0) {
+  return shares.flatMap(share => {
+    const { pose, way } = replayCinemaWay(moments, share), at = (side, out) => [pose.x - Math.sin(way) * side * out, pose.z + Math.cos(way) * side * out];
+    return [1, -1].flatMap(side => outs((out) => at(side, out)).map(([out, up]) => {
+      const [x, z] = at(side, out);
+      // The far end of the picture goes up where the car comes from.
+      return { eye: [x, up, z], tilt: tilt * side, scale };
+    }));
+  });
+}
+// How far beside the line of the car the first thing stands, as a wall or the grass, and where there is room again behind it.
+function edgeReplayCinema(at, standing, scale) {
+  let before = 2.2, behind = null;
+  for (let out = .5; out < 2.4; out += .1) {
+    const stands = standing?.at(at(out)[0], .13, at(out)[1], .11) ?? false;
+    if (stands && before === 2.2) before = out - .1;
+    if (!stands && before < 2.2) { behind = out; break; }
+  }
+  return { before: Math.max(.5, before), behind, least: .74 * scale };
+}
+
+// The places a shot could be taken from, those that are wanted most first.
+const replayCinemaPlaces = {
+  skim: (_moments, { scale }) => [1, -1].map(side => ({ mount: replayCinemaMounts.skim, side, scale })),
+  tail: (_moments, { scale }) => [1, -1].map(side => ({ mount: replayCinemaMounts.tail, side, scale })),
+  // On the near side of what stands along the road: in the grass or behind a wall nothing would be seen from the ground.
+  low: (moments, set) => besideReplayCinema(moments, set, [.5, .4, .6, .3, .7, .85], at => {
+    const { before, least } = edgeReplayCinema(at, set.standing, set.scale);
+    return [before, before - .2, 1, 1.25].filter(out => out >= least && out <= before).flatMap(out => [.1, .2].map(up => [out, up * set.scale]));
+  }, replayCinemaTilt.low),
+  curb: (moments, set) => besideReplayCinema(moments, set, [.5, .4, .6, .3, .7, .85], at => {
+    const { before, behind, least } = edgeReplayCinema(at, set.standing, set.scale);
+    return [...behind === null ? [] : [[behind + .06, .31], [behind + .2, .36], [behind + .5, .42]], [Math.min(before, 1.3), .15], [.85 * set.scale, .15], [Math.min(before, 1.1), .24]].filter(([out]) => out >= least && out < 2.3);
+  }),
+  corner: (moments, { scale, ...set }) => besideReplayCinema(moments, { scale, ...set }, [.55, .45, .65, .35, .75], () => [1.7, 2.1, 1.4].map(out => [out * scale, .42 * scale]), replayCinemaTilt.corner),
+  bend: (moments, set) => replayCinemaTurned(moments) < 1.2 ? [] : besideReplayCinema(moments, set, [.5, .35, .65], () => [2.3, 2.9, 1.8, 3.6].flatMap(out => [.75, 1.25].map(up => [out, up]))),
+  tele(moments, { scale }) {
+    const start = moments[0].pose;
+    return [.85, .7, 1].flatMap(share => {
+      const { pose, way } = replayCinemaWay(moments, share);
+      return [0, 1.4, 2.8, 4.2].flatMap(beyond => [1, -1].flatMap(side => [1, 1.5].flatMap(out => [.4, .9, 1.6].map(up => {
+        const eye = [pose.x + Math.cos(way) * beyond - Math.sin(way) * side * out * scale, up, pose.z + Math.sin(way) * beyond + Math.cos(way) * side * out * scale];
+        // It is large enough from the start: seen from before it is narrow, and the lens is longer.
+        const aside = Math.atan2(start.z - eye[2], start.x - eye[0]) - start.heading, wide = Math.abs(Math.sin(aside)) + .43 * Math.abs(Math.cos(aside));
+        return { eye, scale, share: Math.max(.24, Math.min(.46, .23 / wide)), from: Math.hypot(start.x - eye[0], up, start.z - eye[2]) };
+      })))).filter(({ from }) => from > 4.6);
+    });
+  },
+  crane(moments, { scale }) {
+    const middle = ['x', 'z'].map(key => moments.reduce((sum, { pose }) => sum + pose[key], 0) / moments.length);
+    return [0, 1, 2, 3, 4, 5, 6, 7].flatMap(k => [[3.3, .95], [.9, 3]].flatMap(high => [.9, -.9].flatMap(sweep => [2.9, 3.8].map(out => ({ middle, turn: k * Math.PI / 4, sweep, out, high, scale })))));
+  },
+  over(moments, { course, start, length }) {
+    // What is shown is more of the road than is driven meanwhile, so that its bend is seen.
+    const around = [];
+    for (let t = start - 1.2; t <= start + length + 1.2; t += .15) around.push(replayPoseAt(course, t));
+    const middle = key => (Math.min(...around.map(pose => pose[key])) + Math.max(...around.map(pose => pose[key]))) / 2, x = middle('x'), z = middle('z');
+    let xx = 0, xz = 0, zz = 0;
+    for (const pose of around) { xx += (pose.x - x) ** 2; xz += (pose.x - x) * (pose.z - z); zz += (pose.z - z) ** 2; }
+    // The long way of the stretch lies across the picture.
+    const across = Math.atan2(2 * xz, xx - zz) / 2, pitch = 1.26;
+    return [9, 11.5, 7.5].flatMap(high => [across - Math.PI / 2, across + Math.PI / 2].map(yaw => {
+      const back = high / Math.tan(pitch), eye = [x - Math.cos(yaw) * back, high, z - Math.sin(yaw) * back], seen = replayCinemaSeen({ eye, yaw, pitch, tilt: 0, lens: 1 });
+      const most = Math.max(...around.map(pose => { const at = seen(pose.x, 0, pose.z); return at ? Math.max(Math.abs(at[0]), Math.abs(at[1])) : 9; }));
+      return { eye, yaw, pitch, lens: Math.max(.5, Math.min(1.35, .74 / most)) };
+    }));
+  },
+  sight(moments, { sights, scale }) {
+    const list = [];
+    for (const { corners, facing, loose } of sights) {
+      const middle = [0, 1, 2].map(k => corners.reduce((sum, corner) => sum + corner[k], 0) / corners.length);
+      for (const share of [.3, .42, .55]) {
+        const { pose } = moments[Math.round(share * (moments.length - 1))], dx = pose.x - middle[0], dz = pose.z - middle[2], flat = Math.hypot(dx, dz);
+        // From before it, and across the road from it.
+        if (flat < 1.2 || (dx * facing[0] + dz * facing[1]) / flat < .5) continue;
+        for (const beyond of [3, 2.2, 1.6, 4]) for (const lens of [.8, .66, 1]) for (const up of [.3, .6]) {
+          const eye = [pose.x + dx / flat * beyond, up * scale, pose.z + dz / flat * beyond];
+          // The car passes low in the picture, and what it passes stands over it.
+          const pitch = Math.atan2(eye[1] - middle[1], flat + beyond) * .5 + Math.atan2(eye[1] - .2 * scale, beyond) * .5;
+          list.push({ eye, yaw: Math.atan2(-dz, -dx), pitch: loose ? Math.max(pitch, -.1) : pitch, lens, whole: loose ? null : corners });
+        }
+      }
+    }
+    return list;
+  },
+  high: (_moments, { room }) => [-.85, .85, -2.2, 2.2].map(yaw => ({ room, yaw })),
+};
+// How far round the car goes in all, in radians.
+function replayCinemaTurned(moments) {
+  let turned = 0;
+  for (let i = 4; i < moments.length; i += 2) {
+    const [a, b, c] = [i - 4, i - 2, i].map(k => moments[k].pose), from = Math.atan2(b.z - a.z, b.x - a.x);
+    if (Math.hypot(c.x - b.x, c.z - b.z) > .05 && Math.hypot(b.x - a.x, b.z - a.z) > .05) turned += mixReplayAngle(from, Math.atan2(c.z - b.z, c.x - b.x), 1) - from;
+  }
+  return Math.abs(turned);
+}
+
+// The smoke that hangs over the course at a moment, where the picture of the drive will have it.
+function replayCinemaSmoke(puffs, time, scale) {
+  const hung = [];
+  for (const puff of puffs ?? []) {
+    const age = time - puff.t, done = age / puff.life;
+    if (age < 0) break;
+    if (done >= .8) continue;
+    const drift = .5 * (1 - Math.exp(-age / .5)), size = (puff.size + puff.growth * (1 - (1 - done) ** 2)) * scale;
+    hung.push([puff.x + (puff.offsetX + puff.vx * drift) * scale, size * .55 + puff.rise * done * scale, puff.z + (puff.offsetZ + puff.vz * drift) * scale, size, puff.alpha * (1 - done) ** 1.5]);
+  }
+  return hung;
+}
+// How much of it is between the lens and the car, from its tail to its nose: 0 where the air is clear.
+function mistReplayCinema(hung, [ex, ey, ez], pose, scale) {
+  if (!hung.length) return 0;
+  const lines = [-.36, 0, .36].map(along => {
+    const dx = pose.x + Math.cos(pose.heading) * along * scale - ex, dy = .18 * scale - ey, dz = pose.z + Math.sin(pose.heading) * along * scale - ez, far = Math.hypot(dx, dy, dz);
+    return [dx / far, dy / far, dz / far, far];
+  }), middle = lines[1];
+  let mist = 0;
+  for (const [x, y, z, size, thick] of hung) {
+    const px = x - ex, py = y - ey, pz = z - ez, all = px * px + py * py + pz * pz, by = px * middle[0] + py * middle[1] + pz * middle[2];
+    // Most of it is nowhere near.
+    if (all - by * by > (size + .4 * scale) ** 2) continue;
+    for (const [dx, dy, dz, far] of lines) {
+      const ahead = px * dx + py * dy + pz * dz, beside = all - ahead * ahead;
+      if (ahead > .35 && ahead < far - .1 && beside < size * size) mist += thick * (1 - Math.sqrt(Math.max(0, beside)) / size) * Math.min(1, (ahead - .35) / 1.3) / 3;
+    }
+  }
+  return mist;
+}
+// How much of the picture is taken by boards with names that its edge cuts through.
+function cutReplayBoards(boards, view, whole) {
+  const seen = replayCinemaSeen(view), [ex, , ez] = view.eye;
+  let cut = 0;
+  for (const { corners, facing } of boards) {
+    if (corners === whole) continue;
+    const dx = ex - (corners[0][0] + corners[1][0]) / 2, dz = ez - (corners[0][2] + corners[1][2]) / 2;
+    const faced = dx * facing[0] + dz * facing[1], dy = view.eye[1] - corners[0][1];
+    if (faced < 0 || faced * faced < .04 * (dx * dx + dy * dy + dz * dz)) continue;
+    const at = corners.map(corner => seen(...corner)), there = at.filter(Boolean);
+    if (!there.length) continue;
+    const ends = [0, 1].map(k => [Math.min(...there.map(place => place[k])), Math.max(...there.map(place => place[k]))]);
+    // What is behind the lens goes on over the edge.
+    const parts = ends.map(([low, high]) => Math.max(0, Math.min(1, high) - Math.max(-1, low)) / 2), all = there.length === at.length && ends.every(([low, high]) => low > -1 && high < 1);
+    if (!all) cut += parts[0] * parts[1];
+  }
+  return cut;
+}
+// How much of the car is hidden by what stands before it, from 0 to 1: looked for over all of its width in the picture, as
+// a post of a gate near the lens hides half a car that is far away, and a wall all but its roof.
+const replayCarSpots = [[-.8, .3], [.8, .3], [-.27, .3], [.27, .3], [-.5, .13], [.5, .13]];
+function hiddenOfReplayCar(eye, pose, standing, scale) {
+  if (!standing) return 0;
+  const dx = pose.x - eye[0], dz = pose.z - eye[2], flat = Math.hypot(dx, dz) || 1, cos = Math.cos(pose.heading), sin = Math.sin(pose.heading);
+  const half = (.5 * Math.abs(dx * sin - dz * cos) + .22 * Math.abs(dx * cos + dz * sin)) / flat * scale, near = .22 * scale / flat;
+  let hid = 0;
+  for (const [aside, up] of replayCarSpots)
+    if (standing.between(eye, [pose.x - dx * near - dz / flat * aside * half, up * scale, pose.z - dz * near + dx / flat * aside * half])) hid++;
+  return hid / replayCarSpots.length;
+}
+// Whether a pole or the like stands before what a picture is of. What it is made of itself is not in the way.
+const hidesReplaySight = ({ eye, whole }, standing) => Boolean(whole && standing && [...whole, [0, 1, 2].map(k => whole.reduce((sum, corner) => sum + corner[k], 0) / whole.length)]
+  .some(corner => standing.between(eye, corner.map((value, k) => eye[k] + (value - eye[k]) * .86))));
+// How much of the width of a picture it takes.
+function widthOfReplaySight(shot) {
+  const seen = replayCinemaSeen({ tilt: 0, ...shot }), across = shot.whole.map(corner => seen(...corner)?.[0] ?? 0);
+  return (Math.max(...across) - Math.min(...across)) / 2;
+}
+// How good a shot is from a place and until when, or nothing where it cannot be taken from there: the lens would be in
+// something, or the car is not to be seen.
+function judgeReplayCinema(kind, shot, moments, { course, room, standing, boards, scale, last }) {
+  const begun = moments[0].time, step = moments[1].time - begun, [least] = replayCinemaLengths[kind];
+  const rides = kind === 'skim' || kind === 'tail', fixed = kind === 'sight', turns = !rides && !fixed && kind !== 'over';
+  let shown = 0, away = 0, misted = 0, mist = 0, first = null, turned = 0, before = null, good = 0, cut = 0, most = 0, count = 0, until = null, hidden = 0, thick = 0;
+  // A post near a camera that turns would sweep through the picture, as wide as a house. Beside the road there is less room.
+  if (turns && shot.eye && standing?.at(shot.eye[0], 1.1, shot.eye[2], replayCinemaNear.includes(kind) ? .7 : 1.3, .6)) return null;
+  for (const { time, pose, others, hung, subjectAt } of moments) {
+    const passed = time - begun, lens = replayCinemaShots[kind](course, time, { ...shot, subjectAt, progress: passed / (moments.at(-1).time - begun) }), { eye } = lens, [x, y, z] = eye;
+    // From here on it is no good. It is cut away from before, if it was watched for long enough.
+    let bad = x < room.left + .5 || x > room.right - .5 || z < room.far + .5 || z > room.close - .5 || standing?.at(x, y, z, Math.min(y - .02, replayCinemaClear[rides ? 'rides' : 'stands']))
+      || others.some(other => replayBodyApart(other, scale, eye) < (fixed ? 1.4 : .2)) || replayBodyApart(pose, scale, eye) < (rides ? .08 : .3);
+    if (!bad && turns) {
+      if (before !== null) turned = Math.max(turned, Math.abs(mixReplayAngle(before, lens.yaw, 1) - before) / step);
+      before = lens.yaw;
+      // A camera on the ground that had to spin round would make one giddy.
+      bad = turned > 4.2;
+    }
+    if (!bad && !rides) {
+      const seen = replayCinemaSeen(lens), inside = at => at && Math.abs(at[0]) < .99 && Math.abs(at[1]) < .99, middle = seen(pose.x, .2 * scale, pose.z), cos = Math.cos(pose.heading), sin = Math.sin(pose.heading);
+      if (shot.whole && !shot.whole.every(corner => { const at = seen(...corner); return at && Math.abs(at[0]) < .97 && Math.abs(at[1]) < .97; })) return null;
+      // A camera that turns with the car has all of it in the picture, or a logo would be cut by its edge.
+      if (!fixed) {
+        const body = [[-.5, -.22], [-.5, .22], [.5, -.22], [.5, .22]].flatMap(([along, across]) => [.02, .38].map(up => seen(pose.x + (cos * along - sin * across) * scale, up * scale, pose.z + (sin * along + cos * across) * scale)));
+        bad = !body.every(inside);
+        // Nor is it lost in the picture, above all as that begins.
+        if (!bad && turns) {
+          const ends = body.map(([across]) => across), wide = (Math.max(...ends) - Math.min(...ends)) / 2;
+          bad = wide < (passed < .8 ? replayCinemaFirst * (kind === 'tele' ? 1 : ['bend', 'crane'].includes(kind) ? .7 : .9) : replayCinemaSmall);
+        }
+      }
+      // Where the camera stands still the car comes in from the side, and small, and not from under the lens.
+      if (fixed && middle && Math.abs(middle[0]) < 1.4 && middle[2] < 2.4 * scale) return null;
+      const hides = bad || fixed && !inside(middle) ? 0 : hiddenOfReplayCar(eye, pose, standing, scale);
+      const open = !bad && hides < .5;
+      // A thin post that the car passes behind gives the picture depth. More than that hides it.
+      if (hides > .3 && !fixed) bad = true;
+      hidden += hides;
+      // At a cut the eye has to find the car at once.
+      if (turns && passed < .8 && hides > .2) return null;
+      if (!bad && inside(middle)) {
+        // The smoke changes slowly, and is looked for every other time: that is much of the work.
+        if (count % 2 === 0) thick = kind === 'over' ? 0 : mistReplayCinema(hung, eye, pose, scale);
+        mist += thick;
+        misted = thick > replayCinemaMist ? misted + step : 0;
+        if (misted > (fixed ? .35 : .15)) bad = true;
+        const side = Math.abs(mixReplayAngle(pose.heading, Math.atan2(z - pose.z, x - pose.x), 1) - pose.heading);
+        if (side > .4 && side < 2) good++;
+      }
+      if (!bad && inside(middle) && open) {
+        shown++;
+        away = 0;
+        first ??= passed;
+      } else away += step;
+      // A place that the car has left is cut away from soon after.
+      if (fixed && first !== null && away > .5) bad = true;
+    }
+    if (bad) {
+      until = time - Math.max(step, misted);
+      break;
+    }
+    if (count++ % 3 === 0) {
+      const share = cutReplayBoards(boards, { tilt: 0, ...lens }, shot.whole);
+      cut += share;
+      most = Math.max(most, share);
+    }
+  }
+  until ??= moments.at(-1).time;
+  if (until - begun < (last ? moments.at(-1).time - begun : least) - 1e-6) return null;
+  cut /= Math.ceil(count / 3);
+  // A picture that stands still, or nearly so, cuts no name that is large enough to be read. One that turns goes over them.
+  if (most > (turns ? .12 : rides ? .07 : .025)) return null;
+  const share = shown / count;
+  if (turns && (share < .85 || hidden / count > .14)) return null;
+  const worth = -cut * 20 - mist / count * .8 + good / count * .4 - turned * .1 - hidden / count * 6;
+  // What the picture begins with is the place: the car is still to come.
+  if (fixed) return first === null || first > 1.4 || first < .1 || shown * step < 1.15 || hidesReplaySight(shot, standing) ? null : { until, worth: worth + share - Math.abs(first - .8) * .3 + (shot.whole ? widthOfReplaySight(shot) * .5 : .1) };
+  const reached = (until - begun) * .12;
+  if (kind !== 'tele') return { until, worth: worth + reached + (kind === 'over' ? shot.lens * .2 : 0) };
+  // Seen from before for most of the way.
+  const ahead = moments.slice(0, Math.ceil(count * .6)).filter(({ pose }, i) => {
+    const next = moments[i + 1].pose, far = Math.hypot(shot.eye[0] - pose.x, shot.eye[2] - pose.z), way = Math.hypot(next.x - pose.x, next.z - pose.z) || 1;
+    return ((next.x - pose.x) * (shot.eye[0] - pose.x) + (next.z - pose.z) * (shot.eye[2] - pose.z)) / far / way > .5;
+  }).length / Math.ceil(count * .6);
+  return ahead < .55 ? null : { until, worth: worth + reached + ahead * .5 + Math.min(.9, shot.from * .1) };
+}
+
+// From above there is always a picture to be had, and only the side with the least before the car is looked for.
+function hiddenInHighReplay(shot, moments, { course, standing, scale }) {
+  return moments.reduce((sum, { time, pose, hung }, i) => {
+    if (i % 4) return sum;
+    const { eye } = replayCinemaShots.high(course, time, shot);
+    return sum + hiddenOfReplayCar(eye, pose, standing, scale) + mistReplayCinema(hung, eye, pose, scale);
+  }, 0);
+}
+
+// The moments when the car lets go of its line: its speed to the side rises from little to much.
+function replaySlideStarts(course) {
+  const from = course.points[0].t, step = .05, slide = [];
+  for (let t = from; t < course.points.at(-1).t; t += step) {
+    const [a, pose, b] = [t - .1, t, t + .1].map(at => replayPoseAt(course, at));
+    slide.push(pose.gap ? 0 : Math.abs((b.z - a.z) * Math.cos(pose.heading) - (b.x - a.x) * Math.sin(pose.heading)) / .2);
+  }
+  const even = slide.map((_, i) => { const near = slide.slice(Math.max(0, i - 3), i + 4); return near.reduce((sum, value) => sum + value, 0) / near.length; });
+  const much = [...even].sort((a, b) => a - b)[Math.floor(even.length * .85)] * .6, starts = [];
+  let rest = true, low = 0;
+  even.forEach((value, i) => {
+    if (value < much * .6) { rest = true; low = i; } else if (rest && value > much) { rest = false; starts.push(from + low * step); }
+  });
+  return much > .2 ? starts : [];
+}
+
+// `place` is what the surroundings tell of themselves: what stands there, what is worth a picture, and where names are
+// written. `parked` is the second car where it waits, and `chased` whether it drives after the first. `puffs` is the smoke.
+function planReplayCinema(course, room, { standing = null, sights = [], boards = [] } = {}, { scale = 1, chased = false, parked = null, puffs = null } = {}) {
+  const shots = [], end = Math.max(course.duration, course.points.at(-1).t), used = new Map(), slides = replaySlideStarts(course), known = new Map();
+  const momentAt = time => {
+    const key = Math.round(time * 1000);
+    if (!known.has(key)) {
+      // Every place that is looked at asks for the same ones.
+      const subjects = new Map(), subjectAt = (_course, at, before) => {
+        if (!subjects.has(before)) subjects.set(before, replaySubjectAt(course, at, before, before));
+        return subjects.get(before);
+      };
+      known.set(key, { time, subjectAt, pose: replayPoseAt(course, time), hung: replayCinemaSmoke(puffs, time, scale), others: chased ? [replayChaserAt(course, time, scale)] : parked ? [parked] : [] });
+    }
+    return known.get(key);
+  };
+  for (let start = 0, i = 0; start < end; i++) {
+    const wanted = replayCinemaOrder[i % replayCinemaOrder.length], alike = replayCinemaNear.includes(wanted) ? replayCinemaNear : replayCinemaWide, other = alike === replayCinemaNear ? replayCinemaWide : replayCinemaNear;
+    // Instead of one that cannot be had here comes one that is as near, and was not seen for the longest.
+    const rested = kinds => kinds.filter(kind => kind !== wanted).sort((a, b) => (used.get(a) ?? -1) - (used.get(b) ?? -1));
+    let found = null;
+    // What was seen just before waits until the others had their turn.
+    const first = i - (used.get(wanted) ?? -9) < 4 ? [...rested(alike), wanted] : [wanted, ...rested(alike)];
+    // First those that hold until the car lets go, so that a near one begins there. Then any.
+    const wide = alike === replayCinemaWide ? first.map(kind => [kind, true]) : [];
+    for (const [kind, holds] of [...wide, ...[...first, ...rested(other), 'high'].map(kind => [kind, false])]) {
+      if (kind !== 'high' && shots.at(-1)?.kind === kind) continue;
+      const rest = end - start, [least, usual, most] = replayCinemaLengths[kind], last = rest - replayCinemaEnd < 2.4, spare = rest - replayCinemaEnd;
+      // What ends the drive stays for long, and is one that bears it.
+      if (last ? kind !== 'high' && rest > most + 1 : spare < least) continue;
+      // A wide picture is left for a near one as the car lets go.
+      const slide = replayCinemaNear.includes(kind) ? undefined : slides.map(time => time - replayCinemaAhead - start).find(length => length >= least && length <= Math.min(most, spare));
+      for (const length of holds ? [last ? null : slide].filter(Boolean) : last ? [rest] : [...new Set([Math.min(usual, spare), least])]) {
+        const count = Math.max(2, Math.round(length / .1)), moments = Array.from({ length: count + 1 }, (_, k) => momentAt(start + length * k / count));
+        const set = { course, room, standing, sights, boards, scale, start, length, last };
+        let best = -Infinity;
+        for (const place of replayCinemaPlaces[kind](moments, set)) {
+          const judged = kind === 'high' ? { until: start + length, worth: -hiddenInHighReplay(place, moments, set) } : judgeReplayCinema(kind, place, moments, set);
+          if (!judged || judged.worth <= best || holds && judged.until < start + length - 1e-6) continue;
+          best = judged.worth;
+          // `span` is what its movement was settled for, and it may be left before the end of that.
+          found = { kind, start, length: judged.until - start, span: length, last, ...place };
+        }
+        if (found) break;
+      }
+      if (found) break;
+    }
+    // Rather than the same from above again, that stays a little longer, until something else is to be had.
+    const before = shots.at(-1);
+    if (found.kind === 'high' && before?.kind === 'high' && end - start > replayCinemaEnd + .4) {
+      before.length += .4;
+      before.span += .4;
+      start += .4;
+      i--;
+      continue;
+    }
+    shots.push(found);
+    used.set(found.kind, i);
+    start = found.last ? end : start + found.length;
+  }
+  return shots;
+}
+
+const replayCinemaShotAt = (shots, time) => shots.findLast(({ start }) => start <= time) ?? shots[0];
+function replayCinemaAt(course, shots, time) {
+  const shot = replayCinemaShotAt(shots, time);
+  return replayCinemaShots[shot.kind](course, time, { ...shot, progress: Math.max(0, Math.min(1, (time - shot.start) / shot.span)) });
 }
 
 // The stand in a garage where the cars somebody made of their own are shown: how light each of them is made for it, what
@@ -23108,7 +23663,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   // Where the rider has turned to look, relative to the seat. It swings back once released.
   const look = { yaw: 0, pitch: 0 };
   let returning = false, relaxedAt;
-  let spot = 'sofa', shots, tours, walk, stick, steppedAt;
+  let spot = 'sofa', shots, cinema, tours, walk, stick, steppedAt;
   // The drone's place around the car. `chase` runs from 0 to 1 as it comes down behind the car, on its way `toward` either.
   let drone;
   // Whether the pilot sees the readings over the picture.
@@ -23377,7 +23932,21 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     if (spot === 'walk' || spot === 'display') {
       return (walk ??= createReplayWalker(course, room, time, carScaleFor(course))).view(time, carScaleFor(course), isChased(), parkedNow());
     }
+    if (spot === 'cinema') {
+      const shots = cinemaNow(room), shot = replayCinemaShotAt(shots, time);
+      // A cut is clean: nothing of the shot before stays under it.
+      if (cinema.shot !== shot) ghostFresh = false;
+      cinema.shot = shot;
+      return replayCinemaAt(course, shots, time);
+    }
     return replayBroadcastAt(course, shots ??= planReplayShots(course), time, room);
+  }
+  // The cuts of the film go by what stands about the course and by the cars in it, and are settled anew where that changed.
+  function cinemaNow(room) {
+    const scale = carScaleFor(course), chased = isChased(), puffs = smokeOn(smoke ?? roomSmoke) || null;
+    if (cinema?.place !== backdrop || cinema.scale !== scale || cinema.chased !== chased || cinema.puffs !== puffs)
+      cinema = { place: backdrop, scale, chased, puffs, shots: planReplayCinema(course, room, backdrop ?? {}, { scale, chased, parked: parkedNow(), puffs }) };
+    return cinema.shots;
   }
 
   // What the one button over the picture does from here: use the thing in reach, or go back to walking.
@@ -24914,7 +25483,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       shiftBackdrop = undefined;
       background = sourceBackground;
       loadCourse = load;
-      course = orbit = renderedAt = waitingFeed = shots = tours = walk = drone = standing = prompt = glide = shownPlace = shownEye = undefined;
+      course = orbit = renderedAt = waitingFeed = shots = cinema = tours = walk = drone = standing = prompt = glide = shownPlace = shownEye = undefined;
       cameFrom = null;
       if (!sizeChosen) setCarSize(null);
       panel.open = false;
@@ -24972,6 +25541,12 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       }
       pointOut(place === 'monitor' ? 'broadcast' : place);
       setView('watch');
+    },
+    // When the film of the drive is cut, in seconds of it, as the garage stands now.
+    filmCuts() {
+      if (!course) return [];
+      prepareModels();
+      return cinemaNow(roomNow()).slice(1).map(({ start }) => start);
     },
     // The drive as it is shown, for whoever reads its numbers.
     get course() { return course; },
@@ -27583,16 +28158,28 @@ const medleySlack = .25;
 // How long a drive is watched from one place, in seconds of the drive: somewhere between the two. In its last seconds the
 // place is not changed any more, so that it does not go dark right after.
 const medleyStay = { least: 7, most: 11, end: 3 };
+// The film is drawn more often than any other place: this is its share where it can be drawn.
+const medleyFilm = { place: 'cinema', share: .4 };
+// A place may have cuts of its own, as the film has. It is left just before one of them, as time is told only now and then, and
+// not come to where the next is as near as `glimpse`, or a picture would be seen for a moment only. In seconds.
+const medleyOwn = { before: .3, glimpse: 1.5 };
 
 // One of the places, but not the last one, unless there is no other.
 function drawMedleyPlace(places, last, random = Math.random) {
   const others = places.filter(place => place !== last), from = others.length ? others : places;
-  return from[Math.min(from.length - 1, Math.floor(random() * from.length))];
+  let share = random();
+  if (from.length > 1 && from.includes(medleyFilm.place)) {
+    share /= 1 - medleyFilm.share;
+    if (share >= 1) return medleyFilm.place;
+    from.splice(from.indexOf(medleyFilm.place), 1);
+  }
+  return from[Math.min(from.length - 1, Math.floor(share * from.length))];
 }
 
 // `stage` is asked to
 //   show(ride, place, still)  get a drive ready at its start; it answers whether it could. `still` tells whether it is still wanted.
 //   look(place)               watch the same drive from another place, at once.
+//   cuts(place)               tell when such a place cuts by itself in the drive that is shown, in seconds. It may be left out.
 //   play(), pause()           run its clock, or stop it. play() may answer with a promise that fails where it may not play.
 //   clock()                   tell { time, duration } of it, in seconds.
 //   curtain(down, ms)         darken picture and sound, or bring them back.
@@ -27613,7 +28200,10 @@ function createMedley({ places, stage, random = Math.random, later = (run, ms) =
   // What is being loaded is known by its turn: whatever arrives for an earlier one is too late.
   let turn = 0;
   // Where the drive is watched from, and the time of the drive when that changes.
-  let place = null, cutAt = Infinity;
+  let place = null, since = 0, cutAt = Infinity;
+  // A place that was drawn and waits for its own next cut.
+  let coming = null;
+  const ownCuts = of => stage.cuts?.(of) ?? [];
   // Where each drive last began, by its id. It is kept while the page is open, and nowhere else.
   const seen = new Map(), timers = new Map();
 
@@ -27686,12 +28276,26 @@ function createMedley({ places, stage, random = Math.random, later = (run, ms) =
   // The stay is counted on the clock of the drive, which stands still while the drive does.
   function settle(next) {
     place = next;
-    cutAt = stage.clock().time + medleyStay.least + (medleyStay.most - medleyStay.least) * random();
+    coming = null;
+    since = stage.clock().time;
+    cutAt = since + medleyStay.least + (medleyStay.most - medleyStay.least) * random();
+    const own = ownCuts(place);
+    if (!own.length) return;
+    // The nearest of its own cuts, or where none of them is in the time it may stay, as far on in a long picture as can be.
+    const ends = own.map(at => at - medleyOwn.before).filter(at => at >= since + medleyStay.least && at <= since + medleyStay.most);
+    cutAt = ends.reduce((near, at) => Math.abs(at - cutAt) < Math.abs(near - cutAt) ? at : near, ends[0] ?? since + medleyStay.most);
   }
   function cut() {
     const { time, duration } = stage.clock();
     if (phase !== 'running' || time < cutAt || !(duration - time > medleyStay.end)) return;
-    const next = drawMedleyPlace(places, place, random);
+    let next = coming ?? drawMedleyPlace(places, place, random);
+    const soon = coming ? undefined : ownCuts(next).find(at => at > time && at - time < medleyOwn.glimpse);
+    if (soon <= since + medleyStay.most) {
+      coming = next;
+      cutAt = soon;
+      return;
+    }
+    if (soon) next = drawMedleyPlace(places.filter(other => other !== next), place, random);
     if (next === place) return;
     stage.look(next);
     settle(next);
@@ -27815,8 +28419,8 @@ function createMedley({ places, stage, random = Math.random, later = (run, ms) =
 
 // The medley as it is seen: a layer over the picture of the garage, with the dark between two drives, the name of the drive
 // that begins, and three buttons. What is under it cannot be touched meanwhile.
-// `show(ride, place, still)` gets a drive ready, `look(place)` goes to another place in it, `carName` tells which car it has, and `closed` is told when it is over.
-function createMedleyScreen({ stage, node, button, clock, places, show, look, carName, closed, sheet = document, ...setup }) {
+// `show(ride, place, still)` gets a drive ready, `look(place)` goes to another place in it, `cuts(place)` tells when that one cuts by itself, `carName` tells which car it has, and `closed` is told when it is over.
+function createMedleyScreen({ stage, node, button, clock, places, show, look, cuts, carName, closed, sheet = document, ...setup }) {
   const layer = node('div', stage, 'medley');
   layer.hidden = true;
   layer.tabIndex = -1;
@@ -27872,7 +28476,7 @@ function createMedleyScreen({ stage, node, button, clock, places, show, look, ca
   }
 
   const medley = createMedley({ places, ...setup, stage: {
-    show, look,
+    show, look, cuts,
     play() {
       stayAwake(true);
       return clock.play();
@@ -28966,13 +29570,15 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
   }
 
   // The medley: the kept drives one after another over the whole window, each as it was set up and from one after another
-  // of the places that the map has to watch from. `album.tour` has the page's part: `free` tells whether there is nothing in the way,
+  // of the places that the map has to watch from, or as a film of it, which is to be seen here alone.
+  // `album.tour` has the page's part: `free` tells whether there is nothing in the way,
   // `open` is told where it starts from, `show` puts a drive into the garage, and `close` puts back what was there before.
   let riding = null, looped;
   const medley = album?.tour ? createMedleyScreen({
-    stage, node, button, clock, sheet, places: Object.keys(kinds.garageMapWatch), closed: endMedley,
+    stage, node, button, clock, sheet, places: [...Object.keys(kinds.garageMapWatch), medleyFilm.place], closed: endMedley,
     carName: () => ownBodies.card(paintId)?.name || uiText(`carTab_${type.value}`),
     look: place => viewer.settle(place),
+    cuts: place => place === medleyFilm.place ? viewer.filmCuts() : [],
     async show({ id }, place, still) {
       // The same drive again is there already.
       if (riding === id) clock.currentTime = 0;
@@ -29001,6 +29607,8 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
       }
       clock.loop = false;
       viewer.settle(place);
+      // Its cuts take a while to settle, and here it is still dark.
+      viewer.filmCuts();
       return true;
     },
     ...medleySetup,
