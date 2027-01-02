@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { readPageScripts } from '../test-support/page-scripts.mjs';
 
@@ -823,24 +824,27 @@ test('the driver\'s seat of a car that folds its lamps away has a button for the
 });
 
 // A garage with drives on its wall that are played as a medley, and a page that only notes what it is asked for.
-function openMedleyGarage({ rides = ['new', 'old'], broken = [], free = true, ...options } = {}) {
+function openMedleyGarage({ rides = ['new', 'old'], broken = [], free = true, random = () => 0, ...options } = {}) {
   const asked = [], timers = new Set(), heard = {};
   let it;
   const album = { available: true, cards: () => rides.map((id, i) => ({ id, duration: 65, saved: Date.UTC(2026, 0, 9 - i), photo: '' })), shown: () => null, keepable: () => false, keep() {}, open() {}, remove() {},
     tour: { free: () => free, open: inGarage => asked.push(['open', Boolean(inGarage)]), close: () => asked.push(['close', it.fullscreen.open]),
       async show(id) { asked.push(['show', id]); it.clock.currentTime = 0; it.find('driveReplay').open = false; return !broken.includes(id); } } };
-  it = openGarage({ album, medleySetup: { random: () => 0, later(run) { timers.add(run); return () => timers.delete(run); } },
+  it = openGarage({ album, medleySetup: { random, later(run) { timers.add(run); return () => timers.delete(run); } },
     listen: (type, listener) => { heard[type] = listener; }, ...options });
   const settled = async () => { for (let i = 0; i < 20; i++) await null; };
   const places = [];
   it.viewer.settle = place => places.push(place);
+  // When the film cuts, and how often that was asked for.
+  const film = { cuts: [], asked: 0 };
+  it.viewer.filmCuts = () => { film.asked++; return film.cuts; };
   Object.assign(it.clock, { loop: true, currentTime: 0, duration: 10, volume: 1, async play() { this.paused = false; } });
   it.fullscreen.leave = function leave() { if (!this.open) return; this.open = false; this.changed(false); };
   let entered = 0;
   it.fullscreen.enter = function enter() { entered++; this.open = true; this.changed(true); };
   // All that waits for a time has it pass.
   const pass = async () => { for (const run of [...timers]) { timers.delete(run); run(); } await settled(); };
-  return { ...it, asked, heard, settled, places, pass, timers, entered: () => entered, stage: it.find('replayStage') };
+  return { ...it, asked, heard, settled, places, film, pass, timers, entered: () => entered, stage: it.find('replayStage') };
 }
 
 test('a medley fills the window once, goes through the kept drives, and gives everything back at its end', async () => {
@@ -1041,4 +1045,35 @@ test('a finger lifted beside the buttons calls them without pressing one, and th
   Object.defineProperty(bar, 'inert', { get: () => inert, set(value) { inert = value; if (value) sheet.activeElement = null; } });
   await it.pass();
   assert.deepEqual([bar.dataset.shown, inert, focused], ['false', true, 1]);
+});
+
+test('the medley may watch a drive as a film, and leaves it at a cut of its own', async () => {
+  const it = openMedleyGarage({ rides: ['only'], random: () => .99 });
+  it.film.cuts = [4, 9, 14];
+  it.garage.playMedley();
+  await it.settled();
+  assert.equal(it.places.at(-1), 'cinema');
+  // It is left just before one of its own cuts.
+  await it.pass();
+  it.clock.duration = 60;
+  for (const [time, places] of [[8.6, 1], [8.75, 2]]) {
+    it.clock.currentTime = time;
+    it.clock.heard.timeupdate();
+    assert.equal(it.places.length, places, String(time));
+  }
+});
+
+test('the cuts of the film are settled before the picture comes, wherever a drive is watched from first', async () => {
+  const it = openMedleyGarage({ rides: ['only'] }), ask = it.viewer.filmCuts, dark = [];
+  it.viewer.filmCuts = () => { dark.push(it.named('medleyCurtain').dataset.down); return ask(); };
+  it.garage.playMedley();
+  await it.settled();
+  assert.deepEqual([it.places, dark], [['walk'], ['true']]);
+});
+
+test('the film is to be seen in the medley alone: the map does not offer it, and no word of the page names it', () => {
+  const { made } = openGarage({ places: ['loft', 'road', 'dirt'] }), told = made.map(({ dataset, className, textContent }) => JSON.stringify([dataset, className, textContent]));
+  assert.ok(told.some(text => text.includes('monitor')));
+  assert.ok(!told.some(text => /cinema|シネマ/i.test(text)));
+  for (const file of ['i18n.js', 'garage-help.html', 'drift-dna.js', 'replay-display.js']) assert.ok(!/cinema|シネマ/i.test(readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8')), file);
 });

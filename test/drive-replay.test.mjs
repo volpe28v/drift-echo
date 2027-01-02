@@ -2480,10 +2480,10 @@ test('the gauges of the chasing car read its own run, not the run of the car ahe
 });
 
 // A viewer shown in the garage, with a clock of the test's own: frames are drawn when asked for, and time passes with them.
-function garageViewer({ monitorAt = [7.5, 1.5], facing = [-.7, -.7] } = {}) {
+function garageViewer({ monitorAt = [7.5, 1.5], facing = [-.7, -.7], seconds = 3 } = {}) {
   let pendingFrame, clock = 1000;
-  const drawn = [], fed = [], onLaptop = [], framed = [], opened = [], texts = [], laid = [];
-  const course = createReplayCourse(sampleDrive(circle), null, car, 250, 220, 3), around = replayRoomAround(course);
+  const drawn = [], fed = [], onLaptop = [], framed = [], opened = [], texts = [], laid = [], planned = [];
+  const course = createReplayCourse(sampleDrive(circle, seconds * 30), null, car, 250, 220, seconds), around = replayRoomAround(course);
   const [standX, standZ] = around.stand;
   // The corners of a screen from the upper left on, as it is read.
   const glassAt = ([x, z], y, half, tall) => [[1, 1], [-1, 1], [-1, -1], [1, -1]].map(([a, b]) =>
@@ -2498,10 +2498,11 @@ function garageViewer({ monitorAt = [7.5, 1.5], facing = [-.7, -.7] } = {}) {
     createReplayFloor = () => ({ dispose() {}, covers: () => false });
     createReplayGarage = () => ({ room, showOnScreen: (picture, name = 'screen') => (name === 'screen' ? fed : onLaptop).push(picture), dispose() {} });
     createReplayCar = () => null;
+    { const plan = planReplayCinema; planReplayCinema = (...given) => { planned.push(given[3].puffs); return plan(...given); }; }
     paintReplayScreenFrame = () => framed.push(drawn.length);
     drawDriveReplay = (target, _course, time, view, options) => drawn.push({ onPicture: target === context, time, view,
       eye: options.orbit?.eye?.slice(), meter: options.meter, flown: options.flown });
-    createDriveReplayViewer`, { room, fed, onLaptop, framed, drawn, context, performance: { now: () => clock }, matchMedia: () => ({ matches: false }),
+    createDriveReplayViewer`, { room, fed, onLaptop, framed, drawn, planned, context, performance: { now: () => clock }, matchMedia: () => ({ matches: false }),
     document: { createElement: () => ({ getContext: () => blankSurface() }) }, bindUiText() {}, formatTimelineTime: String,
     requestAnimationFrame(callback) { pendingFrame = callback; return 1; }, cancelAnimationFrame() { pendingFrame = undefined; },
     setUiText(element, key) { element.textContent = key; } });
@@ -2509,8 +2510,8 @@ function garageViewer({ monitorAt = [7.5, 1.5], facing = [-.7, -.7] } = {}) {
     setAttribute(name, value) { this[name] = value; }, getBoundingClientRect: () => ({ left: 0, top: 0, right: 400, width: 400, height: 225 }) });
   const controls = new Proxy({}, { get: (made, name) => made[name] ??= control() });
   const canvas = { ...control(), width: 800, height: 450, getContext: () => context };
-  const video = { currentTime: 1, duration: 3, paused: true, ended: false, pause() {} };
-  const viewer = viewerFactory(replayViewerParts(name => controls[name], { canvas, video, driveStart: () => 0 }));
+  const video = { currentTime: 1, duration: seconds, paused: true, ended: false, pause() {} };
+  const viewer = viewerFactory(replayViewerParts(name => controls[name], { canvas, video, driveStart: () => 0, rallySmoke: controls.rallySmoke }));
   viewer.attach({ entering: () => false, choosing: () => false, leave() {}, viewChanged() {}, liveryChanged() {}, trackingChanged() {},
     openBench: () => opened.push(drawn.length) });
   viewer.setCourse(() => course);
@@ -2528,7 +2529,7 @@ function garageViewer({ monitorAt = [7.5, 1.5], facing = [-.7, -.7] } = {}) {
     return ran;
   };
   const shown = () => drawn.findLast(({ onPicture }) => onPicture);
-  return { viewer, course, room, video, canvas, controls, drawn, fed, onLaptop, framed, opened, texts, laid, run, shown, waiting: () => Boolean(pendingFrame) };
+  return { viewer, course, room, video, canvas, controls, drawn, fed, onLaptop, framed, opened, texts, laid, planned, run, shown, waiting: () => Boolean(pendingFrame) };
 }
 
 test('in the garage the eye moves over to another place, and the picture comes to rest once it is there', () => {
@@ -3741,4 +3742,68 @@ test('going to another place while the drive plays is a clean cut: nothing of th
     for (let i = 0; i < 3; i++) on();
     assert.ok(laid.length > 0, `${place} goes on as before`);
   }
+});
+
+test('a cut within the film is clean as well, and between its cuts a little of the last picture stays as everywhere', () => {
+  const { viewer, video, laid, run, shown } = garageViewer({ monitorAt: [0, -4], facing: [0, 1], seconds: 12 });
+  viewer.settle('cinema');
+  video.currentTime = 0;
+  video.paused = false;
+  viewer.sync();
+  const told = [...viewer.filmCuts()];
+  let cuts = 0, last = null;
+  while (video.currentTime < 11) {
+    laid.length = 0;
+    run(1, 1000 / 30, () => { video.currentTime += 1 / 30; });
+    const { eye } = shown();
+    const cut = last && Math.hypot(...eye.map((value, k) => value - last.eye[k])) > .5;
+    if (cut) { cuts++; assert.equal(laid.length, 0, `at ${video.currentTime}`); assert.ok(told.some(at => Math.abs(at - video.currentTime) < .05), `${video.currentTime} is none of ${told}`); } else if (last) assert.equal(laid.length, 1, `at ${video.currentTime}`);
+    last = { eye };
+  }
+  assert.ok(cuts >= 2, String(cuts));
+});
+
+test('the film is watched by the time of the drive alone, a picture at a time, and leaves the other places as they were', () => {
+  const { viewer, video, run, shown, drawn, room } = garageViewer({ monitorAt: [0, -4], facing: [0, 1] });
+  const look = () => { const { view, eye } = shown(); return JSON.stringify([view, eye]); };
+  const at = (place, time) => { video.currentTime = time; viewer.settle(place); viewer.sync(); run(3); return look(); };
+  const times = [.4, 1.5, 2.6], others = ['walk', 'sofa', 'monitor', 'drone'];
+  const before = others.map(place => at(place, 1.5));
+  const film = times.map(time => at('cinema', time));
+  // Wound back and forth, and after another place, a moment is the picture it was.
+  assert.deepEqual([...times].reverse().map(time => at('cinema', time)).reverse(), film);
+  assert.ok(film.every(picture => JSON.parse(picture)[0] === 'placed'));
+  for (const other of before) assert.ok(!film.includes(other));
+  assert.deepEqual(others.map(place => at(place, 1.5)), before);
+  assert.deepEqual(JSON.parse(before[1])[1], [...room.seat]);
+  // Each frame of the footage is drawn once.
+  at('cinema', .5);
+  video.paused = false;
+  viewer.sync();
+  run(1, 1000 / 30, () => { video.currentTime += 1 / 30; });
+  for (let i = 0; i < 5; i++) {
+    const count = drawn.length;
+    run(1, 1000 / 30, () => { video.currentTime += 1 / 30; });
+    assert.equal(drawn.slice(count).filter(({ onPicture }) => onPicture).length, 1);
+  }
+});
+
+test('the cuts of the film are settled for the smoke that is seen, once for each', () => {
+  const { viewer, course, video, controls, planned, run } = garageViewer({ monitorAt: [0, -4], facing: [0, 1] });
+  viewer.setCourse(() => course, null, null, null, { amount: 1, startAngle: 14 });
+  controls.panel.open = true;
+  controls.panel.ontoggle();
+  const watch = () => { viewer.settle('cinema'); viewer.sync(); run(3); };
+  // They can be had before the film is watched, and are not settled again for it.
+  viewer.filmCuts();
+  assert.equal(planned.length, 1);
+  watch();
+  for (const time of [.5, 1.5, 2.5]) { video.currentTime = time; watch(); }
+  assert.equal(planned.length, 1);
+  controls.rallySmoke.checked = true;
+  watch();
+  assert.equal(planned.length, 2);
+  assert.ok(planned[0]?.length && planned[1]?.length && planned[0] !== planned[1]);
+  watch();
+  assert.equal(planned.length, 2);
 });

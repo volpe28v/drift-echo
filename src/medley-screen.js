@@ -1,7 +1,7 @@
 // The medley as it is seen: a layer over the picture of the garage, with the dark between two drives, the name of the drive
 // that begins, and three buttons. What is under it cannot be touched meanwhile.
-// `show(ride, place, still)` gets a drive ready, `look(place)` goes to another place in it, `carName` tells which car it has, and `closed` is told when it is over.
-function createMedleyScreen({ stage, node, button, clock, places, show, look, carName, closed, sheet = document, ...setup }) {
+// `show(ride, place, still)` gets a drive ready, `look(place)` goes to another place in it, `cuts(place)` tells when that one cuts by itself, `carName` tells which car it has, and `closed` is told when it is over.
+function createMedleyScreen({ stage, node, button, clock, places, show, look, cuts, carName, closed, sheet = document, ...setup }) {
   const layer = node('div', stage, 'medley');
   layer.hidden = true;
   layer.tabIndex = -1;
@@ -57,7 +57,7 @@ function createMedleyScreen({ stage, node, button, clock, places, show, look, ca
   }
 
   const medley = createMedley({ places, ...setup, stage: {
-    show, look,
+    show, look, cuts,
     play() {
       stayAwake(true);
       return clock.play();

@@ -9,7 +9,7 @@ const settled = async () => { for (let i = 0; i < 12; i++) await null; };
 
 // A medley on a stage that only notes what it is asked for, and on a clock that the test turns.
 // `broken` are the drives that cannot be read, and `slow` keeps a drive from being ready until the test says so.
-function setUp({ places = ['walk', 'sofa', 'monitor', 'drone'], random = () => 0, broken = new Set(), slow = false, play = async () => {} } = {}) {
+function setUp({ places = ['walk', 'sofa', 'monitor', 'drone'], random = () => 0, broken = new Set(), slow = false, play = async () => {}, cuts } = {}) {
   const { createMedley, medleyTimes } = page();
   const log = [], shown = [], looked = [], timers = new Set(), clock = { time: 0, duration: 10 }, waiting = [];
   let now = 0, closed = 0, title = null, controls = null, curtain = null, running = false;
@@ -28,6 +28,7 @@ function setUp({ places = ['walk', 'sofa', 'monitor', 'drone'], random = () => 0
       return true;
     },
     look(place) { looked.push(place); },
+    ...cuts && { cuts },
     play() { running = true; log.push('play'); return play(); },
     pause() { running = false; },
     clock: () => clock,
@@ -125,6 +126,51 @@ test('while a drive runs it is watched from one place after another, each for se
   assert.ok(stays.every(stay => stay >= 6.75 && stay <= 11.25), stays.join());
   assert.ok(new Set(stays).size > 3);
   assert.deepEqual(new Set(places), new Set(['walk', 'sofa', 'monitor', 'drone']));
+});
+
+test('the film is drawn four times in ten where it can be, and the other places share the rest', () => {
+  const { drawMedleyPlace } = page(), places = ['walk', 'sofa', 'monitor', 'drone', 'cinema'], drawn = (last, of = places) => {
+    const count = {};
+    for (let i = 0; i < 1000; i++) { const place = drawMedleyPlace(of, last, () => i / 1000); count[place] = (count[place] ?? 0) + 1; }
+    return count;
+  };
+  const first = drawn(undefined), after = drawn('walk');
+  for (const { cinema, ...others } of [first, after]) {
+    assert.ok(Math.abs(cinema - 400) < 3, String(cinema));
+    const shares = Object.values(others);
+    assert.ok(Math.max(...shares) - Math.min(...shares) < 4, shares.join());
+  }
+  assert.deepEqual([Object.keys(first).length, after.walk], [5, undefined]);
+  // Never twice running, and where there is none the draw is the one it was.
+  assert.deepEqual(drawn('cinema'), { walk: 250, sofa: 250, monitor: 250, drone: 250 });
+  assert.deepEqual(drawn('walk', ['walk', 'cinema']), { cinema: 1000 });
+});
+
+test('the film is left at a cut of its own, and come to where the next of them is not near', async () => {
+  const film = [2.4, 6.2, 8.9, 12.4, 15.1, 20, 21.8, 24.6, 33, 37.5, 41], cuts = place => place === 'cinema' ? film : [];
+  let seed = 7, left = 0;
+  for (let round = 0; round < 60; round++) {
+    const it = setUp({ places: ['walk', 'sofa', 'monitor', 'drone', 'cinema'], cuts, random: () => (seed = seed * 16807 % 2147483647) / 2147483647 });
+    it.clock.duration = 50;
+    it.clock.time = 0;
+    await it.start('a');
+    await it.pass(it.medleyTimes.fade);
+    it.clock.time = round % 5 * .05;
+    const from = it.shown[0][1], { cuts: times, places } = runTo(it, 47);
+    [from, ...places].forEach((place, i) => {
+      const began = times[i - 1] ?? 0, until = times[i];
+      if (until === undefined) return;
+      assert.ok(until - began > 6.7 && until - began < 11.3, `${place} from ${began} to ${until}`);
+      if (i && place === 'cinema') assert.ok(!film.some(at => at > began + .25 && at - began < 1.25), `come to at ${began}`);
+      if (place !== 'cinema') return;
+      left++;
+      // Before its cut, and not after it. Where it has none in that time, it is left well within a long picture.
+      const next = film.find(at => at >= until), last = film.findLast(at => at < until) ?? 0;
+      assert.ok(next - until <= .3 + 1e-9 || until - last > 3 || until - began > 10.9, `left at ${until}, its cuts are at ${last} and ${next}`);
+      if (film.some(at => at - .3 >= began + 7 && at - .3 <= began + 11)) assert.ok(next - until <= .3 + 1e-9, `left at ${until}`);
+    });
+  }
+  assert.ok(left > 30, String(left));
 });
 
 test('the place stays while a drive gets light and over its last three seconds, and where there is no other', async () => {

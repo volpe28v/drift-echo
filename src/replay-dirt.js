@@ -299,8 +299,12 @@ function createReplayDirt(course) {
     const [u0, v0, u1, v1] = parts[name];
     mesh.quad('sheet', [[a[0], low, a[1]], [b[0], low, b[1]], [b[0], high, b[1]], [a[0], high, a[1]]], [u0 + (u1 - u0) * from, v0, u0 + (u1 - u0) * to, v1], light);
   };
+  // Where names are written: the corners of each cloth, and the way it looks.
+  const boards = [];
+  const named = (a, b, low, high, facing) => boards.push({ facing, corners: [[a, low], [b, low], [b, high], [a, high]].map(([[x, z], y]) => [x, y, z]) });
   // A cloth that is read from both sides.
   const cloth = (name, a, b, low, high, away, light) => {
+    for (const way of [-1, 1]) named(a, b, low, high, away.map(value => value * way));
     strip(name, a, b, low, high, 0, 1, light);
     strip(name, ...[b, a].map(([x, z]) => [x + away[0] * .02, z + away[1] * .02]), low, high, 0, 1, light);
   };
@@ -334,7 +338,7 @@ function createReplayDirt(course) {
   });
 
   // People stand where the car slid deepest, behind tape, with banners before them.
-  const crowds = [], hung = [];
+  const crowds = [], hung = [], sights = [];
   for (const i of show) {
     if (crowds.length === 4) break;
     const side = bends[i] > 0 ? -1 : 1, away = [sides[i][0] * side, sides[i][1] * side], along = [-away[1], away[0]], [x, z] = edge(i, side, halfAt(i, side) + 1.5);
@@ -342,6 +346,8 @@ function createReplayDirt(course) {
     const spot = (a, b) => [x + along[0] * a + away[0] * b, z + along[1] * a + away[1] * b];
     if (![-1.6, -.8, 0, .8, 1.6].every(a => free(...spot(a, 0), .4, .5))) continue;
     crowds.push({ x, z });
+    // What is worth a picture of its own here: its corners, and the way it looks.
+    sights.push({ facing: [-away[0], -away[1]], corners: [[-1.79, .03], [1.79, .03], [1.79, .74], [-1.79, .74]].map(([a, y]) => { const [px, pz] = spot(a, .3); return [px, y, pz]; }) });
     const yaw = Math.atan2(along[1], along[0]);
     for (let n = 0; n < 17; n++) {
       const a = -1.7 + n * .2125 + (random() - .5) * .1, b = (n % 3) * .2 + (random() - .5) * .1, [px, pz] = spot(a, b), high = .37 + random() * .07;
@@ -429,6 +435,8 @@ function createReplayDirt(course) {
       strip(by < 0 ? 'logos4' : 'logos0', p, q, 1.45, 1.45 + Math.hypot(b[0] - a[0], b[1] - a[1]) / 8, 0, 1, even(.6 + Math.max(0, face) * .8));
     }
     const wide = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    for (const way of [1, -1]) named(a, b, 1.02, 1.45 + wide / 8, out.map(value => value * way));
+    for (const way of [1, -1]) sights.push({ facing: out.map(value => value * way), corners: [[a, .2], [b, .2], [b, 1.45 + wide / 8], [a, 1.45 + wide / 8]].map(([[x, z], y]) => [x, y, z]) });
     mesh.block('sheet', (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, yaw, wide + .24, .238, 1.02, 1.439, parts.plain, parts.plain, sunOn([.85, .22, .10]));
     for (let k = 0; k <= 5; k++) {
       const [x, z] = [0, 1].map(axis => a[axis] + (b[axis] - a[axis]) * k / 5);
@@ -583,6 +591,9 @@ function createReplayDirt(course) {
     paintGround: (ctx, camera, focal, near, eye, moment) => scene.paint(ctx, camera, focal, eye, { ...moment, lights: false }),
     paintRoom() {},
     paintFront: scene.paintFront,
+    standing: standReplayMesh(mesh, course),
+    sights,
+    boards,
     dispose: scene.dispose,
   };
 }

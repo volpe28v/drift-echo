@@ -558,10 +558,14 @@ function createReplayRoad(course) {
   // One stretch of an upright strip along the road, seen from the road.
   const strip = (sheetName, a, b, low, high, [u0, v0, u1, v1], from, to, light, kind) => mesh.quad(sheetName,
     [[a[0], low, a[1]], [b[0], low, b[1]], [b[0], high, b[1]], [a[0], high, a[1]]], [u0 + (u1 - u0) * from, v0, u0 + (u1 - u0) * to, v1], light, kind);
+  // Where names are written: the corners of each board, and the way it looks.
+  const boards = [];
+  const named = (a, b, low, high, facing) => boards.push({ facing, corners: [[a, low], [b, low], [b, high], [a, high]].map(([[x, z], y]) => [x, y, z]) });
   // A board that stands free is read from both sides.
   const board = (name, a, b, low, high, away, light) => {
     strip('sheet', a, b, low, high, parts[name], 0, 1, light);
     const [p, q] = [b, a].map(([x, z]) => [x + away[0] * .02, z + away[1] * .02]);
+    for (const way of [-1, 1]) named(a, b, low, high, away.map(value => value * way));
     strip('sheet', p, q, low, high, parts[name], 0, 1, light);
   };
   // Two stretches of a wall are dressed and one is bare. The logos have three out of five of the boards.
@@ -573,6 +577,7 @@ function createReplayRoad(course) {
     // Outside a sharp bend arrows on the wall point the way round, lit from within.
     const sharp = i => outer(i, side) && Math.abs(bends[i]) > .3;
     const hung = replayWallBoards(wall, last, next, sharp, step);
+    let begun = null;
     for (let i = 0; i < last; i++) {
       const j = next(i);
       if (inner(i, side) || inner(j, side)) {
@@ -589,6 +594,8 @@ function createReplayRoad(course) {
       const facing = [-sides[i][0] * side, 0, -sides[i][1] * side], face = (tint, more, full) => { const light = lit(tint, more, full); return (x, y, z) => light(x, y, z, ...facing); };
       // Two boards are hung and one is left out, in turn.
       const board = hung[i], dressed = board && (board.n + which) % 3 < 2 ? parts[dress[(board.n + which * 6) % dress.length]] : null;
+      if (dressed && board.ends[0] === 0) begun = wall[i];
+      if (dressed && board.ends[1] === 1) named(begun, wall[j], 0, tall, [facing[0], facing[2]]);
       if (sharp(i)) strip('sheet', wall[i], wall[j], 0, tall, parts.arrow, i % 8 / 8, i % 8 / 8 + .125, own(.8));
       else strip('sheet', wall[i], wall[j], 0, tall, dressed ?? parts.concrete, ...(dressed ? board.ends.map(share => side > 0 ? 1 - share : share) : ends), face([1, 1, 1], dressed ? 1.15 : 1, !!dressed));
       // Where the wall begins and ends, its end is closed.
@@ -625,6 +632,9 @@ function createReplayRoad(course) {
     blockers.push({ x, z, reach: .1 });
   }
 
+  // What is worth a picture of its own here: its corners, and the way it looks.
+  const sights = stands.map(({ x, z, away, along }) => ({ facing: [-away[0], -away[1]],
+    corners: [[-1.8, .3], [1.8, .3], [1.8, 2.75], [-1.8, 2.75]].map(([a, y]) => [x + along[0] * a - away[0] * .76, y, z + along[1] * a - away[1] * .76]) }));
   for (const [n, { x, z, away, along }] of stands.entries()) {
     const yaw = Math.atan2(along[1], along[0]), spot = (a, b) => [x + along[0] * a + away[0] * b, z + along[1] * a + away[1] * b], wide = 3.8, rows = 6;
     const front = [-away[0], 0, -away[1]];
@@ -720,6 +730,8 @@ function createReplayRoad(course) {
   if (gate !== undefined) {
     const [a, b] = [-1, 1].map(side => wallAt(gate, side, .5)), yaw = Math.atan2(b[1] - a[1], b[0] - a[0]), wide = Math.hypot(b[0] - a[0], b[1] - a[1]);
     const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], along = [Math.cos(yaw), Math.sin(yaw)], out = [-along[1], along[0]];
+    for (const way of [1, -1]) named(a, b, 1.02, 1.58 + wide / 10, out.map(value => value * way));
+    for (const way of [1, -1]) sights.push({ facing: out.map(value => value * way), corners: [[a, .2], [b, .2], [b, 1.58 + wide / 10], [a, 1.58 + wide / 10]].map(([[x, z], y]) => [x, y, z]) });
     for (const foot of [a, b]) {
       mesh.block('sheet', foot[0], foot[1], yaw, .14, .14, 0, 1.5, parts.plain, null, lit([.3, .32, .36]));
       blockers.push({ x: foot[0], z: foot[1], reach: .15 });
@@ -841,6 +853,9 @@ function createReplayRoad(course) {
     paintGround: (ctx, camera, focal, near, eye, moment) => scene.paint(ctx, camera, focal, eye, moment, flashesAt(moment ?? {})),
     paintRoom() {},
     paintFront: scene.paintFront,
+    standing: standReplayMesh(mesh, course),
+    sights,
+    boards,
     dispose: scene.dispose,
   };
 }

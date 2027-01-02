@@ -9,16 +9,28 @@ const medleySlack = .25;
 // How long a drive is watched from one place, in seconds of the drive: somewhere between the two. In its last seconds the
 // place is not changed any more, so that it does not go dark right after.
 const medleyStay = { least: 7, most: 11, end: 3 };
+// The film is drawn more often than any other place: this is its share where it can be drawn.
+const medleyFilm = { place: 'cinema', share: .4 };
+// A place may have cuts of its own, as the film has. It is left just before one of them, as time is told only now and then, and
+// not come to where the next is as near as `glimpse`, or a picture would be seen for a moment only. In seconds.
+const medleyOwn = { before: .3, glimpse: 1.5 };
 
 // One of the places, but not the last one, unless there is no other.
 function drawMedleyPlace(places, last, random = Math.random) {
   const others = places.filter(place => place !== last), from = others.length ? others : places;
-  return from[Math.min(from.length - 1, Math.floor(random() * from.length))];
+  let share = random();
+  if (from.length > 1 && from.includes(medleyFilm.place)) {
+    share /= 1 - medleyFilm.share;
+    if (share >= 1) return medleyFilm.place;
+    from.splice(from.indexOf(medleyFilm.place), 1);
+  }
+  return from[Math.min(from.length - 1, Math.floor(share * from.length))];
 }
 
 // `stage` is asked to
 //   show(ride, place, still)  get a drive ready at its start; it answers whether it could. `still` tells whether it is still wanted.
 //   look(place)               watch the same drive from another place, at once.
+//   cuts(place)               tell when such a place cuts by itself in the drive that is shown, in seconds. It may be left out.
 //   play(), pause()           run its clock, or stop it. play() may answer with a promise that fails where it may not play.
 //   clock()                   tell { time, duration } of it, in seconds.
 //   curtain(down, ms)         darken picture and sound, or bring them back.
@@ -39,7 +51,10 @@ function createMedley({ places, stage, random = Math.random, later = (run, ms) =
   // What is being loaded is known by its turn: whatever arrives for an earlier one is too late.
   let turn = 0;
   // Where the drive is watched from, and the time of the drive when that changes.
-  let place = null, cutAt = Infinity;
+  let place = null, since = 0, cutAt = Infinity;
+  // A place that was drawn and waits for its own next cut.
+  let coming = null;
+  const ownCuts = of => stage.cuts?.(of) ?? [];
   // Where each drive last began, by its id. It is kept while the page is open, and nowhere else.
   const seen = new Map(), timers = new Map();
 
@@ -112,12 +127,26 @@ function createMedley({ places, stage, random = Math.random, later = (run, ms) =
   // The stay is counted on the clock of the drive, which stands still while the drive does.
   function settle(next) {
     place = next;
-    cutAt = stage.clock().time + medleyStay.least + (medleyStay.most - medleyStay.least) * random();
+    coming = null;
+    since = stage.clock().time;
+    cutAt = since + medleyStay.least + (medleyStay.most - medleyStay.least) * random();
+    const own = ownCuts(place);
+    if (!own.length) return;
+    // The nearest of its own cuts, or where none of them is in the time it may stay, as far on in a long picture as can be.
+    const ends = own.map(at => at - medleyOwn.before).filter(at => at >= since + medleyStay.least && at <= since + medleyStay.most);
+    cutAt = ends.reduce((near, at) => Math.abs(at - cutAt) < Math.abs(near - cutAt) ? at : near, ends[0] ?? since + medleyStay.most);
   }
   function cut() {
     const { time, duration } = stage.clock();
     if (phase !== 'running' || time < cutAt || !(duration - time > medleyStay.end)) return;
-    const next = drawMedleyPlace(places, place, random);
+    let next = coming ?? drawMedleyPlace(places, place, random);
+    const soon = coming ? undefined : ownCuts(next).find(at => at > time && at - time < medleyOwn.glimpse);
+    if (soon <= since + medleyStay.most) {
+      coming = next;
+      cutAt = soon;
+      return;
+    }
+    if (soon) next = drawMedleyPlace(places.filter(other => other !== next), place, random);
     if (next === place) return;
     stage.look(next);
     settle(next);

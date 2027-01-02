@@ -192,6 +192,55 @@ function createReplayMesh() {
   };
 }
 
+// Where anything stands in a place, for a lens that must not be inside of it: cells on the ground, each with the layers over
+// it that something reaches into. `triangles` calls back with three corners for each of its faces. What lies on the ground is none.
+// It is told for the course and as far around it as such a lens goes, which is inside of the walls of every room.
+function createReplayStanding(course, triangles) {
+  const xs = course.points.map(point => point.x), zs = course.points.map(point => point.z), out = 6.5;
+  const left = Math.min(...xs) - out, right = Math.max(...xs) + out, far = Math.min(...zs) - out, close = Math.max(...zs) + out;
+  const cell = .15, wide = Math.ceil((right - left) / cell), deep = Math.ceil((close - far) / cell), cells = new Uint32Array(wide * deep);
+  // The lowest two lengths lie in layers of a tenth, and what is over them in twelve broad ones.
+  const layer = y => y < 2 ? Math.max(0, Math.floor(y * 10 - .01)) : Math.min(31, 20 + Math.floor((y - 2) / 1.2));
+  const layers = (low, high) => { let set = 0; for (let k = layer(low); k <= layer(high); k++) set |= 1 << k; return set; };
+  triangles((ax, ay, az, bx, by, bz, cx, cy, cz) => {
+    if (Math.max(ay, by, cy) < .05 || Math.max(ax, bx, cx) < left || Math.min(ax, bx, cx) > right || Math.max(az, bz, cz) < far || Math.min(az, bz, cz) > close) return;
+    const steps = Math.max(1, Math.min(600, Math.ceil(Math.max(Math.hypot(bx - ax, by - ay, bz - az), Math.hypot(cx - bx, cy - by, cz - bz), Math.hypot(ax - cx, ay - cy, az - cz)) / cell)));
+    for (let i = 0; i <= steps; i++) for (let j = 0; j <= steps - i; j++) {
+      const u = i / steps, v = j / steps, w = 1 - u - v, y = ay * w + by * u + cy * v;
+      const col = Math.floor((ax * w + bx * u + cx * v - left) / cell), row = Math.floor((az * w + bz * u + cz * v - far) / cell);
+      if (y >= .05 && col >= 0 && row >= 0 && col < wide && row < deep) cells[row * wide + col] |= 1 << layer(y);
+    }
+  });
+  return {
+    // Whether something is as near to a place as `reach`, and `high` up and down, or the place is outside of all this.
+    at(x, y, z, reach, high = reach) {
+      const from = Math.floor((x - reach - left) / cell), to = Math.floor((x + reach - left) / cell), first = Math.floor((z - reach - far) / cell), last = Math.floor((z + reach - far) / cell);
+      if (from < 0 || first < 0 || to >= wide || last >= deep) return true;
+      const asked = layers(y - high, y + high);
+      for (let row = first; row <= last; row++) for (let col = from; col <= to; col++) if (cells[row * wide + col] & asked) return true;
+      return false;
+    },
+    // Whether something stands between two places.
+    between([ax, ay, az], [bx, by, bz]) {
+      const steps = Math.ceil(Math.hypot(bx - ax, by - ay, bz - az) / .1);
+      const col0 = (ax - left) / cell, row0 = (az - far) / cell, cols = (bx - ax) / cell / steps, rows = (bz - az) / cell / steps;
+      for (let i = 1; i < steps; i++) {
+        const col = Math.floor(col0 + cols * i), row = Math.floor(row0 + rows * i);
+        if (col < 0 || row < 0 || col >= wide || row >= deep) continue;
+        // Most of the course is bare, and there is no height to ask for.
+        const stands = cells[row * wide + col];
+        if (stands && stands & 1 << layer(ay + (by - ay) * i / steps)) return true;
+      }
+      return false;
+    },
+  };
+}
+// The same for what was built as a mesh. Light that hangs in the air is not in the way.
+const standReplayMesh = (mesh, course) => createReplayStanding(course, face => {
+  for (const { kind, values: v } of mesh.groups.values()) if (kind !== 'glow')
+    for (let i = 0; i < v.length; i += 24) face(v[i], v[i + 1], v[i + 2], v[i + 8], v[i + 9], v[i + 10], v[i + 16], v[i + 17], v[i + 18]);
+});
+
 // How the road lies about every place near it, as a picture from above. The first channel tells how far a place is
 // inside the edge of the road, from black at .7 of a length outside it to white at .7 inside. The road may cross
 // itself or run over the same ground many times: all of it is one surface. `tracks` paints the other channels.

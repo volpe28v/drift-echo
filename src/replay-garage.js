@@ -563,7 +563,12 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
     }
   };
   // A logo keeps its own shape: only how wide it is has to be told.
-  const sticker = (name, x, y, z, w, gloss = 0, parts = 1) => decal(name, x, y, z, w, w * (art[name][3] - art[name][1]) / (art[name][2] - art[name][0]), gloss, parts);
+  const stuck = [];
+  const sticker = (name, x, y, z, w, gloss = 0, parts = 1) => {
+    const from = groups.art?.length ?? 0;
+    decal(name, x, y, z, w, w * (art[name][3] - art[name][1]) / (art[name][2] - art[name][0]), gloss, parts);
+    stuck.push([from, groups.art.length]);
+  };
   // A cloth on a rail, clear of the wall.
   const flag = (x, top, w) => {
     const tall = w * 1.6;
@@ -1928,6 +1933,29 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
     parts[name] = { buffer, texture, count: data.length / values, batches: data.length > 2304 * values ? batches(data) : null };
     if (picture.getContext) picture.width = picture.height = 0;
   }
+  const occupied = createReplayStanding(course, face => {
+    for (const [name, v] of Object.entries(groups)) if (!['halo', 'shadow', 'rugShadow', 'light', 'floor', 'wall', 'roof', 'outside'].includes(name))
+      for (let i = 0; i < v.length; i += values * 3) face(v[i], v[i + 1], v[i + 2], v[i + values], v[i + values + 1], v[i + values + 2], v[i + values * 2], v[i + values * 2 + 1], v[i + values * 2 + 2]);
+  });
+  // What is worth a picture of its own here: its corners, and the way it looks. The owner's car fills a picture, and need not be whole.
+  const box3 = [0, 1, 2].map(k => groups.car.reduce(([low, high], value, i) => i % values === k ? [Math.min(low, value), Math.max(high, value)] : [low, high], [Infinity, -Infinity]));
+  const [[carLeft, carRight], [carLow, carHigh], [carFar, carClose]] = box3, carAt = [(carLeft + carRight) / 2, (carFar + carClose) / 2];
+  const look = (from, to) => { const way = [to[0] - from[0], to[1] - from[1]], long = Math.hypot(...way) || 1; return way.map(value => value / long); };
+  const sights = [{ loose: true, facing: look(carAt, [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...zs) + Math.max(...zs)) / 2]),
+    corners: [carLow, carHigh].map(y => [carAt[0], y, carAt[1]]) }];
+  if (places.display) {
+    const ends = [places.display.spots[0], places.display.spots.at(-1)];
+    sights.push({ facing: ends[0].facing, corners: ends.flatMap(({ at: [x, y, z] }) => [[x, y - .3, z], [x, y + .6, z]]) });
+  }
+  if (places.monitor?.glass) sights.push({ facing: places.monitor.facing, corners: places.monitor.glass });
+  // Where names are written on the walls: the corners of each, and the way it looks, which is to the course.
+  const lettered = stuck.map(([from, to]) => {
+    const spots = [];
+    for (let i = from; i < to; i += values) spots.push(groups.art.slice(i, i + 3));
+    const ys = spots.map(([, y]) => y), [x, , z] = spots[0], far = spots.reduce((most, spot) => Math.hypot(spot[0] - x, spot[2] - z) > Math.hypot(most[0] - x, most[2] - z) ? spot : most);
+    const long = Math.hypot(far[0] - x, far[2] - z) || 1, out = [-(far[2] - z) / long, (far[0] - x) / long], way = out[0] * ((Math.min(...xs) + Math.max(...xs)) / 2 - x) + out[1] * ((Math.min(...zs) + Math.max(...zs)) / 2 - z) < 0 ? -1 : 1;
+    return { facing: out.map(value => value * way), corners: [[x, Math.min(...ys), z], [far[0], Math.min(...ys), far[2]], [far[0], Math.max(...ys), far[2]], [x, Math.max(...ys), z]] };
+  });
   const attributes = [
     ['position', 3, gl.FLOAT, false, 0],
     ['normal', 4, gl.BYTE, true, 12],
@@ -2092,6 +2120,9 @@ function createReplayGarage(course, kind, antialias = true, covered = null, mat 
   const between = (name, ...more) => [...unpassed.flatMap(({ ranges }) => ranges[name] ?? []), ...more].sort((a, b) => a[0] - b[0]);
   return {
     room: { left: X0, right: X1, far: Z0, close: Z1, seat, ...places },
+    standing: occupied,
+    sights,
+    boards: lettered,
     // The car and its smoke take on the color of the lamps but stay brighter than the dark mat.
     lightAt: (x, z) => floorLightAt(x, z).map(level => .55 + .45 * level),
     // The way to the sun and what of it shines into a car at a place. Null in a room without it.

@@ -38,7 +38,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
   // Where the rider has turned to look, relative to the seat. It swings back once released.
   const look = { yaw: 0, pitch: 0 };
   let returning = false, relaxedAt;
-  let spot = 'sofa', shots, tours, walk, stick, steppedAt;
+  let spot = 'sofa', shots, cinema, tours, walk, stick, steppedAt;
   // The drone's place around the car. `chase` runs from 0 to 1 as it comes down behind the car, on its way `toward` either.
   let drone;
   // Whether the pilot sees the readings over the picture.
@@ -307,7 +307,21 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
     if (spot === 'walk' || spot === 'display') {
       return (walk ??= createReplayWalker(course, room, time, carScaleFor(course))).view(time, carScaleFor(course), isChased(), parkedNow());
     }
+    if (spot === 'cinema') {
+      const shots = cinemaNow(room), shot = replayCinemaShotAt(shots, time);
+      // A cut is clean: nothing of the shot before stays under it.
+      if (cinema.shot !== shot) ghostFresh = false;
+      cinema.shot = shot;
+      return replayCinemaAt(course, shots, time);
+    }
     return replayBroadcastAt(course, shots ??= planReplayShots(course), time, room);
+  }
+  // The cuts of the film go by what stands about the course and by the cars in it, and are settled anew where that changed.
+  function cinemaNow(room) {
+    const scale = carScaleFor(course), chased = isChased(), puffs = smokeOn(smoke ?? roomSmoke) || null;
+    if (cinema?.place !== backdrop || cinema.scale !== scale || cinema.chased !== chased || cinema.puffs !== puffs)
+      cinema = { place: backdrop, scale, chased, puffs, shots: planReplayCinema(course, room, backdrop ?? {}, { scale, chased, parked: parkedNow(), puffs }) };
+    return cinema.shots;
   }
 
   // What the one button over the picture does from here: use the thing in reach, or go back to walking.
@@ -1844,7 +1858,7 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       shiftBackdrop = undefined;
       background = sourceBackground;
       loadCourse = load;
-      course = orbit = renderedAt = waitingFeed = shots = tours = walk = drone = standing = prompt = glide = shownPlace = shownEye = undefined;
+      course = orbit = renderedAt = waitingFeed = shots = cinema = tours = walk = drone = standing = prompt = glide = shownPlace = shownEye = undefined;
       cameFrom = null;
       if (!sizeChosen) setCarSize(null);
       panel.open = false;
@@ -1902,6 +1916,12 @@ function createDriveReplayViewer({ panel, canvas, onboard, drone: droneButton, o
       }
       pointOut(place === 'monitor' ? 'broadcast' : place);
       setView('watch');
+    },
+    // When the film of the drive is cut, in seconds of it, as the garage stands now.
+    filmCuts() {
+      if (!course) return [];
+      prepareModels();
+      return cinemaNow(roomNow()).slice(1).map(({ start }) => start);
     },
     // The drive as it is shown, for whoever reads its numbers.
     get course() { return course; },

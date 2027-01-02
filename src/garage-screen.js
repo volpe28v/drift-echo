@@ -1015,13 +1015,15 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
   }
 
   // The medley: the kept drives one after another over the whole window, each as it was set up and from one after another
-  // of the places that the map has to watch from. `album.tour` has the page's part: `free` tells whether there is nothing in the way,
+  // of the places that the map has to watch from, or as a film of it, which is to be seen here alone.
+  // `album.tour` has the page's part: `free` tells whether there is nothing in the way,
   // `open` is told where it starts from, `show` puts a drive into the garage, and `close` puts back what was there before.
   let riding = null, looped;
   const medley = album?.tour ? createMedleyScreen({
-    stage, node, button, clock, sheet, places: Object.keys(kinds.garageMapWatch), closed: endMedley,
+    stage, node, button, clock, sheet, places: [...Object.keys(kinds.garageMapWatch), medleyFilm.place], closed: endMedley,
     carName: () => ownBodies.card(paintId)?.name || uiText(`carTab_${type.value}`),
     look: place => viewer.settle(place),
+    cuts: place => place === medleyFilm.place ? viewer.filmCuts() : [],
     async show({ id }, place, still) {
       // The same drive again is there already.
       if (riding === id) clock.currentTime = 0;
@@ -1050,6 +1052,8 @@ function createGarageScreen({ find, viewer, filmedCar, clock, fullscreen, save, 
       }
       clock.loop = false;
       viewer.settle(place);
+      // Its cuts take a while to settle, and here it is still dark.
+      viewer.filmCuts();
       return true;
     },
     ...medleySetup,
